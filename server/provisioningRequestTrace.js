@@ -1,8 +1,11 @@
 'use strict';
 // Database-independent breadcrumbs only. Never import storage, provider SDKs or
-// senders here. No bodies, URLs, headers, credentials or error messages are logged.
+// senders here. No raw bodies, URLs, header values, credentials or arbitrary
+// error messages are logged; input comparisons use a fixed, redacted schema.
 const crypto = require('node:crypto');
 const { performance } = require('node:perf_hooks');
+const {buildFailureDiagnosis,readFailureDiagnosis,businessFingerprint}=require('./signupFailureDiagnosis');
+const {buildInputComparison,readInputComparison,withAuthentication,withExpectedReceipt}=require('./signupInputComparison');
 const ROUTES = new Set([
   '/api/integrations/twilio/purchase-number',
   '/api/integrations/vapi/create-signup-assistant',
@@ -11,7 +14,9 @@ const ROUTES = new Set([
 const STEPS = new Set(['context_load', 'lifecycle_check', 'provisioning_step',
   'provider_dispatch', 'provider_reconcile', 'routing_setup', 'delivery_check', 'context_complete']);
 const CHECKPOINTS = new Set(['connection_verified', 'signature_verified', 'context_verified',
-  'context_validation_completed', 'preferences_verified', 'prerequisites_verified']);
+  'context_validation_completed', 'preferences_verified', 'prerequisites_verified',
+  'phone_validation_started','phone_validation_completed','preference_validation_started','preference_validation_completed',
+  'prerequisite_validation_started','prerequisite_validation_completed']);
 const CONTEXT_CHECKPOINTS = new Set(['context_transaction_wait', 'context_transaction_admitted',
   'context_lock_wait', 'context_lock_acquired', 'context_read_started', 'context_read_completed',
   'context_update_started', 'context_update_completed', 'context_transaction_completed']);
@@ -56,9 +61,11 @@ function canonicalRoute(req) {
 }
 function createProvisioningRequestTrace({
   write = event => console.info('[provisioning-http]', JSON.stringify(event)),
-  now = () => performance.now(), getRelease = () => process.env.RENDER_GIT_COMMIT,
+  now = () => performance.now(), wallNow = Date.now, getRelease = () => process.env.RENDER_GIT_COMMIT,
 } = {}) {
   const active = new WeakMap();
+  const recent=new Map();
+  const inputs=new Map();
   let windowStart = 0, admitted = 0, dropped = 0;
   function emit(event) {
     try { const pending = write(event); if (pending && typeof pending.catch === 'function') pending.catch(() => {}); }
@@ -88,11 +95,26 @@ function createProvisioningRequestTrace({
   }
   function mark(state, checkpoint) {
     if (!state || state.seen.has(checkpoint)) return;
+    if(checkpoint.endsWith('_completed'))state.lastCompletedCheckpoint=checkpoint;
+    if(checkpoint==='provider_dispatch_started')state.providerDispatchStarted=true;
+    if(checkpoint==='provider_reconcile_started')state.providerReconcileStarted=true;
+    if(checkpoint==='provider_dispatch_completed')state.providerDispatchCompleted=true;
+    if(checkpoint==='connection_verified'){state.connectionCheck='accepted';state.inputComparison=withAuthentication(state.inputComparison,'connectionKey','accepted');}
+    if(checkpoint==='signature_verified')state.inputComparison=withAuthentication(state.inputComparison,'authorizationToken','accepted');
     state.seen.add(checkpoint); state.lastCheckpoint = checkpoint; record(state, 'checkpoint');
   }
   function failed(state, error) {
     if (!state || state.failed) return;
-    state.failed = true; record(state, 'failed', safeError(error));
+    state.failed = true;
+    try{
+      state.failureDiagnosis=buildFailureDiagnosis(state,error,now());
+      const raw=typeof error?.providerDetail==='string'&&error.providerDetail?error.providerDetail:error?.message;
+      state.failureDetailReference=crypto.createHash('sha256').update(String(error?.code||'')+'\n'+String(raw||'')).digest('hex').slice(0,16);
+      if(state.failureDiagnosis){state.failureDiagnosis.capturedAt=new Date(wallNow()).toISOString();
+        if(state.failureDiagnosis.signatureVerified&&state.failureDiagnosis.signupHash&&state.failureDiagnosis.businessHash)recent.set(state.traceId,state.failureDiagnosis);
+        while(recent.size>100)recent.delete(recent.keys().next().value);}
+    }catch{/* Never lose the original bounded failure log. */}
+    record(state, 'failed', {...safeError(error),...(state.failureDiagnosis?{failureDiagnosis:readFailureDiagnosis(state.failureDiagnosis)}:{})});
   }
   function observeProof(req, input) {
     try { const state = active.get(req); if (state && !state.signatureVerified) state.proofHash = proofFingerprint(input); } catch (_) {}
@@ -104,6 +126,8 @@ function createProvisioningRequestTrace({
       const state = newState(route, req.method === 'POST' ? 'POST' : 'OTHER');
       if (!state) return next();
       active.set(req, state);
+      const gateway=req.headers?.['rndr-id'];
+      if(typeof gateway==='string'&&/^[a-f0-9]{16,32}-[A-Z]{3}$/.test(gateway))state.gatewayRequestId=gateway;
       // Query-carried proof is available even before body parsing. It is NOT
       // authenticated identity; caller-supplied attempt IDs are never accepted.
       observeProof(req, req.query);
@@ -132,15 +156,88 @@ function createProvisioningRequestTrace({
   function contextCheckpoint(req, name) {
     // Inside an interactive transaction, update memory only. Do not add stdout,
     // storage or async work to the critical section. Failure/close emits it.
-    try { const state = active.get(req); if (state && CONTEXT_CHECKPOINTS.has(name)) state.lastCheckpoint = name; } catch (_) {}
+    try { if(CONTEXT_CHECKPOINTS.has(name))databaseCheckpoint(req,name); } catch (_) {}
+  }
+  function databaseCheckpoint(req,name,{timeoutMs=null,admissionTimeoutMs=null,lockTimeoutMs=null}={}){
+    // Memory only inside SQL transactions; failure/response emits the evidence.
+    try{
+      const match=typeof name==='string'&&name.match(/^(context|claim|dispatch|complete)_(transaction_wait|transaction_admitted|transaction_completed|lock_wait|lock_acquired|read_started|read_completed|update_started|update_completed|commit_wait)$/);
+      const state=active.get(req);if(!state||state.failed||!match)return;
+      const time=now(),operation=match[1],phase=match[2];
+      const budget=v=>Number.isFinite(v)&&v>=0&&v<=3600000?v:null;
+      if(phase==='transaction_wait')state.database={operation,started:time,timeoutMs:budget(timeoutMs),admissionTimeoutMs:budget(admissionTimeoutMs)};
+      const db=state.database;
+      if(db?.operation===operation){
+        if(phase==='transaction_admitted')db.poolWaitMs=Math.max(0,time-db.started);
+        if(phase==='lock_wait'){db.lockStarted=time;db.lockTimeoutMs=budget(lockTimeoutMs);}
+        if(phase==='lock_acquired'&&Number.isFinite(db.lockStarted))db.lockWaitMs=Math.max(0,time-db.lockStarted);
+        if(phase==='transaction_completed')state.database=null;
+      }
+      state.lastCheckpoint=name;
+      if(phase.endsWith('_completed'))state.lastCompletedCheckpoint=name;
+    }catch{/* Observers cannot affect a transaction. */}
+  }
+  function diagnosis(req){try{return readFailureDiagnosis(active.get(req)?.failureDiagnosis);}catch{return null;}}
+  function rememberInputs(state){
+    if(!state||state.failed||!state.signatureVerified||!state.signupHash||!state.businessHash||!state.inputComparison)return;
+    inputs.set(state.traceId,{traceId:state.traceId,stage:state.inputComparison.stage,capturedAt:new Date(wallNow()).toISOString(),
+      signupHash:state.signupHash,businessHash:state.businessHash,comparison:readInputComparison(state.inputComparison)});
+    while(inputs.size>100)inputs.delete(inputs.keys().next().value);
+  }
+  function captureInputs(req,context){
+    try{const state=active.get(req);if(!state||state.failed)return;
+      state.inputComparison=buildInputComparison(req,{context});
+      if(state.connectionCheck)state.inputComparison=withAuthentication(state.inputComparison,'connectionKey',state.connectionCheck);
+      if(state.signatureVerified)state.inputComparison=withAuthentication(state.inputComparison,'authorizationToken','accepted');
+      rememberInputs(state);
+    }catch{/* Observing input must not alter authorization or provisioning. */}
+  }
+  function inputAuthentication(req,phase,result){
+    try{const state=active.get(req);if(!state||state.failed)return;
+      const key=phase==='key-auth'?'connectionKey':phase==='signature-auth'?'authorizationToken':null;
+      if(key)state.inputComparison=withAuthentication(state.inputComparison,key,result);
+    }catch{}
+  }
+  function compareReceipt(req,kind,receipt){
+    try{const state=active.get(req);if(!state||state.failed||!state.signatureVerified||!state.signupHash)return;
+      state.inputComparison=withExpectedReceipt(state.inputComparison,req,kind,receipt,state.contextHash);rememberInputs(state);
+    }catch{/* Reuse only an existing read; never load a receipt or call a provider here. */}
+  }
+  function recentInputs(attemptId,businessKey){
+    const signup=signupFingerprint(attemptId),business=businessFingerprint(businessKey),time=wallNow();if(!signup||!business)return [];
+    for(const [id,value]of inputs)if(time-Date.parse(value.capturedAt)>30*60*1000)inputs.delete(id);
+    const seen=new Set();return [...inputs.values()].reverse().sort((a,b)=>Date.parse(b.capturedAt)-Date.parse(a.capturedAt)).filter(v=>{
+      if(v.signupHash!==signup||v.businessHash!==business||seen.has(v.stage))return false;seen.add(v.stage);return true;
+    }).map(v=>({traceId:v.traceId,stage:v.stage,capturedAt:v.capturedAt,comparison:readInputComparison(v.comparison)}));
+  }
+  function enrich(req,evidence){
+    // Called only with the existing route's redacted evidence capsule, before
+    // its journal write. Never emit arbitrary error text to the log stream.
+    try{const state=active.get(req);
+      if(state?.failureDiagnosis&&state.signatureVerified&&state.signupHash&&evidence?.contextHash===state.contextHash
+        &&evidence.retryAllowed===false&&/^[a-f0-9]{16}$/.test(evidence.errorReference||'')
+        &&evidence.errorReference===state.failureDetailReference
+        &&typeof evidence.detail==='string'&&evidence.detail.length<=600&&!state.failureDiagnosis.redactedDetail){
+        state.failureDiagnosis.redactedDetail=evidence.detail;
+      }
+    }catch{/* A detail gap cannot change provisioning. */}
+  }
+  function recentDiagnosis(attemptId,businessKey){
+    const signup=signupFingerprint(attemptId),business=businessFingerprint(businessKey),time=wallNow();
+    if(!signup||!business)return [];
+    for(const [id,value] of recent)if(!value.capturedAt||time-Date.parse(value.capturedAt)>30*60*1000)recent.delete(id);
+    return [...recent.values()].reverse().filter(d=>d.signatureVerified&&d.signupHash===signup&&d.businessHash===business)
+      .map(d=>({...readFailureDiagnosis(d),...(typeof d.redactedDetail==='string'?{redactedDetail:d.redactedDetail}:{})}));
   }
   function verifiedProof(req, input) {
     try { const state = active.get(req), fingerprint = proofFingerprint(input); if (!state || !fingerprint) return;
-      state.proofHash = fingerprint; state.signatureVerified = true; mark(state, 'signature_verified'); } catch (_) {}
+      state.proofHash = fingerprint; state.businessHash=businessFingerprint(input.idempotencyKey);
+      state.contextHash=input.contextHash;
+      state.signatureVerified = true; mark(state, 'signature_verified'); } catch (_) {}
   }
   function bindSignup(req, attemptId) {
     try { const state = active.get(req), fingerprint = signupFingerprint(attemptId);
-      if (state?.signatureVerified && fingerprint) { state.signupHash = fingerprint; mark(state, 'context_verified'); } } catch (_) {}
+      if (state?.signatureVerified && fingerprint) { state.signupHash = fingerprint; mark(state, 'context_verified'); rememberInputs(state); } } catch (_) {}
   }
   function failure(req, error) {
     try { failed(active.get(req), error); } catch (_) {}
@@ -167,6 +264,7 @@ function createProvisioningRequestTrace({
       try { record(state, 'response_received', { statusCode: Number.isInteger(statusCode) && statusCode >= 100 && statusCode <= 599 ? statusCode : null }); } catch (_) {} },
     failure(error) { if (finished) return; finished = true; try { failed(state, error); } catch (_) {} } };
   }
-  return { middleware, observeProof, checkpoint, contextCheckpoint, verifiedProof, bindSignup, failure, step, startHandoff };
+  return { middleware, observeProof, checkpoint, contextCheckpoint, databaseCheckpoint, diagnosis, enrich, recentDiagnosis, verifiedProof, bindSignup, failure, step, startHandoff,
+    captureInputs,inputAuthentication,compareReceipt,recentInputs };
 }
 module.exports = { createProvisioningRequestTrace, proofFingerprint, signupFingerprint, safeError };

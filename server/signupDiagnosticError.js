@@ -1,6 +1,16 @@
 'use strict';
 const crypto=require('node:crypto');
 const MESSAGES=Object.freeze({
+ INVALID_JSON:'The backend rejected malformed JSON before provisioning authentication or provider work.',
+ P2010:'The database query failed. A captured SQLSTATE can identify the database refusal; do not infer a provider failure.',
+ P1001:'The application could not reach the database.',
+ P1002:'The database connection timed out.',
+ P1008:'A database operation timed out.',
+ P1017:'The database connection closed.',
+ VAPI_REQUEST_FAILED:'Vapi returned a rejected request. Inspect the recorded HTTP status and redacted provider detail.',
+ VAPI_TWILIO_IMPORT_FAILED:'Vapi rejected the existing-number import request. This does not authorize another number purchase.',
+ TWILIO_NUMBER_PURCHASE_FAILED:'Twilio rejected the number-purchase request. Inspect the exact receipt and provider status before recovery.',
+ TWILIO_NUMBER_SEARCH_FAILED:'The Twilio inventory-search request failed; a purchase is not established.',
  // Provider definitions: https://www.twilio.com/docs/api/errors/{code}
  '30007':'Twilio or the carrier filtered this message. The saved code does not identify the exact filtering rule.',
  '21610':'The recipient opted out. Sending must remain blocked; do not work around the opt-out.',

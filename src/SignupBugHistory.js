@@ -2,12 +2,13 @@ import React,{useState} from 'react';
 import './SignupBugHistory.css';
 import useSavedEvidence from './useSavedEvidence';
 import SavedEvidenceStatus from './SavedEvidenceStatus';
+import {FailureDiagnosisDetail} from './SignupFailureDiagnosis';
 const validHistory=body=>body?.readOnly===true&&Array.isArray(body.events)&&Array.isArray(body.groups);
 const time=value=>new Date(value).toLocaleString('en-CA',{timeZone:'America/Toronto',month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'});
 export function BugErrorDetail({event}){
  const detail=event?.provisioningFailure||event?.assistantFailure;
- if(!detail)return null;
- return <div><p><strong>Failed checkpoint: {detail.phaseLabel}</strong></p><p>{detail.detail||'Detailed error text was not retained.'}</p><p>{detail.operation?'Operation: '+detail.operation+' · ':''}Error reference: {detail.errorReference}. This report does not authorize a retry or prove that an earlier provider request did nothing.</p></div>;
+ if(!detail)return event?.failureDiagnosis?<FailureDiagnosisDetail diagnosis={event.failureDiagnosis}/>:null;
+ return <div><p><strong>Failed checkpoint: {detail.phaseLabel}</strong></p><p>{detail.detail||'Detailed error text was not retained.'}</p><p>{detail.operation?'Operation: '+detail.operation+' · ':''}Error reference: {detail.errorReference}. This report does not authorize a retry or prove that an earlier provider request did nothing.</p><FailureDiagnosisDetail diagnosis={event?.failureDiagnosis}/></div>;
 }
 export default function SignupBugHistory({apiBase='',attemptId,signupNames={},onInspectSignup}){
  const [issueId,setIssueId]=useState(''),[page,setPage]=useState(null);

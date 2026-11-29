@@ -13,11 +13,27 @@ const { registerLiveDiagnosticRoutes } = require('../server/signupLiveDiagnostic
 const {registerProviderStatusRoutes,normalizeFeed,PREFIX:STATUS_PREFIX}=require('../server/providerMaintenance');
 const {signupDiagnosticError}=require('../server/signupDiagnosticError');
 const {assistantErrorEvidence}=require('../server/signupAssistantError');
-const assistantProof=process.argv.includes('--assistant-error-proof-only');
+const inputComparisonProof=process.argv.includes('--input-comparison-proof-only');
+const sourceDiagnosisProof=inputComparisonProof||process.argv.includes('--source-diagnosis-proof-only');
+const assistantProof=sourceDiagnosisProof||process.argv.includes('--assistant-error-proof-only');
 const purchaseAuthProof=process.argv.includes('--purchase-auth-error-proof-only');
 const purchaseProof=purchaseAuthProof||process.argv.includes('--purchase-error-proof-only');
 if(assistantProof&&purchaseProof)throw Error('Choose one focused error-proof scenario');
-const errorProof=assistantProof||purchaseProof,errorProofName=assistantProof?'assistant-error':purchaseAuthProof?'purchase-auth-error':'purchase-error';
+const errorProof=assistantProof||purchaseProof,errorProofName=inputComparisonProof?'input-comparison':sourceDiagnosisProof?'source-diagnosis':assistantProof?'assistant-error':purchaseAuthProof?'purchase-auth-error':'purchase-error';
+const {buildInputComparison,withAuthentication,withExpectedReceipt}=require('../server/signupInputComparison');
+const inputProof={idempotencyKey:'a'.repeat(64),contextHash:'b'.repeat(64),authorizationToken:'c'.repeat(64),preferredAreaCode:'289',preferredRegion:'ON'};
+const inputRequest={path:'/api/integrations/twilio/purchase-number',query:{areaCode:'{{21.missingAreaCode}}',region:'QC',idempotencyKey:inputProof.idempotencyKey,contextHash:inputProof.contextHash},
+ headers:{'x-myaipa-integration-key':'SYNTHETIC_HIDDEN_KEY','x-provisioning-token':inputProof.authorizationToken,'content-type':'multipart/form-data'},body:{}};
+const purchaseInputs=withAuthentication(withAuthentication(buildInputComparison(inputRequest,{context:{provisioning:inputProof}}),'connectionKey','accepted'),'authorizationToken','accepted');
+const assistantRequest={...inputRequest,path:'/api/integrations/vapi/create-signup-assistant',body:{assignedPhone:'+12895550123',provisioning:inputProof},query:{}};
+const assistantInputs=withExpectedReceipt(withAuthentication(withAuthentication(buildInputComparison(assistantRequest,{context:{provisioning:inputProof}}),'connectionKey','accepted'),'authorizationToken','accepted'),assistantRequest,'twilio-number',
+ {data:{status:'completed',contextHash:inputProof.contextHash,result:{twilioPhoneNumber:'+12895550123'}}},inputProof.contextHash);
+const {readFailureDiagnosis,registerFailureDiagnosisRoutes}=require('../server/signupFailureDiagnosis');
+const sourceDiagnosis=readFailureDiagnosis({version:1,traceId:'12345678-1234-4234-8234-123456789abc',stage:'assistant-create',signatureVerified:true,
+ signupHash:'a'.repeat(64),businessHash:'b'.repeat(64),proofHash:'c'.repeat(64),release:'d'.repeat(40),failedOperation:'claim',lastCheckpoint:'claim_commit_wait',
+ lastCompletedCheckpoint:'claim_update_completed',code:'P2028',httpStatus:503,causes:['P2028'],elapsedMs:15140,operationElapsedMs:15120,timeoutMs:15000,driverElapsedMs:15120,
+ poolWaitMs:8,lockWaitMs:2,admissionTimeoutMs:2000,lockTimeoutMs:5000,providerOutcome:'no_dispatch_observed',confidence:'recorded_failure_not_complete_root_cause',capturedAt:new Date().toISOString(),
+ ...(inputComparisonProof?{inputComparison:assistantInputs}:{})});
 const {provisioningErrorEvidence}=require('../server/signupProvisioningError');
 const {buildSignupRecoveryGuidance}=require('../server/signupRecoveryGuidance');
 const output = path.resolve('diagnostics/signup-tracker-preview');
@@ -27,6 +43,8 @@ proofSources.push('src/ProviderMaintenance.js','src/ProviderMaintenance.css','sr
 proofSources.push('server/signupRecoveryGuidance.js');
 proofSources.push('server/signupAssistantError.js');
 proofSources.push('server/signupProvisioningError.js');
+proofSources.push('server/signupFailureDiagnosis.js','src/SignupFailureDiagnosis.js','src/SignupFailureDiagnosis.css');
+proofSources.push('server/signupInputComparison.js','src/SignupInputComparison.js','src/SignupInputComparison.css');
 proofSources.push('scripts/admin-signup-tracker-preview-entry.js');
 proofSources.push('src/AdminSignupTracker.js','src/useSavedEvidence.js','src/features/admin/savedEvidencePolling.js','src/SavedEvidenceStatus.js','src/SavedEvidenceStatus.css','server/adminSignupTracker.js');
 proofSources.push('src/SignupTrackerCompact.css','src/SignupNowOverview.js','src/SignupNowOverview.css','src/features/admin/signupNowModel.js');
@@ -87,6 +105,8 @@ async function main() {
   app.use((req,res,next)=>{const started=Date.now();res.on('finish',()=>{httpTrace.push({method:req.method,path:req.path,status:res.statusCode,elapsedMs:Date.now()-started});if(httpTrace.length>100)httpTrace.shift();});next();});
   let fixtureSaves = 0, audits = 0, requests = 0, base, failReads = false, failSetupReads = false, failLiveReads = false, liveReads = 0;
   let failStatusReads=false;
+  registerFailureDiagnosisRoutes({app,requireAdmin:(_req,_res,next)=>next(),readRecords:()=>rows,
+   trace:{recentDiagnosis:()=>sourceDiagnosisProof?[sourceDiagnosis]:[],recentInputs:()=>inputComparisonProof?[{traceId:'22345678-1234-4234-8234-123456789abc',stage:'purchase',capturedAt:new Date().toISOString(),comparison:purchaseInputs}]:[]}});
   const publicStatus=normalizeFeed('render',{page:{url:'https://status.render.com'},status:{indicator:'none'},components:[{id:'fixture-component',name:'Administration',status:'operational'}],incidents:[],scheduled_maintenances:[{id:'fixture-maintenance',name:'Synthetic administration maintenance',status:'scheduled',scheduled_for:'2026-11-18T02:00:00Z',scheduled_until:'2026-11-18T03:00:00Z',components:[{name:'Administration'}],incident_updates:[{created_at:stamp(1),body:'Synthetic provider report only. No application uptime is verified.'}]}]},at);
   registerProviderStatusRoutes({app,requireAdmin:(_req,_res,next)=>next(),prisma:{runtimeStore:{
     findMany:async({where})=>{if(failStatusReads)throw Error('Synthetic outage');return where.key.startsWith===STATUS_PREFIX?[{key:STATUS_PREFIX+'render',data:{...publicStatus,lastGood:publicStatus}}]:[];},
@@ -123,7 +143,8 @@ async function main() {
       context: { lockedAt: stamp(14), payload: { provisioning: { preferredAreaCode: '289', preferredRegion: 'ON' } } },
       receipts: { 'twilio-number': assistantProof?{status:'completed',attempts:1,completedAt:stamp(14),result:{twilioPhoneNumber:'+12895550123'}}:purchaseAuthProof?undefined:{status:'failed',attempts:1,dispatchStartedAt:stamp(14),failedAt:stamp(14)} },
       search: assistantProof||purchaseAuthProof?null:{phase:'failed',areaCode:'289',at:stamp(14),stale:true,history:[{phase:'searching',areaCode:'289',at:stamp(14)},{phase:'empty',areaCode:'289',at:stamp(14)}]},
-      assistantError:assistantProof?{...assistantErrorEvidence({phase:'create',contextHash:'b'.repeat(64),env:{},error:{code:'ETIMEDOUT',statusCode:504,message:'Synthetic assistant request timed out; outcome unknown'}}),capturedAt:stamp(13)}:null,
+      assistantError:assistantProof?{...assistantErrorEvidence({phase:sourceDiagnosisProof?'claim':'create',contextHash:'b'.repeat(64),env:{},error:sourceDiagnosisProof?{code:'P2028',statusCode:503,message:'Synthetic transaction expired after its bounded claim timeout'}:{code:'ETIMEDOUT',statusCode:504,message:'Synthetic assistant request timed out; outcome unknown'}}),capturedAt:stamp(13)}:null,
+      failureDiagnosis:sourceDiagnosisProof?sourceDiagnosis:null,diagnosisRead:sourceDiagnosisProof?'exact_context_captured_error':'not_captured',
       purchaseError:purchaseProof&&!purchaseAuthProof?{...provisioningErrorEvidence({operation:'purchase',phase:'purchase',contextHash:'b'.repeat(64),env:{},error:{code:'ETIMEDOUT',statusCode:504,message:'Synthetic purchase request timed out; outcome unknown'}}),capturedAt:stamp(13)}:null,
     }),
     observations: async () => ({ rows: [{ id: 'synthetic-browser-observation', linkedAttemptId: rows[0].signupAttemptId,
@@ -163,14 +184,37 @@ async function main() {
       if(errorProof){
         await panel.getByRole('button',{name:'Inspect Harbour Electrical',exact:true}).click();
         const room=panel.getByRole('region',{name:'Setup analysis for Harbour Electrical'}),summary=room.locator('.control-room-summary');
-        const expectedCode=purchaseAuthProof?'PROVISIONING_AUTHORIZATION_INVALID':'ETIMEDOUT';
+        const expectedCode=sourceDiagnosisProof?'P2028':purchaseAuthProof?'PROVISIONING_AUTHORIZATION_INVALID':'ETIMEDOUT';
         await summary.getByText(new RegExp(expectedCode)).waitFor();
         assert.match(await summary.innerText(),assistantProof?/Needs attention · Assistant creation/:/Needs attention · Number purchase request/);
-        if(purchaseAuthProof)assert.match(await summary.innerText(),/signed provisioning request was rejected/);
+        if(sourceDiagnosisProof)assert.match(await summary.innerText(),/Synthetic transaction expired/);
+        else if(purchaseAuthProof)assert.match(await summary.innerText(),/signed provisioning request was rejected/);
         else{assert.match(await summary.innerText(),/HTTP 504/);assert.match(await summary.innerText(),assistantProof?/Synthetic assistant request timed out; outcome unknown/:/Synthetic purchase request timed out; outcome unknown/);}
         const station=room.getByRole('navigation',{name:'Setup station status'}).getByRole('button',{name:assistantProof?/Assistant & script/:/^Number/});
         assert.equal(await station.getAttribute('aria-current'),'step');await station.click();
         assert.match(await room.getByRole('complementary',{name:'Selected step evidence'}).innerText(),new RegExp(expectedCode));
+        if(sourceDiagnosisProof){
+          const detail=room.getByRole('region',{name:'Recorded signup failure diagnosis'}).first();
+          await detail.getByText(/claim commit wait/).waitFor();
+          assert.match(await detail.innerText(),/15000 ms timeout/);assert.match(await detail.innerText(),/15120 ms/);
+          assert.match(await detail.innerText(),/12345678-1234-4234-8234-123456789abc/);
+          assert.equal(await detail.getByRole('button').count(),0);
+          await detail.screenshot({path:path.join(output,`source-diagnosis-detail-${width}.png`),animations:'disabled'});
+          failSetupReads=true;await room.getByRole('button',{name:'Analyze saved setup',exact:true}).click();
+          await room.getByRole('alert').filter({hasText:'Detailed updates are unavailable'}).waitFor();
+          assert.match(await detail.innerText(),/P2028/);failSetupReads=false;
+          if(inputComparisonProof){
+            const inputs=room.getByRole('region',{name:'Signup input comparison'}).first();
+            await inputs.getByText('Unresolved mapping',{exact:true}).waitFor();
+            const assistantCard=inputs.locator('details').filter({hasText:'Assistant creation callback'});
+            if(await assistantCard.getAttribute('open')===null){await assistantCard.locator('summary').focus();await assistantCard.locator('summary').press('Enter');}
+            assert.match(await inputs.innerText(),/Does not match/);assert.match(await inputs.innerText(),/Saved purchase receipt/);
+            assert.match(await inputs.innerText(),/Make runtime inputs: not captured/);
+            assert.doesNotMatch(await inputs.innerText(),/SYNTHETIC_HIDDEN_KEY|21\.missingAreaCode|12895550123|13655550123|a{64}|b{64}|c{64}/);
+            assert.equal(await inputs.getByRole('button').count(),0);
+            await inputs.screenshot({path:path.join(output,`input-comparison-detail-${width}.png`),animations:'disabled'});
+          }
+        }
         if(purchaseAuthProof){
           const history=page.getByRole('region',{name:'Application bug history'});
           await history.getByText('BUG-AAAAAAAA · Signup authorization',{exact:true}).click();
@@ -185,7 +229,10 @@ async function main() {
           assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,`${width}px / ${zoom}% overflow`);
         }
         await page.evaluate(()=>{document.documentElement.style.fontSize='';});
-        await room.screenshot({path:path.join(output,`${errorProofName}-${width}.png`),animations:'disabled'});
+        // The input proof expands two long evidence cards. Keep their own full
+        // captures above, plus the summary here, rather than exceeding the
+        // browser's whole-element screenshot limit with the entire control room.
+        await (inputComparisonProof?summary:room).screenshot({path:path.join(output,`${errorProofName}-${width}.png`),animations:'disabled'});
         if(purchaseAuthProof)await page.getByRole('region',{name:'Application bug history'}).screenshot({path:path.join(output,`unlinked-auth-history-${width}.png`),animations:'disabled'});
         assert.deepEqual(errors,[]);assert.equal(fixtureSaves,0);assert.equal(liveReads,0);
         await context.close();continue;
@@ -437,7 +484,7 @@ async function main() {
       await context.close(); console.log(`PASS ${width}px: real component/routes, filters, checkpoints, canonical fixture edit, stale-draft/error retention, no overflow or WCAG2A/AA violations.`);
     }
     assert.deepEqual(sourceHashes(),initialSourceHashes,'Do not certify source files changed during browser execution');
-    if(errorProof){fs.writeFileSync(path.join(output,`${errorProofName}-partial-report.json`),JSON.stringify({passed:true,ready:false,partial:true,scope:`synthetic-chromium-${errorProofName}-only`,sourceSha256:initialSourceHashes,widths:[1440,390,320],textReflowPercent:[100,200],browserVersion:browser.version(),fixtureSaves,liveReads,externalBlocked,productionRequests:0,limitations:['Presentation fixture, not PostgreSQL or full application proof','Not full tracker/browser matrix','No provider or real delivery proof','No OS network sandbox claim']},null,2));return;}
+    if(errorProof){fs.writeFileSync(path.join(output,`${errorProofName}-partial-report.json`),JSON.stringify({passed:true,ready:false,partial:true,scope:`synthetic-chromium-${errorProofName}-only`,sourceSha256:initialSourceHashes,widths:[1440,390,320],textReflowPercent:[100,200],screenshotRegions:inputComparisonProof?['summary','source diagnosis','input comparison']:['selected control room'],browserVersion:browser.version(),fixtureSaves,liveReads,externalBlocked,productionRequests:0,limitations:['Presentation fixture, not PostgreSQL or full application proof','Not full tracker/browser matrix','No provider or real delivery proof','No OS network sandbox claim']},null,2));return;}
     if(process.argv.includes('--senior-proof-only')){
       fs.writeFileSync(path.join(output,'senior-partial-report.json'),JSON.stringify({passed:true,ready:false,partial:true,scope:'synthetic-chromium-tracker-senior-only',sourceSha256:initialSourceHashes,widths:[1440,390,320],browserVersion:browser.version(),presets:true,pinnedSummary:true,editorReflow200:true,readableSteps:true,axeViolations:0,fixtureSaves,liveReads,productionRequests:0,providerTrafficAllowed:0,limitations:['Not the full canonical tracker gate','Not Firefox or WebKit','No live provider, delivery or OS isolation proof']},null,2));
       return;

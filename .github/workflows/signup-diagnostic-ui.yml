@@ -43,6 +43,8 @@ jobs:
           npm run test:signup-tracker:browser -- --assistant-error-proof-only
           npm run test:signup-tracker:browser -- --purchase-error-proof-only
           npm run test:signup-tracker:browser -- --purchase-auth-error-proof-only
+          npm run test:signup-source-diagnosis:browser
+          npm run test:signup-input-comparison:browser
       - name: Actual Start Trial click and automatic compact tracker updates
         run: npm run test:signup-form-observation:browser
       - name: Build the publication candidate with the existing public configuration

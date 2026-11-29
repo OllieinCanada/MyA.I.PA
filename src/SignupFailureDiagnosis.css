@@ -1,0 +1,6 @@
+.signup-failure-diagnosis{border:2px solid #9b2935;border-radius:12px;background:#fff7f7;color:#31151a;padding:16px;margin:16px 0;font-size:1rem;line-height:1.6;overflow-wrap:anywhere}
+.signup-failure-diagnosis h5{font-size:1.15rem;margin:0 0 10px}
+.signup-failure-diagnosis dl{margin:12px 0}
+.signup-failure-diagnosis dl>div{padding:8px 0;border-top:1px solid #d7b9be}
+.signup-failure-diagnosis dt{font-weight:700}
+.signup-failure-diagnosis dd{margin:2px 0 0}

@@ -2999,7 +2999,7 @@ async function requestVapiResource(resourcePath, { method = "GET", body, signal,
     })();
   const data = parseJsonObject(rawText);
   if (!response.ok) {
-    throw createProviderHttpError({ provider: "Vapi", operation: `${method} ${resourcePath}`, status: response.status, data, fallbackCode: "VAPI_REQUEST_FAILED" });
+    throw createProviderHttpError({ provider: "Vapi", operation: `${method} ${resourcePath}`, status: response.status, data, fallbackCode: "VAPI_REQUEST_FAILED", responseHeaders:response.headers });
   }
   return data && typeof data === "object" ? data : {};
 }
@@ -3331,7 +3331,7 @@ async function importTwilioPhoneNumberToVapi({ twilioPhoneNumber, assistantId, n
   const data = parseJsonObject(rawText);
 
   if (!response.ok) {
-    throw createProviderHttpError({ provider: "Vapi", operation: "Twilio number import", status: response.status, data, fallbackCode: "VAPI_TWILIO_IMPORT_FAILED" });
+    throw createProviderHttpError({ provider: "Vapi", operation: "Twilio number import", status: response.status, data, fallbackCode: "VAPI_TWILIO_IMPORT_FAILED", responseHeaders:response.headers });
   }
 
   const imported = summarizeVapiPhoneNumberImport(data, phoneNumber);
@@ -4057,7 +4057,7 @@ async function purchaseTwilioPhoneNumber({ areaCode = "", region = "ON", allowed
     });
     const availableData = parseJsonObject(await availableResponse.text());
     if (!availableResponse.ok) {
-      throw createProviderHttpError({ provider: "Twilio", operation: "Canadian number inventory search", status: availableResponse.status, data: availableData, fallbackCode: "TWILIO_NUMBER_SEARCH_FAILED" });
+      throw createProviderHttpError({ provider: "Twilio", operation: "Canadian number inventory search", status: availableResponse.status, data: availableData, fallbackCode: "TWILIO_NUMBER_SEARCH_FAILED", responseHeaders:availableResponse.headers });
     }
     const candidate = availableData?.available_phone_numbers?.[0]?.phone_number;
     if (inspectCanadianNumber(candidate).valid
@@ -4101,7 +4101,7 @@ async function purchaseTwilioPhoneNumber({ areaCode = "", region = "ON", allowed
   });
   const purchaseData = parseJsonObject(await purchaseResponse.text());
   if (!purchaseResponse.ok) {
-    throw createProviderHttpError({ provider: "Twilio", operation: "Canadian number purchase", status: purchaseResponse.status, data: purchaseData, fallbackCode: "TWILIO_NUMBER_PURCHASE_FAILED" });
+    throw createProviderHttpError({ provider: "Twilio", operation: "Canadian number purchase", status: purchaseResponse.status, data: purchaseData, fallbackCode: "TWILIO_NUMBER_PURCHASE_FAILED", responseHeaders:purchaseResponse.headers });
   }
 
   const provisionedRecord = {
@@ -11045,7 +11045,7 @@ function parseJsonObject(rawText) {
   }
 }
 
-function createProviderHttpError({ provider, operation, status, data, fallbackCode }) {
+function createProviderHttpError({ provider, operation, status, data, fallbackCode, responseHeaders }) {
   const normalizedProvider = String(provider || "provider").trim().toLowerCase();
   const providerCode = String(
     data?.code
@@ -11064,6 +11064,10 @@ function createProviderHttpError({ provider, operation, status, data, fallbackCo
   error.code = providerCode;
   error.provider = normalizedProvider;
   error.providerCode = providerCode;
+  try{
+    const id=responseHeaders?.get?.('twilio-request-id')||responseHeaders?.get?.('x-request-id');
+    if(typeof id==='string'&&(/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id)||/^RQ[a-f0-9]{32}$/i.test(id)))error.providerRequestId=id;
+  }catch{/* Missing provider request IDs never change the original error. */}
   error.providerDetail = providerFailureDetail(data, Object.entries(process.env)
     .filter(([key]) => /token|secret|password|api.?key|database_url/i.test(key)).map(([,value])=>value));
   if (Number.isInteger(providerStatus) && providerStatus >= 400 && providerStatus <= 599) {
@@ -11384,8 +11388,9 @@ function rejectProvisioningAuthentication(req,res,{phase,code,status,message}) {
   // Preserve the public response and admission rules. No caller-supplied ID or
   // token is attributed to a signup. Sampling prevents anonymous DB-write floods.
   const error=Object.assign(new Error(message),{code,statusCode:status});
+  provisioningRequestTrace.inputAuthentication?.(req,phase,code.endsWith('NOT_CONFIGURED')?'unconfigured':'rejected');
   provisioningRequestTrace.failure(req, error); // Before the fallible DB capture.
-  void captureProvisioningAuthFailure(req,phase,error).then(result=>{
+  void captureProvisioningAuthFailure(req,phase,error,provisioningRequestTrace.diagnosis?.(req)).then(result=>{
     if(!result?.recorded&&!result?.suppressed&&!result?.ignored)console.warn('[bug-history] authentication diagnostic save unconfirmed; no capture retry');
   }).catch(()=>{});
   return res.status(status).json({error:message});
@@ -11396,6 +11401,7 @@ function hasValidProvisioningConnectionKey(req) {
     || safeEqualString(String(req.headers['x-make-webhook-token'] || '').trim(), getMakeSignupWebhookToken());
 }
 function requireProvisioningKey(req, res, next) {
+  provisioningRequestTrace.captureInputs?.(req);
   provisioningRequestTrace.observeProof(req, getProvisioningAuthorizationInput(req));
   const makeSignupKey = getMakeSignupWebhookConfig().apiKey;
   const suppliedMakeKey = String(req.headers["x-make-apikey"] || "").trim();
@@ -11535,12 +11541,15 @@ async function loadTrustedProvisioningContext(req) {
     error.code = "PROVISIONING_CONTEXT_AUTHORIZATION_FAILED";
     throw error;
   }
+  // Transient redaction inputs only; never returned, logged or persisted.
+  req.signupDiagnosticPrivateValues=payload;
   const attemptId = registered.eventKey;
   // Bind diagnostics only after server-owned context and signature verification,
   // but before lifecycle/legacy checks that can fail before a provider claim.
   // This is attribution, not permission to provision or mark setup complete.
   req.signupProvisioningAttemptId = attemptId;
   provisioningRequestTrace.bindSignup(req, attemptId);
+  provisioningRequestTrace.captureInputs?.(req,payload);
   const attempt = await provisioningRequestTrace.step(req, 'lifecycle_check', () => prisma.signupAttempt.findUnique({ where: { eventKey: attemptId } }));
   assertSignupOpen(attempt || {});
   const record = listSignupDashboardRecords().find((item) => item.signupAttemptId === attemptId);
@@ -11593,12 +11602,13 @@ async function assertSignupLegacyResourcesSafe(payload, attemptId) {
   });
 }
 
-async function requireCompletedProvisioningStage(authorization, kind, fields) {
+async function requireCompletedProvisioningStage(authorization, kind, fields, req) {
   const state = await readProvisioningStep({
     prisma,
     kind,
     idempotencyKey: authorization.idempotencyKey,
   });
+  provisioningRequestTrace.compareReceipt?.(req,kind,state);
   if (state.data.status !== "completed" || !state.data.result) {
     const error = new Error(`The required ${kind} provisioning stage is not complete.`);
     error.statusCode = 409;
@@ -14987,6 +14997,7 @@ app.post(
     const trustedPayload = await loadTrustedProvisioningContext(req);
     purchasePayload=trustedPayload;
     purchasePhase='preference';
+    provisioningRequestTrace.checkpoint(req,'preference_validation_started');
     const preferredAreaCode = String(trustedPayload.provisioning?.preferredAreaCode || "").trim();
     const preferredRegion = String(trustedPayload.provisioning?.preferredRegion || "ON").trim();
     if (String(input.areaCode || "").trim() !== preferredAreaCode || String(input.region || "").trim() !== preferredRegion) {
@@ -14997,10 +15008,13 @@ app.post(
     }
     const friendlyName = buildProvisioningResourceName("twilio-number", authorization.idempotencyKey);
     provisioningRequestTrace.checkpoint(req, 'preferences_verified');
+    provisioningRequestTrace.checkpoint(req,'preference_validation_completed');
     purchasePhase='claim';
     const result = await provisioningRequestTrace.step(req, 'provisioning_step', () => runProvisioningStep({
       prisma,
       kind: "twilio-number",
+      trace:(name,detail)=>provisioningRequestTrace.databaseCheckpoint?.(req,name,detail),
+      onFailure:error=>provisioningRequestTrace.failure(req,error),
       idempotencyKey: authorization.idempotencyKey,
       contextHash: authorization.contextHash,
       verifyCompleted: (result) => verifySavedProvisioningResources("twilio-number", result),
@@ -15024,11 +15038,13 @@ app.post(
       try {
         req.signupProvisioningFailure=provisioningErrorEvidence({operation:'purchase',phase:purchasePhase,error,
           contextHash:req.signupProvisioningAttemptId?req.provisioningAuthorization?.contextHash:null,
-          privateValues:privateStrings([purchasePayload,req.body,req.query,req.headers])});
+          privateValues:privateStrings([purchasePayload,req.signupDiagnosticPrivateValues,req.body,req.query,req.headers])});
         if(req.signupProvisioningFailure){
+          provisioningRequestTrace.enrich?.(req,req.signupProvisioningFailure);
           req.signupProvisioningFailureCaptureAttempted=true;
           const capture=await safelyRecordSignupBug({prisma,listSignups:listSignupDashboardRecords,error,stage:'purchase',
             attemptId:req.signupProvisioningAttemptId,provisioningFailure:req.signupProvisioningFailure,
+            failureDiagnosis:provisioningRequestTrace.diagnosis?.(req),
             release:process.env.RENDER_GIT_COMMIT||''});
           if(!capture?.recorded)console.warn('[bug-history] purchase diagnostic save unconfirmed; no capture retry');
         }
@@ -15050,6 +15066,7 @@ app.post(
     const trustedPayload = await loadTrustedProvisioningContext(req);
     assistantPayload=trustedPayload;
     assistantPhase='phone';
+    provisioningRequestTrace.checkpoint(req,'phone_validation_started');
     const assignedPhone = normalizeVapiImportPhone(input.assignedPhone);
     if (!assignedPhone) {
       const error = new Error("A valid assigned Canadian phone number is required.");
@@ -15057,16 +15074,21 @@ app.post(
       error.code = "ASSIGNED_PHONE_REQUIRED";
       throw error;
     }
+    provisioningRequestTrace.checkpoint(req,'phone_validation_completed');
     assistantPhase='prerequisite';
+    provisioningRequestTrace.checkpoint(req,'prerequisite_validation_started');
     await requireCompletedProvisioningStage(authorization, "twilio-number", {
       twilioPhoneNumber: assignedPhone,
-    });
+    },req);
     provisioningRequestTrace.checkpoint(req, 'prerequisites_verified');
+    provisioningRequestTrace.checkpoint(req,'prerequisite_validation_completed');
     const resourceName = buildProvisioningResourceName("vapi-assistant", authorization.idempotencyKey);
     assistantPhase='claim';
     const result = await provisioningRequestTrace.step(req, 'provisioning_step', () => runProvisioningStep({
       prisma,
       kind: "vapi-assistant",
+      trace:(name,detail)=>provisioningRequestTrace.databaseCheckpoint?.(req,name,detail),
+      onFailure:error=>provisioningRequestTrace.failure(req,error),
       idempotencyKey: authorization.idempotencyKey,
       contextHash: authorization.contextHash,
       verifyCompleted: (result) => verifySavedProvisioningResources("vapi-assistant", result),
@@ -15090,11 +15112,13 @@ app.post(
       provisioningRequestTrace.failure(req, error); // Independent of saved diagnosis.
       try { req.signupAssistantFailure=assistantErrorEvidence({error,phase:assistantPhase,
         contextHash:req.signupProvisioningAttemptId?req.provisioningAuthorization?.contextHash:null,
-        privateValues:privateStrings([assistantPayload,req.body,req.query,req.headers])});
+        privateValues:privateStrings([assistantPayload,req.signupDiagnosticPrivateValues,req.body,req.query,req.headers])});
         if(req.signupAssistantFailure){
+          provisioningRequestTrace.enrich?.(req,req.signupAssistantFailure);
           req.signupAssistantFailureCaptureAttempted=true;
           await safelyRecordSignupBug({prisma,listSignups:listSignupDashboardRecords,error,
             stage:'assistant-create',attemptId:req.signupProvisioningAttemptId,assistantFailure:req.signupAssistantFailure,
+            failureDiagnosis:provisioningRequestTrace.diagnosis?.(req),
             release:process.env.RENDER_GIT_COMMIT||''});
         }
       } catch (_) { /* Preserve original error if diagnostics fail; never retry uncertain storage. */ }
@@ -15108,18 +15132,26 @@ app.post(
   requireProvisioningKey,
   requireProvisioningAuthorization,
   asyncRoute(async (req, res) => {
+    let importPhase='context',importPayload;
+    try {
     const body = { ...(req.query || {}), ...(req.body || {}) };
     const authorization = req.provisioningAuthorization;
     const trustedPayload = await loadTrustedProvisioningContext(req);
+    importPayload=trustedPayload;importPhase='prerequisite';
+    provisioningRequestTrace.checkpoint(req,'prerequisite_validation_started');
     const twilioPhoneNumber = normalizeVapiImportPhone(body.twilioPhoneNumber || body.phoneNumber || body.number);
     const assistantId = String(body.assistantId || "").trim();
-    await requireCompletedProvisioningStage(authorization, "twilio-number", { twilioPhoneNumber });
-    await requireCompletedProvisioningStage(authorization, "vapi-assistant", { assistantId });
+    await requireCompletedProvisioningStage(authorization, "twilio-number", { twilioPhoneNumber },req);
+    await requireCompletedProvisioningStage(authorization, "vapi-assistant", { assistantId },req);
     provisioningRequestTrace.checkpoint(req, 'prerequisites_verified');
+    provisioningRequestTrace.checkpoint(req,'prerequisite_validation_completed');
     const resourceName = buildProvisioningResourceName("vapi-phone", authorization.idempotencyKey);
+    importPhase='claim';
     const result = await provisioningRequestTrace.step(req, 'provisioning_step', () => runProvisioningStep({
       prisma,
       kind: "vapi-import",
+      trace:(name,detail)=>provisioningRequestTrace.databaseCheckpoint?.(req,name,detail),
+      onFailure:error=>provisioningRequestTrace.failure(req,error),
       idempotencyKey: authorization.idempotencyKey,
       contextHash: authorization.contextHash,
       verifyCompleted: (result) => verifySavedProvisioningResources("vapi-import", result),
@@ -15128,11 +15160,11 @@ app.post(
         assistantId,
         name: resourceName,
       })),
-      execute: () => provisioningRequestTrace.step(req, 'provider_dispatch', () => importTwilioPhoneNumberToVapi({
+      execute: () => {importPhase='import';return provisioningRequestTrace.step(req, 'provider_dispatch', () => importTwilioPhoneNumberToVapi({
         twilioPhoneNumber,
         assistantId,
         name: resourceName,
-      })),
+      }));},
     }));
 
     const ownerEmail = String(trustedPayload.owner?.email || trustedPayload.setupDetails?.ownerEmail || "").trim();
@@ -15153,6 +15185,7 @@ app.post(
       });
     }
 
+    importPhase='routing';
     const smsRouting = await provisioningRequestTrace.step(req, 'routing_setup', () => safelyProvisionIsolatedSmsForSignup({
       ownerEmail,
       assistantId: result.assistantId || assistantId,
@@ -15184,6 +15217,7 @@ app.post(
       throw error;
     }
     let agentDeliveryTest = { skipped: true, reason: syntheticCanary ? "synthetic_canary" : "signup_identity_missing" };
+    importPhase='delivery';
     if (!syntheticCanary && ownerEmail && isValidEmailAddress(ownerEmail)) {
       const signup = selectSignupDashboardRecordForProvisioning(listSignupDashboardRecords(), {
         signupAttemptId,
@@ -15211,7 +15245,7 @@ app.post(
         if (error.signupDiagnosticStage === 'business-mapping') {
           req.signupProvisioningFailureCaptureAttempted = true;
           const capture = await safelyRecordSignupBug({ prisma, listSignups: listSignupDashboardRecords,
-            error, stage: 'business-mapping', attemptId: signupAttemptId, release: process.env.RENDER_GIT_COMMIT || '' });
+            error, stage: 'business-mapping', attemptId: signupAttemptId, failureDiagnosis:provisioningRequestTrace.diagnosis?.(req), release: process.env.RENDER_GIT_COMMIT || '' });
           if (!capture.recorded) console.warn('[bug-history] mapping capture unconfirmed; no capture retry');
         }
         safelyNotifyRuntimeFailure(error, {
@@ -15236,6 +15270,7 @@ app.post(
       }
     }
 
+    importPhase='complete';
     await provisioningRequestTrace.step(req, 'context_complete', () => completeSignupProvisioningContext({
       prisma,
       idempotencyKey: authorization.idempotencyKey,
@@ -15259,6 +15294,22 @@ app.post(
       deliveryReady: agentDeliveryTest.readiness?.passed === true || syntheticCanary,
       result,
     });
+    }catch(error){
+      provisioningRequestTrace.failure(req,error);
+      try{
+        req.signupProvisioningFailure=provisioningErrorEvidence({operation:'assistant-import',phase:importPhase,error,
+          contextHash:req.signupProvisioningAttemptId?req.provisioningAuthorization?.contextHash:null,
+          privateValues:privateStrings([importPayload,req.signupDiagnosticPrivateValues,req.body,req.query,req.headers])});
+        if(req.signupProvisioningFailure&&!req.signupProvisioningFailureCaptureAttempted){
+          provisioningRequestTrace.enrich?.(req,req.signupProvisioningFailure);
+          req.signupProvisioningFailureCaptureAttempted=true;
+          await safelyRecordSignupBug({prisma,listSignups:listSignupDashboardRecords,error,stage:'assistant-import',
+            attemptId:req.signupProvisioningAttemptId,provisioningFailure:req.signupProvisioningFailure,
+            failureDiagnosis:provisioningRequestTrace.diagnosis?.(req),release:process.env.RENDER_GIT_COMMIT||''});
+        }
+      }catch{/* Keep the original error; never retry diagnostic or provider writes. */}
+      throw error;
+    }
   })
 );
 
@@ -18333,6 +18384,9 @@ app.get(
     res.json({ ok: true, signups: listSignupDashboardRecords() });
   })
 );
+
+require('./signupFailureDiagnosis').registerFailureDiagnosisRoutes({app,requireAdmin,trace:provisioningRequestTrace,
+  readRecords:()=>Object.values(require('./recoveryFileStore').readRecoveryFileStore(signupDashboardPath))});
 
 app.post(
   '/api/admin/signups/recover-missing-assistant',
