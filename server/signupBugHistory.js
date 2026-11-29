@@ -8,6 +8,8 @@ const {signupDiagnosticError}=require('./signupDiagnosticError');
 const {signupBusinessKey}=require('./signupBusinessIdentity');
 const {readAssistantError}=require('./signupAssistantError');
 const {readProvisioningError}=require('./signupProvisioningError');
+const {readFailureDiagnosis}=require('./signupFailureDiagnosis');
+const {signupFingerprint}=require('./provisioningRequestTrace');
 const PREFIX='application-bug-history:v1:';
 const STAGES=Object.freeze({authorization:'Signup authorization',handoff:'Make handoff',purchase:'Number purchase',
  'assistant-create':'Assistant creation','assistant-import':'Number import','provider-readback':'Provider resource inspection',
@@ -40,11 +42,12 @@ function nextAction(diagnostic){
  if(diagnostic.httpStatus===401||diagnostic.httpStatus===403||diagnostic.code==='EAUTH')return 'Check the relevant account access/configuration without exposing credentials. Any live test needs separate approval.';
  return 'Inspect this operation and its existing receipts. No automatic resend, purchase, billing action or repair is authorized by this report.';
 }
-async function recordSignupBug({prisma,listSignups,error={},assistantFailure,provisioningFailure,stage='runtime',attemptId,eventId=crypto.randomUUID(),source='runtime',release='',now=Date.now}){
+async function recordSignupBug({prisma,listSignups,error={},assistantFailure,provisioningFailure,failureDiagnosis,stage='runtime',attemptId,eventId=crypto.randomUUID(),source='runtime',release='',now=Date.now}){
  if(typeof eventId!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(eventId))fail('BUG_HISTORY_EVENT_ID_INVALID',400);
  stage=Object.hasOwn(STAGES,stage)?stage:'runtime';
  source=['runtime','worker'].includes(source)?source:'runtime';
- const diagnostic=signupDiagnosticError(error),key=PREFIX+hash(eventId);
+ const diagnosis=readFailureDiagnosis(failureDiagnosis);
+ const diagnostic=signupDiagnosticError(diagnosis?.code?{code:diagnosis.code,httpStatus:diagnosis.httpStatus}:error),key=PREFIX+hash(eventId);
  const assistant=stage==='assistant-create'?readAssistantError(assistantFailure):null;
  const checkedProvisioning=readProvisioningError(provisioningFailure);
  const provisioning=checkedProvisioning&&(checkedProvisioning.operation===stage||stage==='authorization'&&['key-auth','signature-auth'].includes(checkedProvisioning.phase))?checkedProvisioning:null;
@@ -58,15 +61,18 @@ async function recordSignupBug({prisma,listSignups,error={},assistantFailure,pro
    let records=[];try{records=listSignups();}catch{/* Save an unlinked report instead of guessing from contacts or a damaged file. */}
    target=targetProof(attemptId,attempt,Array.isArray(records)?records:[]);if(target)association='verified_at_capture';
   }
-  const signature={stage,code:diagnostic.code,httpStatus:diagnostic.httpStatus,reference:diagnostic.reference,...(assistant?{assistant}: {}),...(provisioning?{provisioning}: {})};
+  if(diagnosis?.signupHash&&target&&diagnosis.signupHash!==signupFingerprint(target.attemptId))fail('BUG_HISTORY_DIAGNOSIS_TARGET_MISMATCH');
+  const signature={stage,code:diagnostic.code,httpStatus:diagnostic.httpStatus,reference:diagnostic.reference,...(assistant?{assistant}: {}),...(provisioning?{provisioning}: {}),
+   ...(diagnosis?{failure:{operation:diagnosis.failedOperation,code:diagnosis.code,sqlState:diagnosis.sqlState}}:{})};
   const issueId=hash([target||'unattributed',signature]);
-  const identity=hash([target,association,signature,source]);
+  const identity=hash([target,association,signature,source,...(diagnosis?[diagnosis]:[])]);
   const previous=await tx.runtimeStore.findUnique({where:{key}});
   if(previous){if(previous.data?.version!==1||previous.data.identity!==identity)fail('BUG_HISTORY_EVENT_CONFLICT');return {recorded:true,replayed:true};}
   const data={version:1,identity,issueId,target,attemptHash:target?hash(target.attemptId):null,association,stage,source,
    diagnostic:{code:diagnostic.code,httpStatus:diagnostic.httpStatus,reference:diagnostic.reference},
    ...(assistant?{assistantFailure:assistant}:{}),
    ...(provisioning?{provisioningFailure:provisioning}:{}),
+   ...(diagnosis?{failureDiagnosis:diagnosis}:{}),
    capturedAt:new Date(now()).toISOString(),release:/^[a-f0-9]{40}$/.test(release)?release:null};
   await tx.runtimeStore.create({data:{key,data}});
   return {recorded:true,replayed:false};
@@ -96,13 +102,15 @@ async function listSignupBugs({prisma,listSignups,attemptId,issueId,cursor,limit
   const proof=data.target?targetProof(data.target.attemptId,attempts.find(attempt=>attempt.eventKey===data.target.attemptId),records):null;
   const verified=proof&&proof.businessKey===data.target.businessKey;
   const diagnostic=signupDiagnosticError(data.diagnostic||{});
+  const diagnosis=data.failureDiagnosis===undefined?null:readFailureDiagnosis(data.failureDiagnosis);
+  if(data.failureDiagnosis!==undefined&&(!diagnosis||verified&&diagnosis.signupHash&&diagnosis.signupHash!==signupFingerprint(proof.attemptId)))fail('BUG_HISTORY_ROW_INVALID',503);
   const assistant=data.assistantFailure===undefined?null:readAssistantError(data.assistantFailure);
   if(data.assistantFailure!==undefined&&!assistant)fail('BUG_HISTORY_ROW_INVALID',503);
   const provisioning=data.provisioningFailure===undefined?null:readProvisioningError(data.provisioningFailure);
   if(data.provisioningFailure!==undefined&&(!provisioning||!(provisioning.operation===data.stage||data.stage==='authorization'&&['key-auth','signature-auth'].includes(provisioning.phase))))fail('BUG_HISTORY_ROW_INVALID',503);
   if(provisioning&&['key-auth','signature-auth'].includes(provisioning.phase)&&data.target)fail('BUG_HISTORY_ROW_INVALID',503);
   return {eventRef:row.key.slice(PREFIX.length),issueId:data.issueId,reference:'BUG-'+data.issueId.slice(0,8).toUpperCase(),
-   stage:data.stage,operation:STAGES[data.stage],diagnostic,...(assistant?{assistantFailure:assistant}:{}),...(provisioning?{provisioningFailure:provisioning}:{}),capturedAt:data.capturedAt,release:/^[a-f0-9]{40}$/.test(data.release||'')?data.release:null,
+   stage:data.stage,operation:STAGES[data.stage],diagnostic,...(assistant?{assistantFailure:assistant}:{}),...(provisioning?{provisioningFailure:provisioning}:{}),...(diagnosis?{failureDiagnosis:diagnosis}:{}),capturedAt:data.capturedAt,release:/^[a-f0-9]{40}$/.test(data.release||'')?data.release:null,
    signupAttemptId:verified?proof.attemptId:null,association:verified?'verified':data.target?'historical_unverified':'unattributed',
    status:'needs_investigation',confirmedSoftwareBug:false,nextAction:nextAction(diagnostic)};
  });

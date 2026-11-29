@@ -5,14 +5,18 @@ const {signupDiagnosticError}=require('./signupDiagnosticError');
 const ROUTES=Object.freeze({'/api/integrations/twilio/purchase-number':'purchase',
  '/api/integrations/vapi/create-signup-assistant':'assistant-create','/api/integrations/vapi/import-twilio-number':'assistant-import'});
 const PHASES=Object.freeze({'key-auth':'Authenticate provisioning connection','signature-auth':'Verify signed provisioning request',
- context:'Validate saved signup context',preference:'Validate signed number-search preferences',claim:'Claim or inspect number purchase',purchase:'Search for and purchase the requested number'});
+ context:'Validate saved signup context',preference:'Validate signed number-search preferences',claim:'Claim or inspect number purchase',purchase:'Search for and purchase the requested number',
+ prerequisite:'Verify purchased number and assistant receipts',import:'Import the existing number',routing:'Configure and verify routing',delivery:'Verify setup delivery',complete:'Save setup completion'});
 const AUTH_CODES=new Set(['PROVISIONING_AUTH_INVALID','PROVISIONING_AUTHORIZATION_INVALID','PROVISIONING_AUTH_NOT_CONFIGURED','PROVISIONING_SIGNING_NOT_CONFIGURED']);
 const isAuth=phase=>phase==='key-auth'||phase==='signature-auth';
-const valid=(operation,phase)=>Object.values(ROUTES).includes(operation)&&Object.hasOwn(PHASES,phase)&&(operation==='purchase'||isAuth(phase));
+const phaseLabel=(operation,phase)=>phase==='claim'&&operation==='assistant-import'?'Claim or inspect existing-number import':PHASES[phase];
+const valid=(operation,phase)=>Object.values(ROUTES).includes(operation)&&Object.hasOwn(PHASES,phase)
+ &&(isAuth(phase)||operation==='purchase'&&['context','preference','claim','purchase'].includes(phase)
+ ||operation==='assistant-import'&&['context','prerequisite','claim','import','routing','delivery','complete'].includes(phase));
 function provisioningErrorEvidence({operation,phase,error={},contextHash=null,privateValues=[],env=process.env}){
  if(!valid(operation,phase))return null;
  const diagnostic=signupDiagnosticError(error),raw=typeof error.providerDetail==='string'&&error.providerDetail?error.providerDetail:error.message;
- return {version:1,operation,phase,phaseLabel:PHASES[phase],contextHash:!isAuth(phase)&&/^[a-f0-9]{64}$/.test(contextHash||'')?contextHash:null,
+ return {version:1,operation,phase,phaseLabel:phaseLabel(operation,phase),contextHash:!isAuth(phase)&&/^[a-f0-9]{64}$/.test(contextHash||'')?contextHash:null,
   code:diagnostic.code,httpStatus:diagnostic.httpStatus,
   detail:redactDetail(raw,[...Object.entries(env).filter(([k])=>/secret|token|password|key|url/i.test(k)).map(([,v])=>v),...privateValues,...(!diagnostic.code?[error.code,error.providerCode]:[])]),
   errorReference:crypto.createHash('sha256').update(String(error.code||'')+'\n'+String(raw||'')).digest('hex').slice(0,16),
@@ -24,7 +28,7 @@ function readProvisioningError(value){
   ||!/^[a-f0-9]{16}$/.test(value.errorReference||'')
   ||value.requestOutcome!==(isAuth(value.phase)||value.phase==='context'||value.phase==='preference'?'request_not_dispatched':'uncertain_inspect_receipts'))return null;
  const diagnostic=signupDiagnosticError({code:value.code,httpStatus:value.httpStatus});
- return {version:1,operation:value.operation,phase:value.phase,phaseLabel:PHASES[value.phase],contextHash:value.contextHash,
+ return {version:1,operation:value.operation,phase:value.phase,phaseLabel:phaseLabel(value.operation,value.phase),contextHash:value.contextHash,
   code:diagnostic.code,httpStatus:diagnostic.httpStatus,detail:redactDetail(value.detail),errorReference:value.errorReference,requestOutcome:value.requestOutcome,retryAllowed:false};
 }
 function purchaseFailure(record={}){
@@ -40,14 +44,14 @@ function purchaseFailure(record={}){
 // diagnostic writes to one sample per route/phase per minute per process (6 slots).
 function createProvisioningAuthFailureCapture({record,now=Date.now,cooldownMs=60_000}){
  const admitted=new Map();
- return async function capture(req,phase,error){
+ return async function capture(req,phase,error,failureDiagnosis){
   const operation=ROUTES[req?.route?.path||req?.path];
   if(req?.method!=='POST'||!operation||!isAuth(phase)||!AUTH_CODES.has(error?.code))return {recorded:false,ignored:true};
   const key=operation+':'+phase,time=now(),last=admitted.get(key);
   if(last!==undefined&&time-last<cooldownMs)return {recorded:false,suppressed:true};
   admitted.set(key,time);
   try{return await record({stage:'authorization',error,
-   provisioningFailure:provisioningErrorEvidence({operation,phase,error,env:{}})});}
+   provisioningFailure:provisioningErrorEvidence({operation,phase,error,env:{}}),failureDiagnosis});}
   catch{return {recorded:false,unavailable:true};}
  };
 }

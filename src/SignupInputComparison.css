@@ -1,0 +1,17 @@
+.signup-input-comparison{min-width:0;border:2px solid #40675a;border-radius:12px;background:#f7faf8;color:#173c30;padding:16px;margin:16px 0;font-size:1rem;line-height:1.6;overflow-wrap:anywhere}
+.signup-input-comparison h5{font-size:1.15rem;margin:0 0 12px}
+.signup-input-comparison details{border:1px solid #a3b9ae;border-radius:8px;margin:12px 0;padding:12px}
+.signup-input-comparison summary{min-height:48px;cursor:pointer;font-weight:700;white-space:normal}
+.signup-input-comparison summary:focus-visible{outline:3px solid #175e45;outline-offset:3px}
+.signup-input-comparison ul{padding:0;list-style:none}
+.signup-input-comparison li{border-top:1px solid #b9cbc1;padding:12px 0}
+.signup-input-comparison h6{font-size:1rem;margin:0 0 8px}
+.signup-input-comparison h6 code{display:block;font-size:1rem;font-weight:400}
+.signup-input-comparison dl{margin:0}
+.signup-input-comparison dl>div{display:grid;grid-template-columns:minmax(0,100px) minmax(0,1fr);gap:8px;padding:4px 0}
+.signup-input-comparison dt{font-weight:700}
+.signup-input-comparison dd{margin:0;min-width:0}
+.signup-input-comparison .input-field-locations{display:block;margin-top:4px}
+.signup-input-comparison .input-needs-review strong{color:#743a08}
+.signup-input-comparison .input-evidence-gap{border-left:4px solid #8a500f;padding-left:12px}
+@media(max-width:480px){.signup-input-comparison dl>div{display:block}.signup-input-comparison{padding:12px}.signup-input-comparison details{padding:10px}}

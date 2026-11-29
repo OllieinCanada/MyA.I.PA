@@ -3,6 +3,7 @@ import SignupJourneyMap from './SignupJourneyMap';
 import SignupFailureDetails from './SignupFailureDetails';
 import SignupLiveDiagnostics from './SignupLiveDiagnostics';
 import SignupBugHistory from './SignupBugHistory';
+import SignupFailureDiagnosis from './SignupFailureDiagnosis';
 import {controlRoomModel,progressSummary} from './signupControlRoomModel';
 import './SignupControlRoom.css';
 import useSavedEvidence from './useSavedEvidence';
@@ -28,11 +29,12 @@ export default function SignupControlRoom({row,apiBase=''}) {
   const model=controlRoomModel(row,setup,selected,now);
   const summary=progressSummary(row,setup,now);
   const choose=id=>{setSelected(id);if(window.matchMedia('(max-width: 800px)').matches){requestAnimationFrame(()=>{inspector.current?.focus({preventScroll:true});inspector.current?.scrollIntoView({block:'start',behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});});}};
-  if(!setup)return null;
+  if(!setup)return <SignupFailureDiagnosis attemptId={row.attemptId} apiBase={apiBase} evidenceRead="unavailable"/>;
   const number=setup.number||{},search=number.search;
   return <section className="signup-control-room" aria-label={`Setup analysis for ${row.businessName}`}>
     <div className={'control-room-summary '+(summary.waitingCustomer?'is-waiting':row.stalled||model.stations.some(s=>s.state==='blocked')?'is-stalled':'')}><span className="control-summary-icon" aria-hidden="true">{summary.waitingCustomer?'i':'!'}</span><div><span className="control-summary-question">What’s stopping this signup?</span><h4>{model.headline}</h4><dl className="control-progress-summary"><div><dt>Current step</dt><dd>{summary.currentStep}</dd></div><div><dt>{error?'Last-known recorded reason':'Recorded reason'}</dt><dd>{summary.reason}</dd></div><div><dt>Next safe step</dt><dd>{summary.nextAction}</dd></div></dl><p>{error?'Detailed updates are unavailable; these details are last-known. ':''}Saved evidence checked {time(setup.checkedAt)}. Not a live provider or delivery check.</p></div><span className="control-read-only">Read-only · saved evidence</span></div>
     <SavedEvidenceStatus state={state} label="Detailed updates" intervalMs={10000}/>
+    <SignupFailureDiagnosis key={row.attemptId} attemptId={row.attemptId} apiBase={apiBase} savedDiagnosis={setup.failureDiagnosis} evidenceRead={error?'unavailable':setup.diagnosisRead}/>
     <div className="control-room-layout"><div className="control-room-main">
       <nav className="control-station-overview" aria-label="Setup station status">{model.stations.map(station=><button key={station.id} type="button" className={'is-'+station.state+(station.current?' is-current':'')} aria-current={station.current?'step':undefined} aria-pressed={selected===station.id} onClick={()=>choose(station.id)}><span aria-hidden="true" className={'setup-check-symbol is-'+station.state}>{mark(station.state)}</span><span><strong>{station.title}</strong><small>{station.state==='verified'?'Backend checks verified':station.state==='blocked'?'Needs attention':'Not verified'}</small></span></button>)}</nav>
       <details className="control-earlier-journey"><summary>Earlier signup steps</summary><SignupJourneyMap row={row} onSelect={choose} selectedId={selected}/></details>

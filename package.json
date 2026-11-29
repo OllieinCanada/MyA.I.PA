@@ -22,6 +22,10 @@
     "stripe": "^22.3.2"
   },
   "scripts": {
+    "test:signup-input-comparison": "node --test --test-concurrency=1 tests/signup-input-comparison.test.js tests/signup-source-diagnosis.test.js tests/signup-source-diagnosis-http.test.js",
+    "test:signup-input-comparison:browser": "node scripts/preview-admin-signup-tracker.js --test --input-comparison-proof-only",
+    "test:signup-source-diagnosis": "node --test --test-concurrency=1 tests/signup-source-diagnosis.test.js tests/signup-source-diagnosis-http.test.js tests/provisioning-request-trace.test.js tests/signup-bug-history.test.js tests/signup-observability-ui.test.js tests/admin-signup-setup.test.js",
+    "test:signup-source-diagnosis:browser": "node scripts/preview-admin-signup-tracker.js --test --source-diagnosis-proof-only",
     "test:assistant-claim": "node --test --test-concurrency=1 tests/provisioning-assistant-claim.test.js tests/provisioning-state.test.js tests/provisioning-timeout.test.js tests/signup-assistant-failure-evidence.test.js",
     "test:assistant-claim:postgres:local": "node scripts/run-local-signup-postgres-drill.js --assistant-claim-only",
     "test:purchase-transport": "node --test --test-concurrency=1 tests/purchase-transport-comparison.test.js tests/purchase-handoff-preflight.test.js tests/purchase-transport-evidence.test.js",

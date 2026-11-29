@@ -5,6 +5,21 @@ const PROVISIONING_STATE_PREFIX = "signup-provisioning:";
 const DEFAULT_LEASE_MS = 5 * 60 * 1000;
 const ASSISTANT_RECOVERY_SETTLE_MS = 30 * 60 * 1000;
 
+function observe(trace,name,detail){
+  if(typeof trace!=='function')return;
+  try{const pending=trace(name,detail);if(pending&&typeof pending.catch==='function')pending.catch(()=>{});}catch{/* Memory-only observers cannot change provisioning. */}
+}
+async function observedTransaction(prisma,trace,operation,work,options){
+  observe(trace,operation+'_transaction_wait',{timeoutMs:options?.timeout??null,admissionTimeoutMs:options?.maxWait??null});
+  const result=await prisma.$transaction(async tx=>{
+    observe(trace,operation+'_transaction_admitted');
+    const value=await work(tx);
+    observe(trace,operation+'_commit_wait');
+    return value;
+  },options);
+  observe(trace,operation+'_transaction_completed');return result;
+}
+
 function provisioningStateKey(kind, idempotencyKey) {
   const normalizedKind = String(kind || "step")
     .trim()
@@ -58,6 +73,7 @@ async function claimProvisioningStep({
   contextHash,
   leaseMs = DEFAULT_LEASE_MS,
   now = Date.now(),
+  trace,
 }) {
   if (!prisma?.runtimeStore || typeof prisma.$transaction !== "function") {
     throw provisioningError("Durable provisioning storage is unavailable.", "PROVISIONING_STORE_UNAVAILABLE", 503);
@@ -65,7 +81,7 @@ async function claimProvisioningStep({
   const key = provisioningStateKey(kind, idempotencyKey);
   const safeLeaseMs = Math.max(30_000, Math.min(30 * 60 * 1000, Number(leaseMs) || DEFAULT_LEASE_MS));
 
-  return prisma.$transaction(async (tx) => {
+  return observedTransaction(prisma,trace,'claim',async (tx) => {
     // Allow modest latency in the assistant's short database-only claim. Give
     // only this claim a bounded budget; never retry a failed claim or
     // move provider work into the transaction. Bound SQL lock waits separately:
@@ -74,9 +90,13 @@ async function claimProvisioningStep({
       await tx.$executeRaw`SET LOCAL lock_timeout = '5s'`;
     }
     if (typeof tx.$queryRaw === "function") {
+      observe(trace,'claim_lock_wait',{lockTimeoutMs:kind==='vapi-assistant'?5000:null});
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))::text AS lock_result`;
+      observe(trace,'claim_lock_acquired');
     }
+    observe(trace,'claim_read_started');
     const row = await tx.runtimeStore.findUnique({ where: { key } });
+    observe(trace,'claim_read_completed');
     const data = normalizeStoredData(row);
     validateContext(data, contextHash);
 
@@ -114,24 +134,30 @@ async function claimProvisioningStep({
       firstFailedAt: data.firstFailedAt || data.failedAt || null,
       updatedAt: new Date(now).toISOString(),
     };
+    observe(trace,'claim_update_started');
     await tx.runtimeStore.upsert({
       where: { key },
       update: { data: next },
       create: { key, data: next },
     });
+    observe(trace,'claim_update_completed');
     return { claimed: true, completed: false, inProgress: false, claimToken, key, data: next };
   }, kind === 'vapi-assistant' ? { maxWait: 2000, timeout: 15_000 } : undefined);
 }
 
-async function completeProvisioningStep({ prisma, key, claimToken, result, now = Date.now() }) {
+async function completeProvisioningStep({ prisma, key, claimToken, result, now = Date.now(), trace }) {
   if (!prisma?.runtimeStore || typeof prisma.$transaction !== "function") {
     throw provisioningError("Durable provisioning storage is unavailable.", "PROVISIONING_STORE_UNAVAILABLE", 503);
   }
-  return prisma.$transaction(async (tx) => {
+  return observedTransaction(prisma,trace,'complete',async (tx) => {
     if (typeof tx.$queryRaw === "function") {
+      observe(trace,'complete_lock_wait');
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))::text AS lock_result`;
+      observe(trace,'complete_lock_acquired');
     }
+    observe(trace,'complete_read_started');
     const row = await tx.runtimeStore.findUnique({ where: { key } });
+    observe(trace,'complete_read_completed');
     const data = normalizeStoredData(row);
     if (data.status === "completed" && data.result && typeof data.result === "object") return data.result;
     if (!data.claimToken || data.claimToken !== claimToken) {
@@ -146,11 +172,13 @@ async function completeProvisioningStep({ prisma, key, claimToken, result, now =
       lastErrorCode: "",
       updatedAt: new Date(now).toISOString(),
     };
+    observe(trace,'complete_update_started');
     await tx.runtimeStore.upsert({
       where: { key },
       update: { data: completed },
       create: { key, data: completed },
     });
+    observe(trace,'complete_update_completed');
     return completed.result;
   });
 }
@@ -200,6 +228,8 @@ async function runProvisioningStep({
   execute,
   verifyCompleted,
   missingAssistantRecovery,
+  trace,
+  onFailure,
 }) {
   const reuse = (key, result) => {
     // A staged import is real but deliberately not live. Legacy verification
@@ -210,7 +240,9 @@ async function runProvisioningStep({
       ? verifyCompletedProvisioningResult({ prisma, key, result, verifyCompleted })
       : { ...result, reused: true };
   };
+  observe(trace,'claim_read_started');
   const existing = await readProvisioningStep({ prisma, kind, idempotencyKey });
+  observe(trace,'claim_read_completed');
   validateContext(existing.data, contextHash);
   if (existing.data.status === "completed" && existing.data.result && typeof existing.data.result === "object") {
     return reuse(existing.key, existing.data.result);
@@ -220,7 +252,7 @@ async function runProvisioningStep({
   }
 
   // The lease also owns reconciliation, which closes the post-create crash window.
-  const claim = await claimProvisioningStep({ prisma, kind, idempotencyKey, contextHash });
+  const claim = await claimProvisioningStep({ prisma, kind, idempotencyKey, contextHash, trace });
   if (claim.completed) return reuse(claim.key, claim.result);
   if (claim.inProgress) {
     throw provisioningError("This provisioning step is already running.", "PROVISIONING_ALREADY_IN_PROGRESS", 409);
@@ -255,24 +287,29 @@ async function runProvisioningStep({
       : await (async () => {
         await markProvisioningDispatch({ prisma, key: claim.key, claimToken: claim.claimToken,
           recoveryActorHash: !reconciled && claim.data.attempts > 1 && guardedKind
-            && existing.data.dispatchStartedAt !== null ? missingAssistantRecovery.actorHash : null });
+            && existing.data.dispatchStartedAt !== null ? missingAssistantRecovery.actorHash : null, trace });
         return execute();
       })();
     if (!result || typeof result !== "object") {
       throw provisioningError("The provider returned no provisioning result.", "PROVISIONING_RESULT_MISSING", 502);
     }
-    await completeProvisioningStep({ prisma, key: claim.key, claimToken: claim.claimToken, result });
+    await completeProvisioningStep({ prisma, key: claim.key, claimToken: claim.claimToken, result, trace });
     return result;
   } catch (error) {
+    // Freeze the first failure before best-effort cleanup can fail or overwrite
+    // the active operation. This observer never retries or replaces the error.
+    if(typeof onFailure==='function')try{const pending=onFailure(error);if(pending&&typeof pending.catch==='function')pending.catch(()=>{});}catch{}
     await failProvisioningStep({ prisma, key: claim.key, claimToken: claim.claimToken, error }).catch(() => {});
     throw error;
   }
 }
 
-async function markProvisioningDispatch({ prisma, key, claimToken, recoveryActorHash = null }) {
-  return prisma.$transaction(async (tx) => {
-    if (typeof tx.$queryRaw === "function") await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))::text AS lock_result`;
+async function markProvisioningDispatch({ prisma, key, claimToken, recoveryActorHash = null, trace }) {
+  return observedTransaction(prisma,trace,'dispatch',async (tx) => {
+    if (typeof tx.$queryRaw === "function") {observe(trace,'dispatch_lock_wait');await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))::text AS lock_result`;observe(trace,'dispatch_lock_acquired');}
+    observe(trace,'dispatch_read_started');
     const row = await tx.runtimeStore.findUnique({ where: { key } });
+    observe(trace,'dispatch_read_completed');
     const data = normalizeStoredData(row);
     if (data.claimToken !== claimToken || data.status !== "processing"
       || Number(new Date(data.leaseExpiresAt)) <= Date.now()) {
@@ -285,7 +322,9 @@ async function markProvisioningDispatch({ prisma, key, claimToken, recoveryActor
       ...(recoveryActorHash ? { guardedRecovery: { actorHash: recoveryActorHash,
         authorizedAt: new Date().toISOString(), priorDispatchStartedAt: data.dispatchStartedAt || 'unknown',
         reason: 'admin_verified_missing_assistant', inventoryVerified: true } } : {}) };
+    observe(trace,'dispatch_update_started');
     await tx.runtimeStore.upsert({ where: { key }, update: { data: next }, create: { key, data: next } });
+    observe(trace,'dispatch_update_completed');
   // Allow bounded database latency before dispatch. The provider call remains
   // outside this transaction; expiry still refuses dispatch without a retry.
   }, { timeout: 10_000 });

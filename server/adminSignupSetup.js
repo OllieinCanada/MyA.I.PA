@@ -10,6 +10,8 @@ const { purchaseEvidence } = require('./signupPurchaseEvidence');
 const { assistantFailure } = require('./signupAssistantError');
 const { purchaseFailure } = require('./signupProvisioningError');
 const { listSignupBugs } = require('./signupBugHistory');
+const {readFailureDiagnosis}=require('./signupFailureDiagnosis');
+const {proofFingerprint,signupFingerprint}=require('./provisioningRequestTrace');
 const { safeReadinessDiagnostic } = require('./smsDispatchReadiness');
 const iso = value => Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null;
 const kinds = ['twilio-number', 'vapi-assistant', 'vapi-import'];
@@ -66,7 +68,7 @@ function createNumberSearchTracker({ now = Date.now } = {}) {
   };
 }
 
-function projectSetup(record = {}, { context, receipts = {}, search = null, coverage = 'saved_record_only', business, assistantError = null, purchaseError = null } = {}) {
+function projectSetup(record = {}, { context, receipts = {}, search = null, coverage = 'saved_record_only', business, assistantError = null, purchaseError = null, failureDiagnosis = null, diagnosisRead = 'not_read' } = {}) {
   const contactVerified = isContactVerified(record) && !(record.smsVerificationRequired && !(record.smsVerified || record.smsVerifiedAt))
     && !(record.emailVerificationRequired && !(record.emailVerified || record.emailVerifiedAt));
   const progress = buildSignupProgress({ signup: record, contactVerified, ready: record.status === 'setup_ready' });
@@ -149,6 +151,9 @@ function projectSetup(record = {}, { context, receipts = {}, search = null, cove
     ],
     limitation: 'Saved evidence, not continuous live provider verification. Historical search history may be absent; process-local search status becomes stale after 30 seconds and disappears on restart. This dashboard never buys numbers, retries setup or sends practice texts.' };
   result.timeline = setupTimeline(record,receipts,search,result.groups);
+  const diagnosis=readFailureDiagnosis(failureDiagnosis);
+  if(diagnosis){result.failureDiagnosis={...diagnosis,redactedDetail:failureDiagnosis.redactedDetail||'',source:'durable-exact-context-journal',durable:true};}
+  result.diagnosisRead=diagnosisRead;
   result.purchaseEvidence = purchaseEvidence(record, receipts, coverage);
   if(purchase){result.purchaseFailure={...purchase,evidence:purchaseError,readOnly:true,resumeAllowed:false};
     if(purchaseError?.capturedAt)result.timeline.push({id:'purchase-request-failed',label:'Purchase request failed'+(purchaseError.code?' · '+purchaseError.code:''),at:purchaseError.capturedAt,state:'blocked',source:'Exact-context saved error; not a new provider check'});
@@ -189,11 +194,15 @@ async function readSetupEvidence({ prisma, record, searchTracker, listSignups })
     business=verified||undefined;reconciled=Boolean(verified);
   }
   const projected=reconciled?{...record,businessId:business.id}:record;
+  // Reuse the existing bounded history read across legacy and source panels.
+  // A rejected read remains rejected; diagnostics must not add storage retries.
+  let errorHistory;
+  const readErrorHistory=()=>errorHistory||(errorHistory=listSignupBugs({prisma,listSignups,attemptId:record.signupAttemptId,limit:50}));
   let purchaseError=null,purchaseErrorRead='not_needed';
   if(purchaseFailure(record)){
     purchaseErrorRead='unavailable';
     if(typeof listSignups==='function'&&typeof prisma.runtimeStore.findMany==='function')try{
-      const history=await listSignupBugs({prisma,listSignups,attemptId:record.signupAttemptId,limit:50});
+      const history=await readErrorHistory();
       const event=history.events.find(e=>e.signupAttemptId===record.signupAttemptId&&e.stage==='purchase'
         &&e.provisioningFailure?.operation==='purchase'&&e.provisioningFailure.contextHash===context.contextHash);
       purchaseError=event?{...event.provisioningFailure,capturedAt:event.capturedAt,reference:event.reference}:null;
@@ -204,14 +213,27 @@ async function readSetupEvidence({ prisma, record, searchTracker, listSignups })
   if(assistantFailure(record)){
     assistantErrorRead='unavailable';
     if(typeof listSignups==='function'&&typeof prisma.runtimeStore.findMany==='function')try{
-      const history=await listSignupBugs({prisma,listSignups,attemptId:record.signupAttemptId,limit:50});
+      const history=await readErrorHistory();
       const event=history.events.find(e=>e.signupAttemptId===record.signupAttemptId&&e.stage==='assistant-create'
         &&e.assistantFailure?.contextHash===context.contextHash);
       assistantError=event?{...event.assistantFailure,capturedAt:event.capturedAt,reference:event.reference}:null;
       assistantErrorRead=event?'exact_context_captured_error':history.hasMore?'partial_history':'not_captured';
     }catch(_){/* Missing history is unknown, never an empty successful diagnosis. */}
   }
-  const result=projectSetup(projected, { context, receipts, search: searchTracker?.read(key, context.contextHash), coverage: 'exact_context_and_saved_receipts', business,assistantError,purchaseError });
+  let failureDiagnosis=null,diagnosisRead=record.status==='setup_error'?'unavailable':'not_needed';
+  if(record.status==='setup_error'&&typeof listSignups==='function'&&typeof prisma.runtimeStore.findMany==='function')try{
+    const history=await readErrorHistory();
+    const events=history.events.filter(e=>e.signupAttemptId===record.signupAttemptId&&e.failureDiagnosis?.signatureVerified
+      &&e.failureDiagnosis.signupHash===signupFingerprint(record.signupAttemptId)
+      &&e.failureDiagnosis.proofHash===proofFingerprint(context.payload.provisioning));
+    // Prefer the latest source failure to a generic Make handoff. Each source
+    // report retains its own first error; an older recovery must not mask a new failure.
+    events.sort((a,b)=>Date.parse(b.capturedAt)-Date.parse(a.capturedAt));
+    const event=events.find(e=>e.stage!=='handoff')||events[0];
+    if(event)failureDiagnosis={...event.failureDiagnosis,redactedDetail:event.assistantFailure?.detail||event.provisioningFailure?.detail||''};
+    diagnosisRead=event?'exact_context_captured_error':history.hasMore?'partial_history':'not_captured';
+  }catch{/* Preserve unknown coverage. Process-local evidence is read separately without the database. */}
+  const result=projectSetup(projected, { context, receipts, search: searchTracker?.read(key, context.contextHash), coverage: 'exact_context_and_saved_receipts', business,assistantError,purchaseError,failureDiagnosis,diagnosisRead });
   if(result.purchaseFailure){
     result.purchaseFailure.errorRead=purchaseErrorRead;
     const blocked=result.groups.find(g=>g.id==='number').checks.find(c=>c.id==='purchase-failure');
