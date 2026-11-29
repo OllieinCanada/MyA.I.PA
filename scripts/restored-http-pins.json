@@ -1,4 +1,18 @@
 {
+  "signupInputComparisonContinuation": {
+    "baseRelease": "599d0b1ff13633a01b988a4e6c331f49a8f7550b",
+    "initialCandidateHead": "a32d4d1d4652b471c59fbddbf35a22a7a183d53e",
+    "previousRuntimeSha256": {
+      "server/index.js": "5fcb907c0d40398f2be5c0f8f68099e713eb98ca1a6d7490970e8d9287a56584",
+      "server/provisioningRequestTrace.js": "f2aded5ef6db274a4da620f889ef5f9735089e084abd12d6e32ba59694fd0dbe",
+      "server/provisioningState.js": "8587b2077bd46706d0fb18c4aa80cd563e9da571024fc3f7e1de8f9e75ff78d4",
+      "server/signupBugHistory.js": "7fb39247816963e189183bb7212bbba386ef1bcf2dec0e76f0f6c92931b782f0",
+      "server/signupProvisioningError.js": "f4a64014f00b7dc6841bc48c44a3152ab9913efd6780055d9ca73f2a9c78def2",
+      "server/signupDiagnosticError.js": "9b3c8e1f7f1cdac8f22224dabe3a94679cb37281f5e18a748411371d59706da4",
+      "server/adminSignupSetup.js": "0e82880e7e6777e0410c8348d3bd3891fc4bfb60742d1a93e497508b09bbdbd1"
+    },
+    "scope": "Candidate fixed-schema redacted input comparisons, first-failure diagnosis and bounded admin-only process-local evidence. Exact candidate bytes require fresh sealed SQL/HTTP/browser/full CI and review; pins are source provenance, not release authorization, Make runtime evidence, live signup success or recovery permission. Authentication, transaction budgets, paid dispatch, duplicate protection and production settings remain unchanged. The separate missing-receipt recovery change is excluded."
+  },
   "assistantClaimBudgetContinuation": {
     "baseRelease": "b56dbc3e9167094a8d19c67711da1808f94f2991",
     "scope": "Candidate assistant-only database claim budget: maxWait 2 seconds, transaction timeout 15 seconds and transaction-local lock timeout 5 seconds. No provider retry, signature, lease, dispatch, purchase, message or recovery-application guard changes. Requires fresh sealed CI and review; not production recovery proof."
@@ -68,8 +82,10 @@
   "sha256": {
     "scripts/run-composite-recovery-ci.js": "9a3c2069cb268c25d8add52cbf4884d076cca9a7f4e8db55b9d4ee3d60d4c4ae",
     "scripts/composite-recovery-fixture.js": "46085044ab3ef3df77401c0c7f954691206ea52d5d71893a5f7ed1f02cd1d4e7",
-    "server/index.js": "5fcb907c0d40398f2be5c0f8f68099e713eb98ca1a6d7490970e8d9287a56584",
-    "server/provisioningRequestTrace.js": "f2aded5ef6db274a4da620f889ef5f9735089e084abd12d6e32ba59694fd0dbe",
+    "server/index.js": "b289b5e164db75683aa6584f8ddadc0f7adef9f54fb2e2c6ef8b2f492722a872",
+    "server/provisioningRequestTrace.js": "17da0b55bd198b24097f6028b883e998be245b5fa55015be8c37d76ed37bdc0c",
+    "server/signupFailureDiagnosis.js": "e8259e60d664310c1cfc043624d39ae600bcfb5ec708407c1b2b02efad0b5ee0",
+    "server/signupInputComparison.js": "e85dd5a993fd3b778f45adfbc6938208932590c990e6b6f59dafa068dd27abb5",
     "server/signupProvisioningContext.js": "99b58dcfd7a0f51c8ad5cc4a7c7a6c1e1fffa11e758c7eaf8c3a2bd8d318d617",
     "server/callSyncWorkload.js": "6dda338d4e4d65a1ea3c637a7916e584346e21ab3bbb10f345d9bc7cfd470ac6",
     "server/provisioningPreflightDiagnostic.js": "840eb18d0e2611783a720accc6e1a040832d8f94403d7e372d6cd9d4021e663c",
@@ -79,7 +95,7 @@
     "server/signupConnectionEvidence.js": "9c955f7873ae307cb1545f5eecef8a39af465611794d52765eb13d5967671ef9",
     "server/signupConnectionPreparation.js": "fcf26f48c739575fb38d23697b12fdd16aac93c5873535f636148d7787cbf463",
     "server/signupConnectionTransport.js": "c58ee644c29a7bb6765ea817e181c9d69b40dcf54069007498cad8e83a617f76",
-    "server/provisioningState.js": "8587b2077bd46706d0fb18c4aa80cd563e9da571024fc3f7e1de8f9e75ff78d4",
+    "server/provisioningState.js": "a5d12797c4090ecb60e92f23ca99da1e54a98742877c5e56eebd132fe4afdfc4",
     "server/vapiPhoneImportVerification.js": "bbde15745c31f6dbd7ec60be6b21bc146f3fb52502d07e282e3b2ac7db6f7277",
     "server/signupPendingConnection.js": "07e4913ca545cda715a632dda3a20495f8e21c02f28351107363d69098f05f47",
     "server/telegramBotApi.js": "ef6c99b197e6251945213d5c42af03d50bf4c6d1dadf4c98c2a9915a72e478c7",
@@ -102,15 +118,15 @@
     "server/incidentInvestigationBridge.js": "06b9d43752e95c2bccedefd78350a662c5483ef107a9eb5e041eefbbdfd0eb3b",
     "server/operationalErrorClassifier.js": "db77e22e895f9ae1d1849871f399c20250a1136b240744e439b9c4916b608d96",
     "server/providerMaintenance.js": "f3b0fedbf566fd3305696483c8b320bea548af756b5c8cb46681b041d5491dfa",
-    "server/signupBugHistory.js": "7fb39247816963e189183bb7212bbba386ef1bcf2dec0e76f0f6c92931b782f0",
+    "server/signupBugHistory.js": "c2123b79664517cf5d3a092c6fccd54cbd996068c75ff6d80e22039bef771686",
     "server/signupAssistantError.js": "d09f209068b22aea1c782df3d4689af58a597c7feb16d8a056822dd6b05c2a30",
-    "server/signupProvisioningError.js": "f4a64014f00b7dc6841bc48c44a3152ab9913efd6780055d9ca73f2a9c78def2",
-    "server/signupDiagnosticError.js": "9b3c8e1f7f1cdac8f22224dabe3a94679cb37281f5e18a748411371d59706da4",
+    "server/signupProvisioningError.js": "eb446c90f5ce2d8f4174192d080f22bdcb7c127c83606d71207c935db5b607bc",
+    "server/signupDiagnosticError.js": "0e1b361f1ca8ee4f3436c330bb7d80ff40c0f07faaa0d2c5f5340b02e5c2bedb",
     "server/signupDiagnosticProviders.js": "1e419751d3cba2375956d9f4791863a0958a19590323ad3c1cd5927edaf5a89a",
     "server/signupLiveDiagnosticRoutes.js": "458df17b067aa4166d31b2aeeb7788cfa139a302ba56ce62575aa125521a1109",
     "server/signupLiveDiagnostics.js": "c93b418196752527b96e9323e384870750a6ee5fa3bde641b214689bbc53e365",
     "server/signupRecoveryGuidance.js": "3947e039e0849c35fcace343514b49476831b89f62ebfe50306a8a2de567335f",
-    "server/adminSignupSetup.js": "0e82880e7e6777e0410c8348d3bd3891fc4bfb60742d1a93e497508b09bbdbd1",
+    "server/adminSignupSetup.js": "1af3302c4725e8a062c6774b8ddffccd7e35b9495f02ed0d851b993eaac546a3",
     "server/reconciledTrackerEvidence.js": "78e00a4ae25d90f18b0885583bd0f78594ff2fd05815602c08d8290be1b5a746",
     "server/adminSignupTracker.js": "bbcd5bfff05973ef927f981ef2bdbce241e2be2527f9e5d1edded794436d21cd",
     "server/signupVerificationPreview.js": "91b67544e91afb08f9355f0914aa3dceea510b8ba56d5ed2cc3fa988e042a678",
