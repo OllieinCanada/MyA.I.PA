@@ -62,10 +62,12 @@ test('short phone labels preserve the full accessible step names and expanded ev
 });
 test('the actual tracker exposes anonymous progress before named rows and keeps huge setup workspaces collapsed',async()=>{
  const row={attemptId:'signup_'+'a'.repeat(32),businessName:'Older Fixture Electrical',ownerName:'Invented Owner',active:true,stalled:true,mode:'working',currentStep:'Assigning number',signedUpAt:new Date(Date.now()-3600000).toISOString(),steps:[],completedSteps:0,totalSteps:10,info:{},setup:null};
- global.fetch=jest.fn(async url=>({ok:true,status:200,json:async()=>url.endsWith('/signup-tracker')?{...data(draft()),rows:[row]}:url.endsWith('/provider-status')?{readOnly:true,providers:[],history:[]}:{readOnly:true,events:[],groups:[]}}));
+ global.fetch=jest.fn(async url=>({ok:true,status:200,json:async()=>url.endsWith('/signup-tracker?view=summary')?{...data(draft()),rows:[row]}:url.endsWith('/details')?{ok:true,row:{...row,setup:{groups:[]}}}:url.endsWith('/provider-status')?{readOnly:true,providers:[],history:[]}:{readOnly:true,events:[],groups:[]}}));
  await act(async()=>{root.render(<AdminSignupTracker/>);await flush();});
  expect(container.querySelector('.signup-now')).not.toBeNull();expect(container.querySelector('.signup-now-selected').textContent).toContain('Visitor');expect(container.querySelector('.signup-tracker-row').className).toContain('is-compact');expect(global.fetch.mock.calls.some(([url])=>url.endsWith('/setup'))).toBe(false);
+ expect(global.fetch.mock.calls.some(([url])=>url.endsWith('/details'))).toBe(false);
  const inspect=[...container.querySelectorAll('button')].find(b=>b.textContent==='Inspect '+row.businessName);await act(async()=>{inspect.click();await flush();});expect(global.fetch.mock.calls.some(([url])=>url.endsWith('/setup'))).toBe(true);
+ expect(global.fetch.mock.calls.filter(([url])=>url.endsWith('/'+row.attemptId+'/details'))).toHaveLength(1);
 });
 
 test('one toolbar sorts the actual overview and saved list together and survives saved-data refresh',async()=>{
@@ -73,7 +75,7 @@ test('one toolbar sorts the actual overview and saved list together and survives
  const row=(id,name,age,extra={})=>({attemptId:id,businessName:name,ownerName:'Fictional Owner',active:true,mode:'working',currentStep:'Assigning number',signedUpAt:new Date(at-age).toISOString(),steps:[],completedSteps:0,totalSteps:10,info:{},setup:null,...extra});
  const rows=[row('old','Zulu Fixture',7200000,{stalled:true,elapsedMs:1200000}),row('new','Alpha Fixture',60000,{lastProgressAt:new Date(at-1000).toISOString()})];
  let body={ok:true,rows,summary:{active:2,stalled:1,ready:0},formObservations:{rows:[],coverage:{}}};
- global.fetch=jest.fn(async url=>({ok:true,status:200,json:async()=>url.endsWith('/signup-tracker')?body:url.endsWith('/provider-status')?{readOnly:true,providers:[],history:[]}:{readOnly:true,events:[],groups:[]}}));
+ global.fetch=jest.fn(async url=>({ok:true,status:200,json:async()=>url.endsWith('/signup-tracker?view=summary')?body:url.endsWith('/provider-status')?{readOnly:true,providers:[],history:[]}:{readOnly:true,events:[],groups:[]}}));
  await act(async()=>{root.render(<AdminSignupTracker/>);await flush();});
  const names=()=>[...container.querySelectorAll('.signup-tracker-business h3')].map(n=>n.textContent);
  const overviewNames=()=>[...container.querySelectorAll('.signup-now-visitors strong')].map(n=>n.textContent);
@@ -92,7 +94,7 @@ test('one toolbar sorts the actual overview and saved list together and survives
 test('search/status/date filters include anonymous drafts honestly, expose empty results and reset without writes',async()=>{
  const at=Date.now(),d=draft({createdAt:at-2*86400000,lastObservedAt:at-1000});
  const row={attemptId:'signup_fixture',businessName:'Fictional Recent',ownerName:'Invented Owner',active:true,mode:'working',currentStep:'Assigning number',signedUpAt:new Date(at-60000).toISOString(),steps:[],completedSteps:0,totalSteps:10,info:{},setup:null};
- global.fetch=jest.fn(async url=>({ok:true,status:200,json:async()=>url.endsWith('/signup-tracker')?{...data(d),rows:[row]}:url.endsWith('/provider-status')?{readOnly:true,providers:[],history:[]}:{readOnly:true,events:[],groups:[]}}));
+ global.fetch=jest.fn(async url=>({ok:true,status:200,json:async()=>url.endsWith('/signup-tracker?view=summary')?{...data(d),rows:[row]}:url.endsWith('/provider-status')?{readOnly:true,providers:[],history:[]}:{readOnly:true,events:[],groups:[]}}));
  await act(async()=>{root.render(<AdminSignupTracker/>);await flush();});
  const select=async(selector,value)=>{await act(async()=>{const el=container.querySelector(selector);el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}));await flush();});};
  await select('[aria-label="Signup start date"]','24h');expect(container.querySelectorAll('.signup-now-visitors button')).toHaveLength(1);expect(container.querySelector('.signup-tracker-view-summary').textContent).toContain('1 signup · 0 drafts');
@@ -109,7 +111,7 @@ test('quick view buttons reset the actual toolbar and overview without any write
  const at=Date.now();
  const rows=[{attemptId:'old',businessName:'Older Fixture',active:true,stalled:true,mode:'working',currentStep:'Assigning number',signedUpAt:new Date(at-3*86400000).toISOString(),elapsedMs:3*86400000,steps:[],info:{}},
  {attemptId:'recent',businessName:'Recent Fixture',active:true,mode:'working',currentStep:'Assigning number',signedUpAt:new Date(at-1000).toISOString(),steps:[],info:{}}];
- global.fetch=jest.fn(async url=>({ok:true,status:200,json:async()=>url.endsWith('/signup-tracker')?{ok:true,rows,summary:{},formObservations:{rows:[],coverage:{}}}:url.endsWith('/provider-status')?{readOnly:true,providers:[],history:[]}:{readOnly:true,events:[],groups:[]}}));
+ global.fetch=jest.fn(async url=>({ok:true,status:200,json:async()=>url.endsWith('/signup-tracker?view=summary')?{ok:true,rows,summary:{},formObservations:{rows:[],coverage:{}}}:url.endsWith('/provider-status')?{readOnly:true,providers:[],history:[]}:{readOnly:true,events:[],groups:[]}}));
  await act(async()=>{root.render(<AdminSignupTracker/>);await flush();});
  const select=async(label,value)=>{await act(async()=>{const el=container.querySelector('[aria-label="'+label+'"]');el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}));await flush();});};
  const quick=async label=>{await act(async()=>{[...container.querySelectorAll('[aria-label="Quick signup views"] button')].find(b=>b.textContent===label).click();await flush();});};

@@ -29,7 +29,7 @@ test('the actual tracker advances automatically and keeps a just-completed signu
  let current=row();const trace=[];
  global.fetch=jest.fn(async(url,options)=>{
   expect(options.method).toBe('GET');expect(options.credentials).toBe('include');expect(options.cache).toBe('no-store');expect(options.body).toBeUndefined();trace.push(url);
-  if(url.endsWith('/signup-tracker'))return reply(200,{ok:true,rows:[current],summary:{},generatedAt:new Date().toISOString()});
+  if(url.endsWith('/signup-tracker?view=summary'))return reply(200,{ok:true,rows:[current],summary:{},generatedAt:new Date().toISOString()});
   if(url.endsWith('/provider-status'))return reply(200,{readOnly:true,providers:[],history:[]});
   if(url.includes('/signup-bugs?'))return reply(200,{readOnly:true,events:[],groups:[]});
   throw Error('Forbidden request');
@@ -39,7 +39,7 @@ test('the actual tracker advances automatically and keeps a just-completed signu
  current=row({currentStep:'Assistant created'});await advance(5000);expect(container.textContent).toContain('Assistant created');
  current=row({active:false,mode:'ready',status:'setup_ready',currentStep:'Setup ready'});await advance(5000);
  expect(container.querySelectorAll('.signup-tracker-row')).toHaveLength(1);expect(container.textContent).toContain('Setup ready');
- expect(trace.filter(url=>url.endsWith('/signup-tracker'))).toHaveLength(3);expect(trace.filter(url=>url.endsWith('/provider-status'))).toHaveLength(1);
+ expect(trace.filter(url=>url.endsWith('/signup-tracker?view=summary'))).toHaveLength(3);expect(trace.filter(url=>url.endsWith('/provider-status'))).toHaveLength(1);
 });
 
 test('provider failures stay visibly stale during a retry and recover only after a successful read',async()=>{
