@@ -62,6 +62,7 @@ function canonicalRoute(req) {
 function createProvisioningRequestTrace({
   write = event => console.info('[provisioning-http]', JSON.stringify(event)),
   now = () => performance.now(), wallNow = Date.now, getRelease = () => process.env.RENDER_GIT_COMMIT,
+  executionEvidence = null,
 } = {}) {
   const active = new WeakMap();
   const recent=new Map();
@@ -190,6 +191,7 @@ function createProvisioningRequestTrace({
       if(state.connectionCheck)state.inputComparison=withAuthentication(state.inputComparison,'connectionKey',state.connectionCheck);
       if(state.signatureVerified)state.inputComparison=withAuthentication(state.inputComparison,'authorizationToken','accepted');
       rememberInputs(state);
+      if(context && state.signatureVerified && state.signupHash)executionEvidence?.bindRequest(req,{attemptId:req.signupProvisioningAttemptId,payload:context,traceId:state.traceId,comparison:state.inputComparison});
     }catch{/* Observing input must not alter authorization or provisioning. */}
   }
   function inputAuthentication(req,phase,result){
@@ -201,6 +203,7 @@ function createProvisioningRequestTrace({
   function compareReceipt(req,kind,receipt){
     try{const state=active.get(req);if(!state||state.failed||!state.signatureVerified||!state.signupHash)return;
       state.inputComparison=withExpectedReceipt(state.inputComparison,req,kind,receipt,state.contextHash);rememberInputs(state);
+      executionEvidence?.updateRequest(req,state.inputComparison);
     }catch{/* Reuse only an existing read; never load a receipt or call a provider here. */}
   }
   function recentInputs(attemptId,businessKey){
@@ -241,13 +244,15 @@ function createProvisioningRequestTrace({
   }
   function failure(req, error) {
     try { failed(active.get(req), error); } catch (_) {}
+    try { executionEvidence?.recordFailure(req,error); } catch (_) {}
     // Suppress arbitrary raw error dumps even when trace capacity was exceeded.
     return ROUTES.has(canonicalRoute(req));
   }
   async function step(req, name, work) {
     try { if (STEPS.has(name)) mark(active.get(req), name + '_started'); } catch (_) {}
     try {
-      const result = await work();
+      const result = await (executionEvidence && ['provider_dispatch','provider_reconcile'].includes(name)
+        ? executionEvidence.runRequest(req,work) : work());
       try { if (STEPS.has(name)) mark(active.get(req), name + '_completed'); } catch (_) {}
       return result;
     } catch (error) { failure(req, error); throw error; }

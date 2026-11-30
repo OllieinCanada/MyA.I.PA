@@ -429,7 +429,13 @@ const {
 if (process.env.DISABLE_LOCAL_ENV_FILES !== "1") loadPowerShellEnvAssignments(path.join(__dirname, "..", ".env.local"));
 
 const app = express();
-const provisioningRequestTrace = createProvisioningRequestTrace();
+const executionEvidence = require('./signupExecutionEvidence').createExecutionEvidence({
+  enabled:()=>process.env.SIGNUP_EXECUTION_EVIDENCE_ENABLED === 'true',
+  getSecret:()=>getProvisioningSigningSecret(),getPrisma:()=>prisma,
+});
+const observedProvisioningFetch = (url,options) => executionEvidence.observedFetch(url,options);
+const captureProviderBody = (response,data) => executionEvidence.responseBody(response,data);
+const provisioningRequestTrace = createProvisioningRequestTrace({executionEvidence});
 // Before body parsing, compressed-request rejection and process admission. No
 // database dependency: even parser/auth failures leave a redacted breadcrumb.
 app.use(provisioningRequestTrace.middleware);
@@ -2994,10 +3000,11 @@ async function requestVapiResource(resourcePath, { method = "GET", body, signal,
   const { response, text: rawText } = String(method).toUpperCase() === "GET" && readRetries
     ? await fetchProviderReadText(url, options)
     : await (async () => {
-      const response = await fetch(url, options);
+      const response = await (typeof observedProvisioningFetch === 'function' ? observedProvisioningFetch(url, options) : fetch(url, options));
       return { response, text: await response.text() };
     })();
   const data = parseJsonObject(rawText);
+  if(typeof captureProviderBody==='function')captureProviderBody(response,data);
   if (!response.ok) {
     throw createProviderHttpError({ provider: "Vapi", operation: `${method} ${resourcePath}`, status: response.status, data, fallbackCode: "VAPI_REQUEST_FAILED", responseHeaders:response.headers });
   }
@@ -3318,7 +3325,7 @@ async function importTwilioPhoneNumberToVapi({ twilioPhoneNumber, assistantId, n
     accountSid:TWILIO_ACCOUNT_SID, authToken:TWILIO_AUTH_TOKEN,
     name:sanitizeVapiImportName(name, `${phoneNumber} Number`) });
 
-  const response = await fetch(`${VAPI_API_BASE_URL}/phone-number/import/twilio`, {
+  const response = await (typeof observedProvisioningFetch === 'function' ? observedProvisioningFetch : fetch)(`${VAPI_API_BASE_URL}/phone-number/import/twilio`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${VAPI_API_KEY}`,
@@ -3330,6 +3337,7 @@ async function importTwilioPhoneNumberToVapi({ twilioPhoneNumber, assistantId, n
   const rawText = await response.text();
   const data = parseJsonObject(rawText);
 
+  if(typeof captureProviderBody==='function')captureProviderBody(response,data);
   if (!response.ok) {
     throw createProviderHttpError({ provider: "Vapi", operation: "Twilio number import", status: response.status, data, fallbackCode: "VAPI_TWILIO_IMPORT_FAILED", responseHeaders:response.headers });
   }
@@ -3945,7 +3953,7 @@ function normalizeTwilioProvisioningVoiceUrl(value) {
   return url.toString();
 }
 
-async function purchaseTwilioPhoneNumber({ areaCode = "", region = "ON", allowedAreaCodes: alternatives, voiceUrl, voiceMethod = "POST", friendlyName } = {}, { fetchImpl = fetch, onProgress = () => {} } = {}) {
+async function purchaseTwilioPhoneNumber({ areaCode = "", region = "ON", allowedAreaCodes: alternatives, voiceUrl, voiceMethod = "POST", friendlyName } = {}, { fetchImpl = typeof observedProvisioningFetch === 'function' ? observedProvisioningFetch : fetch, onProgress = () => {} } = {}) {
   const observe = event => { try { onProgress(event); } catch (_) { /* Diagnostics cannot change a paid action's result. */ } };
   if (!TWILIO_ACCOUNT_SID || !TWILIO_AUTH_TOKEN) {
     const err = new Error("Twilio credentials are not configured.");
@@ -4100,6 +4108,7 @@ async function purchaseTwilioPhoneNumber({ areaCode = "", region = "ON", allowed
     body: form.toString(),
   });
   const purchaseData = parseJsonObject(await purchaseResponse.text());
+  if(typeof captureProviderBody==='function')captureProviderBody(purchaseResponse,purchaseData);
   if (!purchaseResponse.ok) {
     throw createProviderHttpError({ provider: "Twilio", operation: "Canadian number purchase", status: purchaseResponse.status, data: purchaseData, fallbackCode: "TWILIO_NUMBER_PURCHASE_FAILED", responseHeaders:purchaseResponse.headers });
   }
@@ -11271,10 +11280,11 @@ async function sendMakeSignupCompleted(payload, { resumeExistingOnly = false, be
     try {
       await beforeDispatch();
       handoffTrace = provisioningRequestTrace.startHandoff(canonicalEventKey, normalizedPayload.provisioning);
+      const observation = typeof executionEvidence==='object' ? executionEvidence.issue(canonicalEventKey,normalizedPayload.provisioning) : null;
       const handoff = await readMakeSignupHandoff({ url: safeUrl, options: {
         method: "POST",
         headers,
-        body: JSON.stringify(normalizedPayload),
+        body: JSON.stringify(observation ? {...normalizedPayload,observation} : normalizedPayload),
         signal: createTimeoutSignal(timeoutMs),
       }, onUncertain: ({ code }) => recordRecoveryOperation({ prisma, identity: recoveryIdentity, operationId: recoveryOperationId, kind: "handoff", status: "uncertain", failureCode: code }) });
       response = handoff.response; rawText = handoff.text;
@@ -11570,6 +11580,7 @@ async function loadTrustedProvisioningContext(req) {
   // change the payload hash for legacy signups that have no explicit ID.
   req.signupProvisioningAttemptId = attemptId;
   provisioningRequestTrace.checkpoint(req, 'context_validation_completed');
+  if(typeof executionEvidence==='object' && executionEvidence.active())require('./signupExecutionEvidence').assertRequiredInputs(req,payload);
   return payload;
 }
 
@@ -18385,8 +18396,11 @@ app.get(
   })
 );
 
-require('./signupFailureDiagnosis').registerFailureDiagnosisRoutes({app,requireAdmin,trace:provisioningRequestTrace,
+require('./signupFailureDiagnosis').registerFailureDiagnosisRoutes({app,requireAdmin,trace:provisioningRequestTrace,executionEvidence,
   readRecords:()=>Object.values(require('./recoveryFileStore').readRecoveryFileStore(signupDashboardPath))});
+require('./signupExecutionCapture').registerRoutes({app,express,rateLimit,requireAdmin,evidence:executionEvidence,prisma,
+  readRecords:()=>Object.values(require('./recoveryFileStore').readRecoveryFileStore(signupDashboardPath)),
+  connectionValid:hasValidProvisioningConnectionKey,getSigningSecret:getProvisioningSigningSecret,parseAuthorization:getProvisioningAuthorizationInput});
 
 app.post(
   '/api/admin/signups/recover-missing-assistant',

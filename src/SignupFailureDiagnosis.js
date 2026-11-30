@@ -38,7 +38,7 @@ export default function SignupFailureDiagnosis({attemptId,apiBase='',savedDiagno
   validate:validTemporary,intervalMs:10000});
  const selected=selectFailureDiagnosis(savedDiagnosis,data?.events?.[0]),diagnosis=selected.diagnosis;
  return <>{diagnosis?<FailureDiagnosisDetail diagnosis={diagnosis} temporary={selected.temporary} showInputs={false}/>:null}
-  <SignupInputComparison comparisons={selectInputComparisons(diagnosis,data?.inputs,selected.temporary)}/>
+  <SignupInputComparison comparisons={selectInputComparisons(diagnosis,data?.inputs,selected.temporary)} executionEvidence={data?.executionEvidence}/>
   {error?<p>Temporary failure evidence could not be read. Missing evidence is not an all-clear.</p>:null}
   {!diagnosis&&['unavailable','partial_history','not_captured'].includes(evidenceRead)?<p>Exact source diagnosis is not available in the evidence read. This is an evidence gap, not a successful setup.</p>:null}</>;
 }

@@ -1,4 +1,9 @@
 {
+  "signupExecutionCaptureContinuation": {
+    "baseRelease": "9b1c3dacb4f44919e60506192a4cc9b75b82d371",
+    "initialCandidateHead": "089f8af549a234a0a983e93846676a00e154eab5",
+    "scope": "Candidate default-OFF linked execution observations, bounded diagnostic persistence and reporting-only Make error detail capture. Hashes bind candidate bytes for fresh sealed SQL/HTTP/full CI; they are not live provider proof, release authorization or permission for signup replay, purchases, messages or recovery. Historical fixture pins remain unchanged."
+  },
   "signupInputComparisonContinuation": {
     "baseRelease": "599d0b1ff13633a01b988a4e6c331f49a8f7550b",
     "initialCandidateHead": "a32d4d1d4652b471c59fbddbf35a22a7a183d53e",
@@ -168,9 +173,13 @@
     "server/boundedBusinessMappingAdapters.js": "69cc5596edc20e8a2e689ff826bb2e424e4beaff8f41fa970ee40efa4aed3744",
     "server/boundedBusinessMappingWriter.js": "c8b129211d807e780d55600695362cbcb813c29ac784a147dbed1b9ca746db6a",
     "server/boundedMappingControl.js": "6bdf571cea3fc1d2a52c20e8bc89a49d10ffbe069a7d2fd463eaadb25354b36a",
-    "server/index.js": "b289b5e164db75683aa6584f8ddadc0f7adef9f54fb2e2c6ef8b2f492722a872",
-    "server/provisioningRequestTrace.js": "17da0b55bd198b24097f6028b883e998be245b5fa55015be8c37d76ed37bdc0c",
-    "server/signupFailureDiagnosis.js": "e8259e60d664310c1cfc043624d39ae600bcfb5ec708407c1b2b02efad0b5ee0",
+    "server/index.js": "ad1b9080c8440c8c7e1bd1b1f5993a5870a2df4653f9b231ba57cc6f7132e595",
+    "server/provisioningRequestTrace.js": "4b417465c2ea5898a9b868b95921e0b07f54cd7de593fc72c39d13e7685b3c4a",
+    "server/signupFailureDiagnosis.js": "1894fb8efeeccbeb999923d4430944466dd21e23105a358af8e8007b2d1c7f75",
+    "server/signupExecutionEvidence.js": "dc367c0a76623b15cfcca94f609a38445be3e15b23ee65efe58483778b18a25f",
+    "server/signupExecutionCapture.js": "b04bea50ce30760dd8312cf86762a00fdf779d32752ce05f53d29879318d785f",
+    "server/signupExecutionWorkbook.js": "9d2a5d09c0a1b20a7b756ad5e4c168b820d0f8d5c6c17548a67bdf1b70977522",
+    "server/makeExecutionError.js": "44c6d8c18c803b094d07dc05207b169833fe34654e68abdae04893c9eeb9617d",
     "server/signupInputComparison.js": "e85dd5a993fd3b778f45adfbc6938208932590c990e6b6f59dafa068dd27abb5",
     "server/signupProvisioningContext.js": "99b58dcfd7a0f51c8ad5cc4a7c7a6c1e1fffa11e758c7eaf8c3a2bd8d318d617",
     "server/callSyncWorkload.js": "6dda338d4e4d65a1ea3c637a7916e584346e21ab3bbb10f345d9bc7cfd470ac6",
@@ -204,7 +213,7 @@
     "server/signupBugHistory.js": "c2123b79664517cf5d3a092c6fccd54cbd996068c75ff6d80e22039bef771686",
     "server/signupAssistantError.js": "d09f209068b22aea1c782df3d4689af58a597c7feb16d8a056822dd6b05c2a30",
     "server/signupProvisioningError.js": "eb446c90f5ce2d8f4174192d080f22bdcb7c127c83606d71207c935db5b607bc",
-    "server/signupDiagnosticError.js": "0e1b361f1ca8ee4f3436c330bb7d80ff40c0f07faaa0d2c5f5340b02e5c2bedb",
+    "server/signupDiagnosticError.js": "f90b949b1738d84083e248f6f04d010ecf6bb53c88a59c6bed3e7c2dd01e1d9d",
     "server/signupDiagnosticProviders.js": "1e419751d3cba2375956d9f4791863a0958a19590323ad3c1cd5927edaf5a89a",
     "server/signupLiveDiagnosticRoutes.js": "458df17b067aa4166d31b2aeeb7788cfa139a302ba56ce62575aa125521a1109",
     "server/signupLiveDiagnostics.js": "c93b418196752527b96e9323e384870750a6ee5fa3bde641b214689bbc53e365",

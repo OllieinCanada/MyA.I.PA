@@ -1,6 +1,9 @@
 'use strict';
 const crypto=require('node:crypto');
 const MESSAGES=Object.freeze({
+ MAKE_MODULE_INPUT_INVALID:'Make rejected a module’s inputs before that module could execute. Inspect the captured parameter names. This does not establish the outcome of earlier requests.',
+ MAKE_MODULE_DATA_INVALID:'A Make module could not process its input data. Inspect its captured detail; this is not proof of a provider rejection.',
+ PROVISIONING_REQUIRED_INPUT_INVALID:'Required signup fields are missing, invalid or conflicting. Inspect the named input checks. Provider work remains blocked for this request.',
  INVALID_JSON:'The backend rejected malformed JSON before provisioning authentication or provider work.',
  P2010:'The database query failed. A captured SQLSTATE can identify the database refusal; do not infer a provider failure.',
  P1001:'The application could not reach the database.',

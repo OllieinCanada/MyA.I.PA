@@ -66,8 +66,8 @@ function readFailureDiagnosis(v){
   ...(readInputComparison(v.inputComparison)?{inputComparison:readInputComparison(v.inputComparison)}:{}),
   limitation:'Recorded failure, not a proven complete root cause. Missing Make/provider request IDs or an interrupted process remain evidence gaps. No automatic retry is authorized.'};
 }
-function registerFailureDiagnosisRoutes({app,requireAdmin,readRecords,trace}){
- app.get('/api/admin/signup-tracker/:attemptId/diagnosis',requireAdmin,(req,res)=>{
+function registerFailureDiagnosisRoutes({app,requireAdmin,readRecords,trace,executionEvidence}){
+ app.get('/api/admin/signup-tracker/:attemptId/diagnosis',requireAdmin,async(req,res)=>{
   res.setHeader('Cache-Control','no-store');
   const id=req.params.attemptId;
   if(!/^signup_[a-f0-9]{32}$/.test(id||''))return res.status(400).json({error:'A valid exact signup is required.'});
@@ -76,7 +76,8 @@ function registerFailureDiagnosisRoutes({app,requireAdmin,readRecords,trace}){
    if(records.length!==1)return res.status(404).json({error:'The exact signup is unavailable or ambiguous.'});
    const events=trace.recentDiagnosis(id,signupBusinessKey(records[0]));
    const inputs=trace.recentInputs?.(id,signupBusinessKey(records[0]))||[];
-   res.json({readOnly:true,events,inputs,source:'process-local-independent-failure-evidence',durable:false,
+   const execution=executionEvidence?await executionEvidence.read(id,signupBusinessKey(records[0])):undefined;
+   res.json({readOnly:true,events,inputs,...(execution?{executionEvidence:execution}:{}),source:'process-local-independent-failure-evidence',durable:false,
     limitation:'Temporary evidence, not a durable journal or live provider check. It expires after 30 minutes and disappears on restart. An empty read does not prove no error occurred.'});
   }catch{return res.status(503).json({error:'Failure evidence is unavailable; no all-clear or recovery is implied.'});}
  });
