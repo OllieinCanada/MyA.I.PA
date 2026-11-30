@@ -45,15 +45,19 @@ jobs:
           npm run backend:prepare
           npx prisma db push --skip-generate
       - name: Verify deterministic provisioning regressions
-        run: npm run test:assistant-claim
+        run: |
+          npm run test:assistant-claim
+          npm run test:signup-cpu-receipt
       - name: Verify real transaction timing and no duplicate dispatch
         env:
           RUN_DATABASE_INTEGRATION: "1"
         run: |
+          set -euo pipefail
           mkdir -p diagnostics/assistant-claim-ci
           sha256sum server/provisioningRequestTrace.js server/signupFailureDiagnosis.js server/signupDiagnosticError.js server/signupInputComparison.js > diagnostics/assistant-claim-ci/diagnosis-source-hashes.txt
           node -e 'const fs=require("node:fs"),crypto=require("node:crypto"),cp=require("node:child_process");const files=["server/provisioningState.js","server/index.js","tests/provisioning-assistant-claim.test.js","tests/provisioning-assistant-claim-postgres.test.js","tests/provisioning-timeout-postgres.test.js","package.json",".github/workflows/provisioning-timeout.yml"];fs.writeFileSync("diagnostics/assistant-claim-ci/source.json",JSON.stringify({head:cp.execFileSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).trim(),node:process.versions.node,scope:"synthetic-providers-real-disposable-postgres",productionRecoveryProven:false,sourceSha256:Object.fromEntries(files.map(p=>[p,crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex")]))},null,2));'
-          node --test --test-concurrency=1 --test-reporter=tap tests/provisioning-timeout-postgres.test.js tests/provisioning-assistant-claim-postgres.test.js | tee diagnostics/assistant-claim-ci/result.tap
+          sha256sum server/provisioningResultEvidence.js server/signupPurchaseReconciliationPlan.js server/signupDashboardIdentity.js server/adminSignupTracker.js scripts/prepare-make-purchase-json.js tests/provisioning-receipt-hardening-postgres.test.js tests/signup-cpu-receipt-hardening.test.js tests/make-purchase-json-proposal.test.js src/AdminSignupTracker.js src/SignupNowOverview.js > diagnostics/assistant-claim-ci/receipt-hardening-source-hashes.txt
+          node --test --test-concurrency=1 --test-reporter=tap tests/provisioning-timeout-postgres.test.js tests/provisioning-assistant-claim-postgres.test.js tests/provisioning-receipt-hardening-postgres.test.js | tee diagnostics/assistant-claim-ci/result.tap
       - name: Save exact-source database timing evidence
         if: always()
         uses: actions/upload-artifact@v4

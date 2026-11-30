@@ -18,9 +18,10 @@ const inputComparisonProof=executionEvidenceProof||process.argv.includes('--inpu
 const sourceDiagnosisProof=inputComparisonProof||process.argv.includes('--source-diagnosis-proof-only');
 const assistantProof=sourceDiagnosisProof||process.argv.includes('--assistant-error-proof-only');
 const purchaseAuthProof=process.argv.includes('--purchase-auth-error-proof-only');
-const purchaseProof=purchaseAuthProof||process.argv.includes('--purchase-error-proof-only');
+const receiptProof=process.argv.includes('--receipt-save-proof-only');
+const purchaseProof=receiptProof||purchaseAuthProof||process.argv.includes('--purchase-error-proof-only');
 if(assistantProof&&purchaseProof)throw Error('Choose one focused error-proof scenario');
-const errorProof=assistantProof||purchaseProof,errorProofName=executionEvidenceProof?'execution-evidence':inputComparisonProof?'input-comparison':sourceDiagnosisProof?'source-diagnosis':assistantProof?'assistant-error':purchaseAuthProof?'purchase-auth-error':'purchase-error';
+const errorProof=assistantProof||purchaseProof,errorProofName=receiptProof?'receipt-save':executionEvidenceProof?'execution-evidence':inputComparisonProof?'input-comparison':sourceDiagnosisProof?'source-diagnosis':assistantProof?'assistant-error':purchaseAuthProof?'purchase-auth-error':'purchase-error';
 const {buildInputComparison,withAuthentication,withExpectedReceipt}=require('../server/signupInputComparison');
 const inputProof={idempotencyKey:'a'.repeat(64),contextHash:'b'.repeat(64),authorizationToken:'c'.repeat(64),preferredAreaCode:'289',preferredRegion:'ON'};
 const inputRequest={path:'/api/integrations/twilio/purchase-number',query:{areaCode:'{{21.missingAreaCode}}',region:'QC',idempotencyKey:inputProof.idempotencyKey,contextHash:inputProof.contextHash},
@@ -76,7 +77,7 @@ rows[0].onboardingStallAlertEpisode = episodeKey(rows[0].onboardingTracker);
 if(assistantProof)Object.assign(rows[0],{twilioPhoneNumber:'',vapiAssistantId:'',smsVerified:true,
   makeFailedStage:'VAPI_ASSISTANT_CREATE',makeProviderCode:'PROVIDER_REQUEST_FAILED'});
 if(purchaseProof)Object.assign(rows[0],{twilioPhoneNumber:'',vapiAssistantId:'',smsVerified:true,
-  makeFailedStage:'TWILIO_NUMBER_PURCHASE',makeProviderCode:purchaseAuthProof?'PROVISIONING_AUTHORIZATION_INVALID':'PROVIDER_REQUEST_FAILED'});
+  makeFailedStage:'TWILIO_NUMBER_PURCHASE',makeProviderCode:receiptProof?'PROVISIONING_RECEIPT_SAVE_FAILED':purchaseAuthProof?'PROVISIONING_AUTHORIZATION_INVALID':'PROVIDER_REQUEST_FAILED'});
 
 async function build() {
   const extraModules = String(process.env.NODE_PATH || '').split(path.delimiter).filter(Boolean);
@@ -149,7 +150,9 @@ async function main() {
       search: assistantProof||purchaseAuthProof?null:{phase:'failed',areaCode:'289',at:stamp(14),stale:true,history:[{phase:'searching',areaCode:'289',at:stamp(14)},{phase:'empty',areaCode:'289',at:stamp(14)}]},
       assistantError:assistantProof?{...assistantErrorEvidence({phase:sourceDiagnosisProof?'claim':'create',contextHash:'b'.repeat(64),env:{},error:sourceDiagnosisProof?{code:'P2028',statusCode:503,message:'Synthetic transaction expired after its bounded claim timeout'}:{code:'ETIMEDOUT',statusCode:504,message:'Synthetic assistant request timed out; outcome unknown'}}),capturedAt:stamp(13)}:null,
       failureDiagnosis:sourceDiagnosisProof?sourceDiagnosis:null,diagnosisRead:sourceDiagnosisProof?'exact_context_captured_error':'not_captured',
-      purchaseError:purchaseProof&&!purchaseAuthProof?{...provisioningErrorEvidence({operation:'purchase',phase:'purchase',contextHash:'b'.repeat(64),env:{},error:{code:'ETIMEDOUT',statusCode:504,message:'Synthetic purchase request timed out; outcome unknown'}}),capturedAt:stamp(13)}:null,
+      purchaseError:purchaseProof&&!purchaseAuthProof?{...provisioningErrorEvidence({operation:'purchase',phase:'purchase',contextHash:'b'.repeat(64),env:{},error:receiptProof
+        ?{code:'P2028',statusCode:500,provisioningReceiptSaveFailed:true,message:'Synthetic database completion transaction expired after the provider succeeded'}
+        :{code:'ETIMEDOUT',statusCode:504,message:'Synthetic purchase request timed out; outcome unknown'}}),capturedAt:stamp(13)}:null,
     }),
     observations: async () => ({ rows: [{ id: 'synthetic-browser-observation', linkedAttemptId: rows[0].signupAttemptId,
       engaged: true, currentStep: 'business_details', currentStepLabel: 'Business details', lastObservedAt: stamp(14), observedAgeMs: 14 * 60000,

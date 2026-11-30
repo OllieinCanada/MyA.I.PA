@@ -8,6 +8,7 @@ const {provisioningErrorEvidence,createProvisioningAuthFailureCapture}=require('
 const {privateStrings}=require('../../server/signupAssistantError');
 const journal=require('../../server/signupBugHistory');
 const {sanitizeMakeFailureEnvelope}=require('../../server/makeSignupWebhook');
+const {receiptFailureEnvelope}=require('../../server/provisioningResultEvidence');
 const {createProvisioningRequestTrace}=require('../../server/provisioningRequestTrace');
 const {fixture:memoryJournal}=require('./signup-bug-memory-db');
 const source=fs.readFileSync(require.resolve('../../server/index'),'utf8').replace(/\r\n/g,'\n');
@@ -32,7 +33,7 @@ function fixture(mode='valid'){
   hasValidIntegrationKey:req=>req.headers['x-myaipa-integration-key']==='synthetic-connection-key',
   safeEqualString:(a,b)=>!!a&&!!b&&a===b,...provision,
   captureProvisioningAuthFailure:createProvisioningAuthFailureCapture({record}),
-  provisioningErrorEvidence,privateStrings,
+  provisioningErrorEvidence,privateStrings,receiptFailureEnvelope,
   prisma:{...db.prisma,signupAttempt:{...db.prisma.signupAttempt,findUnique:async()=>({status:mode==='closed'?'archived':'setup_error'})}},
   loadSignupProvisioningContextForAttempt:async()=>{if(mode==='missing-context')throw Object.assign(Error('No registered fixture context'),{code:'PROVISIONING_CONTEXT_NOT_REGISTERED',statusCode:401});return{payload,eventKey:target.attemptId};},
   assertSignupOpen:identity.assertSignupOpen,signupBusinessKey:identity.signupBusinessKey,isClosedSignup:identity.isClosedSignup,

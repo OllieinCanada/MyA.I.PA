@@ -9,6 +9,21 @@ import SavedEvidenceStatus from './SavedEvidenceStatus';
 import SignupNowOverview from './SignupNowOverview';
 import { signupNowEntries, draftLabel, SORT_OPTIONS, DATE_OPTIONS, QUICK_VIEWS, quickSignupView } from './features/admin/signupNowModel';
 const validTracker = body => body?.ok === true && Array.isArray(body.rows);
+const validDetails = body => body?.ok === true && Boolean(body.row?.attemptId && body.row?.setup && body.row?.info);
+
+function ExpandedSignup({ row, apiBase, expanded, toggle, onEdit, saving }) {
+  const {data,state} = useSavedEvidence({url:apiBase+'/api/admin/signup-tracker/'+encodeURIComponent(row.attemptId)+'/details',
+    validate:validDetails,intervalMs:10000,revision:JSON.stringify([row.infoRevision,row.status,row.blockerCode,row.completedSteps])});
+  const detail = data?.row?.attemptId === row.attemptId ? data.row : null;
+  return <>
+    <SavedEvidenceStatus state={state} label="Detailed evidence" intervalMs={10000}/>
+    {!detail ? <p role="status">Loading this signup’s detailed evidence…</p> : <>
+      <div className="signup-tracker-row-actions"><p><strong>Next:</strong> {detail.nextAction}</p><button type="button" aria-expanded={expanded} onClick={toggle}>{expanded ? 'Hide checkpoints' : 'View checkpoints'}</button><button type="button" disabled={!detail.editable || saving} onClick={()=>onEdit(detail)}>Edit business info</button></div>
+      <SignupControlRoom row={detail} apiBase={apiBase}/>
+      {expanded ? <div className="signup-tracker-checkpoints"><ol>{detail.steps.map(step=><li key={step.key} className={'is-'+step.status}><span>{step.status==='done'?'✓':step.status==='current'?'→':'·'}</span>{step.label}<small>{step.status==='done'?'Verified':step.status==='current'?'Next incomplete':'Pending'}</small></li>)}</ol><p>Recorded state: {detail.status}{detail.blockerCode ? ' · '+detail.blockerCode : ''}. Checkpoints reflect saved evidence, not a live test.</p><FormObservationReport observation={detail.formObservation}/></div> : null}
+    </>}
+  </>;
+}
 
 const FIELDS = { serviceSummary: ['Services', 400], serviceArea: ['Service area', 160], businessWebsite: ['Business website', 300], businessAddress: ['Business address', 400], specializationNotes: ['Business notes', 2000] };
 const time = value => value && Number.isFinite(new Date(value).getTime()) ? new Date(value).toLocaleString('en-CA', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Toronto', timeZoneName: 'short' }) : 'Not recorded';
@@ -22,20 +37,35 @@ export function FormObservationReport({ observation }) {
 }
 
 export default function AdminSignupTracker({ apiBase = '' }) {
-  const {data,setData,busy,state,load,pause,resume} = useSavedEvidence({url:apiBase+'/api/admin/signup-tracker',validate:validTracker});
+  const {data,setData,busy,state,load,pause,resume} = useSavedEvidence({url:apiBase+'/api/admin/signup-tracker?view=summary',validate:validTracker});
   const [filter, setFilter] = useState('watching'), [search, setSearch] = useState(''), [expanded, setExpanded] = useState(''), [draftExpanded, setDraftExpanded] = useState('');
   const [sort, setSort] = useState('newest'), [dateRange, setDateRange] = useState('all');
   const [quickView, setQuickView] = useState(null);
   const [focused, setFocused] = useState('');
   const [editor, setEditor] = useState(null), [saving, setSaving] = useState(false), [saveError, setSaveError] = useState(''), [message, setMessage] = useState('');
-  const writing = useRef(null), editorSection = useRef(null);
-  useEffect(() => () => writing.current?.abort(), []);
+  const writing = useRef(null), editorSection = useRef(null), editorRead = useRef(null);
+  useEffect(() => () => { writing.current?.abort(); editorRead.current?.abort(); }, []);
   const entries = useMemo(() => signupNowEntries(data, Date.now(), { filter, search, sort, dateRange }), [data, filter, search, sort, dateRange]);
   const rows = entries.filter(entry => entry.row).map(entry => entry.row);
   const draftRows = entries.filter(entry => entry.draft).map(entry => entry.draft);
   const chooseQuickView = id => { const view=quickSignupView(id,{sort}); if(!view)return; setSearch(view.search);setFilter(view.filter);setSort(view.sort);setDateRange(view.dateRange);setQuickView(id); };
   const inspectSignup = attempt => { setQuickView(null);setFilter('all'); setSearch(''); setDateRange('all'); setFocused(attempt); requestAnimationFrame(()=>document.getElementById('saved-signup-'+attempt)?.scrollIntoView({block:'start'})); };
-  const openEditor = row => { setEditor({ attemptId: row.attemptId, businessName: row.businessName, expectedRevision: row.infoRevision, details: { ...row.info } }); setSaveError(''); setMessage(''); };
+  const openEditor = async row => {
+    editorRead.current?.abort(); const controller = new AbortController(); editorRead.current = controller;
+    const timer = setTimeout(()=>controller.abort(),6500);
+    try {
+      let detail = row;
+      if (!row.info) {
+        const response=await fetch(apiBase+'/api/admin/signup-tracker/'+encodeURIComponent(row.attemptId)+'/details',{credentials:'include',signal:controller.signal});
+        const body=await response.json();
+        if(!response.ok||!validDetails(body)||body.row.attemptId!==row.attemptId)throw Error('details_unavailable');
+        detail=body.row;
+      }
+      if(controller.signal.aborted)return;
+      setEditor({attemptId:detail.attemptId,businessName:detail.businessName,expectedRevision:detail.infoRevision,details:{...detail.info}});setSaveError('');setMessage('');
+    } catch (_) { if(!controller.signal.aborted)setMessage('Business information could not be loaded. Nothing was changed.'); }
+    finally { clearTimeout(timer); }
+  };
   useEffect(() => { if (editor?.attemptId) { editorSection.current?.focus({ preventScroll: true }); editorSection.current?.scrollIntoView({ block: 'start' }); } }, [editor?.attemptId]);
   const save = async event => {
     event.preventDefault(); if (writing.current || !editor) return;
@@ -83,9 +113,7 @@ export default function AdminSignupTracker({ apiBase = '' }) {
           <div className="signup-tracker-step"><span>Current step</span><strong>{row.currentStep}</strong><div className="signup-tracker-progress" aria-label={`${row.completedSteps} of ${row.totalSteps} setup checkpoints complete`}>{row.steps.map(step => <span key={step.key} className={'is-' + step.status} title={`${step.label}: ${step.status}`} />)}</div><small>{row.completedSteps} / {row.totalSteps} checkpoints verified</small></div>
           <div className="signup-tracker-time"><strong>{elapsedLabel(row.elapsedMs)}</strong><small>{row.timeBasis === 'tracking_started' ? 'Timed from tracking start; earlier progress time unknown' : `Last observed progress ${time(row.lastProgressAt)}`}</small>{row.alertQueuedAt ? <span>Telegram alert queued {time(row.alertQueuedAt)}</span> : row.stalled ? <span>Alert awaits the background check</span> : null}</div>
         </div>
-        {row.attemptId===focused?<div className="signup-tracker-row-actions"><p><strong>Next:</strong> {row.nextAction}</p><button type="button" aria-expanded={expanded === row.attemptId} onClick={() => setExpanded(expanded === row.attemptId ? '' : row.attemptId)}>{expanded === row.attemptId ? 'Hide checkpoints' : 'View checkpoints'}</button><button type="button" disabled={!row.editable || saving} onClick={() => openEditor(row)}>Edit business info</button></div>:null}
-        {row.attemptId === focused ? <SignupControlRoom row={row} apiBase={apiBase} /> : null}
-        {row.attemptId===focused&&expanded === row.attemptId ? <div className="signup-tracker-checkpoints"><ol>{row.steps.map(step => <li key={step.key} className={'is-' + step.status}><span>{step.status === 'done' ? '✓' : step.status === 'current' ? '→' : '·'}</span>{step.label}<small>{step.status === 'done' ? 'Verified' : step.status === 'current' ? 'Next incomplete' : 'Pending'}</small></li>)}</ol><p>Recorded state: {row.status}{row.blockerCode ? ` · ${row.blockerCode}` : ''}. Checkpoints reflect saved evidence, not a live test or a promise that the phone is ready.</p><FormObservationReport observation={row.formObservation} /></div> : null}
+        {row.attemptId===focused ? <ExpandedSignup key={row.attemptId} row={row} apiBase={apiBase} expanded={expanded===row.attemptId} toggle={()=>setExpanded(expanded===row.attemptId?'':row.attemptId)} onEdit={openEditor} saving={saving}/> : null}
       </article>)}
       {!rows.length ? <div className="signup-tracker-empty">{data ? 'No signups match this view.' : 'Loading saved signup progress…'}</div> : null}
     </div>

@@ -124,10 +124,27 @@ function preserveSignupWorkflowForBilling(existing = {}, incoming = {}) {
 
 function withoutBillingAliases(store = {}) {
   const result = { ...store };
+  // Per-read indexes, never a cross-request identity cache. Retain every
+  // canonical owner so ambiguous subscriptions/businesses cannot be collapsed.
+  const ownersByIdentity = new Map();
+  for (const [key, canonical] of Object.entries(store)) {
+    if (!normalizedAttemptId(canonical)) continue;
+    const subscription = String(canonical.subscriptionId || '').trim();
+    if (!subscription) continue;
+    const business = signupBusinessKey(canonical);
+    if (!business) continue;
+    const identity = JSON.stringify([subscription, business]);
+    const owners = ownersByIdentity.get(identity) || [];
+    owners.push(key); ownersByIdentity.set(identity, owners);
+  }
   for (const [key, candidate] of Object.entries(store)) {
-    const owners = Object.entries(store).filter(([, canonical]) => isBillingAlias(candidate, canonical));
+    if (normalizedAttemptId(candidate) || !candidate.subscriptionId || candidate.twilioPhoneNumber
+      || candidate.vapiAssistantId || candidate.vapiPhoneNumberId || candidate.checkoutSessionId || candidate.signupSource) continue;
+    const business = signupBusinessKey(candidate);
+    if (!business) continue;
+    const owners = ownersByIdentity.get(JSON.stringify([String(candidate.subscriptionId).trim(), business])) || [];
     if (owners.length !== 1) continue;
-    const [ownerKey] = owners[0];
+    const ownerKey = owners[0];
     const canonical = { ...result[ownerKey] };
     // Preserve billing and gate evidence before removing a display-only alias.
     // Never borrow contacts, verification, readiness, or paid resource IDs.
@@ -149,18 +166,24 @@ function withoutBillingAliases(store = {}) {
 // Billing reminders are metadata for a subscription, not new signups. Never
 // join by email: one owner can have multiple businesses or signup attempts.
 function findSignupReminderKey(store = {}, reminder = {}) {
-  const subscriptionId = String(reminder.subscriptionId || "").trim();
-  if (!subscriptionId) return null;
-  const matches = Object.entries(withoutBillingAliases(store)).filter(([, candidate]) =>
-    String(candidate?.subscriptionId || "").trim() === subscriptionId
-  );
-  return matches.length === 1 ? matches[0][0] : null;
+  return createSignupReminderLookup(store).findKey(reminder);
+}
+
+function createSignupReminderLookup(source = {}) {
+  const store = withoutBillingAliases(source), subscriptions = new Map();
+  for (const [key, row] of Object.entries(store)) {
+    const id = String(row?.subscriptionId || '').trim();
+    if (!id) continue;
+    subscriptions.set(id, subscriptions.has(id) ? null : key);
+  }
+  return { store, findKey: reminder => subscriptions.get(String(reminder?.subscriptionId || '').trim()) ?? null };
 }
 
 module.exports = {
   canRemoveSignupAlias,
   findSignupDashboardExistingKey,
   findSignupReminderKey,
+  createSignupReminderLookup,
   getSignupAliases,
   getSignupAttemptKey,
   getSignupDashboardKey,

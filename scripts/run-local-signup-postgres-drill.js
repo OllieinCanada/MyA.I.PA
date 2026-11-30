@@ -17,7 +17,7 @@ async function main(){
   if(process.platform!=='win32')throw Error('This fallback is Windows-only; use the existing PostgreSQL/Docker drill on other platforms.');
   const restoreFixture=process.argv.includes('--restore-fixture');
   let restoreBackup=process.argv.find(arg=>arg.startsWith('--restore-backup='))?.slice('--restore-backup='.length)||(restoreFixture?'fixture':'');
-  const fullTools=Boolean(restoreBackup||process.argv.includes('--intake-only')||process.argv.includes('--intake-ledger')||process.argv.includes('--call-persistence-only'));
+  const fullTools=Boolean(restoreBackup||process.argv.includes('--intake-only')||process.argv.includes('--intake-ledger')||process.argv.includes('--call-persistence-only')||process.argv.includes('--receipt-hardening-only'));
   const temporary=restoreBackup?privateDirectory('myaipa-backup-drill-'):fs.mkdtempSync(path.join(os.tmpdir(),'myaipa-isolated-postgres-'));
   const bin=path.join(temporary,'package','native','bin');
   const data=path.join(temporary,'data');
@@ -44,7 +44,7 @@ async function main(){
     run('tar.exe',['-xzf',archivePath,'-C',temporary]);
     }
     // Package versions may keep the executables directly under native/.
-    const runtimeBin=fullTools?(await require('./prepare-postgres-client-tools').prepareTools()).bin:
+    const runtimeBin=fullTools?(await require('./prepare-postgres-client-tools').prepareTools({root:process.env.MYAIPA_POSTGRES_TOOL_ROOT})).bin:
       (fs.existsSync(path.join(bin,'initdb.exe'))?bin:path.join(temporary,'package','native'));
     if(!fs.existsSync(path.join(runtimeBin,'initdb.exe')))throw Error('Downloaded runtime has no initdb');
     fs.writeFileSync(passwordFile,password,{mode:0o600});
@@ -113,6 +113,11 @@ async function main(){
     const env={...process.env,DATABASE_URL:url,SIGNUP_RECOVERY_DRILL_DATABASE_URL:url,DISABLE_LOCAL_ENV_FILES:'1'};
     console.log('Applying the application schema to the new disposable database.');
     run(process.execPath,[require.resolve('prisma/build/index.js'),'db','push','--skip-generate'],env);
+    if(process.argv.includes('--receipt-hardening-only')){
+      console.log('Testing bounded receipt saves and concurrent synthetic signups with no-send PostgreSQL.');
+      const result=run(process.execPath,['--test','--test-concurrency=1',path.join(ROOT,'tests','provisioning-receipt-hardening-postgres.test.js')],{...env,RUN_DATABASE_INTEGRATION:'1'});
+      console.log(result.stdout.replaceAll(password,'[redacted]'));return;
+    }
     if(process.argv.includes('--assistant-claim-only')){
       console.log('Checking assistant claim expiry, lock contention and uncertain outcomes against disposable PostgreSQL; providers are fake.');
       const tested=run(process.execPath,['--test','--test-concurrency=1',path.join(ROOT,'tests','provisioning-assistant-claim-postgres.test.js'),path.join(ROOT,'tests','provisioning-timeout-postgres.test.js')],{...env,RUN_DATABASE_INTEGRATION:'1'});

@@ -1,5 +1,6 @@
 const crypto = require("crypto");
 const { providerFailureDetail } = require('./providerFailureDetail');
+const { preservePurchaseResult } = require('./provisioningResultEvidence');
 
 const PROVISIONING_STATE_PREFIX = "signup-provisioning:";
 const DEFAULT_LEASE_MS = 5 * 60 * 1000;
@@ -180,7 +181,7 @@ async function completeProvisioningStep({ prisma, key, claimToken, result, now =
     });
     observe(trace,'complete_update_completed');
     return completed.result;
-  });
+  }, { maxWait: 5000, timeout: 15_000 });
 }
 
 async function failProvisioningStep({ prisma, key, claimToken, error, now = Date.now() }) {
@@ -258,6 +259,7 @@ async function runProvisioningStep({
     throw provisioningError("This provisioning step is already running.", "PROVISIONING_ALREADY_IN_PROGRESS", 409);
   }
 
+  let obtainedResult, savingCompletion = false;
   try {
     // Reconciliation must not create missing paid resources. It runs under
     // the lease, and creation is confined to the first execute attempt.
@@ -293,12 +295,19 @@ async function runProvisioningStep({
     if (!result || typeof result !== "object") {
       throw provisioningError("The provider returned no provisioning result.", "PROVISIONING_RESULT_MISSING", 502);
     }
+    obtainedResult = result; savingCompletion = true;
     await completeProvisioningStep({ prisma, key: claim.key, claimToken: claim.claimToken, result, trace });
     return result;
   } catch (error) {
+    if (savingCompletion) error.provisioningReceiptSaveFailed = true;
     // Freeze the first failure before best-effort cleanup can fail or overwrite
     // the active operation. This observer never retries or replaces the error.
     if(typeof onFailure==='function')try{const pending=onFailure(error);if(pending&&typeof pending.catch==='function')pending.catch(()=>{});}catch{}
+    if (savingCompletion) {
+      // No provider call, completion retry, or release of duplicate protection.
+      error.resultEvidenceSaved = kind === 'twilio-number' && await preservePurchaseResult({
+        prisma, key: claim.key, claimToken: claim.claimToken, contextHash, result: obtainedResult });
+    }
     await failProvisioningStep({ prisma, key: claim.key, claimToken: claim.claimToken, error }).catch(() => {});
     throw error;
   }

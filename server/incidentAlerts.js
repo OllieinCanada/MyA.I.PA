@@ -2,6 +2,7 @@ const { noticeRequest } = require('./telegramNotice');
 const MAX_TELEGRAM_TEXT_LENGTH = 950;
 
 const INCIDENT_REASON_CATALOG = Object.freeze({
+  PROVISIONING_RECEIPT_SAVE_FAILED: 'The provider operation succeeded, but My AI PA could not save its completion receipt. Reconcile the existing resource; do not repeat the provider action.',
   SIGNUP_VALIDATION_FAILED: "The signup did not pass the required validation checks.",
   SIGNUP_DUPLICATE: "A matching signup already exists, so automatic setup was stopped to prevent duplicate resources or charges.",
   SIGNUP_VERIFICATION_REQUIRED: "The signup is waiting for the required customer verification.",
@@ -221,6 +222,7 @@ function buildIncidentTelegramAlert(input = {}) {
   const severity = redactIncidentText(input.severity, { maxLength: 20 }).toUpperCase() || "WARNING";
   const title = redactIncidentText(input.title || input.whatFailed || "My AI PA incident", { maxLength: 100 });
   const briefReasons = {
+    PROVISIONING_RECEIPT_SAVE_FAILED: 'The provider succeeded; saving its completion receipt failed. Reconcile the existing resource; do not repeat it.',
     MAKE_SIGNUP_RESPONSE_INCOMPLETE: 'Make replied without a verified phone and assistant.',
     MAKE_SIGNUP_RESPONSE_EMPTY: 'Make returned no setup result.',
     MAKE_SIGNUP_TIMEOUT: 'Make did not respond in time.',

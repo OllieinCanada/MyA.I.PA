@@ -9,14 +9,14 @@ const PHASES=Object.freeze({'key-auth':'Authenticate provisioning connection','s
  prerequisite:'Verify purchased number and assistant receipts',import:'Import the existing number',routing:'Configure and verify routing',delivery:'Verify setup delivery',complete:'Save setup completion'});
 const AUTH_CODES=new Set(['PROVISIONING_AUTH_INVALID','PROVISIONING_AUTHORIZATION_INVALID','PROVISIONING_AUTH_NOT_CONFIGURED','PROVISIONING_SIGNING_NOT_CONFIGURED']);
 const isAuth=phase=>phase==='key-auth'||phase==='signature-auth';
-const phaseLabel=(operation,phase)=>phase==='claim'&&operation==='assistant-import'?'Claim or inspect existing-number import':PHASES[phase];
+const phaseLabel=(operation,phase,code)=>code==='PROVISIONING_RECEIPT_SAVE_FAILED'?'Save the successful provider result as completed':phase==='claim'&&operation==='assistant-import'?'Claim or inspect existing-number import':PHASES[phase];
 const valid=(operation,phase)=>Object.values(ROUTES).includes(operation)&&Object.hasOwn(PHASES,phase)
  &&(isAuth(phase)||operation==='purchase'&&['context','preference','claim','purchase'].includes(phase)
  ||operation==='assistant-import'&&['context','prerequisite','claim','import','routing','delivery','complete'].includes(phase));
 function provisioningErrorEvidence({operation,phase,error={},contextHash=null,privateValues=[],env=process.env}){
  if(!valid(operation,phase))return null;
- const diagnostic=signupDiagnosticError(error),raw=typeof error.providerDetail==='string'&&error.providerDetail?error.providerDetail:error.message;
- return {version:1,operation,phase,phaseLabel:phaseLabel(operation,phase),contextHash:!isAuth(phase)&&/^[a-f0-9]{64}$/.test(contextHash||'')?contextHash:null,
+ const diagnostic=signupDiagnosticError(error.provisioningReceiptSaveFailed === true ? {code:'PROVISIONING_RECEIPT_SAVE_FAILED',statusCode:500} : error),raw=typeof error.providerDetail==='string'&&error.providerDetail?error.providerDetail:error.message;
+ return {version:1,operation,phase,phaseLabel:phaseLabel(operation,phase,diagnostic.code),contextHash:!isAuth(phase)&&/^[a-f0-9]{64}$/.test(contextHash||'')?contextHash:null,
   code:diagnostic.code,httpStatus:diagnostic.httpStatus,
   detail:redactDetail(raw,[...Object.entries(env).filter(([k])=>/secret|token|password|key|url/i.test(k)).map(([,v])=>v),...privateValues,...(!diagnostic.code?[error.code,error.providerCode]:[])]),
   errorReference:crypto.createHash('sha256').update(String(error.code||'')+'\n'+String(raw||'')).digest('hex').slice(0,16),
@@ -28,16 +28,18 @@ function readProvisioningError(value){
   ||!/^[a-f0-9]{16}$/.test(value.errorReference||'')
   ||value.requestOutcome!==(isAuth(value.phase)||value.phase==='context'||value.phase==='preference'?'request_not_dispatched':'uncertain_inspect_receipts'))return null;
  const diagnostic=signupDiagnosticError({code:value.code,httpStatus:value.httpStatus});
- return {version:1,operation:value.operation,phase:value.phase,phaseLabel:phaseLabel(value.operation,value.phase),contextHash:value.contextHash,
+ return {version:1,operation:value.operation,phase:value.phase,phaseLabel:phaseLabel(value.operation,value.phase,diagnostic.code),contextHash:value.contextHash,
   code:diagnostic.code,httpStatus:diagnostic.httpStatus,detail:redactDetail(value.detail),errorReference:value.errorReference,requestOutcome:value.requestOutcome,retryAllowed:false};
 }
 function purchaseFailure(record={}){
  if(record.status!=='setup_error'||record.makeFailedStage!=='TWILIO_NUMBER_PURCHASE')return null;
  const diagnostic=signupDiagnosticError({code:record.makeProviderCode||record.makeError,providerStatus:record.makeProviderStatus});
  const auth=AUTH_CODES.has(diagnostic.code);
- return {stage:'number',label:auth?'Purchase request authentication failed':'Number purchase request failed',code:diagnostic.code,
+ return {stage:'number',label:diagnostic.code==='PROVISIONING_RECEIPT_SAVE_FAILED'?'Number purchased · completion receipt save failed':auth?'Purchase request authentication failed':'Number purchase request failed',code:diagnostic.code,
   detail:diagnostic.code?diagnostic.code+' · '+diagnostic.message:'Make reports failure in the number-purchase request. The underlying error was not retained; this does not establish a Twilio rejection or timeout.',
-  nextAction:'Inspect the purchase/authentication error and existing number receipts. Do not buy another number or rerun signup.'};
+  nextAction:diagnostic.code==='PROVISIONING_RECEIPT_SAVE_FAILED'
+   ?'Verify the existing purchased number against this signup, then prepare receipt reconciliation for approval. Do not buy another number or rerun signup.'
+   :'Inspect the purchase/authentication error and existing number receipts. Do not buy another number or rerun signup.'};
 }
 // Authentication refusals contain only server-selected messages, never caller IDs,
 // supplied hashes/tokens/headers or guessed tenant attribution. Bound anonymous

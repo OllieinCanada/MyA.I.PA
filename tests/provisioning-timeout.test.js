@@ -54,7 +54,7 @@ test('5282ms dispatch transaction fits explicit 10-second bound and replay creat
   await runProvisioningStep(args);
   assert.deepEqual(f.calls[1].options, { timeout: 10000 });
   assert.equal(f.calls[0].options, undefined, 'claim budget is unchanged');
-  assert.equal(f.calls[2].options, undefined, 'completion budget is unchanged');
+  assert.deepEqual(f.calls[2].options, {maxWait:5000,timeout:15000}, 'completion has its own bounded database-only budget');
   assert.equal((await runProvisioningStep(args)).reused, true);
   assert.equal(purchases, 1);
 });
