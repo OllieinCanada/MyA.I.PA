@@ -42,10 +42,11 @@ jobs:
           npm run test:provisioning-request-trace | tee diagnostics/signup-observability-ci/provisioning-request-trace.txt
           npm run test:signup-source-diagnosis | tee diagnostics/signup-observability-ci/source-diagnosis.txt
           npm run test:signup-input-comparison | tee diagnostics/signup-observability-ci/input-comparison.txt
+          npm run test:signup-execution-evidence | tee diagnostics/signup-observability-ci/execution-evidence.txt
       - name: Real isolated SQL concurrency and uncertainty (no providers)
         env:
           RUN_OBSERVABILITY_POSTGRES: '1'
-        run: node --test --test-reporter=tap tests/signup-observability-postgres.test.js tests/reconciled-tracker-postgres.test.js tests/signup-mapping-timeout-postgres.test.js | tee diagnostics/signup-observability-ci/postgres.txt
+        run: node --test --test-reporter=tap tests/signup-observability-postgres.test.js tests/reconciled-tracker-postgres.test.js tests/signup-mapping-timeout-postgres.test.js tests/signup-execution-evidence-postgres.test.js | tee diagnostics/signup-observability-ci/postgres.txt
       - name: Guarded Telegram configuration SQL safety (mocked transport only)
         env:
           RUN_TELEGRAM_WEBHOOK_POSTGRES: '1'
@@ -55,6 +56,7 @@ jobs:
         run: |
           mkdir -p diagnostics/signup-observability-ci
           git rev-parse HEAD > diagnostics/signup-observability-ci/head.txt
+          sha256sum server/signupExecutionEvidence.js server/signupExecutionCapture.js server/signupExecutionWorkbook.js server/makeExecutionError.js scripts/prepare-make-execution-capture.js scripts/prepare-make-error-capture-canary.js src/SignupExecutionTimeline.js src/signupInputStatus.js tests/signup-execution-evidence.test.js tests/signup-execution-evidence-http.test.js tests/signup-execution-evidence-ui.test.js tests/signup-execution-evidence-postgres.test.js tests/helpers/signup-execution-fixture.js tests/fixtures/make-error-capture-canary-20261130.json package.json > diagnostics/signup-observability-ci/execution-evidence-hashes.txt
           sha256sum server/signupInputComparison.js src/SignupInputComparison.js src/SignupInputComparison.css tests/signup-input-comparison.test.js > diagnostics/signup-observability-ci/input-comparison-hashes.txt
           sha256sum server/signupFailureDiagnosis.js server/provisioningRequestTrace.js server/provisioningState.js server/signupBugHistory.js server/signupProvisioningError.js server/signupDiagnosticError.js server/index.js server/adminSignupSetup.js src/SignupFailureDiagnosis.js src/SignupFailureDiagnosis.css src/SignupControlRoom.js src/SignupBugHistory.js tests/signup-source-diagnosis.test.js tests/signup-source-diagnosis-http.test.js tests/provisioning-assistant-claim-postgres.test.js package.json .github/workflows/signup-observability.yml > diagnostics/signup-observability-ci/source-diagnosis-hashes.txt
           sha256sum server/provisioningRequestTrace.js server/index.js tests/provisioning-request-trace.test.js tests/provisioning-request-trace-http.test.js tests/helpers/provisioning-error-route-fixture.js package.json > diagnostics/signup-observability-ci/provisioning-trace-source-hashes.txt

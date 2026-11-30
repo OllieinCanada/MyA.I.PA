@@ -15,3 +15,9 @@
 .signup-input-comparison .input-needs-review strong{color:#743a08}
 .signup-input-comparison .input-evidence-gap{border-left:4px solid #8a500f;padding-left:12px}
 @media(max-width:480px){.signup-input-comparison dl>div{display:block}.signup-input-comparison{padding:12px}.signup-input-comparison details{padding:10px}}
+.signup-execution-timeline{margin:16px 0;padding:18px;border:2px solid #b7cfc4;border-radius:12px;background:#fff;color:#173e31;font-size:1rem;line-height:1.6;overflow-wrap:anywhere}
+.signup-execution-timeline h5{font-size:1.2rem;margin:0 0 10px}.signup-execution-timeline h6{font-size:1.1rem;margin:14px 0 8px}
+.signup-execution-timeline details{border:1px solid #c4d4cd;border-radius:8px;padding:12px;margin:10px 0}.signup-execution-timeline summary{cursor:pointer;min-height:44px;font-weight:700;padding:8px 0}
+.signup-execution-timeline summary:focus-visible{outline:3px solid #086ca8;outline-offset:4px}.signup-execution-timeline ul{padding-left:22px}.signup-execution-timeline li{padding:12px 8px;margin:8px 0;border-left:4px solid #879493}
+.signup-execution-timeline .execution-check-pass{border-color:#267246;background:#eef8f1;color:#174a2c}.signup-execution-timeline .execution-check-fail{border-color:#ac2638;background:#fff1f2;color:#761a28}.signup-execution-timeline .execution-check-unknown{background:#f4f6f5;color:#394b48}
+@media(max-width:480px){.signup-execution-timeline{padding:10px}.signup-execution-timeline details{padding:8px}.signup-execution-timeline ul{list-style:none;padding:0}}

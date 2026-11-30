@@ -1,0 +1,33 @@
+{
+  "scope": "observed-isolated-Make-engine-only-not-historical-signup-root-cause",
+  "scenarioId": "7246881",
+  "date": "2026-11-30",
+  "providerTargets": 0,
+  "json": {
+    "executionId": "4df441d9b4b3451f81565e2c93b6a701",
+    "runReference": "27ff4c4e-28d9-4dba-ba2a-bb2fe9355a9f",
+    "preparedAreaCode": "905",
+    "preparedRegion": "ON",
+    "preparedAssistantId": null,
+    "observedRunReference": "27ff4c4e-28d9-4dba-ba2a-bb2fe9355a9f",
+    "errorType": "DataError",
+    "errorMessage": "Source is not valid JSON.",
+    "errorDetail": null
+  },
+  "httpValidation": {
+    "executionId": "1abbc69bb4fd4596b9d4f2ece493a563",
+    "runReference": "78a37d3b-d2c0-4072-a2ba-8779e1fe95a1",
+    "preparedAreaCode": "905",
+    "preparedRegion": "ON",
+    "preparedAssistantId": null,
+    "observedRunReference": "78a37d3b-d2c0-4072-a2ba-8779e1fe95a1",
+    "errorType": "BundleValidationError",
+    "errorMessage": "Validation failed for 1 parameter(s).",
+    "errorDetail": "Missing value of required parameter 'url'."
+  },
+  "correctedHttp": {
+    "executionId": "a6b02d6b215e470a8ce695d98480ca9d",
+    "runReference": "93bf2e91-847e-41dc-9e69-97a39912fdb0",
+    "capturedErrorText": "MYAIPA_MAKE_ERROR_V1\nBundleValidationError\nMissing value of required parameter 'url'.\nValidation failed for 1 parameter(s)."
+  }
+}

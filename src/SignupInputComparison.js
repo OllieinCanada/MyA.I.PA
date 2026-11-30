@@ -1,16 +1,12 @@
 import React from 'react';
 import './SignupInputComparison.css';
+import SignupExecutionTimeline from './SignupExecutionTimeline';
+import {inputStatus} from './signupInputStatus';
+export {inputStatus} from './signupInputStatus';
 const STAGES={purchase:'Number purchase callback','assistant-create':'Assistant creation callback','assistant-import':'Number connection callback'};
 const source=value=>({signed_signup:'Signed signup',purchase_receipt:'Saved purchase receipt',assistant_receipt:'Saved assistant receipt',
  authentication:'Actual authentication check',backend_policy:'Backend policy',unavailable:'Expected value not available',
  query:'Query string',body:'Request body','body.provisioning':'Request body · provisioning',header:'Request header',multiple_headers:'Multiple credential headers',missing:'Not supplied'})[value]||'Not captured';
-export function inputStatus(row){
- if(row.conflictingSources)return 'Conflicting inputs';
- if(row.format==='unresolved')return 'Unresolved mapping';
- if(['rejected','unconfigured'].includes(row.comparison))return row.comparison==='rejected'?'Authentication rejected':'Authentication not configured';
- if(row.format==='missing')return 'Missing';if(row.format==='empty')return 'Empty';if(row.format==='invalid')return 'Wrong type or format';
- return ({match:'Matches',mismatch:'Does not match',accepted:'Authentication accepted',not_checked:'Not checked'})[row.comparison]||'Not checked';
-}
 const issue=row=>!['Matches','Authentication accepted','Not checked'].includes(inputStatus(row));
 export function selectInputComparisons(diagnosis,inputs=[],temporary=false){
  const candidates=Array.isArray(inputs)?inputs.map(i=>({...i,temporary:true})):[];
@@ -23,7 +19,8 @@ export function selectInputComparisons(diagnosis,inputs=[],temporary=false){
  }
  return Object.keys(STAGES).filter(stage=>latest.has(stage)).map(stage=>latest.get(stage));
 }
-export default function SignupInputComparison({comparisons=[]}){
+export default function SignupInputComparison({comparisons=[],executionEvidence}){
+ if(executionEvidence?.enabled===true && executionEvidence.events?.length)return <SignupExecutionTimeline evidence={executionEvidence}/>;
  return <section className="signup-input-comparison" aria-label="Signup input comparison">
   <h5>What information reached each step?</h5>
   <p>Actual parsed API inputs compared with the signed signup or existing saved receipts. Keys, tokens, hashes, IDs and URLs stay hidden. Numbers show only their last four digits.</p>

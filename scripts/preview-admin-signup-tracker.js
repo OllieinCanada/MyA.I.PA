@@ -13,13 +13,14 @@ const { registerLiveDiagnosticRoutes } = require('../server/signupLiveDiagnostic
 const {registerProviderStatusRoutes,normalizeFeed,PREFIX:STATUS_PREFIX}=require('../server/providerMaintenance');
 const {signupDiagnosticError}=require('../server/signupDiagnosticError');
 const {assistantErrorEvidence}=require('../server/signupAssistantError');
-const inputComparisonProof=process.argv.includes('--input-comparison-proof-only');
+const executionEvidenceProof=process.argv.includes('--execution-evidence-proof-only');
+const inputComparisonProof=executionEvidenceProof||process.argv.includes('--input-comparison-proof-only');
 const sourceDiagnosisProof=inputComparisonProof||process.argv.includes('--source-diagnosis-proof-only');
 const assistantProof=sourceDiagnosisProof||process.argv.includes('--assistant-error-proof-only');
 const purchaseAuthProof=process.argv.includes('--purchase-auth-error-proof-only');
 const purchaseProof=purchaseAuthProof||process.argv.includes('--purchase-error-proof-only');
 if(assistantProof&&purchaseProof)throw Error('Choose one focused error-proof scenario');
-const errorProof=assistantProof||purchaseProof,errorProofName=inputComparisonProof?'input-comparison':sourceDiagnosisProof?'source-diagnosis':assistantProof?'assistant-error':purchaseAuthProof?'purchase-auth-error':'purchase-error';
+const errorProof=assistantProof||purchaseProof,errorProofName=executionEvidenceProof?'execution-evidence':inputComparisonProof?'input-comparison':sourceDiagnosisProof?'source-diagnosis':assistantProof?'assistant-error':purchaseAuthProof?'purchase-auth-error':'purchase-error';
 const {buildInputComparison,withAuthentication,withExpectedReceipt}=require('../server/signupInputComparison');
 const inputProof={idempotencyKey:'a'.repeat(64),contextHash:'b'.repeat(64),authorizationToken:'c'.repeat(64),preferredAreaCode:'289',preferredRegion:'ON'};
 const inputRequest={path:'/api/integrations/twilio/purchase-number',query:{areaCode:'{{21.missingAreaCode}}',region:'QC',idempotencyKey:inputProof.idempotencyKey,contextHash:inputProof.contextHash},
@@ -45,6 +46,7 @@ proofSources.push('server/signupAssistantError.js');
 proofSources.push('server/signupProvisioningError.js');
 proofSources.push('server/signupFailureDiagnosis.js','src/SignupFailureDiagnosis.js','src/SignupFailureDiagnosis.css');
 proofSources.push('server/signupInputComparison.js','src/SignupInputComparison.js','src/SignupInputComparison.css');
+proofSources.push('server/signupExecutionEvidence.js','server/signupExecutionWorkbook.js','src/SignupExecutionTimeline.js','src/signupInputStatus.js');
 proofSources.push('scripts/admin-signup-tracker-preview-entry.js');
 proofSources.push('src/AdminSignupTracker.js','src/useSavedEvidence.js','src/features/admin/savedEvidencePolling.js','src/SavedEvidenceStatus.js','src/SavedEvidenceStatus.css','server/adminSignupTracker.js');
 proofSources.push('src/SignupTrackerCompact.css','src/SignupNowOverview.js','src/SignupNowOverview.css','src/features/admin/signupNowModel.js');
@@ -101,11 +103,13 @@ async function build() {
 }
 async function main() {
   const initialSourceHashes=sourceHashes(), httpTrace=[], browserFailures=[];
+  const syntheticExecution=executionEvidenceProof?await require('../tests/helpers/signup-execution-fixture').examples():null;
   await build(); const app = express(); app.use(express.json());
   app.use((req,res,next)=>{const started=Date.now();res.on('finish',()=>{httpTrace.push({method:req.method,path:req.path,status:res.statusCode,elapsedMs:Date.now()-started});if(httpTrace.length>100)httpTrace.shift();});next();});
   let fixtureSaves = 0, audits = 0, requests = 0, base, failReads = false, failSetupReads = false, failLiveReads = false, liveReads = 0;
   let failStatusReads=false;
   registerFailureDiagnosisRoutes({app,requireAdmin:(_req,_res,next)=>next(),readRecords:()=>rows,
+   ...(syntheticExecution?{executionEvidence:{read:async()=>syntheticExecution}}:{}),
    trace:{recentDiagnosis:()=>sourceDiagnosisProof?[sourceDiagnosis]:[],recentInputs:()=>inputComparisonProof?[{traceId:'22345678-1234-4234-8234-123456789abc',stage:'purchase',capturedAt:new Date().toISOString(),comparison:purchaseInputs}]:[]}});
   const publicStatus=normalizeFeed('render',{page:{url:'https://status.render.com'},status:{indicator:'none'},components:[{id:'fixture-component',name:'Administration',status:'operational'}],incidents:[],scheduled_maintenances:[{id:'fixture-maintenance',name:'Synthetic administration maintenance',status:'scheduled',scheduled_for:'2026-11-18T02:00:00Z',scheduled_until:'2026-11-18T03:00:00Z',components:[{name:'Administration'}],incident_updates:[{created_at:stamp(1),body:'Synthetic provider report only. No application uptime is verified.'}]}]},at);
   registerProviderStatusRoutes({app,requireAdmin:(_req,_res,next)=>next(),prisma:{runtimeStore:{
@@ -203,7 +207,23 @@ async function main() {
           failSetupReads=true;await room.getByRole('button',{name:'Analyze saved setup',exact:true}).click();
           await room.getByRole('alert').filter({hasText:'Detailed updates are unavailable'}).waitFor();
           assert.match(await detail.innerText(),/P2028/);failSetupReads=false;
-          if(inputComparisonProof){
+          if(executionEvidenceProof){
+            const linked=room.getByRole('region',{name:'Linked signup handoff evidence'}).first();
+            const run=linked.locator(':scope > details').first();
+            await run.locator(':scope > summary').focus();await run.locator(':scope > summary').press('Enter');
+            for(const item of await run.locator('section > details > summary').all())await item.click();
+            assert.match(await linked.innerText(),/assistantId is missing/);
+            assert.match(await linked.innerText(),/Assistant ID: ✕ Missing/);
+            assert.match(await linked.innerText(),/Matches/);
+            assert.match(await linked.innerText(),/Provider did not echo this field/);
+            assert.match(await linked.innerText(),/Reported by Make; not independent proof/);
+            assert.doesNotMatch(await linked.innerText(),/SYNTHETIC_EXECUTION|synthetic@example|12895550123|PRIVATE PROMPT|PRIVATE BUSINESS/);
+            assert.equal(await linked.getByRole('button').count(),0);
+            await linked.screenshot({path:path.join(output,`execution-evidence-detail-${width}.png`),animations:'disabled'});
+            await page.addScriptTag({path:require.resolve('axe-core/axe.min.js')});
+            const violations=await page.evaluate(async()=> (await window.axe.run('.signup-execution-timeline',{runOnly:{type:'tag',values:['wcag2a','wcag2aa']}})).violations.map(v=>v.id));
+            assert.deepEqual(violations,[],`Execution evidence accessibility ${width}`);
+          }else if(inputComparisonProof){
             const inputs=room.getByRole('region',{name:'Signup input comparison'}).first();
             await inputs.getByText('Unresolved mapping',{exact:true}).waitFor();
             const assistantCard=inputs.locator('details').filter({hasText:'Assistant creation callback'});
