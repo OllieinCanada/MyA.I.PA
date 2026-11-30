@@ -191,10 +191,12 @@ async function main() {
       if(errorProof){
         await panel.getByRole('button',{name:'Inspect Harbour Electrical',exact:true}).click();
         const room=panel.getByRole('region',{name:'Setup analysis for Harbour Electrical'}),summary=room.locator('.control-room-summary');
-        const expectedCode=sourceDiagnosisProof?'P2028':purchaseAuthProof?'PROVISIONING_AUTHORIZATION_INVALID':'ETIMEDOUT';
+        const expectedCode=receiptProof?'PROVISIONING_RECEIPT_SAVE_FAILED':sourceDiagnosisProof?'P2028':purchaseAuthProof?'PROVISIONING_AUTHORIZATION_INVALID':'ETIMEDOUT';
         await summary.getByText(new RegExp(expectedCode)).waitFor();
-        assert.match(await summary.innerText(),assistantProof?/Needs attention · Assistant creation/:/Needs attention · Number purchase request/);
-        if(sourceDiagnosisProof)assert.match(await summary.innerText(),/Synthetic transaction expired/);
+        if(receiptProof)await summary.getByText(/Synthetic database completion transaction expired/).waitFor();
+        assert.match(await summary.innerText(),receiptProof?/Needs attention · Number purchased · completion receipt save failed/:assistantProof?/Needs attention · Assistant creation/:/Needs attention · Number purchase request/);
+        if(receiptProof){assert.match(await summary.innerText(),/HTTP 500/);assert.doesNotMatch(await summary.innerText(),/ETIMEDOUT|HTTP 504/);}
+        else if(sourceDiagnosisProof)assert.match(await summary.innerText(),/Synthetic transaction expired/);
         else if(purchaseAuthProof)assert.match(await summary.innerText(),/signed provisioning request was rejected/);
         else{assert.match(await summary.innerText(),/HTTP 504/);assert.match(await summary.innerText(),assistantProof?/Synthetic assistant request timed out; outcome unknown/:/Synthetic purchase request timed out; outcome unknown/);}
         const station=room.getByRole('navigation',{name:'Setup station status'}).getByRole('button',{name:assistantProof?/Assistant & script/:/^Number/});
