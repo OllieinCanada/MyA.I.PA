@@ -630,6 +630,18 @@
       "type": "operational",
       "checkName": "operational_health",
       "firstDetectedAt": "2026-11-29T20:58:00.769Z"
+    },
+    "issue:operational_health:public_df54cd84711c53450a838e38151e61f4": {
+      "lifecycleId": "public_e51f0c8f45a8b265520bdfbf",
+      "type": "operational",
+      "checkName": "operational_health",
+      "firstDetectedAt": "2026-12-01T02:49:41.849Z"
+    },
+    "issue:operational_health:public_c7475a317238a89ed5c26e64642eb944": {
+      "lifecycleId": "public_ff7855b2a1a934984862acc6",
+      "type": "operational",
+      "checkName": "operational_health",
+      "firstDetectedAt": "2026-12-01T02:49:41.849Z"
     }
   }
 }
