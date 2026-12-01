@@ -1,6 +1,7 @@
 'use strict';
 const crypto=require('node:crypto');
 const MESSAGES=Object.freeze({
+ PROVISIONING_RECEIPT_SAVE_FAILED:'A successful provider result could not be saved as completed. Reconcile the existing resource; do not repeat the provider action.',
  MAKE_MODULE_INPUT_INVALID:'Make rejected a module’s inputs before that module could execute. Inspect the captured parameter names. This does not establish the outcome of earlier requests.',
  MAKE_MODULE_DATA_INVALID:'A Make module could not process its input data. Inspect its captured detail; this is not proof of a provider rejection.',
  PROVISIONING_REQUIRED_INPUT_INVALID:'Required signup fields are missing, invalid or conflicting. Inspect the named input checks. Provider work remains blocked for this request.',

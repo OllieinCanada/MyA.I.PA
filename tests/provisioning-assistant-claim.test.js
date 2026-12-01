@@ -24,7 +24,7 @@ const args=(prisma,execute,kind='vapi-assistant')=>({prisma,kind,idempotencyKey:
 test('assistant claim uses a 15-second deadline, two-second admission and transaction-local lock bound only',async()=>{
  const f=fixture({claimMs:12173});let creates=0;const input=args(f.prisma,async()=>{creates++;return {assistantId:'synthetic-only'};});
  await runProvisioningStep(input);assert.equal(creates,1);
- assert.deepEqual(f.calls.map(c=>c.options),[{maxWait:2000,timeout:15000},{timeout:10000},undefined]);
+ assert.deepEqual(f.calls.map(c=>c.options),[{maxWait:2000,timeout:15000},{timeout:10000},{maxWait:5000,timeout:15000}]);
  assert.deepEqual(f.calls[0].sql,["SET LOCAL lock_timeout = '5s'"]);
  assert.equal(f.calls[1].sql.length+f.calls[2].sql.length,0);
  assert.equal((await runProvisioningStep(input)).reused,true);assert.equal(creates,1);

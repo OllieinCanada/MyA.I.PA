@@ -47,7 +47,7 @@ function checkpoint(record = {}) {
   else if (record.reviewRequired || /review/.test(record.status || '')) { label = 'Waiting for admin review'; nextAction = 'Review the exact signup and resolve its recorded blocker. Do not automatically approve or retry it.'; }
   else if (/error|failed|partial/.test(record.status || '')) label = `Needs attention · ${current?.working || 'checking setup'}`;
   const assistantError=mode==='working'?(assistantFailure(record)||purchaseFailure(record)):null;
-  if(assistantError){label='Needs attention · '+(assistantError.stage==='number'?'Number purchase request':'Assistant creation');nextAction=assistantError.nextAction;}
+  if(assistantError){label='Needs attention · '+(assistantError.code==='PROVISIONING_RECEIPT_SAVE_FAILED'?assistantError.label:assistantError.stage==='number'?'Number purchase request':'Assistant creation');nextAction=assistantError.nextAction;}
   if (mode === 'ready') label = 'Setup ready';
   if (mode === 'paused') label = 'Deliberately paused / inactive service';
   if (mode === 'closed') label = 'Closed or superseded';
@@ -78,7 +78,14 @@ function businessInfo(record = {}) {
   return Object.fromEntries(Object.keys(EDIT_FIELDS).map(key => [key, String(record[key] || '')]));
 }
 function infoRevision(record) { return hash(businessInfo(record)); }
-function trackerRow(record, now = Date.now()) {
+function stationSummary(record, checkpoint) {
+  // Project only saved-record checks, with no receipt/provider reads. A ready
+  // label alone must not turn missing purchase or routing evidence green.
+  return projectSetup(record).groups.map(({id,title,checks})=>({id,title,
+    state:checkpoint.failure?.stage===id || checks.some(check=>check.state==='blocked') ? 'blocked'
+      :checks.length && checks.every(check=>check.state==='verified'||check.state==='optional')?'verified':'pending'}));
+}
+function trackerRow(record, now = Date.now(), { compact = false } = {}) {
   const c = checkpoint(record), tracking = record.onboardingTracker || {};
   const timer = validTracking(tracking) && tracking.signature === progressSignature(record) ? iso(tracking.timerStartedAt) : null;
   const elapsedMs = timer ? Math.max(0, now - Date.parse(timer)) : null;
@@ -92,11 +99,11 @@ function trackerRow(record, now = Date.now()) {
     stalled: active && elapsedMs != null && elapsedMs >= STALL_MS,
     alertQueuedAt: validTracking(tracking) && record.onboardingStallAlertEpisode === episodeKey(tracking) ? iso(record.onboardingStallAlertQueuedAt) : null,
     editable: validAttempt(record.signupAttemptId) && !['closed', 'inactive'].includes(c.mode),
-    info: businessInfo(record), infoRevision: infoRevision(record), setup: projectSetup(record),
+    infoRevision: infoRevision(record), ...(compact ? { stationSummary: stationSummary(record,c) } : { info: businessInfo(record), setup: projectSetup(record) }),
     publishing: 'admin_record_only', identityProtected: true };
 }
-function dashboard(records = [], now = Date.now()) {
-  const rows = records.map(record => trackerRow(record, now));
+function dashboard(records = [], now = Date.now(), options = {}) {
+  const rows = records.map(record => trackerRow(record, now, options));
   rows.sort((a, b) => Number(b.stalled) - Number(a.stalled) || Number(b.active) - Number(a.active) || (Date.parse(b.signedUpAt) || 0) - (Date.parse(a.signedUpAt) || 0));
   return { generatedAt: new Date(now).toISOString(), stallAfterMinutes: 10, pollIntervalSeconds: 60,
     summary: { active: rows.filter(r => r.active).length, stalled: rows.filter(r => r.stalled).length,
@@ -218,15 +225,27 @@ function registerTrackerRoutes({ app, requireAdmin, isAllowedOrigin, list, save,
   app.get('/api/admin/signup-tracker', requireAdmin, async (req, res) => {
     res.set('Cache-Control', 'no-store');
     try {
-      const result = dashboard(list());
+      const compact = req.query?.view === 'summary';
+      const result = dashboard(list(), Date.now(), { compact });
       if (observations) {
         try {
           result.formObservations = await observations();
-          result.rows = result.rows.map(row => ({ ...row, formObservation: result.formObservations.rows.find(item => item.linkedAttemptId === row.attemptId) || null }));
+          if (!compact) result.rows = result.rows.map(row => ({ ...row, formObservation: result.formObservations.rows.find(item => item.linkedAttemptId === row.attemptId) || null }));
         } catch (_) { result.formObservations = { rows: [], coverage: { unavailable: true } }; }
       }
       res.json({ ok: true, ...result });
     } catch (_) { res.status(503).json({ error: 'Signup tracker is unavailable; coverage is unknown.' }); }
+  });
+  app.get('/api/admin/signup-tracker/:attemptId/details', requireAdmin, async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (!validAttempt(req.params.attemptId)) return res.status(400).json({ error: 'Invalid signup reference.' });
+    try {
+      const matches = list().filter(r => r.signupAttemptId === req.params.attemptId);
+      if (matches.length !== 1) return res.status(409).json({ error: 'Exactly one saved signup must match.' });
+      const row = trackerRow(matches[0]);
+      if (observations) row.formObservation = (await observations()).rows.find(item => item.linkedAttemptId === row.attemptId) || null;
+      res.json({ ok: true, row });
+    } catch (_) { res.status(503).json({ error: 'Signup details are unavailable; coverage is unknown.' }); }
   });
   app.get('/api/admin/signup-tracker/:attemptId/setup', requireAdmin, async (req, res) => {
     res.set('Cache-Control', 'no-store');

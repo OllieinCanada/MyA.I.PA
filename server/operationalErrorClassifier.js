@@ -200,6 +200,15 @@ function result(details, category, overrides = {}) {
 
 function classifyOperationalError(error = {}, context = {}) {
   const details = providerDetails(error, context);
+  if (error.provisioningReceiptSaveFailed === true || details.code === 'PROVISIONING_RECEIPT_SAVE_FAILED') {
+    return result({...details, provider:'DATABASE'}, 'provisioning_receipt_save', {
+      reasonCode:'PROVISIONING_RECEIPT_SAVE_FAILED', retryable:false,
+      reason:'The provider operation succeeded, but its completion receipt could not be saved.',
+      whatFailed:'Saving the provisioning completion receipt failed',
+      impact:'An existing provider resource needs reconciliation; later setup remains unverified.',
+      nextAction:'Verify the existing resource and reconcile the exact signup receipt. Do not buy another number or replay signup.',
+    });
+  }
   const readiness=require('./smsDispatchReadiness').safeReadinessDiagnostic(error.readinessDiagnostic);
   if(readiness&&error.code===readiness.code)return result({...details,provider:'MYAIPA',code:readiness.code,status:readiness.httpStatus},'sms_backend_readiness',{
     reasonCode:readiness.code,providerLabel:'My AI PA SMS backend',retryable:false,

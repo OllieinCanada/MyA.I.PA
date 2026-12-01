@@ -9,8 +9,8 @@ const { pipeline } = require('node:stream/promises');
 const { Readable, Transform } = require('node:stream');
 const EXPECTED = 'e2246ba91d22345bc3d017586c09ede52d9df180b1eeb480f050445f1cad84e2';
 const URL = 'https://get.enterprisedb.com/postgresql/postgresql-18.6-5-windows-x64-binaries.zip';
-async function prepareTools() {
-  const root = path.join(process.env.LOCALAPPDATA, 'MyAIPA', 'Toolchains', 'Postgres18.6');
+async function prepareTools({ root = path.join(process.env.LOCALAPPDATA, 'MyAIPA', 'Toolchains', 'Postgres18.6') } = {}) {
+  if (!path.isAbsolute(root)) throw Error('An absolute task-owned PostgreSQL cache path is required');
   fs.mkdirSync(root, { recursive: true });
   const archive = path.join(root, 'postgresql-18.6-5-windows-x64-binaries.zip');
   function digest(file) { return new Promise((resolve, reject) => { const hash = crypto.createHash('sha256'); fs.createReadStream(file).on('data', b => hash.update(b)).on('error', reject).on('end', () => resolve(hash.digest('hex'))); }); }

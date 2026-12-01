@@ -30,6 +30,14 @@ test('tracker reads require admin and are non-mutating, private and non-cacheabl
   assert.equal(data.rows.length, 2); assert.equal(data.summary.stalled, 1);
   assert.equal(JSON.stringify(rows), snapshot); assert.doesNotMatch(JSON.stringify(data), /private@example|5550101|billing-do-not-change/);
 });
+test('summary polling excludes detailed setup and loads one exact record on demand',async()=>{
+ const before=JSON.stringify(rows),summary=await (await fetch(base+'/api/admin/signup-tracker?view=summary',{headers:headers()})).json();
+ assert.ok(summary.rows.every(r=>!Object.hasOwn(r,'setup')&&!Object.hasOwn(r,'info')));
+ const url=base+'/api/admin/signup-tracker/'+id+'/details';assert.equal((await fetch(url)).status,401);
+ const r=await fetch(url,{headers:headers()}),body=await r.json();assert.equal(r.headers.get('cache-control'),'no-store');
+ assert.equal(body.row.attemptId,id);assert.ok(body.row.setup);assert.ok(body.row.info);assert.equal(JSON.stringify(rows),before);
+ assert.equal((await fetch(base+'/api/admin/signup-tracker/not-valid/details',{headers:headers()})).status,400);
+});
 test('detailed setup analysis is admin-only, no-store and performs no saved-state mutations',async()=>{
  const url=base+'/api/admin/signup-tracker/'+id+'/setup',before=JSON.stringify(rows);
  assert.equal((await fetch(url)).status,401);const r=await fetch(url,{headers:headers()}),body=await r.json();

@@ -132,7 +132,7 @@ test('query/header path preserves duplicate and restart protection in 20 isolate
 });
 function renderCurrentCode(message){
  let expression=buildSafeFailureCodeMapping(9).slice(2,-2);
- for(let depth=0;depth<=15;depth++){
+ for(let depth=0;depth<=18;depth++){
   if(expression==='"PROVIDER_REQUEST_FAILED"')return 'PROVIDER_REQUEST_FAILED';
   const m=/^if\(contains\(9\.error\.message; "([^"\\]+)"\); "([A-Z0-9_]+)"; ([\s\S]+)\)$/.exec(expression);
   assert.ok(m,'Only the fixed generated grammar is interpreted, not arbitrary Make expressions');
@@ -140,8 +140,9 @@ function renderCurrentCode(message){
  }
  throw Error('FIXED_MAPPING_DEPTH_EXCEEDED');
 }
-test('generic HTTP failures and unmapped DB codes are indistinguishable in the current fixed Make error mapping',()=>{
- for(const input of ['400 Bad Request','401 Unauthorized','403 Forbidden','429 Too Many Requests','500 Internal Server Error','502 Bad Gateway','503 Service Unavailable','P2024','P2028','ETIMEDOUT'])assert.equal(renderCurrentCode(input),'PROVIDER_REQUEST_FAILED',input);
+test('generic HTTP failures stay unconfirmed while explicit database and receipt codes survive the fixed mapping',()=>{
+ for(const input of ['400 Bad Request','401 Unauthorized','403 Forbidden','429 Too Many Requests','500 Internal Server Error','502 Bad Gateway','503 Service Unavailable','ETIMEDOUT'])assert.equal(renderCurrentCode(input),'PROVIDER_REQUEST_FAILED',input);
+ for(const code of ['P2024','P2028','PROVISIONING_RECEIPT_SAVE_FAILED'])assert.equal(renderCurrentCode(code),code);
  // Existing specific refusals still survive when Make actually supplies the body text.
  assert.equal(renderCurrentCode('Invalid provisioning key.'),'PROVISIONING_AUTH_INVALID');
  assert.equal(renderCurrentCode('Invalid signed provisioning request.'),'PROVISIONING_AUTHORIZATION_INVALID');

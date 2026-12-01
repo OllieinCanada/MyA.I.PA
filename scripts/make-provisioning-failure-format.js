@@ -25,6 +25,9 @@ const CODE_CASES = Object.freeze([
   ["registered signup context", "PROVISIONING_CONTEXT_NOT_REGISTERED"],
   ["Invalid provisioning key", "PROVISIONING_AUTH_INVALID"],
   ["Invalid signed provisioning request", "PROVISIONING_AUTHORIZATION_INVALID"],
+  ["PROVISIONING_RECEIPT_SAVE_FAILED", "PROVISIONING_RECEIPT_SAVE_FAILED"],
+  ["P2028", "P2028"],
+  ["P2024", "P2024"],
 ].map((entry) => Object.freeze(entry)));
 
 function stageFor(moduleId) {
@@ -34,11 +37,12 @@ function stageFor(moduleId) {
   return STAGES[moduleId];
 }
 
-function buildSafeFailureCodeMapping(moduleId) {
+function buildSafeFailureCodeMapping(moduleId, { previous = false } = {}) {
   stageFor(moduleId);
   let expression = '"PROVIDER_REQUEST_FAILED"';
   for (let index = CODE_CASES.length - 1; index >= 0; index -= 1) {
     const [needle, code] = CODE_CASES[index];
+    if (previous && ['PROVISIONING_RECEIPT_SAVE_FAILED','P2028','P2024'].includes(code)) continue;
     expression = `if(contains(${moduleId}.error.message; "${needle}"); "${code}"; ${expression})`;
   }
   return `{{${expression}}}`;
@@ -54,12 +58,12 @@ function failureEnvelope(moduleId, providerCode) {
   };
 }
 
-function buildFailureBody(moduleId) {
+function buildFailureBody(moduleId, { previous = false } = {}) {
   const marker = "__MYAIPA_FIXED_FAILURE_CODE_MAPPING__";
   // JSON-escape static values first; then insert trusted IML verbatim. Make evaluates
   // the expression before JSON parsing. Escaping its quotes here breaks the response.
   return JSON.stringify(failureEnvelope(moduleId, marker))
-    .replace(marker, buildSafeFailureCodeMapping(moduleId));
+    .replace(marker, buildSafeFailureCodeMapping(moduleId, { previous }));
 }
 
 function inspectFailureBodyTemplate(body, moduleId) {

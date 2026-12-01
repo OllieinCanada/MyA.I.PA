@@ -35,7 +35,7 @@ function renderGeneratedBody(body, moduleId, message) {
   const mapping = buildSafeFailureCodeMapping(moduleId);
   assert.ok(body.includes(mapping));
   function evaluate(expression, depth = 0) {
-    assert.ok(depth <= 15);
+    assert.ok(depth <= 18);
     if (expression === '"PROVIDER_REQUEST_FAILED"') return "PROVIDER_REQUEST_FAILED";
     const match = /^if\(contains\((9|25|28)\.error\.message; "([^"\\]+)"\); "([A-Z0-9_]+)"; ([\s\S]+)\)$/.exec(expression);
     assert.ok(match, "Only the fixed contains/if grammar is allowed");
@@ -48,6 +48,9 @@ function renderGeneratedBody(body, moduleId, message) {
 }
 
 const cases = [
+  ["PROVISIONING_RECEIPT_SAVE_FAILED", "PROVISIONING_RECEIPT_SAVE_FAILED"],
+  ["P2028", "P2028"],
+  ["P2024", "P2024"],
   ["UND_ERR_SOCKET", "UND_ERR_SOCKET"],
   ["UND_ERR_CONNECT_TIMEOUT", "UND_ERR_CONNECT_TIMEOUT"],
   ["ECONNRESET", "ECONNRESET"],

@@ -56,6 +56,7 @@ const path = require("path");
 const { Readable } = require("stream");
 const Stripe = require("stripe");
 const { prisma } = require("./prisma");
+const { receiptFailureEnvelope } = require('./provisioningResultEvidence');
 const { createPendingSignupVerificationStore, tokenHash: hashPendingSignupToken } = require("./pendingSignupVerifications");
 const { createSignupAttemptStore, deriveSignupStatusAccess } = require("./signupAttemptStore");
 const { assertSignupOpen, isClosedSignup, signupBusinessKey } = require("./signupBusinessIdentity");
@@ -117,7 +118,7 @@ const {
 const {
   canRemoveSignupAlias,
   findSignupDashboardExistingKey,
-  findSignupReminderKey,
+  createSignupReminderLookup,
   getSignupAliases,
   getSignupDashboardKey,
   normalizeSignupSubmissionId,
@@ -6241,7 +6242,7 @@ async function getStripeTrialsDashboard() {
 }
 
 function mergeSignupDashboardWithTrialReminders(dashboardStore = {}, reminderStore = {}) {
-  const combinedStore = withoutBillingAliases(dashboardStore);
+  const { store: combinedStore, findKey } = createSignupReminderLookup(dashboardStore);
 
   // Reading the dashboard must not mutate signup state. Previously this loop
   // called upsertSignupDashboardRecord(), which rewrote updatedAt on every
@@ -6249,7 +6250,7 @@ function mergeSignupDashboardWithTrialReminders(dashboardStore = {}, reminderSto
   // status. Merge reminder metadata in memory and preserve the signup status.
   for (const reminder of Object.values(reminderStore)) {
     if (!reminder?.subscriptionId) continue;
-    const existingKey = findSignupReminderKey(combinedStore, reminder);
+    const existingKey = findKey(reminder);
     // Orphan/ambiguous billing reminders must not manufacture an incomplete
     // customer signup or overwrite another subscription belonging to its owner.
     if (!existingKey) continue;
@@ -19245,6 +19246,8 @@ app.use((err, req, res, _next) => {
       providerStatus: err.providerStatus || err.upstreamStatus });
     if (diagnostic.providerCode) body.code = diagnostic.providerCode;
     if (diagnostic.providerStatus) body.providerStatus = diagnostic.providerStatus;
+    const receiptFailure = receiptFailureEnvelope(err);
+    if (receiptFailure) Object.assign(body, receiptFailure);
   }
   if (Number.isInteger(err.upstreamStatus) && err.upstreamStatus >= 400 && err.upstreamStatus <= 599) {
     body.upstreamStatus = err.upstreamStatus;

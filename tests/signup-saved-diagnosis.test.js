@@ -171,6 +171,7 @@ test('actual import error path saves mapping checkpoint before the response and 
     const { safelyRecordSignupBug, runtimeBugStage, shouldCaptureRuntimeBug, listSignupBugs } = require('../server/signupBugHistory');
     let handler, errorHandler, captures = 0, transactions = 0, complete = 0, status;
     const ctx = { Object, String, Number, Error, process: { env: {} }, console: { warn() {}, error() {} },
+      receiptFailureEnvelope: require('../server/provisioningResultEvidence').receiptFailureEnvelope,
       app: { post: (_path, ...handlers) => { handler = handlers.at(-1); }, use: fn => { errorHandler = fn; } },
       requireProvisioningKey() {}, requireProvisioningAuthorization() {}, asyncRoute: fn => fn,
       provisioningRequestTrace:require('../server/provisioningRequestTrace').createProvisioningRequestTrace({write(){}}),
