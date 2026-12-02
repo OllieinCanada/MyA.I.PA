@@ -7,9 +7,9 @@ const QUESTIONS = Object.freeze({
   automatic: 'Should I send this request to the team now?',
 });
 
-function confirmationConversationPolicy(mode) {
+function confirmationConversationPolicy(mode, { combined = true } = {}) {
   if (!Object.hasOwn(QUESTIONS, mode)) throw new Error('CONFIRMATION_WORKFLOW_REQUIRED');
-  if (mode === 'automatic') return `ONE RECAP AND TEXT PERMISSION:
+  if (mode === 'automatic' && combined) return `ONE RECAP AND TEXT PERMISSION:
 - Once the required details are collected, give one brief recap of the job type, work, location and timing. End that same turn with exactly: "Is that right, and may I text the team and send your confirmation to [the full caller number]?" Replace the bracketed phrase with this call's number, never an example or the owner's number. Ask this one question, then stop speaking and wait.
 - The trusted number for this call is {{customer.number}}. Read its digits individually, grouped naturally in threes and fours; do not read it as a large quantity, omit digits, or invent a number. If it is unavailable, do not guess or claim you can text another number.
 - Speak prices naturally in dollars and cents, preserving the exact saved amount and whether it is a visit fee or an hourly rate. For example, $125.50 is "one hundred twenty-five dollars and fifty cents", not individual digits or "one twenty-five fifty". Examples are pronunciation only, never substitute rates. Keep parts, assessment and estimate qualifications; never invent a total.
@@ -18,7 +18,9 @@ function confirmationConversationPolicy(mode) {
 - Only a fresh, clear yes to the current complete question permits the notification tool. Set workDetailsConfirmed true only after that approval of the current work and location. A refusal stops submission. A correction or uncertainty requires an updated short recap, the same combined question with the correct number, and fresh approval.
 - If the result explicitly proves a pre-execution rejection with actionAttempted false, needsClarification true and errorCode FRESH_SEND_CONFIRMATION_REQUIRED, one clarification and fresh approval is allowed. Never retry accepted, timed-out, unknown or already-completed outcomes. Do not reuse another yes, loop or claim success without a verified tool result.`;
   const question = QUESTIONS[mode];
-  const purpose = 'Explain before the recap that this saves a draft for review, not a text message.';
+  const purpose = mode === 'automatic'
+    ? 'Explain before the recap that submission includes owner and caller confirmation texts.'
+    : 'Explain before the recap that this saves a draft for review, not a text message.';
   return `SEPARATE RECAP AND PERMISSION:
 - ${purpose} Read back the current request and end with "Is that right?" Then stop speaking and wait for the caller. A yes to this recap confirms details only; do not invoke the tool yet.
 - Resolve corrections or missing details and repeat the corrected recap before continuing. Once the current details are confirmed, ask exactly: "${question}" as a standalone assistant turn. Do not append the permission question to the long recap, pricing, another question or a closing sentence. Stop speaking and wait for a fresh, clear caller answer.

@@ -90,3 +90,26 @@ test('actual assistant creation marks only fresh assistants; old deterministic-n
   else {assert.equal(r.notificationMode,undefined);assert.equal(created,undefined);}
  }
 });
+
+test('exact previous automatic template stays verifiable without trusting arbitrary old prompts or changed business facts',()=>{
+ const f=fixture();const {automaticExpectedConfig}=require('../server/newSignupAutomaticNotifications');
+ const old=automaticExpectedConfig(f.config,f.live.id,f.signup.twilioPhoneNumber,{combined:false});
+ const input={expectedConfig:f.config,liveAssistant:structuredClone({...old,id:f.live.id}),durableReceipt:{data:f.receipt},assistantId:f.live.id};
+ const result=assessSignupAssistantContentWithReceipt(input);
+ assert.equal(result.passed,true);assert.equal(result.verificationSource,'durable_legacy_automatic_signup_receipt');
+ input.liveAssistant.model.messages[0].content+=' Unexpected custom instruction.';
+ assert.equal(assessSignupAssistantContentWithReceipt(input).passed,false);
+ input.liveAssistant=structuredClone({...old,id:f.live.id});input.expectedConfig=buildExpectedSignupAssistantConfig({...f.signup,businessName:'Changed business'}, {resourceName:'fixture-agent-7'});
+ assert.equal(assessSignupAssistantContentWithReceipt(input).passed,false);
+});
+
+test('residential automatic prompt and receipt verification remain idempotent across setup reads',async()=>{
+ const f=fixture();const payload={...f.signup,businessType:'Electrical',specializations:['Residential']};
+ f.config=buildExpectedSignupAssistantConfig(payload,{resourceName:'fixture-agent-7'});
+ f.live={...f.config,id:f.signup.vapiAssistantId,metadata:{myaipaSignupNotifications:MARKER}};
+ const options={...f.options,assistant:f.live};
+ await provisionNewSignupAutomaticNotifications(options);
+ const again=await provisionNewSignupAutomaticNotifications({...options,assistant:f.live});
+ assert.equal(again.reused,true);
+ assert.equal(assessSignupAssistantContentWithReceipt({expectedConfig:f.config,liveAssistant:f.live,durableReceipt:{data:f.receipt},assistantId:f.live.id}).passed,true);
+});
