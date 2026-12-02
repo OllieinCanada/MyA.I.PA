@@ -19,7 +19,8 @@ Object.assign(process.env,inherited,{
   VAPI_API_KEY:'synthetic-vapi-only',TWILIO_ACCOUNT_SID:'AC'+'a'.repeat(32),TWILIO_AUTH_TOKEN:'b'.repeat(32),
   TWILIO_FROM_NUMBER:'+12895550100',VAPI_VOICE_SIGNUP_SMS_FROM:'+12895550100',
   SMS_SUPPRESSION_API_KEY:'isolated-chain-suppression-key',SMS_SUPPRESSION_CHECK_URL:'https://api.myaipa.test/api/integrations/sms/suppression/check',
-  SMS_NOTIFICATION_DISPATCH_ENABLED:'true',
+  SMS_NOTIFICATION_DISPATCH_ENABLED:'true',SMS_AUTOMATIC_NOTIFICATION_ENABLED:'true',SMS_AUTOMATIC_NOTIFICATION_BUSINESS_IDS:'[]',
+  VAPI_WEBHOOK_SECRET:'isolated-chain-webhook-secret',
   TWILIO_STATUS_CALLBACK_URL:'https://api.myaipa.test/api/webhooks/twilio/message-status',
   STRIPE_SECRET_KEY:'sk_test_isolated_fake_only',STRIPE_PRICE_ID:'price_isolated',TRIAL_USAGE_LIMIT_ENABLED:'false',
   VAPI_AUTO_SYNC_ENABLED:'false',TRIAL_REMINDER_DISABLE:'true',MISSED_CALL_ALERT_ENABLED:'false',DAILY_DIGEST_ENABLED:'false',
@@ -160,7 +161,7 @@ app.post('/__local-chain',localDrillLimiter,async(req,res)=>{
     if(action==='inspect'){
       const rows=await prisma.runtimeStore.findMany({where:{key:{startsWith:PREFIX+'count:'}}});
       const file=path.join(process.env.DATA_DIR,'signup-dashboard.json');
-      return res.json({counts:Object.fromEntries(rows.map(r=>[r.key.slice((PREFIX+'count:').length),r.data.value])),dashboard:fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{},attempts:await prisma.signupAttempt.findMany(),jobs:await prisma.runtimeStore.findMany({where:{key:{startsWith:'signup-setup-job:v1:'}}})});
+      return res.json({assistants:await inventory('assistant'),counts:Object.fromEntries(rows.map(r=>[r.key.slice((PREFIX+'count:').length),r.data.value])),dashboard:fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{},attempts:await prisma.signupAttempt.findMany(),jobs:await prisma.runtimeStore.findMany({where:{key:{startsWith:'signup-setup-job:v1:'}}})});
     }
     res.sendStatus(400);
   }catch(error){res.status(500).json({code:error.code||'CHAIN_FAILED',message:error.message});}
