@@ -122,7 +122,7 @@
     "server/signupActivationPreview.js": "e2d774ff038bc2195d09a23c4daa63bfa5cc44be840fe60bbdf9399320611f3a",
     "server/automaticAssistantConnectionPlan.js": "42004ce088feb539426b3bc52fcf736d2fcd9e742fde87b2e7df1acdd3c039a3",
     "server/serviceIntakePrompt.js": "ecae2e4379cfb408cb3840a0146cff4bb0792f48f37f51d4cd4ef1d6dc9243c0",
-    "server/confirmationConversationPolicy.js": "4896fd407b6ee60f7c56541ec9b1bf14dd9888b59266ec8f938a1df4a06ac4fe",
+    "server/confirmationConversationPolicy.js": "a5ab94325af98a60156d28b26862c9b61c95dee84ec4387b6daa14ceea74a9e7",
     "server/compositeCallNotifications.js": "746f8c3395480278e209304eef194f7b423472c68ca0b0da6602a479aeea23be",
     "server/incidentInvestigationBridge.js": "06b9d43752e95c2bccedefd78350a662c5483ef107a9eb5e041eefbbdfd0eb3b",
     "server/operationalErrorClassifier.js": "198553dfc0679b1bb1293a01099124706b1069923a0643651173b49c82fb5365",
@@ -154,7 +154,9 @@
     "server/automaticNotificationActivationEvidence.js": "113f2a7b1d0e5fc5585afb2a5c92d956d080f238e898485a2ac2563307a74cf0",
     "scripts/activate-confirmed-notifications.js": "8747cdd10ffdbc3d8152540d754227822f4b57f6fcf45e9d4b7e0fc6c7417f31",
     "server/newSignupAutomaticNotifications.js": "5308132958b7a12d47cbe9eb4aff35311a8c1d53de52633aa3b75165fca3eb70",
-    "server/automaticConfirmationPrompt.js": "d25d4ac82f0c97fb16f6ee13aeae36b5bd8521d4e4ae6a51f3995fa33a7190b2"
+    "server/automaticConfirmationPrompt.js": "c85f164d079383d461f6983b1536ca475ad257a12bf805e463f61a91e5d9714f",
+    "server/automaticCallNotifications.js": "714bc7ccd0fe3f887a3de22351c8c5f580fb7eaa76e425db4045f104fb0c41d8",
+    "server/combinedCallConfirmation.js": "6794c091a6d5a07e34b79d0dd73f0b6bdd3ecd771749c9cdf32adbdcc701e310"
   },
   "signupReceiptHardeningContinuation": {
     "baseRelease": "ab5d61a7d7403205a93eb34e146cd74e49635fbe",

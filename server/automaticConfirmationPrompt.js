@@ -6,8 +6,8 @@ const intakeStart='## MYAIPA CONFIRMED SERVICE INTAKE',intakeEnd='## END MYAIPA 
 function automaticConfirmationPrompt(prompt,name){
  const end='## END MYAIPA ISOLATED SMS ROUTING';
  if(prompt.split(PROMPT_MARKER).length!==2||prompt.split(end).length!==2||prompt.indexOf(end)<prompt.indexOf(PROMPT_MARKER))throw Error('AUTOMATIC_CONNECTION_PROMPT_REVIEW_REQUIRED');
- // Keep the existing server-recognized confirmation sentence exactly. A novel
- // question would sound reasonable but fail the deterministic admission guard.
+ // Use the exact combined sentence recognized by the automatic route, with
+ // the actual caller number. Legacy draft tools retain their separate guard.
  const block=`## MYAIPA AUTOMATIC CONFIRMATION\n${confirmationConversationPolicy('automatic')}\nOnly after clear caller approval, call ${name} once. A refusal before submission prevents it; a correction requires a new read-back and approval. Never ask for manual operator approval. Do not retry an unknown outcome. Provider acceptance is not delivery. Report the tool result honestly; never promise delivery or claim submission if it failed.\n## END MYAIPA AUTOMATIC CONFIRMATION`;
  let updated=prompt.slice(0,prompt.indexOf(PROMPT_MARKER))+block+prompt.slice(prompt.indexOf(end)+end.length);
  // The shared intake policy intentionally remains draft-only for legacy tools.
@@ -25,6 +25,7 @@ function automaticConfirmationPrompt(prompt,name){
    updated=updated.replace(INTAKE_POLICY,policy);
  }
  if(['Should I save this request for review?','spoken yes never authorizes','saved for manual review','An authenticated human must'].some(text=>updated.includes(text)))throw Error('AUTOMATIC_CONNECTION_PROMPT_REVIEW_REQUIRED');
+ updated=updated.replace("After additions are finished, follow the current workflow's separate recap, confirmation and standalone permission question.","After additions are finished, follow the current workflow's one combined recap and text-permission question, including this call's full number.");
  return updated;
 }
 module.exports={automaticConfirmationPrompt};

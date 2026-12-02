@@ -19,8 +19,8 @@ test('partial restored HTTP evidence cannot clear live or full recovery predicat
 });
 test('canonical pinned dependencies are exact; corruption refused',()=>{
  const pins=require('../scripts/restored-http-pins.json'),sha=require('../scripts/composite-recovery-fixture').sha;
- assert.equal(pins.reviewedHead,BASE_HEAD);assert.equal(Object.keys(pins.sha256).length,70);
- for(const file of ['server/newSignupAutomaticNotifications.js','server/automaticConfirmationPrompt.js'])assert.ok(pins.sha256[file],'Automatic signup runtime dependencies must remain exact-source pinned');
+ assert.equal(pins.reviewedHead,BASE_HEAD);assert.equal(Object.keys(pins.sha256).length,71);
+ for(const file of ['server/newSignupAutomaticNotifications.js','server/automaticConfirmationPrompt.js','server/combinedCallConfirmation.js'])assert.ok(pins.sha256[file],'Automatic signup runtime dependencies must remain exact-source pinned');
  for(const file of ['server/provisioningResultEvidence.js','server/signupDashboardIdentity.js'])assert.ok(pins.sha256[file],'New receipt and identity dependencies must remain exact-source pinned');
  for(const file of ['server/signupExecutionEvidence.js','server/signupExecutionCapture.js','server/signupExecutionWorkbook.js','server/makeExecutionError.js'])assert.ok(pins.sha256[file]);
  for(const file of ['server/provisioningRequestTrace.js','server/signupProvisioningContext.js','server/signupFailureDiagnosis.js','server/signupInputComparison.js'])assert.ok(pins.sha256[file]);

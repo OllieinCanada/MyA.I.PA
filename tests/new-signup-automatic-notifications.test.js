@@ -29,7 +29,7 @@ test('new setup installs one automatic tool, preserves endCall and business deta
  assert.equal(f.live.model.tools[0].server,undefined);assert.equal(f.live.server.url,f.options.webhookUrl);
  assert.ok(f.live.serverMessages.includes('tool-calls'));
  assert.equal(f.live.model.tools.length,1);assert.equal(f.live.model.tools[0].type,'function');
- const prompt=f.live.model.messages[0].content;assert.match(prompt,/Should I send this request to the team now\?/);
+ const prompt=f.live.model.messages[0].content;assert.match(prompt,/Is that right, and may I text the team and send your confirmation to/);
  assert.doesNotMatch(prompt,/Should I save this request for review|Phone tools cannot send texts/);assert.match(prompt,/Synthetic Electric 7/);
  assert.equal(assessSignupAssistantContentWithReceipt({expectedConfig:f.config,liveAssistant:f.live,durableReceipt:{data:f.receipt},assistantId:f.live.id}).passed,true);
  const again=await provisionNewSignupAutomaticNotifications({...f.options,assistant:f.live});assert.equal(again.reused,true);assert.equal(patches,1);
@@ -61,7 +61,7 @@ for(const n of [7,8])test('new business '+n+' automatically sends to its owner a
  const call={id:'fixture-call-'+n,assistantId:f.live.id,phoneNumberId:f.signup.vapiPhoneNumberId,customer:{number:'+19055550999'}};
  const posts=[],env={SMS_AUTOMATIC_NOTIFICATION_ENABLED:'true',SMS_NOTIFICATION_DISPATCH_ENABLED:'true',SMS_AUTOMATIC_NOTIFICATION_BUSINESS_IDS:'[51]',TWILIO_ACCOUNT_SID:'AC'+'0'.repeat(32),TWILIO_AUTH_TOKEN:'INERT'};
  const options={prisma:f.db.db,authenticated:true,env,readContext,suppressionChecker:async()=>false,
-  message:{timestamp:Date.now(),call,toolCallList:[{}],artifact:{messages:[{role:'bot',message:'Should I send this request to the team now?'},{role:'user',message:'Yes please.'}]}},
+  message:{timestamp:Date.now(),call,toolCallList:[{}],artifact:{messages:[{role:'bot',message:'Callback request. Is that right, and may I text the team and send your confirmation to +19055550999?'},{role:'user',message:'Yes please.'}]}},
   toolCall:{id:'tool-'+n,name:toolName(f.live.id,f.signup.twilioPhoneNumber),parameters:{businessName:'untrusted',requestType:'message',name:'Fixture Caller',message:'Synthetic callback request',pricingDiscussed:false}},
   fetchImpl:async(url,request)=>{posts.push(Object.fromEntries(new URLSearchParams(request.body)));return {ok:true,status:201,json:async()=>({sid:'SM'+String(posts.length).padStart(32,'0'),status:'queued'})};}};
  assert.equal((await readContext(call)).automaticSignupEnrolled,true);

@@ -172,3 +172,26 @@ for(const kind of ['expired','archived','wrong-owner','wrong-business','wrong-as
  if(kind==='unknown-trial-end')f.signup.subscriptionStatus='trialing';
  await assert.rejects(f.read(),/eligibility_unproven/);
 });
+
+const combined = number => 'Repair at 10 Example Road tomorrow. Is that right, and may I text the team and send your confirmation to '+number+'?';
+for (const number of ['+1 (905) 555-0102', '905 555 0102', 'one nine zero five five five five zero one zero two']) test('combined recap permits both texts with the authenticated caller number: '+number,async()=>{
+ const f=fixture();f.options.message.artifact.messages=[{role:'bot',message:combined(number)},{role:'user',message:'Yes please.'}];
+ const result=await f.run();assert.equal(result.complete,true);assert.equal(result.deliveryProven,false);
+ assert.deepEqual(f.posts.map(p=>p.To),[context.owner,call.customer.number]);
+ await f.run();assert.equal(f.posts.length,2);
+});
+for (const [label,question,reply,tail] of [
+ ['owner number',combined(context.owner),'Yes.',[]],
+ ['missing number',combined(''),'Yes.',[]],
+ ['pricing only','The visit fee is one hundred dollars. Would you like to continue?','Yes.',[]],
+ ['recap only','Repair at 10 Example Road. Is that right?','Yes.',[]],
+ ['refusal',combined(call.customer.number),'No.',[]],
+ ['correction',combined(call.customer.number),'Yes, but change the street.',[]],
+ ['uncertainty',combined(call.customer.number),'Maybe.',[]],
+ ['later withdrawal',combined(call.customer.number),'Yes.',[{role:'user',message:'Wait.'}]],
+ ['consumed answer',combined(call.customer.number),'Yes.',[{role:'user',message:'Yes.'}]],
+ ['intervening question',combined(call.customer.number),'Yes.',[{role:'bot',message:'Anything else?'}]],
+]) test('combined consent blocks '+label+' with zero writes or sends',async()=>{
+ const f=fixture();f.options.message.artifact.messages=[{role:'bot',message:question},{role:'user',message:reply},...tail];
+ assert.equal((await f.run()).complete,false);assert.equal(f.posts.length,0);assert.equal(f.gate.rows.size,0);
+});
