@@ -61,3 +61,9 @@ test('real HTTP rejects unauthenticated requests and mounted-auth proof refuses 
  const alias=express();alias.post(['/voice','/alias'],(_req,res)=>res.sendStatus(204));alias.post('/voice',auth);assert.equal(webhookAuthIsMounted(alias,'/voice',auth),false);
  const all=express();all.all('/voice',(_req,res)=>res.sendStatus(204));all.post('/voice',auth);assert.equal(webhookAuthIsMounted(all,'/voice',auth),false);
 });
+
+test('malformed authorization is refused independently of the expected secret text',async()=>{
+ const f=reader();delete f.e.assistant.server.secret;f.e.assistant.server.headers={Authorization:'Basic fixture'};
+ f.deps.getVapiWebhookSecret=()=>'invalid-auth-format';const e=await f.read();
+ assert.equal(e.webhookAuthenticationEnforced,false);assert.equal(e.webhookVerified,false);
+});

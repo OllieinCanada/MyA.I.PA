@@ -151,7 +151,7 @@
     "server/provisioningResultEvidence.js": "b829b0685b30d5a6a3fcd5645566bd2779e074dbcb51389cdae2397b40e917e0",
     "server/signupDashboardIdentity.js": "8ec1dd11dbb9b36f2d5e307b8999c4bd52d3244a900e6ff9fef2f4afaaec3f1d",
     "server/automaticNotificationActivation.js": "59feac3e25a3272b8c3f771df5c2d90136248a6e7fec5a258d46b7a6cffe6776",
-    "server/automaticNotificationActivationEvidence.js": "92562466841e6e02b7653ae4e22c9e273d9673ccc648312691360f52bd597b00",
+    "server/automaticNotificationActivationEvidence.js": "113f2a7b1d0e5fc5585afb2a5c92d956d080f238e898485a2ac2563307a74cf0",
     "scripts/activate-confirmed-notifications.js": "8747cdd10ffdbc3d8152540d754227822f4b57f6fcf45e9d4b7e0fc6c7417f31"
   },
   "signupReceiptHardeningContinuation": {

@@ -32,7 +32,7 @@ async function readAutomaticActivationEvidence(target, after=false) {
   const server=phone.server?.url?phone.server:assistant.server;
   const headers=Object.entries(server?.headers||{}),values=[server?.secret,phone.serverUrlSecret,headers.find(([k])=>k.toLowerCase()==='x-vapi-secret')?.[1]].filter(v=>v!=null);
   const bearer=headers.find(([k])=>k.toLowerCase()==='authorization')?.[1];
-  if(bearer!=null)values.push(typeof bearer==='string'&&/^Bearer\s+/i.test(bearer)?bearer.replace(/^Bearer\s+/i,''):'invalid-auth-format');
+  if(bearer!=null)values.push(typeof bearer==='string'&&/^Bearer\s+/i.test(bearer)?bearer.replace(/^Bearer\s+/i,''):null);
   const credentialMismatch=values.some(v=>typeof v!=='string'||!safeEqualString(v,secret));
   const webhookAuthenticationEnforced=Boolean(secret&&server?.url===TRIAL_USAGE_GATE_WEBHOOK_URL&&isWebhookAuthEnforced()===true&&(server.headers==null||typeof server.headers==='object'&&!Array.isArray(server.headers))&&!credentialMismatch);
   const webhookVerified=webhookAuthenticationEnforced&&values.length>0;
