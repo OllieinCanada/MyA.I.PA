@@ -6,7 +6,7 @@ test('pending number message appears before the setup progress panel',()=>{
   const dom=new JSDOM(verificationProgressMarkup());
   try{
     const message=dom.window.document.querySelector('#signup-number-wait');
-    assert.equal(message.textContent.trim(),'AI forwarding number will appear here');
+    assert.equal(message.querySelector('p').textContent.trim(),'Your AI number is on its way');
     assert.equal(message.nextElementSibling.id,'signup-progress-panel');
   }finally{dom.window.close();}
 });

@@ -54,7 +54,8 @@ describe("approved signed forwarding-link entry", () => {
     global.fetch.mockResolvedValue({ ok: true, json: async () => ({ forwarding: { ...forwarding, lineType, rule: { activationMethod: "MANUAL", destinationDigits: "2895550199", humanInstructions: ["Use provider settings for unanswered calls only."], warnings: [], supported: false } } }) });
     await mount();
     expect(container.querySelector(".forwarding-activate")).toBeNull();
-    expect(container.textContent).toContain("Copy forwarding number");
+    expect(container.querySelector(".onboarding-boundary").textContent).toContain("carrier’s instructions");
+    expect(container.textContent).toContain("Copy number");
     expect(container.textContent).toContain("Use provider settings for unanswered calls only.");
     expect(container.querySelector(".onboarding-instructions").open).toBe(false);
   });

@@ -371,7 +371,7 @@ describe("intuitive signup presentation", () => {
       />
     ));
 
-    expect(container.textContent).toContain("Your My AI PA number is ready");
+    expect(container.textContent).toContain("Your receptionist is ready");
     expect(container.textContent).toContain("Test your receptionist now");
     expect(container.querySelector('a[href="tel:+12895550123"]')).not.toBeNull();
     expect(container.textContent).not.toMatch(/Optional secure billing|Launch checklist/i);

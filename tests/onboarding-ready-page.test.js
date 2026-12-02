@@ -14,14 +14,14 @@ test('verified number then uppercase label then practice, exact dialog and suppl
   assert.equal(doc.querySelector('#verification-title').textContent, copy.readyTitle);
   const number = doc.querySelector('.onboarding-number');
   assert.equal(number.firstElementChild.textContent, '+1 (289) 555-0199');
-  assert.equal(number.children[1].textContent, 'THIS IS YOUR NEW RECEPTIONIST PHONE NUMBER');
+  assert.equal(number.children[1].textContent, 'YOUR AI PHONE NUMBER');
   assert.equal(number.nextElementSibling.className, 'onboarding-test');
   assert.equal(doc.querySelector('#verification-description').textContent, copy.practice);
-  assert.match(doc.querySelector('.onboarding-info p').textContent, /Changed can be made/);
+  assert.match(doc.querySelector('.onboarding-info p').textContent, /Edit anytime/);
   assert.doesNotMatch(doc.body.textContent, /Practice is optional|After your call, look for both texts/);
   const call = [...doc.querySelectorAll('a')].find(link => link.textContent.includes(copy.callReceptionist));
   assert.equal(call.getAttribute('href'), 'tel:+12895550199');
-  assert.equal(doc.querySelectorAll('a[href="tel:+19057885488"]').length, 2);
+  assert.equal(doc.querySelectorAll('a[href="tel:+19057885488"]').length, 1);
   const actions = [...doc.querySelectorAll('.onboarding-stage-one .onboarding-primary,.onboarding-stage-one .onboarding-secondary')];
   assert.equal(actions[2].textContent, copy.editDetails);
   assert.equal(actions.at(-1).textContent, copy.forwardingAction);

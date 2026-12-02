@@ -132,7 +132,6 @@ export default function OnboardingWizard({ assignedNumber = "", setupUrl = "", f
   return <main className="onboarding-page forwarding-onboarding">
     <div className="onboarding-shell">
       <header className="onboarding-header"><MyAiPaBrand className="onboarding-brand forwarding-brand" markClassName="onboarding-brand-mark forwarding-brand-mark" /></header>
-      {step !== 3 || editor ? <OnboardingSupport /> : null}
       <nav className="onboarding-progress" aria-label="Receptionist setup stages"><ol>{copy.steps.map((label, index) => <li key={label} data-step={index + 1}>
         <button type="button" aria-current={step === index + 1 ? "step" : undefined} onClick={() => moveTo(index + 1)}><span className="onboarding-step-number">{index + 1}</span><span>{label}</span></button>
       </li>)}</ol></nav>
@@ -142,21 +141,21 @@ export default function OnboardingWizard({ assignedNumber = "", setupUrl = "", f
       </> : <>
         {step === 1 ? <>
           <section className="onboarding-panel onboarding-stage-one" aria-labelledby="onboarding-title">
-            <h1 className="onboarding-title" id="onboarding-title" tabIndex={-1} ref={heading}>Your <span className="onboarding-title-brand">My AI PA</span> number is ready</h1>
+            <h1 className="onboarding-title" id="onboarding-title" tabIndex={-1} ref={heading}>{copy.readyTitle}</h1>
             {number ? <>
               <div className="onboarding-number" aria-label="Assigned My AI PA number">
                 <a className="onboarding-number-value" href={`tel:${number}`}><OnboardingIcon name="phone" /><span>{displayPhone(number)}</span></a>
                 <p className="onboarding-number-label">{copy.numberLabel}</p>
-                <button type="button" className="onboarding-secondary" onClick={() => copyValue(number, "number")}><OnboardingIcon name="copy" />{copied === "number" ? "Copied" : copy.copyNumber}</button>
+                <button type="button" className="onboarding-secondary" aria-label={copied === "number" ? "Number copied" : copy.copyNumber} data-copy-label={copied === "number" ? "Copied" : "Copy"} onClick={() => copyValue(number, "number")}><OnboardingIcon name="copy" />{copied === "number" ? "Copied" : copy.copyNumber}</button>
               </div>
               <section className="onboarding-test" aria-labelledby="onboarding-test-title">
                 <h2 id="onboarding-test-title">{copy.testTitle}</h2>
                 <p>{copy.practice}</p>
                 <div className="onboarding-info"><span className="onboarding-info-icon" tabIndex={0} role="img" aria-label={copy.testScope} title={copy.testScope}>i</span><p>{active || !forwarding ? copy.editInfo : copy.testInfo}</p></div>
-                <a className="onboarding-primary" href={`tel:${number}`}><OnboardingIcon name="phone" />{copy.callReceptionist}</a>
-                <button type="button" className="onboarding-secondary" onClick={() => openEditor()}><OnboardingIcon name="edit" />{copy.editDetails}</button>
+                <p className="onboarding-test-scope">Live test calls use normal minutes and texts.</p>
+                <div className="onboarding-test-actions"><a className="onboarding-primary" href={`tel:${number}`}><OnboardingIcon name="phone" />{copy.callReceptionist}</a>
+                <button type="button" className="onboarding-secondary" onClick={() => openEditor()}><OnboardingIcon name="edit" />{copy.editDetails}</button></div>
               </section>
-              <p className="onboarding-ready-next">{copy.readyForForwarding}</p>
               <button type="button" className="onboarding-primary onboarding-forward-cta" onClick={() => moveTo(2)}>{copy.forwardingAction}</button>
             </> : <p className="onboarding-loading" role="status">{loading ? "Opening your assigned number…" : "Open your current secure setup link to see your assigned number."}</p>}
           </section>
@@ -165,7 +164,6 @@ export default function OnboardingWizard({ assignedNumber = "", setupUrl = "", f
         </> : null}
         {step === 2 ? <>
           <section className="onboarding-panel onboarding-stage-two" aria-labelledby="onboarding-title">
-            <p className="onboarding-eyebrow">{copy.goingLive}</p>
             <h1 className="onboarding-title" id="onboarding-title" tabIndex={-1} ref={heading}>{copy.forwardingTitle}</h1>
             <p>{copy.forwardingDescription}</p>
             {number ? <div className="onboarding-number">
@@ -174,6 +172,7 @@ export default function OnboardingWizard({ assignedNumber = "", setupUrl = "", f
               <details className="onboarding-instructions" open={helpOpen} onToggle={event => setHelpOpen(event.currentTarget.open)}>
                 <summary>{copy.instructions}</summary>
                 <div className="onboarding-instructions-content">
+                  <p>{copy.confirmation}</p><p>{copy.timing}</p><p><strong>{copy.desktopTitle}</strong> {copy.desktopCopy}</p>
                   {rule ? <>
                     <ol>{(rule.humanInstructions || []).map((text, index) => <li key={index}>{text}</li>)}</ol>
                     {rule.timing ? <><p>{rule.timing.customerCopy}</p><p>{rule.timing.adjustmentCopy}</p></> : null}
@@ -188,13 +187,10 @@ export default function OnboardingWizard({ assignedNumber = "", setupUrl = "", f
                 </div>
               </details>
             </div> : null}
-            {dialUri ? <a className="onboarding-primary onboarding-forward-cta forwarding-activate" href={dialUri} onClick={recordDialerOpened}><OnboardingIcon name="phone" />{copy.forwardingAction}</a>
+            <div className="onboarding-forward-actions">{dialUri ? <a className="onboarding-primary onboarding-forward-cta forwarding-activate" href={dialUri} onClick={recordDialerOpened}><OnboardingIcon name="phone" />{copy.forwardingAction}</a>
               : <button type="button" className="onboarding-primary onboarding-forward-cta" disabled={numberConflict} onClick={() => setHelpOpen(true)}><OnboardingIcon name="phone" />{copy.forwardingAction}</button>}
-            <button type="button" className="onboarding-secondary" onClick={() => copyValue(setupCode, "code")} disabled={!setupCode}><OnboardingIcon name="copy" />{copied === "code" ? "Copied" : rule?.activationDialString ? copy.copyCode : "Copy forwarding number"}</button>
-            <p className="onboarding-confirmation">{copy.confirmation}</p>
-            <p className="onboarding-timing">{copy.timing}</p>
-            <aside className="onboarding-note"><OnboardingIcon name="computer" /><div><h2>{copy.desktopTitle}</h2><p>{copy.desktopCopy}</p></div></aside>
-            <aside className="onboarding-note onboarding-boundary"><span className="onboarding-info-icon" aria-hidden="true">!</span><p>{copy.activationBoundary}</p></aside>
+            <button type="button" className="onboarding-secondary onboarding-copy-code" onClick={() => copyValue(setupCode, "code")} disabled={!setupCode}><OnboardingIcon name="copy" />{copied === "code" ? "Copied" : rule?.activationDialString ? copy.copyCode : "Copy number"}</button></div>
+            <aside className="onboarding-note onboarding-boundary"><span className="onboarding-info-icon" aria-hidden="true">!</span><p>{dialUri ? copy.activationBoundary : "Use your carrier’s instructions to activate forwarding."}</p></aside>
             <button type="button" className="onboarding-primary" onClick={() => moveTo(3)}>{copy.continueReminders}<span aria-hidden="true">→</span></button>
             {active ? <details className="onboarding-deactivation"><summary>Turn off / view disable instructions</summary><p>{rule?.deactivationDialString ? `Dial ${rule.deactivationDialString} from your business phone.` : "Use your phone company’s unanswered-call settings. We will not guess a disable command for this service."}</p></details> : null}
           </section>
