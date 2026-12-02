@@ -18162,7 +18162,8 @@ registerActivationControl({app,requireAdmin,limiter:adminSignupRepairProcessRate
  actorHash:req=>hasValidAdminSession(req)?crypto.createHash('sha256').update('signup-verified-setup-session:v1\0')
   .update(parseCookies(req)[ADMIN_SESSION_COOKIE]).digest('hex'):'',service:activationControl});
 const {createAutomaticNotificationActivation,registerAutomaticNotificationActivation}=require('./automaticNotificationActivation');
-const readAutomaticActivationEvidence=require('./automaticNotificationActivationEvidence').createActivationEvidenceReader({listSignupDashboardRecords,isClosedSignup,assertBusinessEditorLifecycle,requestVapiResource,readTrialGateConfiguration,prisma,getVapiWebhookSecret,TRIAL_USAGE_GATE_WEBHOOK_URL,safeEqualString});
+const readAutomaticActivationEvidence=require('./automaticNotificationActivationEvidence').createActivationEvidenceReader({listSignupDashboardRecords,isClosedSignup,assertBusinessEditorLifecycle,requestVapiResource,readTrialGateConfiguration,prisma,getVapiWebhookSecret,TRIAL_USAGE_GATE_WEBHOOK_URL,safeEqualString,
+  isWebhookAuthEnforced:()=>require('./automaticNotificationActivationEvidence').webhookAuthIsMounted(app,new URL(TRIAL_USAGE_GATE_WEBHOOK_URL).pathname,requireVapiWebhookKey)});
 const automaticNotificationActivation=createAutomaticNotificationActivation({prisma,fence:signupAssociationFence,
   readEvidence:readAutomaticActivationEvidence,getRelease:()=>process.env.RENDER_GIT_COMMIT,
   patchAssistant:(id,body)=>requestVapiResource(`assistant/${encodeURIComponent(id)}`,{method:'PATCH',body,readRetries:false,signal:AbortSignal.timeout(10000)}),
@@ -18172,7 +18173,7 @@ const automaticNotificationActivation=createAutomaticNotificationActivation({pri
   verifyApplied:async(e,after)=>{
     const fresh=await readAutomaticActivationEvidence({businessId:e.businessId,signupAttemptId:e.signup.signupAttemptId},true);
     const {isDeepStrictEqual}=require('node:util');
-    return fresh.webhookVerified&&fresh.gate?.status==='active'&&fresh.gate.businessId===e.businessId
+    return fresh.webhookAuthenticationEnforced===true&&fresh.gate?.status==='active'&&fresh.gate.businessId===e.businessId
       &&fresh.gate.assistantId===after.id&&fresh.gate.phoneNumberId===e.phone.id
       &&fresh.gate.subscriptionId===fresh.signup.subscriptionId
       &&isDeepStrictEqual(fresh.assistant.model,after.model)

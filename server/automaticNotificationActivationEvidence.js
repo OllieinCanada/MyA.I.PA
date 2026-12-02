@@ -1,6 +1,10 @@
 'use strict';
 const {digest}=require('./signupAssociationRepair');
-function createActivationEvidenceReader({listSignupDashboardRecords,isClosedSignup,assertBusinessEditorLifecycle,requestVapiResource,readTrialGateConfiguration,prisma,getVapiWebhookSecret,TRIAL_USAGE_GATE_WEBHOOK_URL,safeEqualString}) {
+function webhookAuthIsMounted(app,path,authenticate) {
+ const routes=(app?._router?.stack||[]).filter(s=>s.route?.path===path&&s.route.methods?.post);
+ return typeof authenticate==='function'&&routes.length===1&&routes[0].route.stack?.[0]?.handle===authenticate;
+}
+function createActivationEvidenceReader({listSignupDashboardRecords,isClosedSignup,assertBusinessEditorLifecycle,requestVapiResource,readTrialGateConfiguration,prisma,getVapiWebhookSecret,TRIAL_USAGE_GATE_WEBHOOK_URL,safeEqualString,isWebhookAuthEnforced=()=>false}) {
 async function readAutomaticActivationEvidence(target, after=false) {
   const records=listSignupDashboardRecords();
   const matches=records.filter(s=>!isClosedSignup(s)&&s.businessId===target.businessId&&s.signupAttemptId===target.signupAttemptId);
@@ -26,7 +30,13 @@ async function readAutomaticActivationEvidence(target, after=false) {
   if(mappings.some(m=>m.businessId!==target.businessId)||!bindings.every(([type,value])=>mappings.filter(m=>m.matchType===type&&m.matchValue===value).length===1))throw Error('Automatic notification mapping conflict');
   const secret=getVapiWebhookSecret();
   const server=phone.server?.url?phone.server:assistant.server;
-  const webhookVerified=Boolean(secret&&server?.url===TRIAL_USAGE_GATE_WEBHOOK_URL&&safeEqualString(server?.secret||'',secret));
+  const headers=Object.entries(server?.headers||{}),values=[server?.secret,phone.serverUrlSecret,headers.find(([k])=>k.toLowerCase()==='x-vapi-secret')?.[1]].filter(v=>v!=null&&v!=='');
+  const bearer=headers.find(([k])=>k.toLowerCase()==='authorization')?.[1];
+  if(bearer!=null)values.push(typeof bearer==='string'&&/^Bearer\s+/i.test(bearer)?bearer.replace(/^Bearer\s+/i,''):'invalid-auth-format');
+  const credentialMismatch=values.some(v=>typeof v!=='string'||!safeEqualString(v,secret));
+  const webhookAuthenticationEnforced=Boolean(secret&&server?.url===TRIAL_USAGE_GATE_WEBHOOK_URL&&isWebhookAuthEnforced()===true&&!credentialMismatch);
+  const webhookVerified=webhookAuthenticationEnforced&&values.length>0;
+  const webhookCredentialEvidence=webhookVerified?'matched':webhookAuthenticationEnforced?'not_disclosed':'unproven';
   let legacyTool=null;
   if(!after){
     const ids=assistant.model?.toolIds;
@@ -38,8 +48,8 @@ async function readAutomaticActivationEvidence(target, after=false) {
   }
   const finalSignup=await assertBusinessEditorLifecycle(signup);
   if(digest(finalSignup)!==digest(signup))throw Error('Automatic notification signup changed during inspection');
-  return {businessId:target.businessId,signup,assistant,phone,gate,legacyTool,webhookVerified,gateWebhookUrl:TRIAL_USAGE_GATE_WEBHOOK_URL};
+  return {businessId:target.businessId,signup,assistant,phone,gate,legacyTool,webhookVerified,webhookAuthenticationEnforced,webhookCredentialEvidence,gateWebhookUrl:TRIAL_USAGE_GATE_WEBHOOK_URL};
 }
 return readAutomaticActivationEvidence;
 }
-module.exports={createActivationEvidenceReader};
+module.exports={createActivationEvidenceReader,webhookAuthIsMounted};

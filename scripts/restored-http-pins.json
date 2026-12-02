@@ -87,7 +87,7 @@
   "sha256": {
     "scripts/run-composite-recovery-ci.js": "9a3c2069cb268c25d8add52cbf4884d076cca9a7f4e8db55b9d4ee3d60d4c4ae",
     "scripts/composite-recovery-fixture.js": "46085044ab3ef3df77401c0c7f954691206ea52d5d71893a5f7ed1f02cd1d4e7",
-    "server/index.js": "37a61ab2e2b398da4ff2f92a5aa049981325ab51a090596165c49d4ba2fb3d7c",
+    "server/index.js": "67bb1e055b89bd38e10b3e6870c194306c8384752dcb68cc8e724c33a3d44c9d",
     "server/provisioningRequestTrace.js": "4b417465c2ea5898a9b868b95921e0b07f54cd7de593fc72c39d13e7685b3c4a",
     "server/signupFailureDiagnosis.js": "1894fb8efeeccbeb999923d4430944466dd21e23105a358af8e8007b2d1c7f75",
     "server/signupExecutionEvidence.js": "dc367c0a76623b15cfcca94f609a38445be3e15b23ee65efe58483778b18a25f",
@@ -120,7 +120,7 @@
     "server/signupActivationEvidence.js": "683b139dce181d72507f62225990d8fe04ca11250e0b94517c24a07e39913478",
     "server/signupActivationSave.js": "ba9c565929bcee0654ccf4acc30be98d38162c7ff68b24a599806dda70177700",
     "server/signupActivationPreview.js": "e2d774ff038bc2195d09a23c4daa63bfa5cc44be840fe60bbdf9399320611f3a",
-    "server/automaticAssistantConnectionPlan.js": "551c919d1ca21c122e4f63c6dab594ffedc01827771ccd912eac3fc3e3578e8d",
+    "server/automaticAssistantConnectionPlan.js": "364473e2c49ee16a5681072094e915bcdfc969776b3680e9094a0421a8f70e05",
     "server/serviceIntakePrompt.js": "ecae2e4379cfb408cb3840a0146cff4bb0792f48f37f51d4cd4ef1d6dc9243c0",
     "server/confirmationConversationPolicy.js": "4896fd407b6ee60f7c56541ec9b1bf14dd9888b59266ec8f938a1df4a06ac4fe",
     "server/compositeCallNotifications.js": "746f8c3395480278e209304eef194f7b423472c68ca0b0da6602a479aeea23be",
@@ -150,8 +150,8 @@
     "server/smsSuppression.js": "a32968a7ab0a0513b061d47f04fde340bd8890ce115f975204ae2c240fd30ab7",
     "server/provisioningResultEvidence.js": "b829b0685b30d5a6a3fcd5645566bd2779e074dbcb51389cdae2397b40e917e0",
     "server/signupDashboardIdentity.js": "8ec1dd11dbb9b36f2d5e307b8999c4bd52d3244a900e6ff9fef2f4afaaec3f1d",
-    "server/automaticNotificationActivation.js": "0597dab6e04899df17b4fffc7ac4cf4167ab945f9314ffcf23049792678f7774",
-    "server/automaticNotificationActivationEvidence.js": "59fb2505b9eb66b12bbd26aebdbe6ef4126ce2d310356568f1d2857dbbe17251",
+    "server/automaticNotificationActivation.js": "59feac3e25a3272b8c3f771df5c2d90136248a6e7fec5a258d46b7a6cffe6776",
+    "server/automaticNotificationActivationEvidence.js": "20914fd7057f44f71181d642799cb80d697e30d81bbc82d43448443697bf58b5",
     "scripts/activate-confirmed-notifications.js": "8747cdd10ffdbc3d8152540d754227822f4b57f6fcf45e9d4b7e0fc6c7417f31"
   },
   "signupReceiptHardeningContinuation": {
@@ -172,5 +172,9 @@
     "baseRelease": "bb2d81c3d3b9e4ff8c65138d30bd4f8d4ea015f1",
     "previousIndexSha256": "22295418b1ae046db0d7aa4ff81c29a1f82b15ea753cd4302ae6af1fc1f7c9b9",
     "scope": "Candidate admin-session-bound preview/apply/inspect publication with server-owned identity evidence, durable no-retry intent and guarded gate snapshot readback. Runtime settings remain separately managed and no live activation or delivery proof is implied. These current candidate source pins require fresh exact-head CI and review; historical fixture pins are unchanged."
+  },
+  "activationAuthenticationProofContinuation": {
+    "baseRelease": "dbc432f626b83b89ef8bb70286f709d872d95525",
+    "scope": "Candidate validates the mounted backend authentication boundary while explicitly reporting undisclosed provider credential values as unverified. Visible mismatches remain refused. Phone routes, credentials, account eligibility, dispatch fencing and historical fixture pins are unchanged; requires fresh exact-head CI."
   }
 }

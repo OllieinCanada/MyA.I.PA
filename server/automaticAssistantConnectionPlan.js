@@ -9,7 +9,7 @@ const {fingerprintAssistantContent}=require('./signupAssistantVerification');
 const intakeStart='## MYAIPA CONFIRMED SERVICE INTAKE',intakeEnd='## END MYAIPA CONFIRMED SERVICE INTAKE';
 
 // Local preparation only: no provider client, writes, flags or dispatch.
-function prepareAutomaticAssistantConnection({assistant,legacyTool,phone,signup,businessId,gate,gateWebhookUrl='',webhookVerified=false}) {
+function prepareAutomaticAssistantConnection({assistant,legacyTool,phone,signup,businessId,gate,gateWebhookUrl='',webhookVerified=false,webhookAuthenticationEnforced=false}) {
  const refuse=()=>{throw Error('AUTOMATIC_CONNECTION_IDENTITY_UNPROVEN');};
  const legacyToolId=legacyTool?.id;
  const bindings=Object.fromEntries((legacyTool?.environmentVariables||[]).map(v=>[v.name,v.value]));
@@ -24,7 +24,7 @@ function prepareAutomaticAssistantConnection({assistant,legacyTool,phone,signup,
  const exactGate=gate?.status==='active'&&gate.businessId===businessId&&gate.assistantId===assistant.id
   &&gate.phoneNumberId===phone.id&&gate.phoneNumber===phone.number&&Boolean(signup.subscriptionId)&&gate.subscriptionId===signup.subscriptionId;
  const serverUrl=phone.server?.url||phone.serverUrl||'';
- const protectedRoute=!phone.assistantId&&!phone.squadId&&exactGate&&webhookVerified===true
+ const protectedRoute=!phone.assistantId&&!phone.squadId&&exactGate&&(webhookVerified===true||webhookAuthenticationEnforced===true)
   &&/^https:\/\//.test(gateWebhookUrl)&&serverUrl===gateWebhookUrl&&gate.assistantSnapshot
   &&fingerprintAssistantContent(gate.assistantSnapshot)===fingerprintAssistantContent(assistant);
  if(phone.squadId||!(phone.assistantId===assistant.id&&!serverUrl||protectedRoute))refuse();
@@ -63,12 +63,12 @@ function prepareAutomaticAssistantConnection({assistant,legacyTool,phone,signup,
  const missing=[];
  if(!['trial','paid'].includes(lifecycle.state))missing.push('verified_normal_account_eligibility');
  if(!exactGate)missing.push('normal_active_phone_gate');
- if(!webhookVerified)missing.push('authenticated_webhook_configuration');
+ if(webhookVerified!==true&&webhookAuthenticationEnforced!==true)missing.push('authenticated_webhook_configuration');
  return {candidatePrepared:true,applyAllowed:false,liveTestAllowed:false,missingPrerequisites:missing,
    notificationMode:'automatic_after_caller_approval',existingDraftsWillBeSent:false,
    maximumMessagesPerNewApprovedCall:{owner:1,customer:1},
    preparedFor:{businessId,signupAttemptId:signup.signupAttemptId||null,assistantId:assistant.id,phoneNumberId:phone.id},
-   sourceFingerprint:crypto.createHash('sha256').update(JSON.stringify({assistant,legacyTool,phone,signup,businessId,gate,gateWebhookUrl,webhookVerified})).digest('hex'),
+   sourceFingerprint:crypto.createHash('sha256').update(JSON.stringify({assistant,legacyTool,phone,signup,businessId,gate,gateWebhookUrl,webhookVerified,webhookAuthenticationEnforced})).digest('hex'),
    configurationProposal:{enableOnlyAfterSeparateApproval:['SMS_AUTOMATIC_NOTIFICATION_ENABLED','SMS_NOTIFICATION_DISPATCH_ENABLED'],
      targetAllowlistBusinessId:businessId,preserveUnrelatedAllowlistEntries:true},
    toolName:name,assistantPatch:{model},requiresGateSnapshotRefresh:Boolean(protectedRoute),

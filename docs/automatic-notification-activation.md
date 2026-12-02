@@ -68,3 +68,16 @@ reviewed digest. Apply obtains a fresh session-bound preview and refuses
 changed source or release. Operations are serialized, never automatically
 retried, and do not edit environment settings or initiate calls/messages.
 The workflow is manual and main-only; pull requests cannot consume its secret.
+
+## Webhook authentication evidence
+
+Activation verifies that the one POST voice route mounts the normal webhook
+authenticator first and that the backend has a configured expected secret.
+Visible provider credentials must match it. Provider responses can omit
+credential values; that omission is reported as `providerCredentialValueVerified:
+false`, while backend authentication remains enforced. Existing phone routes
+and credentials are preserved. This proves the authentication boundary is
+enforced, not the value of an undisclosed provider credential or delivery.
+The separately authorized fresh-call test remains necessary for end-to-end
+verification. Missing guards, duplicate or misordered routes, missing backend
+authority and visible mismatches refuse activation.

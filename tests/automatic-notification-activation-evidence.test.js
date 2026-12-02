@@ -8,7 +8,7 @@ function reader(){
  const deps={listSignupDashboardRecords:()=>records,isClosedSignup:s=>s.closed===true,assertBusinessEditorLifecycle:async s=>s,
   requestVapiResource:async path=>path.startsWith('assistant/')?e.assistant:path.startsWith('phone-number/')?e.phone:path.startsWith('call?')?calls:path==='tool/legacy'?e.legacyTool:{id:'end',type:'endCall'},
   readTrialGateConfiguration:async()=>e.gate,prisma:{business:{findUnique:async()=>({id:7,settings:{ownerPhone:e.signup.ownerPhone}})},vapiBusinessMapping:{findMany:async()=>mappings}},
-  getVapiWebhookSecret:()=> 'inert-fixture-secret',TRIAL_USAGE_GATE_WEBHOOK_URL:'https://fixture.invalid/voice',safeEqualString:(a,b)=>a===b};
+  getVapiWebhookSecret:()=> 'inert-fixture-secret',isWebhookAuthEnforced:()=>true,TRIAL_USAGE_GATE_WEBHOOK_URL:'https://fixture.invalid/voice',safeEqualString:(a,b)=>a===b};
  return {...f,records,calls,mappings,deps,read:()=>create(deps)(f.target)};
 }
 test('server reader derives the complete exact evidence without accepting caller models',async()=>{
@@ -36,4 +36,26 @@ test('explicit pagination cannot be treated as a complete idle-call inventory',a
 test('lifecycle is rechecked after provider reads and late source changes refuse',async()=>{
  const f=reader();let n=0;f.deps.assertBusinessEditorLifecycle=async s=>++n===1?s:{...s,subscriptionStatus:'canceled'};
  await assert.rejects(f.read(),/signup changed/);assert.equal(n,2);
+});
+
+test('provider credential omission stays explicitly unverified while mounted backend authentication is enforced',async()=>{
+ const f=reader();delete f.e.phone.assistantId;f.e.phone.server={url:'https://fixture.invalid/voice'};
+ f.e.gate.assistantSnapshot=structuredClone(f.e.assistant);
+ const e=await f.read();assert.equal(e.webhookVerified,false);assert.equal(e.webhookAuthenticationEnforced,true);assert.equal(e.webhookCredentialEvidence,'not_disclosed');
+ const p=require('../server/automaticAssistantConnectionPlan').prepareAutomaticAssistantConnection(e);assert.deepEqual(p.missingPrerequisites,[]);assert.equal(p.candidatePrepared,true);
+});
+test('a missing guard, missing backend authority or visible mismatched credentials never establishes protection',async()=>{
+ for(const change of [f=>f.deps.isWebhookAuthEnforced=()=>false,f=>f.deps.getVapiWebhookSecret=()=>'',f=>f.e.assistant.server.secret='wrong',f=>f.e.assistant.server.headers={'x-vapi-secret':'wrong'}]){
+  const f=reader();change(f);const e=await f.read();assert.equal(e.webhookAuthenticationEnforced,false);assert.equal(e.webhookVerified,false);
+ }
+});
+test('real HTTP rejects unauthenticated requests and mounted-auth proof refuses duplicate or misordered routes',async()=>{
+ const express=require('express'),{once}=require('node:events'),{webhookAuthIsMounted}=require('../server/automaticNotificationActivationEvidence');
+ const app=express();let executions=0;const auth=(req,res,next)=>req.get('x-vapi-secret')==='inert-fixture-secret'?next():res.sendStatus(401);
+ app.post('/voice',auth,(_req,res)=>{executions++;res.sendStatus(204)});
+ assert.equal(webhookAuthIsMounted(app,'/voice',auth),true);assert.equal(webhookAuthIsMounted(app,'/other',auth),false);
+ const server=app.listen(0,'127.0.0.1');await once(server,'listening');const url='http://127.0.0.1:'+server.address().port+'/voice';
+ try{assert.equal((await fetch(url,{method:'POST'})).status,401);assert.equal(executions,0);assert.equal((await fetch(url,{method:'POST',headers:{'x-vapi-secret':'wrong'}})).status,401);assert.equal(executions,0);assert.equal((await fetch(url,{method:'POST',headers:{'x-vapi-secret':'inert-fixture-secret'}})).status,204);assert.equal(executions,1);}finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
+ app.post('/voice',(_req,res)=>res.sendStatus(204));assert.equal(webhookAuthIsMounted(app,'/voice',auth),false);
+ const other=express();other.post('/voice',(_req,_res,next)=>next(),auth);assert.equal(webhookAuthIsMounted(other,'/voice',auth),false);
 });
