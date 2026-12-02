@@ -45,7 +45,7 @@ test('provider credential omission stays explicitly unverified while mounted bac
  const p=require('../server/automaticAssistantConnectionPlan').prepareAutomaticAssistantConnection(e);assert.deepEqual(p.missingPrerequisites,[]);assert.equal(p.candidatePrepared,true);
 });
 test('a missing guard, missing backend authority or visible mismatched credentials never establishes protection',async()=>{
- for(const change of [f=>f.deps.isWebhookAuthEnforced=()=>false,f=>f.deps.getVapiWebhookSecret=()=>'',f=>f.e.assistant.server.secret='wrong',f=>f.e.assistant.server.headers={'x-vapi-secret':'wrong'}]){
+ for(const change of [f=>f.deps.isWebhookAuthEnforced=()=>false,f=>f.deps.getVapiWebhookSecret=()=>'',f=>f.e.assistant.server.secret='wrong',f=>f.e.assistant.server.secret='',f=>f.e.assistant.server.headers='invalid',f=>f.e.assistant.server.headers={'x-vapi-secret':'wrong'}]){
   const f=reader();change(f);const e=await f.read();assert.equal(e.webhookAuthenticationEnforced,false);assert.equal(e.webhookVerified,false);
  }
 });
@@ -58,4 +58,6 @@ test('real HTTP rejects unauthenticated requests and mounted-auth proof refuses 
  try{assert.equal((await fetch(url,{method:'POST'})).status,401);assert.equal(executions,0);assert.equal((await fetch(url,{method:'POST',headers:{'x-vapi-secret':'wrong'}})).status,401);assert.equal(executions,0);assert.equal((await fetch(url,{method:'POST',headers:{'x-vapi-secret':'inert-fixture-secret'}})).status,204);assert.equal(executions,1);}finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
  app.post('/voice',(_req,res)=>res.sendStatus(204));assert.equal(webhookAuthIsMounted(app,'/voice',auth),false);
  const other=express();other.post('/voice',(_req,_res,next)=>next(),auth);assert.equal(webhookAuthIsMounted(other,'/voice',auth),false);
+ const alias=express();alias.post(['/voice','/alias'],(_req,res)=>res.sendStatus(204));alias.post('/voice',auth);assert.equal(webhookAuthIsMounted(alias,'/voice',auth),false);
+ const all=express();all.all('/voice',(_req,res)=>res.sendStatus(204));all.post('/voice',auth);assert.equal(webhookAuthIsMounted(all,'/voice',auth),false);
 });

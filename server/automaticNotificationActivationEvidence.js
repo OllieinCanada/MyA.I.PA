@@ -1,7 +1,7 @@
 'use strict';
 const {digest}=require('./signupAssociationRepair');
 function webhookAuthIsMounted(app,path,authenticate) {
- const routes=(app?._router?.stack||[]).filter(s=>s.route?.path===path&&s.route.methods?.post);
+ const routes=(app?._router?.stack||[]).filter(s=>s.route&&(s.route.methods?.post||s.route.methods?._all)&&s.regexp?.test(path));
  return typeof authenticate==='function'&&routes.length===1&&routes[0].route.stack?.[0]?.handle===authenticate;
 }
 function createActivationEvidenceReader({listSignupDashboardRecords,isClosedSignup,assertBusinessEditorLifecycle,requestVapiResource,readTrialGateConfiguration,prisma,getVapiWebhookSecret,TRIAL_USAGE_GATE_WEBHOOK_URL,safeEqualString,isWebhookAuthEnforced=()=>false}) {
@@ -30,11 +30,11 @@ async function readAutomaticActivationEvidence(target, after=false) {
   if(mappings.some(m=>m.businessId!==target.businessId)||!bindings.every(([type,value])=>mappings.filter(m=>m.matchType===type&&m.matchValue===value).length===1))throw Error('Automatic notification mapping conflict');
   const secret=getVapiWebhookSecret();
   const server=phone.server?.url?phone.server:assistant.server;
-  const headers=Object.entries(server?.headers||{}),values=[server?.secret,phone.serverUrlSecret,headers.find(([k])=>k.toLowerCase()==='x-vapi-secret')?.[1]].filter(v=>v!=null&&v!=='');
+  const headers=Object.entries(server?.headers||{}),values=[server?.secret,phone.serverUrlSecret,headers.find(([k])=>k.toLowerCase()==='x-vapi-secret')?.[1]].filter(v=>v!=null);
   const bearer=headers.find(([k])=>k.toLowerCase()==='authorization')?.[1];
   if(bearer!=null)values.push(typeof bearer==='string'&&/^Bearer\s+/i.test(bearer)?bearer.replace(/^Bearer\s+/i,''):'invalid-auth-format');
   const credentialMismatch=values.some(v=>typeof v!=='string'||!safeEqualString(v,secret));
-  const webhookAuthenticationEnforced=Boolean(secret&&server?.url===TRIAL_USAGE_GATE_WEBHOOK_URL&&isWebhookAuthEnforced()===true&&!credentialMismatch);
+  const webhookAuthenticationEnforced=Boolean(secret&&server?.url===TRIAL_USAGE_GATE_WEBHOOK_URL&&isWebhookAuthEnforced()===true&&(server.headers==null||typeof server.headers==='object'&&!Array.isArray(server.headers))&&!credentialMismatch);
   const webhookVerified=webhookAuthenticationEnforced&&values.length>0;
   const webhookCredentialEvidence=webhookVerified?'matched':webhookAuthenticationEnforced?'not_disclosed':'unproven';
   let legacyTool=null;
