@@ -1,3 +1,4 @@
+const {MODE: NEW_SIGNUP_SMS_MODE, MARKER: NEW_SIGNUP_SMS_MARKER, newSignupAutomaticPolicy, provisionNewSignupAutomaticNotifications} = require('./newSignupAutomaticNotifications');
 const dotenv = require("dotenv");
 if (process.env.DISABLE_LOCAL_ENV_FILES !== "1") {
   dotenv.config();
@@ -3011,8 +3012,6 @@ async function requestVapiResource(resourcePath, { method = "GET", body, signal,
   }
   return data && typeof data === "object" ? data : {};
 }
-
-const {MODE: NEW_SIGNUP_SMS_MODE, MARKER: NEW_SIGNUP_SMS_MARKER, newSignupAutomaticPolicy, provisionNewSignupAutomaticNotifications} = require('./newSignupAutomaticNotifications');
 
 async function provisionIsolatedSmsForAssistant({ assistantId, aiNumber, ownerNumber, automaticSignup = false }) {
   if (!TWILIO_ACCOUNT_SID || !TWILIO_AUTH_TOKEN) {

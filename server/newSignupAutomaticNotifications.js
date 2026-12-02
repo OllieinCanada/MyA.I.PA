@@ -34,39 +34,34 @@ function newSignupAutomaticPatch({ assistant, aiNumber, tools = [], webhookUrl, 
   model.toolIds = (model.toolIds || []).filter(id => !removed.has(id));
   model.tools = (model.tools || []).filter(t => !SUMMARY_TOOL.test(t.function?.name || ''));
   if (model.tools.some(t=>/^send_call_summaries_/i.test(t.function?.name || ''))) throw Error('NEW_SIGNUP_AUTOMATIC_TOOL_CONFLICT');
-  model.tools.push({...automaticSummaryToolDefinition(name),server:{url:webhookUrl,secret:webhookSecret}});
+  model.tools.push(automaticSummaryToolDefinition(name));
   const sourceMessages = model.messages.map(m=>m.role==='system' ? {...m,content:String(m.content).replace(/\n*## MYAIPA AUTOMATIC CONFIRMATION[\s\S]*?## END MYAIPA AUTOMATIC CONFIRMATION/g,'')} : m);
   model.messages = updateMessages(sourceMessages,name).map(m=>m.role==='system'
     ? {...m,content:automaticConfirmationPrompt(m.content,name)} : m);
-  return {model,...assistantTimingPatch(assistant),...assistantSecurityPatch(assistant)};
+  return {model,...assistantTimingPatch(assistant),...assistantSecurityPatch(assistant),
+    server:{...(assistant.server || {}),url:webhookUrl,secret:webhookSecret},
+    serverMessages:[...new Set([...(assistant.serverMessages || []),'tool-calls','end-of-call-report'])]};
 }
-function modelMatches(expected, live) {
-  if (!live || !Array.isArray(live.tools)) return false;
-  const actual = structuredClone(live), wanted = structuredClone(expected);
-  for (const tool of wanted.tools || []) {
-    const observed = actual.tools.find(t=>t.function?.name===tool.function?.name);
-    if (SUMMARY_TOOL.test(tool.function?.name || '') && observed?.server) {
-      // Provider responses can omit credential values. Visible mismatches refuse;
-      // omission is not reported as provider-side credential verification.
-      if (observed.server.secret != null && observed.server.secret !== tool.server.secret) return false;
-      delete observed.server.secret; delete tool.server.secret;
-    }
-  }
-  return isDeepStrictEqual(wanted,actual);
+function configurationMatches(patch, live) {
+  if (!live || !live.server || (live.server.secret != null && live.server.secret !== patch.server.secret)) return false;
+  const actual = structuredClone(live.server), wanted = structuredClone(patch.server);
+  // Vapi may omit credential values. The backend still requires its existing
+  // webhook guard; omitted values are not reported as credential verification.
+  delete actual.secret; delete wanted.secret;
+  return isDeepStrictEqual(actual,wanted) && Object.entries(patch).filter(([k])=>k!=='server')
+    .every(([k,v])=>isDeepStrictEqual(live[k],v));
 }
 async function provisionNewSignupAutomaticNotifications({assistant,aiNumber,tools,webhookUrl,webhookSecret,patchAssistant,fetchAssistant}) {
   const patch = newSignupAutomaticPatch({assistant,aiNumber,tools,webhookUrl,webhookSecret});
   // Repeated setup reads verify/reuse exactly the same model. No tool creation,
   // credential export, draft replay, notification dispatch or blind retry.
-  const reused = modelMatches(patch.model,assistant.model)
-    && Object.entries(patch).filter(([k])=>k!=='model').every(([k,v])=>isDeepStrictEqual(assistant[k],v));
+  const reused = configurationMatches(patch,assistant);
   if (!reused) await patchAssistant(assistant.id,patch);
   const live = await fetchAssistant(assistant.id);
-  if (live.id!==assistant.id || !modelMatches(patch.model,live.model)
-    || !Object.entries(patch).filter(([k])=>k!=='model').every(([k,v])=>isDeepStrictEqual(live[k],v))) throw Error('NEW_SIGNUP_AUTOMATIC_READBACK_FAILED');
+  if (live.id!==assistant.id || !configurationMatches(patch,live)) throw Error('NEW_SIGNUP_AUTOMATIC_READBACK_FAILED');
   return {created:false,reused,updated:!reused,
     assistantId:assistant.id,toolId:'',toolName:toolName(assistant.id,aiNumber),notificationMode:MODE,
-    audit:{healthy:true,checks:{automaticToolVerified:true,authenticatedCallbackConfigured:true,providerCredentialValueVerified:live.model.tools.find(t=>SUMMARY_TOOL.test(t.function?.name||''))?.server?.secret===webhookSecret,deliveryVerified:false}}};
+    audit:{healthy:true,checks:{automaticToolVerified:true,authenticatedCallbackConfigured:true,providerCredentialValueVerified:live.server.secret===webhookSecret,deliveryVerified:false}}};
 }
 function automaticExpectedConfig(config,assistantId,aiNumber) {
   return {...config,model:newSignupAutomaticPatch({assistant:{...config,id:assistantId},aiNumber,webhookUrl:'https://verification.invalid/vapi',webhookSecret:'verification-only'}).model};

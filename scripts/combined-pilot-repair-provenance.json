@@ -173,7 +173,7 @@
     "server/boundedBusinessMappingAdapters.js": "69cc5596edc20e8a2e689ff826bb2e424e4beaff8f41fa970ee40efa4aed3744",
     "server/boundedBusinessMappingWriter.js": "c8b129211d807e780d55600695362cbcb813c29ac784a147dbed1b9ca746db6a",
     "server/boundedMappingControl.js": "6bdf571cea3fc1d2a52c20e8bc89a49d10ffbe069a7d2fd463eaadb25354b36a",
-    "server/index.js": "57aea77f4fdcc28dee4815d0b51e6ade16899e4e3f40a8cf1ba82938dcb69e7d",
+    "server/index.js": "3942c904c71897d599a329259a659b5668003f84879c71490ce21de82bf3f509",
     "server/provisioningRequestTrace.js": "4b417465c2ea5898a9b868b95921e0b07f54cd7de593fc72c39d13e7685b3c4a",
     "server/signupFailureDiagnosis.js": "1894fb8efeeccbeb999923d4430944466dd21e23105a358af8e8007b2d1c7f75",
     "server/signupExecutionEvidence.js": "dc367c0a76623b15cfcca94f609a38445be3e15b23ee65efe58483778b18a25f",
@@ -244,7 +244,7 @@
     "server/automaticNotificationActivation.js": "59feac3e25a3272b8c3f771df5c2d90136248a6e7fec5a258d46b7a6cffe6776",
     "server/automaticNotificationActivationEvidence.js": "113f2a7b1d0e5fc5585afb2a5c92d956d080f238e898485a2ac2563307a74cf0",
     "scripts/activate-confirmed-notifications.js": "8747cdd10ffdbc3d8152540d754227822f4b57f6fcf45e9d4b7e0fc6c7417f31",
-    "server/newSignupAutomaticNotifications.js": "bbcb53e026ac03157dc1e518bb176012d66abc66812120d60a6dd653300a4958",
+    "server/newSignupAutomaticNotifications.js": "5308132958b7a12d47cbe9eb4aff35311a8c1d53de52633aa3b75165fca3eb70",
     "server/automaticConfirmationPrompt.js": "d25d4ac82f0c97fb16f6ee13aeae36b5bd8521d4e4ae6a51f3995fa33a7190b2"
   },
   "scope": "Actual combined runtime, not reconstructed historical code. Synthetic CI only. No release, activation or production correction authorized.",

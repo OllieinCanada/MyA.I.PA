@@ -26,6 +26,8 @@ test('new setup installs one automatic tool, preserves endCall and business deta
  const f=fixture();let patches=0;const patch=f.options.patchAssistant;f.options.patchAssistant=async(...a)=>{patches++;return patch(...a);};
  const first=await provisionNewSignupAutomaticNotifications(f.options);assert.equal(first.notificationMode,MODE);assert.equal(first.audit.healthy,true);
  assert.deepEqual(f.live.model.toolIds,['1bf11961-f731-43b7-9f97-d765acdb51cd']);
+ assert.equal(f.live.model.tools[0].server,undefined);assert.equal(f.live.server.url,f.options.webhookUrl);
+ assert.ok(f.live.serverMessages.includes('tool-calls'));
  assert.equal(f.live.model.tools.length,1);assert.equal(f.live.model.tools[0].type,'function');
  const prompt=f.live.model.messages[0].content;assert.match(prompt,/Should I send this request to the team now\?/);
  assert.doesNotMatch(prompt,/Should I save this request for review|Phone tools cannot send texts/);assert.match(prompt,/Synthetic Electric 7/);
@@ -36,9 +38,9 @@ test('new setup installs one automatic tool, preserves endCall and business deta
  assert.equal(assessSignupAssistantContentWithReceipt({expectedConfig:f.config,liveAssistant:f.live,durableReceipt:{data:f.receipt},assistantId:f.live.id}).passed,false);
 });
 test('readback can omit credential values without claiming they were verified; wrong visible credential fails',async()=>{
- const f=fixture();f.options.fetchAssistant=async()=>{const a=structuredClone(f.live);delete a.model.tools[0].server.secret;return a;};
+ const f=fixture();f.options.fetchAssistant=async()=>{const a=structuredClone(f.live);delete a.server.secret;return a;};
  const r=await provisionNewSignupAutomaticNotifications(f.options);assert.equal(r.audit.checks.providerCredentialValueVerified,false);
- f.options.fetchAssistant=async()=>{const a=structuredClone(f.live);a.model.tools[0].server.secret='wrong';return a;};
+ f.options.fetchAssistant=async()=>{const a=structuredClone(f.live);a.server.secret='wrong';return a;};
  await assert.rejects(provisionNewSignupAutomaticNotifications({...f.options,assistant:f.live}),/READBACK_FAILED/);
 });
 test('enrollment needs a completed exact assistant/number receipt and exact open signup business identity',async()=>{
