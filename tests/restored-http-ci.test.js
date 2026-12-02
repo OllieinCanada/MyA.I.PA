@@ -19,7 +19,7 @@ test('partial restored HTTP evidence cannot clear live or full recovery predicat
 });
 test('canonical pinned dependencies are exact; corruption refused',()=>{
  const pins=require('../scripts/restored-http-pins.json'),sha=require('../scripts/composite-recovery-fixture').sha;
- assert.equal(pins.reviewedHead,BASE_HEAD);assert.equal(Object.keys(pins.sha256).length,65);
+ assert.equal(pins.reviewedHead,BASE_HEAD);assert.equal(Object.keys(pins.sha256).length,68);
  for(const file of ['server/provisioningResultEvidence.js','server/signupDashboardIdentity.js'])assert.ok(pins.sha256[file],'New receipt and identity dependencies must remain exact-source pinned');
  for(const file of ['server/signupExecutionEvidence.js','server/signupExecutionCapture.js','server/signupExecutionWorkbook.js','server/makeExecutionError.js'])assert.ok(pins.sha256[file]);
  for(const file of ['server/provisioningRequestTrace.js','server/signupProvisioningContext.js','server/signupFailureDiagnosis.js','server/signupInputComparison.js'])assert.ok(pins.sha256[file]);
@@ -34,6 +34,7 @@ test('canonical pinned dependencies are exact; corruption refused',()=>{
  for(const file of ['server/serviceIntakePrompt.js','server/confirmationConversationPolicy.js','server/compositeCallNotifications.js'])assert.ok(pins.sha256[file],file);
  for(const file of ['server/signupActivationControl.js','server/signupActivationPreparation.js','server/signupActivationEvidence.js',
   'server/signupActivationSave.js','server/signupActivationPreview.js','server/automaticAssistantConnectionPlan.js'])assert.ok(pins.sha256[file],file);
+ for(const file of ['server/automaticNotificationActivation.js','server/automaticNotificationActivationEvidence.js','scripts/activate-confirmed-notifications.js'])assert.ok(pins.sha256[file],file);
  assert.ok(pins.sha256['server/signupRecoveryGuidance.js'],'Read-only guidance must be exact-source pinned');
  assert.ok(pins.sha256['server/signupVerificationPreview.js'],'The read-only preview dependency must be exact-source pinned');
  assert.ok(pins.sha256['server/reconciledTrackerEvidence.js'],'The new actual tracker dependency must be exact-source pinned too');
@@ -62,7 +63,7 @@ test('restored HTTP pins reject tampering with every confirmation prompt depende
     'server/serviceIntakePrompt.js','server/confirmationConversationPolicy.js','server/signupAssistantError.js','server/signupProvisioningError.js',
     'server/signupBusinessRegistry.js','server/signupBindingTransaction.js','server/signupSavedDiagnosis.js','server/signupAlerts.js','server/incidentAlerts.js',
     'server/signupConnectionControl.js','server/signupConnectionEvidence.js','server/signupConnectionPreparation.js','server/signupConnectionTransport.js',
-    'server/signupPendingConnection.js','server/vapiPhoneImportVerification.js']){
+    'server/signupPendingConnection.js','server/vapiPhoneImportVerification.js','server/automaticNotificationActivation.js','server/automaticNotificationActivationEvidence.js','scripts/activate-confirmed-notifications.js']){
   assert.throws(()=>verifyPins(p=>p===file?Buffer.from('unreviewed prompt change'):read(p)),/DEPENDENCY_BYTES_CHANGED/);
  }
 });
