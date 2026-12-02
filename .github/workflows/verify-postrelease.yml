@@ -44,3 +44,9 @@ jobs:
         env:
           RENDER_DIAGNOSTICS_API_KEY: ${{ secrets.RENDER_DIAGNOSTICS_API_KEY }}
         run: node scripts/check-private-backend-access.js --check-control-access
+      - name: Prepare encrypted notification settings without applying
+        if: inputs.inspection_public_key != ''
+        env:
+          RENDER_DIAGNOSTICS_API_KEY: ${{ secrets.RENDER_DIAGNOSTICS_API_KEY }}
+          INSPECTION_PUBLIC_KEY: ${{ inputs.inspection_public_key }}
+        run: node scripts/prepare-automatic-notification-settings.js
