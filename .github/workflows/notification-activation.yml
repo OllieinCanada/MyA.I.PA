@@ -1,0 +1,56 @@
+name: Private confirmed notification activation
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        type: choice
+        options: [preview, inspect, apply]
+        default: preview
+        required: true
+      release:
+        description: Exact deployed release SHA
+        type: string
+        required: true
+      plan_digest:
+        description: Reviewed preview digest (apply only)
+        type: string
+        required: false
+      inspection_public_key:
+        description: RSA public key for private evidence
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: private-notification-activation
+  cancel-in-progress: false
+jobs:
+  activation:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'OllieinCanada/MyA.I.PA' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24.22.3'
+          cache: npm
+      - run: npm ci --include=dev --legacy-peer-deps --ignore-scripts --no-audit --no-fund
+      - name: Verify operator boundaries with synthetic inputs
+        run: node --test tests/private-notification-activation.test.js
+      - name: Execute guarded operation and encrypt private evidence
+        env:
+          RENDER_DIAGNOSTICS_API_KEY: ${{ secrets.RENDER_DIAGNOSTICS_API_KEY }}
+          INSPECTION_PUBLIC_KEY: ${{ inputs.inspection_public_key }}
+          ACTIVATION_ACTION: ${{ inputs.action }}
+          ACTIVATION_RELEASE: ${{ inputs.release }}
+          ACTIVATION_PLAN_DIGEST: ${{ inputs.plan_digest }}
+        run: node scripts/run-private-notification-activation.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: private-notification-activation-${{ github.run_id }}
+          retention-days: 1
+          path: notification-activation.encrypted.json
+          if-no-files-found: error

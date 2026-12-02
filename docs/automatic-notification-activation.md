@@ -50,3 +50,21 @@ never put credentials or raw operator output in public workflow inputs/logs.
 Run `node --test tests/automatic-notification-activation.test.js` for modeled
 failure and concurrency boundaries. These tests do not prove live delivery
 or substitute for the existing real PostgreSQL notification admission suite.
+
+## Private hosted operator
+
+After the implementation is reviewed and deployed, the manual
+`notification-activation.yml` workflow can consume the protected
+`RENDER_DIAGNOSTICS_API_KEY` on main. It verifies the exact Render service
+and workspace, keeps admin credentials in runner memory and never logs them.
+It requires a single business in the configured automatic-notification
+allowlist and exactly one active signup for that business. Broader allowlists
+require a separately scoped operator procedure.
+
+Dispatch preview with the exact deployed release and an RSA public key.
+The downloadable result is encrypted; keep the private key off GitHub.
+Inspect the decrypted target and preview before dispatching apply with its
+reviewed digest. Apply obtains a fresh session-bound preview and refuses
+changed source or release. Operations are serialized, never automatically
+retried, and do not edit environment settings or initiate calls/messages.
+The workflow is manual and main-only; pull requests cannot consume its secret.
