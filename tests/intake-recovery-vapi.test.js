@@ -12,6 +12,8 @@ test("actual Vapi assistant reconciliation cannot create a missing assistant", a
   const requests = [];
   const create = load("createSignupVapiAssistant", "reconcileVapiPhoneNumberImport", {
     VAPI_API_KEY: "synthetic", buildSignupAssistantConfig: () => ({}),
+    NEW_SIGNUP_SMS_MARKER: require("../server/newSignupAutomaticNotifications").MARKER,
+    NEW_SIGNUP_SMS_MODE: require("../server/newSignupAutomaticNotifications").MODE,
     findSignupVapiAssistantByResourceName: async () => null,
     requestVapiResource: async (...args) => { requests.push(args); return { id: "assistant-1" }; },
     assessSignupAssistantContent: () => ({ passed: true, expectedFingerprint: "fingerprint" }),
