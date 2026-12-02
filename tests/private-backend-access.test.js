@@ -67,3 +67,18 @@ test('transport and response-parse exceptions are sanitized and stop without ret
     assert.equal(r.status, 'blocked'); assert.equal(f.requests.length, 1); assert.ok(!JSON.stringify(r).includes(fakeKey));
   }
 });
+
+test('optional control access probe never consumes a control value or private error body', async () => {
+  for (const status of [200, 403, 404, 500]) {
+    let calls = 0;
+    const f = fixture(() => ++calls === 1
+      ? { status: 200, json: async () => ({ id: SERVICE_ID, ownerId: WORKSPACE_ID }) }
+      : { status, json: async () => { throw Error('control body must not be read'); } });
+    const r = await checkPrivateBackendAccess({ apiKey: fakeKey, fetchImpl: f.fetchImpl, checkControlAccess: true });
+    assert.equal(r.status, 'verified');
+    assert.equal(r.notificationControlReadAccess, status === 200 ? 'verified' : status === 403 ? 'denied' : 'unverified');
+    assert.equal(f.requests.length, 2);
+    assert.equal(f.requests[1].url, `https://api.render.com/v1/services/${SERVICE_ID}/env-vars/SMS_AUTOMATIC_NOTIFICATION_ENABLED`);
+    assert.ok(!JSON.stringify(r).includes(fakeKey));
+  }
+});

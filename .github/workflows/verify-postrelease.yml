@@ -43,4 +43,4 @@ jobs:
       - name: Verify access to exact backend service
         env:
           RENDER_DIAGNOSTICS_API_KEY: ${{ secrets.RENDER_DIAGNOSTICS_API_KEY }}
-        run: node scripts/check-private-backend-access.js
+        run: node scripts/check-private-backend-access.js --check-control-access

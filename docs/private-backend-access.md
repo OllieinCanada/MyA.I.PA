@@ -21,11 +21,17 @@ The PR job uses synthetic credentials and does not contact Render.
    After review and merging, the standalone **Private backend access check**
    workflow can be dispatched on `main` instead.
 
-The probe uses one GET request to the fixed `myaipa-api` service and verifies
+The default probe uses one GET request to the fixed `myaipa-api` service and verifies
 the service and workspace IDs. It prints only authentication/identity check
 results and HTTP status, never raw responses, names, keys, private settings or
 secret values. Denied reads are blocked, not proof of readiness. This public
 repository's workflow logs must never contain private operational evidence.
+
+The bootstrap also passes `--check-control-access` to probe read permission
+for the named non-secret `SMS_AUTOMATIC_NOTIFICATION_ENABLED` control. It
+reports HTTP status only and never consumes the value or an error body. This
+optional probe requires **Environment variables and secret files: Read**; a
+403 records denied control access while preserving the verified service check.
 
 Authenticated access does not establish that the assistant, active gate,
 account eligibility, caller confirmation or text delivery is correct. Installing

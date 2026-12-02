@@ -6,7 +6,7 @@ const SERVICE_ID = 'srv-d92503a8qa3s73crdpog';
 const WORKSPACE_ID = 'tea-d9247q1o3t8c73avjscg';
 const ORIGIN = 'https://api.render.com/v1';
 
-async function checkPrivateBackendAccess({ apiKey, fetchImpl = fetch, now = () => new Date() }) {
+async function checkPrivateBackendAccess({ apiKey, fetchImpl = fetch, now = () => new Date(), checkControlAccess = false }) {
   const report = {
     checkedAt: now().toISOString(),
     status: 'blocked',
@@ -20,7 +20,7 @@ async function checkPrivateBackendAccess({ apiKey, fetchImpl = fetch, now = () =
   if (typeof apiKey !== 'string' || !/^[a-zA-Z0-9_-]{8,256}$/.test(apiKey)) {
     return { ...report, error: 'protected_secret_missing_or_invalid' };
   }
-  async function get(path, name) {
+  async function get(path, name, readBody = true) {
     try {
       const response = await fetchImpl(ORIGIN + path, {
         method: 'GET',
@@ -32,7 +32,7 @@ async function checkPrivateBackendAccess({ apiKey, fetchImpl = fetch, now = () =
       report.reads.push({ name, http: status });
       // Never read or print an error body: providers can reflect credentials.
       if (status !== 200) return { ok: false };
-      return { ok: true, value: await response.json() };
+      return { ok: true, ...(readBody ? { value: await response.json() } : {}) };
     } catch {
       if (!report.reads.some(r => r.name === name)) report.reads.push({ name, http: null });
       return { ok: false };
@@ -45,12 +45,20 @@ async function checkPrivateBackendAccess({ apiKey, fetchImpl = fetch, now = () =
     return { ...report, error: 'service_or_workspace_mismatch' };
   }
   report.serviceVerified = true;
+  if (checkControlAccess) {
+    // Probe permission for one named non-secret control only. Do not consume
+    // its body or expose its value, even when the API grants access.
+    await get('/services/' + SERVICE_ID + '/env-vars/SMS_AUTOMATIC_NOTIFICATION_ENABLED', 'notification_control_access', false);
+    const status = report.reads.at(-1).http;
+    report.notificationControlReadAccess = status === 200 ? 'verified' : status === 403 ? 'denied' : 'unverified';
+  }
   report.status = 'verified';
   return report;
 }
 
 async function main() {
-  const report = await checkPrivateBackendAccess({ apiKey: process.env.RENDER_DIAGNOSTICS_API_KEY });
+  const report = await checkPrivateBackendAccess({ apiKey: process.env.RENDER_DIAGNOSTICS_API_KEY,
+    checkControlAccess: process.argv.includes('--check-control-access') });
   console.log(JSON.stringify(report, null, 2));
   if (report.status !== 'verified') process.exitCode = 1;
 }
