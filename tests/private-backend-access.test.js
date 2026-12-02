@@ -77,8 +77,21 @@ test('optional control access probe never consumes a control value or private er
     const r = await checkPrivateBackendAccess({ apiKey: fakeKey, fetchImpl: f.fetchImpl, checkControlAccess: true });
     assert.equal(r.status, 'verified');
     assert.equal(r.notificationControlReadAccess, status === 200 ? 'verified' : status === 403 ? 'denied' : 'unverified');
-    assert.equal(f.requests.length, 2);
+    assert.equal(f.requests.length, status === 404 ? 3 : 2);
     assert.equal(f.requests[1].url, `https://api.render.com/v1/services/${SERVICE_ID}/env-vars/SMS_AUTOMATIC_NOTIFICATION_ENABLED`);
     assert.ok(!JSON.stringify(r).includes(fakeKey));
   }
+});
+
+test('a missing control can still have readable environment access without consuming the collection', async () => {
+  let n = 0;
+  const f = fixture(() => ++n === 1
+    ? { status: 200, json: async () => ({ id: SERVICE_ID, ownerId: WORKSPACE_ID }) }
+    : { status: n === 2 ? 404 : 200, json: async () => { throw Error('must not consume environment values'); } });
+  const r = await checkPrivateBackendAccess({ apiKey: fakeKey, fetchImpl: f.fetchImpl, checkControlAccess: true });
+  assert.equal(r.notificationControlReadAccess, 'unverified');
+  assert.equal(r.environmentReadAccess, 'verified');
+  assert.equal(f.requests.length, 3);
+  assert.equal(f.requests[2].url, `https://api.render.com/v1/services/${SERVICE_ID}/env-vars?limit=1`);
+  assert.ok(!JSON.stringify(r).includes(fakeKey));
 });

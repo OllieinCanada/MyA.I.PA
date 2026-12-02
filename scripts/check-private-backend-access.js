@@ -51,6 +51,13 @@ async function checkPrivateBackendAccess({ apiKey, fetchImpl = fetch, now = () =
     await get('/services/' + SERVICE_ID + '/env-vars/SMS_AUTOMATIC_NOTIFICATION_ENABLED', 'notification_control_access', false);
     const status = report.reads.at(-1).http;
     report.notificationControlReadAccess = status === 200 ? 'verified' : status === 403 ? 'denied' : 'unverified';
+    if (status === 404) {
+      // A missing named control is not a permission failure. Check the
+      // collection's HTTP status without consuming any environment values.
+      await get('/services/' + SERVICE_ID + '/env-vars?limit=1', 'environment_collection_access', false);
+      const collectionStatus = report.reads.at(-1).http;
+      report.environmentReadAccess = collectionStatus === 200 ? 'verified' : collectionStatus === 403 ? 'denied' : 'unverified';
+    }
   }
   report.status = 'verified';
   return report;

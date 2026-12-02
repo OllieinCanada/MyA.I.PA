@@ -32,6 +32,9 @@ for the named non-secret `SMS_AUTOMATIC_NOTIFICATION_ENABLED` control. It
 reports HTTP status only and never consumes the value or an error body. This
 optional probe requires **Environment variables and secret files: Read**; a
 403 records denied control access while preserving the verified service check.
+If the named control returns404, the probe checks the environment collection's
+HTTP status without consuming its body. A readable collection does not prove
+that the named control exists or that notifications are enabled.
 
 Authenticated access does not establish that the assistant, active gate,
 account eligibility, caller confirmation or text delivery is correct. Installing
