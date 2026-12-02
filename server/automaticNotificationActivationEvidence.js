@@ -17,7 +17,8 @@ async function readAutomaticActivationEvidence(target, after=false) {
     requestVapiResource(`call?assistantId=${encodeURIComponent(signup.vapiAssistantId)}&limit=1000`),
   ]);
   const rows=Array.isArray(calls)?calls:(calls?.calls||calls?.data||calls?.results);
-  if(!Array.isArray(rows)||rows.length>=1000||calls?.hasMore||calls?.pagination?.nextCursor
+  if(!Array.isArray(rows)||rows.length>=1000||calls?.hasMore||calls?.nextCursor||calls?.nextBefore
+    ||calls?.pagination?.nextCursor||calls?.pagination?.nextBefore||calls?.pagination?.hasMore
     ||rows.some(c=>c.assistantId!==assistant.id||c.status!=='ended'))throw Error('Automatic notification idle evidence is incomplete');
   if(!business||business.settings?.ownerPhone&&business.settings.ownerPhone!==signup.ownerPhone)throw Error('Automatic notification owner conflict');
   const bindings=[['assistantId',signup.vapiAssistantId],['phoneNumberId',signup.vapiPhoneNumberId],['phoneNumber',signup.twilioPhoneNumber]];

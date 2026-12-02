@@ -30,6 +30,9 @@ test('owner mismatch refuses and missing webhook authority stays explicitly unve
  const f=reader();f.deps.prisma.business.findUnique=async()=>({id:7,settings:{ownerPhone:'+19055550199'}});await assert.rejects(f.read(),/owner conflict/);
  const g=reader();g.deps.getVapiWebhookSecret=()=>'';assert.equal((await g.read()).webhookVerified,false);
 });
+test('explicit pagination cannot be treated as a complete idle-call inventory',async()=>{
+ const f=reader();f.calls.nextCursor='another-page';await assert.rejects(f.read(),/idle evidence/);
+});
 test('lifecycle is rechecked after provider reads and late source changes refuse',async()=>{
  const f=reader();let n=0;f.deps.assertBusinessEditorLifecycle=async s=>++n===1?s:{...s,subscriptionStatus:'canceled'};
  await assert.rejects(f.read(),/signup changed/);assert.equal(n,2);
