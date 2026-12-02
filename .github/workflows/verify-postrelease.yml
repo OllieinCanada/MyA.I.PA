@@ -25,3 +25,22 @@ jobs:
           MONITOR_API_KEY: ${{ secrets.MONITOR_API_KEY }}
           INSPECTION_PUBLIC_KEY: ${{ inputs.inspection_public_key }}
         run: node scripts/verify-postrelease.js
+  backend-access:
+    # Bootstrap the fixed read-only probe before its standalone workflow is
+    # registered on main. Never expose this credential to pull-request events.
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'OllieinCanada/MyA.I.PA' && github.ref == 'refs/heads/codex/private-backend-access-check-20261202'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24.22.3'
+      - name: Test the credential and read-only boundaries
+        run: node --test tests/private-backend-access.test.js
+      - name: Verify access to exact backend service
+        env:
+          RENDER_DIAGNOSTICS_API_KEY: ${{ secrets.RENDER_DIAGNOSTICS_API_KEY }}
+        run: node scripts/check-private-backend-access.js

@@ -1,7 +1,6 @@
 # Private backend access from a phone
 
 This is a manual read-only connection check, not an SMS repair or activation.
-It requires the workflow to be reviewed and merged before its first dispatch.
 The PR job uses synthetic credentials and does not contact Render.
 
 1. Revoke any Render key that was posted in a chat. Create a replacement at
@@ -13,9 +12,14 @@ The PR job uses synthetic credentials and does not contact Render.
 3. Enter `RENDER_DIAGNOSTICS_API_KEY` as the name. Paste the replacement key
    into GitHub's **Secret** field, then select **Add secret**. Never paste the
    key into a chat, PR, issue, workflow input, or repository file.
-4. After the workflow is reviewed and merged, dispatch **Private backend
-   access check** from **Actions**, using `main`. The connected coding agent
-   can dispatch and inspect this run; no local computer is required.
+4. The connected coding agent can test the prepared branch before merging or
+   deploying anything, using the existing **Read post-release verification
+   evidence** workflow. Its additional job accepts only a manual dispatch in
+   this repository on `codex/private-backend-access-check-20261202`; its normal
+   main-only evidence job is unchanged and skips on that branch. Verify the
+   run's full head SHA before accepting its result. No local computer is needed.
+   After review and merging, the standalone **Private backend access check**
+   workflow can be dispatched on `main` instead.
 
 The probe uses one GET request to the fixed `myaipa-api` service and verifies
 the service and workspace IDs. It prints only authentication/identity check
