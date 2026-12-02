@@ -89,3 +89,9 @@ test('route has authenticated middleware and rejects cross-origin requests witho
  await handler({headers:{origin:'https://untrusted.invalid','content-type':'application/json','x-myaipa-editor':'1'}},result);
  assert.equal(called,0);assert.equal(result.http,409);assert.equal(result.body.code,'AUTOSMS_ORIGIN_REQUIRED');
 });
+
+test('backend authentication proof cannot be absent even when provider credential text matches',async()=>{
+ const f=fixture();f.e.webhookAuthenticationEnforced=false;
+ await assert.rejects(f.service.execute({...f.target,action:'preview'},f.auth),/AUTOSMS_WEBHOOK_AUTH_UNPROVEN/);
+ assert.equal(f.stats().patches,0);
+});

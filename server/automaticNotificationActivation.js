@@ -38,8 +38,18 @@ function createAutomaticNotificationActivation({ prisma, fence, readEvidence, pa
     return { businessId: body.businessId, signupAttemptId: body.signupAttemptId };
   }
   async function prepare(t) {
-    const evidence = await readEvidence(t);
-    const plan = prepareAutomaticAssistantConnection(evidence);
+    let evidence;
+    try{evidence=await readEvidence(t);}catch(error){
+      if(error.code==='BUSINESS_EDITOR_LIFECYCLE_BLOCKED')fail('AUTOSMS_ACCOUNT_LIFECYCLE_UNPROVEN');
+      if(error.code==='VOICE_ROUTE_IDENTITY_UNPROVEN')fail('AUTOSMS_GATE_IDENTITY_UNPROVEN');
+      throw error;
+    }
+    if(evidence.webhookAuthenticationEnforced===false)fail('AUTOSMS_WEBHOOK_AUTH_UNPROVEN');
+    let plan;try{plan=prepareAutomaticAssistantConnection(evidence);}catch(error){
+      if(error.message==='AUTOMATIC_CONNECTION_IDENTITY_UNPROVEN')fail('AUTOSMS_CONNECTION_IDENTITY_UNPROVEN');
+      if(error.message==='AUTOMATIC_CONNECTION_PROMPT_REVIEW_REQUIRED')fail('AUTOSMS_PROMPT_REVIEW_REQUIRED');
+      throw error;
+    }
     if (plan.missingPrerequisites.length) fail('AUTOSMS_ELIGIBILITY_OR_GATE_UNPROVEN');
     if (evidence.businessId !== t.businessId || evidence.signup.signupAttemptId !== t.signupAttemptId) fail('AUTOSMS_TARGET_CHANGED');
     return { evidence, plan, hash: digest({ target: t, source: plan.sourceFingerprint, release: getRelease(),
@@ -60,6 +70,7 @@ function createAutomaticNotificationActivation({ prisma, fence, readEvidence, pa
       return { planDigest: p.hash, expiresAt: new Date(now() + 60000).toISOString(),
         runtimeReady: runtimeReady(getEnv(), t.businessId), runtimeConfigurationPlan: runtimeConfigurationPlan(getEnv(), t.businessId), requiredRuntimeSettings: ['SMS_AUTOMATIC_NOTIFICATION_ENABLED',
           'SMS_NOTIFICATION_DISPATCH_ENABLED', 'SMS_AUTOMATIC_NOTIFICATION_BUSINESS_IDS'],
+        ...(typeof p.evidence.webhookAuthenticationEnforced==='boolean'?{webhook:{authenticationEnforced:p.evidence.webhookAuthenticationEnforced,providerCredentialValueVerified:p.evidence.webhookVerified===true}}:{}),
         toolName: p.plan.toolName, readOnly: true, messagesSent: 0 };
     }
     const cached = previews.get(cacheKey);
@@ -97,7 +108,8 @@ function createAutomaticNotificationActivation({ prisma, fence, readEvidence, pa
       await prisma.runtimeStore.update({ where: { key }, data: { data: { phase: 'completed', planDigest: final.hash,
         actor: auth.actor, signupAttemptId: t.signupAttemptId, release: getRelease(), completedAt: new Date(now()).toISOString() } } });
       previews.delete(cacheKey);
-      return { configured: true, deliveryVerified: false, messagesSent: 0 };
+      return { configured: true, deliveryVerified: false, messagesSent: 0,
+        ...(typeof final.evidence.webhookAuthenticationEnforced==='boolean'?{webhook:{authenticationEnforced:final.evidence.webhookAuthenticationEnforced,providerCredentialValueVerified:final.evidence.webhookVerified===true}}:{}) };
     } catch (error) {
       if (intended) {
         await prisma.runtimeStore.update({ where: { key }, data: { data: { phase: 'inspection_required',
