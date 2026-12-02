@@ -59,6 +59,7 @@ function getSystemPrompt(assistant = {}) {
   const prompt = clean(messages.find((message) => message?.role === "system")?.content);
   return prompt
     .replace(/\n+## MYAIPA ISOLATED SMS ROUTING[\s\S]*$/i, "")
+    .replace(/\n+## MYAIPA AUTOMATIC CONFIRMATION[\s\S]*?## END MYAIPA AUTOMATIC CONFIRMATION/i, "")
     .replace(/\n+## MYAIPA PILOT SMS ROUTING[\s\S]*$/i, "")
     .trim();
 }
@@ -119,9 +120,6 @@ function assessSignupAssistantContentWithReceipt({
   durableReceipt,
   assistantId,
 } = {}) {
-  const assessment = assessSignupAssistantContent({ expectedConfig, liveAssistant });
-  if (assessment.passed) return { ...assessment, verificationSource: "dashboard_reconstruction" };
-
   const receiptData = durableReceipt?.data && typeof durableReceipt.data === "object"
     ? durableReceipt.data
     : durableReceipt && typeof durableReceipt === "object"
@@ -131,8 +129,13 @@ function assessSignupAssistantContentWithReceipt({
   const receiptAssistantId = clean(result.assistantId);
   const expectedAssistantId = clean(assistantId || liveAssistant?.id);
   const receiptFingerprint = clean(result.contentFingerprint);
+  const automatic = receiptData.status === 'completed' && result.notificationMode === 'automatic_after_caller_approval'
+    && receiptAssistantId === expectedAssistantId && /^\+1[2-9]\d{9}$/.test(result.assignedPhone || '');
+  if (automatic) expectedConfig = require('./newSignupAutomaticNotifications').automaticExpectedConfig(expectedConfig, expectedAssistantId, result.assignedPhone);
+  const assessment = assessSignupAssistantContent({ expectedConfig, liveAssistant });
+  if (assessment.passed) return {...assessment,verificationSource:automatic?'durable_automatic_signup_receipt':'dashboard_reconstruction'};
   const receiptVerified = (
-    receiptData.status === "completed"
+    !automatic && receiptData.status === "completed"
     && receiptAssistantId
     && expectedAssistantId
     && receiptAssistantId === expectedAssistantId

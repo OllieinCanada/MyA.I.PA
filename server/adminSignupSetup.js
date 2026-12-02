@@ -114,6 +114,7 @@ function projectSetup(record = {}, { context, receipts = {}, search = null, cove
   const purchase=purchaseFailure(record);
   const smsCheck=safeReadinessDiagnostic(record.smsRoutingReadinessDiagnostic);
   const routingDetail=smsCheck?`My AI PA SMS-backend readiness GET: ${smsCheck.phase} · ${smsCheck.code}${smsCheck.httpStatus?' · HTTP '+smsCheck.httpStatus:''} · ${smsCheck.elapsedMs} ms elapsed / ${smsCheck.timeoutMs} ms timeout. This does not establish a Vapi/Twilio rejection. No sending or retry runs here.`
+    :record.smsNotificationMode==='automatic_after_caller_approval'?'Automatic owner and caller texts are configured after fresh caller confirmation. Configuration and practice-text delivery do not prove delivery for a real call; this page sends nothing.'
     :record.smsNotificationMode==='draft_only'?'Saved draft-only routing assessment. Draft saving is not automatic sending or delivery; this page sends nothing.'
       :'Uses the saved text-routing assessment; this page sends nothing. Automatic post-call sending is not verified by practice-text delivery.';
   const result = { checkedAt: new Date().toISOString(), coverage, readOnly: true,

@@ -15,13 +15,13 @@ function requireFreshConversation(timestamp) {
   if (!Number.isSafeInteger(timestamp) || timestamp <= 0 || Date.now()-timestamp > CONVERSATION_MAX_AGE_MS
     || timestamp-Date.now() > 5000) throw fail('notification_conversation_stale_or_unverified');
 }
-function targetEnabled(env, businessId) {
+function targetEnabled(env, businessId, automaticSignupEnrolled = false) {
   if (env.SMS_AUTOMATIC_NOTIFICATION_ENABLED !== 'true') throw fail('automatic_notification_disabled');
   if (env.SMS_NOTIFICATION_DISPATCH_ENABLED !== 'true') throw fail('notification_dispatch_disabled');
   let ids;
   try { ids = JSON.parse(env.SMS_AUTOMATIC_NOTIFICATION_BUSINESS_IDS || 'null'); } catch { /* Refuse below. */ }
-  if (!Array.isArray(ids) || !ids.length || ids.some(id => !Number.isSafeInteger(id) || id <= 0)
-    || !ids.includes(businessId)) throw fail('notification_business_not_enabled');
+  if (!Array.isArray(ids) || ids.some(id => !Number.isSafeInteger(id) || id <= 0)
+    || (!ids.includes(businessId) && automaticSignupEnrolled !== true)) throw fail('notification_business_not_enabled');
 }
 
 function confirmationMessages(message) {
@@ -84,16 +84,17 @@ async function executeAutomaticCallNotifications({ prisma, authenticated, messag
       ? { ...row, content: row.content + ' [Draft review does not authorize sending.]' } : row));
     if (!proof.allowed) return { ok: false, complete: false, actionAttempted: false, needsClarification: true, errorCode: proof.reason };
     const context = validateContext(await readContext(call), call), fingerprint = hash(context);
-    targetEnabled(env, context.businessId);
+    if (context.automaticSignupEnrolled === true && context.automaticSignupToolName !== toolCall.name) throw fail('notification_tool_binding_invalid');
+    targetEnabled(env, context.businessId, context.automaticSignupEnrolled);
     const args = { ...toolCall.parameters, businessName: context.businessName };
     validateArguments(args);
     if (args.pricingDiscussed === true && !context.pricingOptions) throw fail('notification_pricing_policy_unproven');
     const fresh = async () => {
-      targetEnabled(env, context.businessId);
+      targetEnabled(env, context.businessId, context.automaticSignupEnrolled);
       requireFreshConversation(conversationTimestamp);
       if (hash(validateContext(await readContext(call), call)) !== fingerprint) throw fail('notification_authority_changed');
       // Eligibility reads can wait. Recheck mutable controls after the await.
-      targetEnabled(env, context.businessId);
+      targetEnabled(env, context.businessId, context.automaticSignupEnrolled);
       requireFreshConversation(conversationTimestamp);
     };
     requestCapture = { state: 'unconfirmed', requestSaved: null, leadSaved: false };
@@ -137,7 +138,7 @@ async function executeAutomaticCallNotifications({ prisma, authenticated, messag
       }
       if (url !== provider || request.method !== 'POST') throw fail('notification_transport_refused');
       await fresh();
-      targetEnabled(env, context.businessId);
+      targetEnabled(env, context.businessId, context.automaticSignupEnrolled);
       requireFreshConversation(conversationTimestamp);
       actionAttempted = true;
       return fetchImpl(url, { ...request, redirect: 'error', signal: AbortSignal.timeout(10000) });
