@@ -39,6 +39,15 @@ function verificationProgressMarkup({ includeNumber = true } = {}) {
       #signup-progress-steps{margin-top:8px;gap:6px}#signup-progress-steps li{font-size:12px;line-height:1.4}
       #signup-progress-steps li[data-status="current"],#signup-progress-steps li[data-status="current"]:before{color:#a31332}
       #signup-progress-note{font-size:11px!important;color:#704553;margin:8px 0 0}
+      @media(max-width:360px){
+        body:has(#signup-progress-panel){padding:12px}
+        body:has(#signup-progress-panel) main{padding:16px}
+        body:has(#signup-progress-panel) h1{font-size:23px;margin:12px 0 7px}
+        #signup-number-wait{padding:14px;margin-top:12px}
+        body:has(#signup-progress-panel) #signup-number-wait p{font-size:20px}
+        #signup-progress-panel{padding:12px;margin-top:12px}
+        #signup-progress-panel #signup-progress-label{font-size:13px}
+      }
       @keyframes setup-working{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
       @media(prefers-reduced-motion:reduce){#signup-progress-panel *{animation:none!important;transition:none!important}}
     </style>
