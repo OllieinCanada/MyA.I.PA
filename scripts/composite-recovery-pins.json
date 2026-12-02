@@ -7,6 +7,10 @@
     "scripts/backup-safety.js": "d243619269d7fa6905662a4b795f636eabf6f0db695545fe107343fbd8f3fb7f",
     "scripts/database-backup.js": "82d047850303a5edf4578bc572eaa9525aada7792abea0fe16962b5fd5f1396c",
     "prisma/schema.prisma": "6a19cd2039bf9113bf55d237a0d5aa47f7e3ef9adb1221f1a662c3d419c62973",
-    "package-lock.json": "9af219e3a768c83a1fd5bfb4d6a61ca0deffe716dac978df550d4009716a7f6f"
+    "package-lock.json": "ddc05275db4c2d474f5dcd9283f8b139c6b8fbed2e102d3e3ed44367cb5da8f5"
+  },
+  "activationDependencyContinuation": {
+    "previousPackageLockSha256": "9af219e3a768c83a1fd5bfb4d6a61ca0deffe716dac978df550d4009716a7f6f",
+    "scope": "Candidate development-only cross-spawn 7.1.0 and websocket-driver 0.8.1 security updates; requires fresh exact-head sealed recovery CI. Schema and recovery implementation pins are unchanged; no production recovery proof implied."
   }
 }

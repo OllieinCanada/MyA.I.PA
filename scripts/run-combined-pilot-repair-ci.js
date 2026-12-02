@@ -21,7 +21,10 @@ const TESTS={entry:['tests/bounded-mapping-control.integration.cjs','tests/bound
     'tests/signup-assistant-error.test.js','tests/signup-purchase-error.test.js','tests/signup-purchase-error-route.test.js',
     'tests/signup-binding-transaction.test.js','tests/signup-business-safety.test.js','tests/signup-saved-diagnosis.test.js',
     'tests/telegram-webhook-readback.test.js','tests/signup-notification-readiness-regression.test.js',
-    'tests/sms-dispatch-readiness.test.js','tests/signup-agent-testing.test.js','tests/automatic-assistant-connection-plan.test.js']};
+    'tests/sms-dispatch-readiness.test.js','tests/signup-agent-testing.test.js','tests/automatic-assistant-connection-plan.test.js',
+    'tests/automatic-notification-activation.test.js','tests/automatic-notification-activation-evidence.test.js',
+    'tests/automatic-notification-activation-api.test.js','tests/activate-confirmed-notifications.test.js',
+    'tests/private-notification-activation.test.js']};
 const SOURCES=[...new Set([...Object.keys(provenance.runtimeSha256),...Object.values(TESTS).flat(),
   'server/leadHandoffs.js','server/vapiSms.js','server/vapiInventoryCoverage.js','scripts/recovery-notification-state.js',
   'scripts/prepare-call-sync-simulation-evidence.js',
@@ -33,6 +36,8 @@ const SOURCES=[...new Set([...Object.keys(provenance.runtimeSha256),...Object.va
   'scripts/compose-bounded-mapping-entry.js','scripts/compose-bounded-mapping-integration.js','scripts/compose-expanded-release.js',
   'scripts/bounded-mapping-entry-pins.json','scripts/bounded-mapping-integration-pins.json','scripts/expanded-release-pins.json',
   'scripts/bounded-mapping-entry-index.patch','scripts/bounded-mapping-entry-safety.patch','tests/helpers/boundedMappingIntegrationFixture.js',
+  'tests/helpers/automatic-notification-activation-fixture.js','tests/automatic-notification-activation-postgres.test.js',
+  'scripts/run-private-notification-activation.js','.github/workflows/notification-activation.yml',
   'prisma/schema.prisma','package.json','package-lock.json','.github/workflows/bounded-mapping-entry.yml',
   '.github/workflows/bounded-mapping-integration.yml','.github/workflows/expanded-release.yml',
   '.github/workflows/quality.yml','.github/workflows/public-browser-quality.yml','.github/workflows/pilot-safety.yml'])];

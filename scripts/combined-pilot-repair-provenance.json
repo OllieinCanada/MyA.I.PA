@@ -173,7 +173,7 @@
     "server/boundedBusinessMappingAdapters.js": "69cc5596edc20e8a2e689ff826bb2e424e4beaff8f41fa970ee40efa4aed3744",
     "server/boundedBusinessMappingWriter.js": "c8b129211d807e780d55600695362cbcb813c29ac784a147dbed1b9ca746db6a",
     "server/boundedMappingControl.js": "6bdf571cea3fc1d2a52c20e8bc89a49d10ffbe069a7d2fd463eaadb25354b36a",
-    "server/index.js": "22295418b1ae046db0d7aa4ff81c29a1f82b15ea753cd4302ae6af1fc1f7c9b9",
+    "server/index.js": "37a61ab2e2b398da4ff2f92a5aa049981325ab51a090596165c49d4ba2fb3d7c",
     "server/provisioningRequestTrace.js": "4b417465c2ea5898a9b868b95921e0b07f54cd7de593fc72c39d13e7685b3c4a",
     "server/signupFailureDiagnosis.js": "1894fb8efeeccbeb999923d4430944466dd21e23105a358af8e8007b2d1c7f75",
     "server/signupExecutionEvidence.js": "dc367c0a76623b15cfcca94f609a38445be3e15b23ee65efe58483778b18a25f",
@@ -240,7 +240,10 @@
     "server/telegramBotApi.js": "ef6c99b197e6251945213d5c42af03d50bf4c6d1dadf4c98c2a9915a72e478c7",
     "server/telegramWebhookState.js": "e0a178d73a2b5a8b8484d7c4c151fad11ff6e984139420b35cf59fc11474ac8c",
     "server/provisioningResultEvidence.js": "b829b0685b30d5a6a3fcd5645566bd2779e074dbcb51389cdae2397b40e917e0",
-    "server/signupDashboardIdentity.js": "8ec1dd11dbb9b36f2d5e307b8999c4bd52d3244a900e6ff9fef2f4afaaec3f1d"
+    "server/signupDashboardIdentity.js": "8ec1dd11dbb9b36f2d5e307b8999c4bd52d3244a900e6ff9fef2f4afaaec3f1d",
+    "server/automaticNotificationActivation.js": "0597dab6e04899df17b4fffc7ac4cf4167ab945f9314ffcf23049792678f7774",
+    "server/automaticNotificationActivationEvidence.js": "59fb2505b9eb66b12bbd26aebdbe6ef4126ce2d310356568f1d2857dbbe17251",
+    "scripts/activate-confirmed-notifications.js": "8747cdd10ffdbc3d8152540d754227822f4b57f6fcf45e9d4b7e0fc6c7417f31"
   },
   "scope": "Actual combined runtime, not reconstructed historical code. Synthetic CI only. No release, activation or production correction authorized.",
   "signupReceiptHardeningContinuation": {
@@ -256,5 +259,10 @@
       "server/adminSignupTracker.js": "bbcd5bfff05973ef927f981ef2bdbce241e2be2527f9e5d1edded794436d21cd"
     },
     "scope": "Reviewed candidate per-read identity indexing, compact authenticated tracker reads, bounded database completion saves and non-authoritative receipt-failure evidence. Authentication, durable dispatch/duplicate guards, billing, flags and live configuration remain unchanged. Pin the new evidence and identity dependencies for fresh exact-head sealed SQL/HTTP/full CI; retain historical fixture pins. Source provenance is not CI success, release approval, recovery application or live-provider proof."
+  },
+  "automaticNotificationActivationContinuation": {
+    "baseRelease": "bb2d81c3d3b9e4ff8c65138d30bd4f8d4ea015f1",
+    "previousIndexSha256": "22295418b1ae046db0d7aa4ff81c29a1f82b15ea753cd4302ae6af1fc1f7c9b9",
+    "scope": "Candidate admin-session-bound preview/apply/inspect publication with server-owned identity evidence, durable no-retry intent and guarded gate snapshot readback. Runtime settings remain separately managed and no live activation or delivery proof is implied. These current candidate source pins require fresh exact-head CI and review; historical fixture pins are unchanged."
   }
 }
