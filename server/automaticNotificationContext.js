@@ -23,7 +23,8 @@ function createAutomaticNotificationContextReader({ prisma, readGate, listSignup
       || (business.settings?.ownerPhone && normalizeE164(business.settings.ownerPhone) !== owner)
       || normalizeE164(signup.twilioPhoneNumber) !== from
       || (call.phoneNumber?.number && normalizeE164(call.phoneNumber.number) !== from)) refuse();
-    return { businessId: routed, businessName: business.name, assistantId: gate.assistantId,
+    const automaticSignupEnrolled = await require('./newSignupAutomaticNotifications').newSignupAutomaticPolicy({prisma,signup,assistantId:gate.assistantId,aiNumber:from});
+    return { ...(automaticSignupEnrolled ? {automaticSignupEnrolled:true,automaticSignupToolName:require('./newSignupAutomaticNotifications').toolName(gate.assistantId,from)} : {}), businessId: routed, businessName: business.name, assistantId: gate.assistantId,
       phoneNumberId: gate.phoneNumberId, from, owner, eligible: true,
       signupAttemptId: signup.signupAttemptId, subscriptionId: signup.subscriptionId,
       lifecycle: lifecycle.state, periodEnd: lifecycle.endAt,

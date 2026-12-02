@@ -96,6 +96,12 @@ async function main(){
         const record=Object.values(evidence.dashboard).find(r=>r.signupAttemptId===fixture.eventKey);
         assert.ok(record,'Exact dashboard record required');
         assert.equal(record.subscriptionStatus,'trialing',JSON.stringify(record));
+        assert.equal(record.smsNotificationMode,'automatic_after_caller_approval');
+        const assistant=evidence.assistants.find(a=>a.id===record.vapiAssistantId);
+        assert.equal(assistant.metadata.myaipaSignupNotifications,'new_signup_confirmed_texts_v1');
+        assert.equal(assistant.model.tools.filter(t=>/^send_call_summaries_auto_/.test(t.function?.name||'')).length,1);
+        assert.match(assistant.model.messages.find(m=>m.role==='system').content,/Should I send this request to the team now\?/);
+        assert.doesNotMatch(assistant.model.messages.find(m=>m.role==='system').content,/Should I save this request for review/);
         assert.equal(record.agentTestOwnerProviderStatus,'delivered',JSON.stringify(record));
         assert.equal(record.agentTestCustomerProviderStatus,'delivered',JSON.stringify(record));
         assert.equal(record.setupFollowupStatus,'sent',JSON.stringify(record));
@@ -106,7 +112,7 @@ async function main(){
           await(await fetch(worker.base+endpoint)).text();await worker.call({action:'drain'});
         }
         assert.deepEqual((await worker.call({action:'inspect'})).counts,evidence.counts);
-        cases.push({fault,passed:true,realDatabase:true,fullAppRestart:true,makePosts:1,numbers:1,assistants:1,imports:1,texts:3,subscriptions:1});
+        cases.push({fault,passed:true,realDatabase:true,fullAppRestart:true,makePosts:1,numbers:1,assistants:1,imports:1,texts:3,subscriptions:1,automaticConfigurationVerified:true,realCallDeliveryVerified:false});
         console.log(JSON.stringify(cases.at(-1)));
       }finally{await stop(worker);await stop(competitor);}
     }

@@ -1,0 +1,92 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {MODE,MARKER,toolName,newSignupAutomaticPolicy,newSignupAutomaticPatch,provisionNewSignupAutomaticNotifications}=require('../server/newSignupAutomaticNotifications');
+const {buildExpectedSignupAssistantConfig,assessSignupAssistantContentWithReceipt}=require('../server/signupAssistantVerification');
+const {signupBusinessKey}=require('../server/signupBusinessIdentity');
+const {provisioningStateKey}=require('../server/provisioningState');
+const {createAutomaticNotificationContextReader}=require('../server/automaticNotificationContext');
+const {executeAutomaticCallNotifications}=require('../server/automaticCallNotifications');
+const {createDispatchStub}=require('../scripts/stub-notification-dispatch');
+function fixture(n=7){
+ const signup={signupAttemptId:'signup_'+String(n).repeat(32),businessName:'Synthetic Electric '+n,businessType:'Electrical',serviceArea:'Toronto',
+  serviceSummary:'Panel repairs',ownerEmail:`owner${n}@example.invalid`,ownerPhone:`+1905555010${n}`,twilioPhoneNumber:`+1905555020${n}`,
+  vapiAssistantId:'fixture-assistant-'+n,vapiPhoneNumberId:'fixture-phone-'+n,businessId:n,subscriptionId:'fixture-sub-'+n,
+  subscriptionStatus:'trialing',trialStartAt:Date.now()-1000,trialEndAt:Date.now()+86400000,status:'setup_ready'};
+ const config=buildExpectedSignupAssistantConfig(signup,{resourceName:'fixture-agent-'+n});
+ let live={...config,id:signup.vapiAssistantId,metadata:{myaipaSignupNotifications:MARKER}};
+ const receipt={status:'completed',result:{assistantId:live.id,assignedPhone:signup.twilioPhoneNumber,notificationMode:MODE}};
+ const db=createDispatchStub();const key=provisioningStateKey('vapi-assistant',signupBusinessKey(signup));
+ db.rows.set(key,{key,data:receipt});db.db.signupAttempt={findUnique:async()=>({eventKey:signup.signupAttemptId,payload:signup})};
+ db.db.business={findUnique:async()=>({id:n,name:signup.businessName,settings:{ownerPhone:signup.ownerPhone}})};
+ const options={assistant:live,aiNumber:signup.twilioPhoneNumber,tools:[],webhookUrl:'https://fixture.invalid/api/voice',webhookSecret:'INERT-FIXTURE',
+  patchAssistant:async(id,patch)=>{assert.equal(id,live.id);live={...live,...structuredClone(patch)};},fetchAssistant:async()=>structuredClone(live)};
+ return {signup,config,receipt,db,key,options,get live(){return live;},set live(v){live=v;}};
+}
+test('new setup installs one automatic tool, preserves endCall and business details, and reuses exact configuration',async()=>{
+ const f=fixture();let patches=0;const patch=f.options.patchAssistant;f.options.patchAssistant=async(...a)=>{patches++;return patch(...a);};
+ const first=await provisionNewSignupAutomaticNotifications(f.options);assert.equal(first.notificationMode,MODE);assert.equal(first.audit.healthy,true);
+ assert.deepEqual(f.live.model.toolIds,['1bf11961-f731-43b7-9f97-d765acdb51cd']);
+ assert.equal(f.live.model.tools[0].server,undefined);assert.equal(f.live.server.url,f.options.webhookUrl);
+ assert.ok(f.live.serverMessages.includes('tool-calls'));
+ assert.equal(f.live.model.tools.length,1);assert.equal(f.live.model.tools[0].type,'function');
+ const prompt=f.live.model.messages[0].content;assert.match(prompt,/Should I send this request to the team now\?/);
+ assert.doesNotMatch(prompt,/Should I save this request for review|Phone tools cannot send texts/);assert.match(prompt,/Synthetic Electric 7/);
+ assert.equal(assessSignupAssistantContentWithReceipt({expectedConfig:f.config,liveAssistant:f.live,durableReceipt:{data:f.receipt},assistantId:f.live.id}).passed,true);
+ const again=await provisionNewSignupAutomaticNotifications({...f.options,assistant:f.live});assert.equal(again.reused,true);assert.equal(patches,1);
+ assert.equal((f.live.model.messages[0].content.match(/## MYAIPA AUTOMATIC CONFIRMATION\n/g)||[]).length,1);
+ f.live.model.messages[0].content=f.live.model.messages[0].content.replace('Synthetic Electric 7','Another business');
+ assert.equal(assessSignupAssistantContentWithReceipt({expectedConfig:f.config,liveAssistant:f.live,durableReceipt:{data:f.receipt},assistantId:f.live.id}).passed,false);
+});
+test('readback can omit credential values without claiming they were verified; wrong visible credential fails',async()=>{
+ const f=fixture();f.options.fetchAssistant=async()=>{const a=structuredClone(f.live);delete a.server.secret;return a;};
+ const r=await provisionNewSignupAutomaticNotifications(f.options);assert.equal(r.audit.checks.providerCredentialValueVerified,false);
+ f.options.fetchAssistant=async()=>{const a=structuredClone(f.live);a.server.secret='wrong';return a;};
+ await assert.rejects(provisionNewSignupAutomaticNotifications({...f.options,assistant:f.live}),/READBACK_FAILED/);
+});
+test('enrollment needs a completed exact assistant/number receipt and exact open signup business identity',async()=>{
+ const f=fixture();const input={prisma:f.db.db,signup:f.signup,assistantId:f.live.id,aiNumber:f.signup.twilioPhoneNumber};
+ assert.equal(await newSignupAutomaticPolicy(input),true);
+ for(const result of [{...f.receipt.result,notificationMode:undefined},{...f.receipt.result,assistantId:'other'}, {...f.receipt.result,assignedPhone:'+19055550999'}]){
+  f.db.rows.set(f.key,{key:f.key,data:{status:'completed',result}});assert.equal(await newSignupAutomaticPolicy(input),false);
+ }
+ f.db.rows.set(f.key,{key:f.key,data:{...f.receipt,status:'running'}});assert.equal(await newSignupAutomaticPolicy(input),false);
+ f.db.rows.set(f.key,{key:f.key,data:f.receipt});assert.equal(await newSignupAutomaticPolicy({...input,signup:{...f.signup,businessName:'Other'}}),false);
+ f.db.db.signupAttempt.findUnique=async()=>({status:'archived',payload:f.signup});assert.equal(await newSignupAutomaticPolicy(input),false);
+});
+for(const n of [7,8])test('new business '+n+' automatically sends to its owner and caller without the legacy allowlist, once only',async()=>{
+ const f=fixture(n);await provisionNewSignupAutomaticNotifications(f.options);
+ const gate={status:'active',businessId:n,assistantId:f.live.id,phoneNumberId:f.signup.vapiPhoneNumberId,phoneNumber:f.signup.twilioPhoneNumber,
+  subscriptionId:f.signup.subscriptionId,signupAttemptId:f.signup.signupAttemptId,assistantSnapshot:f.live};
+ const readContext=createAutomaticNotificationContextReader({prisma:f.db.db,readGate:async()=>gate,listSignups:()=>[f.signup],resolveBusinessId:async()=>n});
+ const call={id:'fixture-call-'+n,assistantId:f.live.id,phoneNumberId:f.signup.vapiPhoneNumberId,customer:{number:'+19055550999'}};
+ const posts=[],env={SMS_AUTOMATIC_NOTIFICATION_ENABLED:'true',SMS_NOTIFICATION_DISPATCH_ENABLED:'true',SMS_AUTOMATIC_NOTIFICATION_BUSINESS_IDS:'[51]',TWILIO_ACCOUNT_SID:'AC'+'0'.repeat(32),TWILIO_AUTH_TOKEN:'INERT'};
+ const options={prisma:f.db.db,authenticated:true,env,readContext,suppressionChecker:async()=>false,
+  message:{timestamp:Date.now(),call,toolCallList:[{}],artifact:{messages:[{role:'bot',message:'Should I send this request to the team now?'},{role:'user',message:'Yes please.'}]}},
+  toolCall:{id:'tool-'+n,name:toolName(f.live.id,f.signup.twilioPhoneNumber),parameters:{businessName:'untrusted',requestType:'message',name:'Fixture Caller',message:'Synthetic callback request',pricingDiscussed:false}},
+  fetchImpl:async(url,request)=>{posts.push(Object.fromEntries(new URLSearchParams(request.body)));return {ok:true,status:201,json:async()=>({sid:'SM'+String(posts.length).padStart(32,'0'),status:'queued'})};}};
+ assert.equal((await readContext(call)).automaticSignupEnrolled,true);
+ const result=await executeAutomaticCallNotifications(options);assert.equal(result.complete,true);assert.equal(result.deliveryProven,false);
+ assert.deepEqual(posts.map(p=>p.To),[f.signup.ownerPhone,call.customer.number]);assert.ok(posts.every(p=>p.From===f.signup.twilioPhoneNumber));
+ await executeAutomaticCallNotifications(options);assert.equal(posts.length,2);
+ env.SMS_AUTOMATIC_NOTIFICATION_ENABLED='false';assert.equal((await executeAutomaticCallNotifications(options)).complete,false);assert.equal(posts.length,2);
+});
+test('legacy receipt and model/tool-controlled mode cannot enable automatic sending for another tenant',async()=>{
+ const f=fixture();delete f.receipt.result.notificationMode;
+ assert.equal(await newSignupAutomaticPolicy({prisma:f.db.db,signup:{...f.signup,smsNotificationMode:MODE},assistantId:f.live.id,aiNumber:f.signup.twilioPhoneNumber}),false);
+});
+test('actual assistant creation marks only fresh assistants; old deterministic-name reuse stays draft-only',async()=>{
+ const fs=require('node:fs'),vm=require('node:vm');const source=fs.readFileSync(require.resolve('../server/index'),'utf8');
+ const start=source.indexOf('async function createSignupVapiAssistant('),end=source.indexOf('\nasync function reconcileVapiPhoneNumberImport',start);
+ for(const existing of [null,{id:'existing-legacy'},{id:'existing-new',metadata:{myaipaSignupNotifications:MARKER}}]){
+  const f=fixture();let created,live={...f.config,id:existing?.id||'new-provider',metadata:existing?.metadata};
+  const context={VAPI_API_KEY:'INERT',NEW_SIGNUP_SMS_MODE:MODE,NEW_SIGNUP_SMS_MARKER:MARKER,AUTOMATIC_SUMMARY_TOOL:/^send_call_summaries_auto_/,
+   buildSignupAssistantConfig:()=>structuredClone(f.config),findSignupVapiAssistantByResourceName:async()=>existing,
+   requestVapiResource:async(path,options)=>{if(options?.method==='POST'){created=options.body;live={...options.body,id:'new-provider'};}return live;},
+   assessSignupAssistantContent:()=>({passed:true,expectedFingerprint:'fixture-content'}),getVapiAssistantName:a=>a.name,String,Error};
+  vm.createContext(context);vm.runInContext(source.slice(start,end),context);
+  const r=await context.createSignupVapiAssistant({normalizedPayload:{},assignedPhone:f.signup.twilioPhoneNumber,resourceName:'fixture'});
+  if(!existing){assert.equal(created.metadata.myaipaSignupNotifications,MARKER);assert.equal(r.notificationMode,MODE);}
+  else if(existing.metadata){assert.equal(r.notificationMode,MODE);assert.equal(created,undefined);}
+  else {assert.equal(r.notificationMode,undefined);assert.equal(created,undefined);}
+ }
+});

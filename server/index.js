@@ -1,3 +1,4 @@
+const {MODE: NEW_SIGNUP_SMS_MODE, MARKER: NEW_SIGNUP_SMS_MARKER, newSignupAutomaticPolicy, provisionNewSignupAutomaticNotifications} = require('./newSignupAutomaticNotifications');
 const dotenv = require("dotenv");
 if (process.env.DISABLE_LOCAL_ENV_FILES !== "1") {
   dotenv.config();
@@ -3012,7 +3013,7 @@ async function requestVapiResource(resourcePath, { method = "GET", body, signal,
   return data && typeof data === "object" ? data : {};
 }
 
-async function provisionIsolatedSmsForAssistant({ assistantId, aiNumber, ownerNumber }) {
+async function provisionIsolatedSmsForAssistant({ assistantId, aiNumber, ownerNumber, automaticSignup = false }) {
   if (!TWILIO_ACCOUNT_SID || !TWILIO_AUTH_TOKEN) {
     const err = new Error("Twilio credentials are not configured.");
     err.statusCode = 503;
@@ -3028,6 +3029,15 @@ async function provisionIsolatedSmsForAssistant({ assistantId, aiNumber, ownerNu
     requestVapiResource(`assistant/${encodeURIComponent(id)}`),
     fetchVapiCollection("tool", ["tools"]),
   ]);
+  if (automaticSignup) {
+    if (process.env.SMS_AUTOMATIC_NOTIFICATION_ENABLED !== 'true' || process.env.SMS_NOTIFICATION_DISPATCH_ENABLED !== 'true')
+      throw Object.assign(new Error('Automatic notification runtime is disabled.'), {code:'NEW_SIGNUP_AUTOMATIC_RUNTIME_DISABLED'});
+    return provisionNewSignupAutomaticNotifications({assistant,aiNumber,tools,webhookUrl:TRIAL_USAGE_GATE_WEBHOOK_URL,
+      webhookSecret:getVapiWebhookSecret(),patchAssistant:patchVapiAssistant,
+      fetchAssistant:id=>requestVapiResource(`assistant/${encodeURIComponent(id)}`)});
+  }
+  if (assistant.model?.tools?.some(t=>AUTOMATIC_SUMMARY_TOOL.test(t.function?.name || '')))
+    throw Object.assign(new Error('Existing automatic configuration requires its verified signup receipt or separate activation inspection.'), {code:'SIGNUP_SMS_AUTOMATIC_IDENTITY_UNPROVEN'});
   const result = await provisionIsolatedSmsRouting({
     assistant,
     tools,
@@ -3058,11 +3068,15 @@ async function provisionIsolatedSmsForAssistant({ assistantId, aiNumber, ownerNu
   };
 }
 
-async function provisionIsolatedSmsForSignup({ ownerEmail, assistantId, aiNumber, ownerNumber }) {
+async function provisionIsolatedSmsForSignup({ ownerEmail, assistantId, aiNumber, ownerNumber, signupAttemptId }) {
   const email = String(ownerEmail || "").trim().toLowerCase();
-  const signup = email && isValidEmailAddress(email)
-    ? listSignupDashboardRecords().find((record) => String(record.ownerEmail || "").trim().toLowerCase() === email)
-    : null;
+  const matches = email && isValidEmailAddress(email) ? listSignupDashboardRecords().filter(record =>
+    String(record.ownerEmail || '').trim().toLowerCase() === email
+    && (!signupAttemptId || record.signupAttemptId === signupAttemptId)
+    && (!assistantId || record.vapiAssistantId === assistantId)
+    && (!aiNumber || normalizeVapiImportPhone(record.twilioPhoneNumber) === normalizeVapiImportPhone(aiNumber))) : [];
+  if (matches.length > 1) throw Object.assign(new Error('The exact signup SMS identity is ambiguous.'), {code:'SIGNUP_SMS_IDENTITY_AMBIGUOUS'});
+  const signup = matches[0] || null;
   const resolvedOwnerNumber = normalizeVapiImportPhone(ownerNumber || signup?.ownerPhone || signup?.businessPhone);
   const resolvedAiNumber = normalizeVapiImportPhone(aiNumber || signup?.twilioPhoneNumber);
   const resolvedAssistantId = String(assistantId || signup?.vapiAssistantId || "").trim();
@@ -3076,6 +3090,7 @@ async function provisionIsolatedSmsForSignup({ ownerEmail, assistantId, aiNumber
     assistantId: resolvedAssistantId,
     aiNumber: resolvedAiNumber,
     ownerNumber: resolvedOwnerNumber,
+    automaticSignup: await newSignupAutomaticPolicy({prisma,signup,assistantId:resolvedAssistantId,aiNumber:resolvedAiNumber}),
   });
   return {
     skipped: false,
@@ -3084,6 +3099,7 @@ async function provisionIsolatedSmsForSignup({ ownerEmail, assistantId, aiNumber
     updated: result.updated,
     toolId: result.toolId,
     toolName: result.toolName,
+    notificationMode: result.notificationMode || 'draft_only',
     healthy: result.audit?.healthy === true,
     checks: result.audit?.checks || {},
     aiNumberLast4: resolvedAiNumber.slice(-4),
@@ -3205,7 +3221,10 @@ async function createSignupVapiAssistant({ normalizedPayload, assignedPhone, res
       throw err;
     }
     let liveAssistant = await requestVapiResource(`assistant/${encodeURIComponent(assistantId)}`);
-    let assessment = assessSignupAssistantContent({ expectedConfig: config, liveAssistant });
+    const expectedExisting = existing.metadata?.myaipaSignupNotifications === NEW_SIGNUP_SMS_MARKER
+      && liveAssistant.model?.tools?.some(t=>AUTOMATIC_SUMMARY_TOOL.test(t.function?.name || ''))
+      ? require('./newSignupAutomaticNotifications').automaticExpectedConfig(config,assistantId,assignedPhone) : config;
+    let assessment = assessSignupAssistantContent({ expectedConfig: expectedExisting, liveAssistant });
     let updated = false;
     if (!assessment.passed) {
       await requestVapiResource(`assistant/${encodeURIComponent(assistantId)}`, {
@@ -3228,11 +3247,12 @@ async function createSignupVapiAssistant({ normalizedPayload, assignedPhone, res
       reused: true,
       updated,
       contentFingerprint: assessment.expectedFingerprint,
+      ...(existing.metadata?.myaipaSignupNotifications === NEW_SIGNUP_SMS_MARKER ? {notificationMode:NEW_SIGNUP_SMS_MODE,assignedPhone} : {}),
     };
   }
 
   if (reconcileOnly) return null;
-  const created = await requestVapiResource("assistant", { method: "POST", body: config });
+  const created = await requestVapiResource("assistant", { method: "POST", body: {...config,metadata:{myaipaSignupNotifications:NEW_SIGNUP_SMS_MARKER}} });
   const assistantId = String(created?.id || "").trim();
   if (!assistantId) {
     const err = new Error("Vapi created no identifiable signup assistant.");
@@ -3254,6 +3274,7 @@ async function createSignupVapiAssistant({ normalizedPayload, assignedPhone, res
     reused: false,
     updated: false,
     contentFingerprint: assessment.expectedFingerprint,
+    notificationMode: NEW_SIGNUP_SMS_MODE, assignedPhone,
   };
 }
 
@@ -8037,7 +8058,7 @@ async function recoverSignupByOperationalTarget(targetId, expectedSignupAttemptI
         vapiPhoneNumberId: String(vapiPhone?.id || "").trim(),
         smsRoutingStatus: smsRouting.healthy ? "healthy" : smsRouting.skipped ? "waiting" : "failed",
         smsRoutingReadinessDiagnostic: smsRouting.readinessDiagnostic || null,
-        smsNotificationMode: 'draft_only',
+        smsNotificationMode: smsRouting.notificationMode || 'draft_only',
         smsRoutingToolId: smsRouting.toolId || "",
         smsRoutingToolName: smsRouting.toolName || "",
         smsRoutingVerifiedAt: smsRouting.healthy ? new Date().toISOString() : "",
@@ -8077,7 +8098,7 @@ async function recoverSignupByOperationalTarget(targetId, expectedSignupAttemptI
         vapiAssistantId: assistantId,
         smsRoutingStatus: smsRouting.healthy ? "healthy" : smsRouting.skipped ? "waiting" : "failed",
         smsRoutingReadinessDiagnostic: smsRouting.readinessDiagnostic || null,
-        smsNotificationMode: 'draft_only',
+        smsNotificationMode: smsRouting.notificationMode || 'draft_only',
         smsRoutingToolId: smsRouting.toolId || "",
         smsRoutingToolName: smsRouting.toolName || "",
         smsRoutingVerifiedAt: smsRouting.healthy ? new Date().toISOString() : "",
@@ -8654,6 +8675,7 @@ async function testSignupAgentBeforeDelivery({ signup, vapiPhone, smsRouting = n
   }
 
   const currentRouting = smsRouting || await safelyProvisionIsolatedSmsForSignup({
+    signupAttemptId: signup.signupAttemptId,
     ownerEmail: signup.ownerEmail,
     assistantId,
     aiNumber,
@@ -8665,7 +8687,7 @@ async function testSignupAgentBeforeDelivery({ signup, vapiPhone, smsRouting = n
     smsRoutingProviderStatus: currentRouting.healthy ? 0 : currentRouting.providerStatus || 0,
     smsRoutingProviderDetail: currentRouting.healthy ? "" : currentRouting.providerDetail || "",
     smsRoutingReadinessDiagnostic: currentRouting.healthy ? null : safeReadinessDiagnostic(currentRouting.readinessDiagnostic),
-    smsNotificationMode: 'draft_only',
+    smsNotificationMode: currentRouting.notificationMode || 'draft_only',
     smsRoutingToolId: currentRouting.toolId || "",
     smsRoutingToolName: currentRouting.toolName || "",
     smsRoutingVerifiedAt: currentRouting.healthy ? new Date().toISOString() : "",
@@ -14931,7 +14953,7 @@ app.post(
         ownerEmail,
         smsRoutingStatus: smsRouting.healthy ? "healthy" : smsRouting.skipped ? "waiting" : "failed",
         smsRoutingReadinessDiagnostic: smsRouting.readinessDiagnostic || null,
-        smsNotificationMode: 'draft_only',
+        smsNotificationMode: smsRouting.notificationMode || 'draft_only',
         smsRoutingToolId: smsRouting.toolId || "",
         smsRoutingToolName: smsRouting.toolName || "",
         smsRoutingVerifiedAt: smsRouting.healthy ? new Date().toISOString() : "",
@@ -15199,6 +15221,7 @@ app.post(
 
     importPhase='routing';
     const smsRouting = await provisioningRequestTrace.step(req, 'routing_setup', () => safelyProvisionIsolatedSmsForSignup({
+      signupAttemptId,
       ownerEmail,
       assistantId: result.assistantId || assistantId,
       aiNumber: result.number,
@@ -15214,7 +15237,7 @@ app.post(
         smsRoutingProviderStatus: smsRouting.healthy ? 0 : smsRouting.providerStatus || 0,
         smsRoutingProviderDetail: smsRouting.healthy ? "" : smsRouting.providerDetail || "",
         smsRoutingReadinessDiagnostic: smsRouting.readinessDiagnostic || null,
-        smsNotificationMode: 'draft_only',
+        smsNotificationMode: smsRouting.notificationMode || 'draft_only',
         smsRoutingToolId: smsRouting.toolId || "",
         smsRoutingToolName: smsRouting.toolName || "",
         smsRoutingVerifiedAt: smsRouting.healthy ? new Date().toISOString() : "",
