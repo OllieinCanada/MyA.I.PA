@@ -18161,6 +18161,27 @@ const activationControl = createActivationControl({prisma,fence:signupAssociatio
 registerActivationControl({app,requireAdmin,limiter:adminSignupRepairProcessRateLimiter,isAllowedOrigin,
  actorHash:req=>hasValidAdminSession(req)?crypto.createHash('sha256').update('signup-verified-setup-session:v1\0')
   .update(parseCookies(req)[ADMIN_SESSION_COOKIE]).digest('hex'):'',service:activationControl});
+const {createAutomaticNotificationActivation,registerAutomaticNotificationActivation}=require('./automaticNotificationActivation');
+const readAutomaticActivationEvidence=require('./automaticNotificationActivationEvidence').createActivationEvidenceReader({listSignupDashboardRecords,isClosedSignup,assertBusinessEditorLifecycle,requestVapiResource,readTrialGateConfiguration,prisma,getVapiWebhookSecret,TRIAL_USAGE_GATE_WEBHOOK_URL,safeEqualString});
+const automaticNotificationActivation=createAutomaticNotificationActivation({prisma,fence:signupAssociationFence,
+  readEvidence:readAutomaticActivationEvidence,getRelease:()=>process.env.RENDER_GIT_COMMIT,
+  patchAssistant:(id,body)=>requestVapiResource(`assistant/${encodeURIComponent(id)}`,{method:'PATCH',body,readRetries:false,signal:AbortSignal.timeout(10000)}),
+  readAssistant:id=>requestVapiResource(`assistant/${encodeURIComponent(id)}`),
+  publishGate:(e,assistant)=>publishBusinessEditorGate({signup:e.signup,gate:e.gate,assistant,identity:{businessId:e.businessId,
+    signupAttemptId:e.signup.signupAttemptId,assistantId:assistant.id,phoneNumberId:e.phone.id,aiNumber:e.phone.number}}),
+  verifyApplied:async(e,after)=>{
+    const fresh=await readAutomaticActivationEvidence({businessId:e.businessId,signupAttemptId:e.signup.signupAttemptId},true);
+    const {isDeepStrictEqual}=require('node:util');
+    return fresh.webhookVerified&&fresh.gate?.status==='active'&&fresh.gate.businessId===e.businessId
+      &&fresh.gate.assistantId===after.id&&fresh.gate.phoneNumberId===e.phone.id
+      &&fresh.gate.subscriptionId===fresh.signup.subscriptionId
+      &&isDeepStrictEqual(fresh.assistant.model,after.model)
+      &&isDeepStrictEqual(fresh.gate.assistantSnapshot?.model,after.model)
+      &&fingerprintAssistantContent(fresh.gate.assistantSnapshot||{})===fingerprintAssistantContent(after);
+  }});
+registerAutomaticNotificationActivation({app,requireAdmin,limiter:adminSignupRepairProcessRateLimiter,isAllowedOrigin,
+  actorHash:req=>hasValidAdminSession(req)?crypto.createHash('sha256').update('automatic-notification-activation:v1\0')
+    .update(parseCookies(req)[ADMIN_SESSION_COOKIE]).digest('hex'):'',service:automaticNotificationActivation});
 const getSignupPendingGate=()=>({url:new URL(SIGNUP_PENDING_GATE_PATH,TRIAL_USAGE_GATE_WEBHOOK_URL).href,secret:getVapiWebhookSecret()});
 registerPendingSetupGate({app,authenticate:requireVapiWebhookKey,limiter:adminSignupRepairProcessRateLimiter});
 const noSendConnectionControl=createConnectionControl({prisma,fence:signupAssociationFence,getPendingGate:getSignupPendingGate,
