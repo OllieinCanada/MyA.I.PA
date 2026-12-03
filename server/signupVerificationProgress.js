@@ -1,7 +1,7 @@
 const { buildSignupProgress } = require('./signupProgress');
 function verificationNumberMarkup() {
   return `<section id="signup-number-wait" aria-label="Your My AI PA number">
-    <p>AI forwarding number will appear here</p>
+    <span class="setup-number-eyebrow">YOUR AI PHONE NUMBER</span><p>Your AI number is on its way</p>
   </section>`;
 }
 function verificationProgressMarkup({ includeNumber = true } = {}) {
@@ -22,13 +22,39 @@ function verificationProgressMarkup({ includeNumber = true } = {}) {
       #signup-progress-note{font-size:14px;line-height:1.5;margin:14px 0 0}
       #signup-number-wait{margin:24px 0;padding:22px;border:1px solid #bfdbfe;border-radius:20px;background:#eff6ff}
       #signup-number-wait p{margin:0;color:#07142a;font-size:clamp(22px,5vw,28px);font-weight:900;line-height:1.4}
+      body:has(#signup-progress-panel){box-sizing:border-box;background:radial-gradient(ellipse at 50% 0,#ffe4eb,transparent 65%),#fffafb;padding:16px;min-height:100svh}
+      body:has(#signup-progress-panel) main{max-width:520px;margin:0 auto;padding:22px;border:1px solid #edbec9;border-radius:22px;box-shadow:0 0 0 4px #fff8fa,0 12px 40px #ad14321a}
+      body:has(#signup-progress-panel) h1{font-size:27px;line-height:1.15;margin:18px 0 8px;letter-spacing:-.035em}
+      body:has(#signup-progress-panel) p{font-size:14px;line-height:1.45}
+      body:has(#signup-progress-panel) .badge{font-size:10px;padding:6px 9px;letter-spacing:.1em}
+      body:has(#signup-progress-panel) .actions{margin-top:12px}
+      body:has(#signup-progress-panel) .actions a{font-size:12px;padding:10px 12px;background:#fff1f4;color:#9c1532;border:1px solid #e5a6b6;border-radius:10px;min-height:24px}
+      #signup-number-wait{margin:16px 0 0;padding:18px;border:1px solid #ff5675;border-radius:15px;background:linear-gradient(125deg,#2c0b17,#64142b);box-shadow:inset 0 0 20px #ff284f14,0 0 0 3px #f72b5020,0 0 26px #ed214329}
+      #signup-number-wait .setup-number-eyebrow{display:block;color:#ffdce4;font-size:10px;letter-spacing:.12em;font-weight:700;margin-bottom:8px}
+      body:has(#signup-progress-panel) #signup-number-wait p{font-size:clamp(21px,5vw,28px);line-height:1.2;color:#fff;font-weight:850;text-shadow:0 0 14px #ff547568}
+      #signup-progress-panel{margin:16px 0 0;padding:14px;border:1px solid #edbdc9;border-radius:14px;background:#fff7f9;box-shadow:0 0 14px #ed21430a}
+      #signup-progress-label{font-size:14px;color:#9f1232;margin-bottom:10px}
+      .setup-track{height:6px;background:#f7d9e1}#signup-progress-fill{background:linear-gradient(90deg,#c41d3d,#f25470)}
+      .setup-step-details{margin-top:12px}.setup-step-details summary{font-size:12px;color:#8f2440;cursor:pointer;padding:5px 0;min-height:24px}
+      #signup-progress-steps{margin-top:8px;gap:6px}#signup-progress-steps li{font-size:12px;line-height:1.4}
+      #signup-progress-steps li[data-status="current"],#signup-progress-steps li[data-status="current"]:before{color:#a31332}
+      #signup-progress-note{font-size:11px!important;color:#704553;margin:8px 0 0}
+      @media(max-width:360px){
+        body:has(#signup-progress-panel){padding:12px}
+        body:has(#signup-progress-panel) main{padding:16px}
+        body:has(#signup-progress-panel) h1{font-size:23px;margin:12px 0 7px}
+        #signup-number-wait{padding:14px;margin-top:12px}
+        body:has(#signup-progress-panel) #signup-number-wait p{font-size:20px}
+        #signup-progress-panel{padding:12px;margin-top:12px}
+        #signup-progress-panel #signup-progress-label{font-size:13px}
+      }
       @keyframes setup-working{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
       @media(prefers-reduced-motion:reduce){#signup-progress-panel *{animation:none!important;transition:none!important}}
     </style>
     <p id="signup-progress-label" role="status" aria-live="polite">Checking your phone verification…</p>
     <div class="setup-track" role="progressbar" aria-label="Signup setup" aria-valuemin="0" aria-valuemax="${steps.length}" aria-valuetext="Checking phone verification" id="signup-progress-bar"><div id="signup-progress-fill"></div></div>
-    <ol id="signup-progress-steps">${steps.map((step, index) => `<li data-status="${index === 0 ? 'current' : 'pending'}">${step.label}</li>`).join('')}</ol>
-    <p id="signup-progress-note">This may take a few minutes. Keep this page open—it updates automatically. You can reopen the same text link—no need to sign up again.</p>
+    <details class="setup-step-details"><summary>View setup details</summary><ol id="signup-progress-steps">${steps.map((step, index) => `<li data-status="${index === 0 ? 'current' : 'pending'}">${step.label}</li>`).join('')}</ol></details>
+    <p id="signup-progress-note">Updates automatically. You can reopen this same link anytime.</p>
   </section>`;
 }
 
@@ -71,7 +97,7 @@ function verificationProgressScript(url, { awaitConfirmation = false } = {}) {
         if(!s)return;
         seenStatus=true;confirmed=s.state!=="verification_required";show(s);
         document.getElementById("verification-title").textContent=s.title;
-        document.getElementById("verification-description").textContent=s.message;
+        document.getElementById("verification-description").textContent=s.state==="processing"?"Building your assistant. Keep this page open for live updates.":s.message;
         if(s.state==="ready"&&/^\\+1\\d{10}$/.test(s.assignedPhone||"")){
           // Reload the same capability link to get the server-rendered number/actions.
           finished=true;window.location.reload();

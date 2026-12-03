@@ -105,7 +105,7 @@ describe("resumable signup status and pre-activation support", () => {
     await tick(5000);
     expect(global.fetch).toHaveBeenCalledTimes(1);
     expect(container.querySelector('a[href="tel:+12895550456"]')).not.toBeNull();
-    expect(container.textContent).toContain("Your My AI PA number is ready");
+    expect(container.textContent).toContain("Your receptionist is ready");
     expect(container.textContent).not.toContain("Synthetic Pilot Electric");
     expect(window.sessionStorage.getItem(SESSION_KEY)).not.toContain("+12895550456");
   });

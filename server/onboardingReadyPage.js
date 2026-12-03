@@ -72,28 +72,28 @@ function renderOnboardingReadyPage({ assignedPhone, forwardingSetupUrl = '', for
     : `<button class="${className}" type="button" disabled>${symbol}${escapeHtml(text)}</button>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><meta name="referrer" content="no-referrer"/><meta name="robots" content="noindex,nofollow"/><title>${escapeHtml(copy.readyTitle)} | My AI PA</title><style>body{margin:0} ${css}</style></head><body>
   <main class="onboarding-page"><div class="onboarding-shell">
-    ${brand(frontendAppUrl.replace(/\/$/, ''))}${support(true)}
+    ${brand(frontendAppUrl.replace(/\/$/, ''))}
     <nav class="onboarding-progress" aria-label="Receptionist setup"><ol>${copy.steps.map((label, index) => `<li data-step="${index + 1}"><button type="button"${index === 0 ? ' aria-current="step"' : ''} data-wizard-url="${escapeHtml(wizardLink(forwardingSetupUrl, frontendAppUrl, { step: index + 1 }))}"><span class="onboarding-step-number">${index + 1}</span><span>${escapeHtml(label)}</span></button></li>`).join('')}</ol></nav>
     <section class="onboarding-panel onboarding-stage-one" aria-labelledby="verification-title">
-      <h1 class="onboarding-title" id="verification-title">Your <span class="onboarding-title-brand">My AI PA</span> number is ready</h1>
+      <h1 class="onboarding-title" id="verification-title">${escapeHtml(copy.readyTitle)}</h1>
       <section class="onboarding-number" aria-label="Assigned My AI PA number">
         <a class="onboarding-number-value" href="tel:${escapeHtml(phone)}">${icon('phone')}<span>${escapeHtml(displayNumber(phone))}</span></a>
         <p class="onboarding-number-label">${escapeHtml(copy.numberLabel)}</p>
-        <button class="onboarding-secondary onboarding-copy-number" id="copy-number" type="button" data-phone="${escapeHtml(phone)}">${icon('copy')}<span>${escapeHtml(copy.copyNumber)}</span></button>
+        <button class="onboarding-secondary onboarding-copy-number" id="copy-number" type="button" data-copy-label="Copy" aria-label="Copy number" data-phone="${escapeHtml(phone)}">${icon('copy')}<span>${escapeHtml(copy.copyNumber)}</span></button>
       </section>
       <section class="onboarding-test" aria-labelledby="receptionist-test-title">
         <h2 id="receptionist-test-title">${escapeHtml(copy.testTitle)}</h2>
         <p id="verification-description">${escapeHtml(copy.practice)}</p>
         <div class="onboarding-info"><span class="onboarding-info-icon" tabindex="0" title="${escapeHtml(copy.testScope)}" aria-describedby="test-mode-scope">i</span><p>${escapeHtml(forwardingStatus === 'active' ? copy.editInfo : copy.testInfo)}</p><span id="test-mode-scope" class="onboarding-visually-hidden">${escapeHtml(copy.testScope)}</span></div>
-        <a class="onboarding-primary" href="tel:${escapeHtml(phone)}">${icon('phone')}${escapeHtml(copy.callReceptionist)}</a>${action(editUrl, 'onboarding-secondary', copy.editDetails, icon('edit'))}
+        <p class="onboarding-test-scope">Live test calls use normal minutes and texts.</p>
+        <div class="onboarding-test-actions"><a class="onboarding-primary" href="tel:${escapeHtml(phone)}">${icon('phone')}${escapeHtml(copy.callReceptionist)}</a>${action(editUrl, 'onboarding-secondary', copy.editDetails, icon('edit'))}</div>
       </section>
-      <p class="onboarding-ready-next">${escapeHtml(copy.readyForForwarding)}</p>
       ${action(forwardUrl, 'onboarding-primary onboarding-forward-cta', copy.forwardingAction)}
       ${!forwardUrl ? '<p role="status">Your secure setup link is unavailable. Please call support using the button below.</p>' : ''}
     </section>
     ${support(false)}
   </div></main>
-  <script>(()=>{document.querySelectorAll('[data-wizard-url]').forEach(tab=>tab.addEventListener('click',()=>{if(tab.dataset.wizardUrl)window.location.assign(tab.dataset.wizardUrl);}));const button=document.getElementById('copy-number');button.addEventListener('click',async()=>{const value=button.dataset.phone;let copied=false;try{await navigator.clipboard.writeText(value);copied=true;}catch(_){const input=document.createElement('textarea');input.value=value;input.setAttribute('aria-label','Number to copy');input.style.position='fixed';input.style.left='0';input.style.top='0';document.body.appendChild(input);input.select();try{copied=document.execCommand('copy');}catch(_){}if(copied)input.remove();}if(copied){button.querySelector('span').textContent='Copied';setTimeout(()=>{button.querySelector('span').textContent='Copy number';},1600);}});})();</script>
+  <script>(()=>{document.querySelectorAll('[data-wizard-url]').forEach(tab=>tab.addEventListener('click',()=>{if(tab.dataset.wizardUrl)window.location.assign(tab.dataset.wizardUrl);}));const button=document.getElementById('copy-number');button.addEventListener('click',async()=>{const value=button.dataset.phone;let copied=false;try{await navigator.clipboard.writeText(value);copied=true;}catch(_){const input=document.createElement('textarea');input.value=value;input.setAttribute('aria-label','Number to copy');input.style.position='fixed';input.style.left='0';input.style.top='0';document.body.appendChild(input);input.select();try{copied=document.execCommand('copy');}catch(_){}if(copied)input.remove();}if(copied){button.querySelector('span').textContent='Copied';button.dataset.copyLabel='Copied';button.setAttribute('aria-label','Number copied');setTimeout(()=>{button.querySelector('span').textContent='Copy number';button.dataset.copyLabel='Copy';button.setAttribute('aria-label','Copy number');},1600);}});})();</script>
   </body></html>`;
 }
 

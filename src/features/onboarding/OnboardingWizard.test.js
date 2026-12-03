@@ -29,9 +29,9 @@ describe("approved three-page receptionist wizard", () => {
     expect(panel.querySelector(".onboarding-number").nextElementSibling).toBe(panel.querySelector(".onboarding-test"));
     expect(panel.textContent).toContain(copy.testInfo);
     expect(panel.querySelector(".onboarding-info-icon").getAttribute("title")).toContain("business-phone forwarding only");
-    expect(panel.querySelector(".onboarding-ready-next").nextElementSibling.textContent).toBe(copy.forwardingAction);
+    expect(panel.querySelector(".onboarding-test").nextElementSibling.textContent).toBe(copy.forwardingAction);
     expect(panel.querySelector(`a[href="tel:+12895550199"]`)).not.toBeNull();
-    expect(container.querySelectorAll(`a[href="tel:${copy.supportPhone}"]`)).toHaveLength(2);
+    expect(container.querySelectorAll(`a[href="tel:${copy.supportPhone}"]`)).toHaveLength(1);
     expect(panel.textContent).not.toMatch(/Launch checklist|Optional secure billing|Open customer dashboard/);
   });
 

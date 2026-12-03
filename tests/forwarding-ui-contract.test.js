@@ -14,7 +14,7 @@ const dashboard = read("src/CustomerDashboard.js");
 test("signed setup entry uses the same approved three-stage wizard", () => {
   assert.match(source, /<OnboardingWizard/);
   assert.match(source, /readWizardLocation/);
-  assert.deepEqual(copy.steps, ["Test your receptionist", "Going live", "Reminders"]);
+  assert.deepEqual(copy.steps, ["Test", "Connect", "Check"]);
   assert.match(wizard, /step === 1/);
   assert.match(wizard, /step === 2/);
   assert.match(wizard, /step === 3/);
@@ -27,8 +27,8 @@ test("the number is dynamic and its all-caps label precedes immediate practice",
   assert.match(wizard, /assignedMyAiPaNumber/);
   assert.ok(wizard.indexOf('className="onboarding-number-value"') < wizard.indexOf("{copy.numberLabel}"));
   assert.ok(wizard.indexOf("{copy.numberLabel}") < wizard.indexOf("{copy.testTitle}"));
-  assert.equal(copy.numberLabel, "THIS IS YOUR NEW RECEPTIONIST PHONE NUMBER");
-  assert.match(copy.practice, /comfortable with the dialog\./);
+  assert.equal(copy.numberLabel, "YOUR AI PHONE NUMBER");
+  assert.match(copy.practice, /Try a quick test call/);
   assert.doesNotMatch(wizard, /289\) 512-9460|Practice is optional|After your call, look for both texts/);
 });
 
@@ -40,9 +40,9 @@ test("short and long capability links stay in the fragment without browser stora
 });
 
 test("carrier-specific instructions qualify the requested four-ring action", () => {
-  assert.equal(copy.forwardingAction, "Click here to forward your missed calls to your assistant after 4 rings");
+  assert.equal(copy.forwardingAction, "Set up forwarding");
   assert.match(copy.timing, /where supported/);
-  assert.match(copy.timing, /timing may differ/);
+  assert.match(copy.timing, /timing may vary/);
   assert.match(wizard, /rule\.timing\.customerCopy/);
   assert.doesNotMatch(wizard, /exactly three rings/i);
 });
@@ -50,8 +50,8 @@ test("carrier-specific instructions qualify the requested four-ring action", () 
 test("browser activation is a real tel gesture, never silently confirmed", () => {
   assert.match(wizard, /href=\{dialUri\}/);
   assert.match(wizard, /\/setup\/activation-opened/);
-  assert.equal(copy.confirmation, "Then press Call / Send and wait for your phone company’s confirmation.");
-  assert.match(copy.activationBoundary, /does not confirm forwarding is active/);
+  assert.equal(copy.confirmation, "Press Call / Send, then wait for your carrier’s confirmation.");
+  assert.match(copy.activationBoundary, /Wait for your carrier to confirm forwarding/);
   assert.match(wizard, /will not guess a command/);
 });
 
@@ -67,10 +67,10 @@ test("active customers can still reach safe disable guidance", () => {
   assert.match(wizard, /We will not guess a disable command/);
 });
 
-test("reminders preserve the complete original wording in the approved order", () => {
-  assert.equal(copy.finalCall, "Call your business phone # from another phone to experience first hand the reception callers will receive.");
-  assert.equal(copy.finalMessages, "Don’t forget to look for the instant text messages sent to both the caller (Thanks for calling) (friendly reminder) and your phone.");
-  assert.equal(copy.finalReport, "Listing caller information / job information clean organized and within a touch of your phone for easy follow up.");
+test("concise reminders preserve test, text and report guidance in order", () => {
+  assert.equal(copy.finalCall, "Call your business number from another phone to try your receptionist.");
+  assert.equal(copy.finalMessages, "Confirm that both the caller and owner receive their texts.");
+  assert.equal(copy.finalReport, "Find the caller and job details in your dashboard.");
   const stage = wizard.slice(wizard.indexOf('{step === 3'));
   const positions = ["{copy.finalTitle}", "{copy.finalCall}", "{copy.finalMessages}", "{copy.finalReportTitle}", "{copy.finalReport}", "<OnboardingSupport footer final", "{copy.finalReassurance}"].map(text => stage.indexOf(text));
   assert.ok(positions.every(position => position >= 0));

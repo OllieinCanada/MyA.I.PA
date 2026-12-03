@@ -9,7 +9,7 @@ const { renderOnboardingReadyPage } = require('../server/onboardingReadyPage');
 const copy = require('../src/features/onboarding/onboardingCopy');
 
 const viewports = [
-  ['small-phone', 320, 568], ['iphone', 390, 844], ['pixel-9', 412, 915],
+  ['small-phone', 320, 568], ['compact-phone', 390, 700], ['iphone', 390, 844], ['pixel-9', 412, 915],
   ['tablet', 768, 1024], ['ipad-air', 820, 1180], ['ipad-air-landscape', 1180, 820],
   ['desktop', 1440, 900],
 ];
@@ -78,7 +78,7 @@ async function main() {
       assert.ok(stageOneTexts.includes(copy.testInfo));
       assert.ok(!stageOneTexts.includes('Practice is optional'));
       assert.ok(!stageOneTexts.includes('After your call, look for both texts'));
-      assert.equal(await page.locator('a[href="tel:+19057885488"]').count(), 2);
+      assert.equal(await page.locator('a[href="tel:+19057885488"]').count(), 1);
       assert.equal(await page.locator('input[type=checkbox]').count(), 0);
       await assertNoOverflow(page, name + ' step1');
       await page.screenshot({ path: path.join(output, name + '-step-1.png'), fullPage: true, animations: 'disabled' });
@@ -88,15 +88,15 @@ async function main() {
       assert.equal(await page.locator('.onboarding-instructions').getAttribute('open'), null);
       if (rule.activationMethod === 'DIAL_STRING' && rule.supported) assert.equal(await page.locator('.forwarding-activate').getAttribute('href'), rule.activationTelUri);
       else assert.equal(await page.locator('.forwarding-activate').count(), 0);
-      assert.ok((await page.locator('.onboarding-stage-two').innerText()).includes(copy.activationBoundary));
-      assert.ok((await page.locator('.onboarding-stage-two').innerText()).includes(copy.timing));
+      assert.ok((await page.locator('.onboarding-boundary').innerText()).includes(rule.activationMethod === 'DIAL_STRING' && rule.supported ? copy.activationBoundary : 'Use your carrier’s instructions to activate forwarding.'));
+      assert.ok((await page.locator('.onboarding-instructions').textContent()).includes(copy.timing));
       await page.evaluate(() => { window.dispatchEvent(new Event('focus')); window.dispatchEvent(new Event('pageshow')); document.dispatchEvent(new Event('visibilitychange')); });
       assert.equal(apiWrites, 0);
-      assert.equal(await page.getByRole('button', { name: /Continue to reminders/ }).isEnabled(), true);
+      assert.equal(await page.getByRole('button', { name: copy.continueReminders, exact: true }).isEnabled(), true);
       await assertNoOverflow(page, name + ' step2');
       await page.screenshot({ path: path.join(output, name + '-step-2.png'), fullPage: true, animations: 'disabled' });
 
-      await page.getByRole('button', { name: /Continue to reminders/ }).click();
+      await page.getByRole('button', { name: copy.continueReminders, exact: true }).click();
       await page.getByRole('heading', { name: copy.finalTitle, exact: true }).waitFor();
       const expectedFinal = [copy.finalTitle, copy.finalCall, copy.finalMessages, copy.finalReportTitle, copy.finalReport, copy.finalSupport, copy.supportLabel, copy.finalReassurance].join(' ');
       assert.equal(normalize(await page.locator('.onboarding-stage-three').innerText()), normalize(expectedFinal));
@@ -147,6 +147,8 @@ async function main() {
 async function assertNoOverflow(page, label) {
   const overflow = await page.evaluate(() => Math.max(document.body.scrollWidth, document.documentElement.scrollWidth) - innerWidth);
   assert.ok(overflow <= 1, label + ' horizontal overflow: ' + overflow);
+  const fit = await page.evaluate(()=>({height:document.documentElement.scrollHeight,viewport:innerHeight}));
+  assert.ok(fit.height<=fit.viewport+1,label+' must fit one screen: '+JSON.stringify(fit));
   const targets = await page.locator('.onboarding-primary,.onboarding-secondary,.onboarding-progress button').evaluateAll(elements => elements.filter(element => element.getClientRects().length).map(element => ({ height: element.getBoundingClientRect().height, text: element.textContent.trim() })));
   assert.ok(targets.every(target => target.height >= 44), label + ': visible controls need >=44px touch targets');
 }
