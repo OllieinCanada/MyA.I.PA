@@ -121,8 +121,8 @@
     "server/signupActivationSave.js": "ba9c565929bcee0654ccf4acc30be98d38162c7ff68b24a599806dda70177700",
     "server/signupActivationPreview.js": "e2d774ff038bc2195d09a23c4daa63bfa5cc44be840fe60bbdf9399320611f3a",
     "server/automaticAssistantConnectionPlan.js": "42004ce088feb539426b3bc52fcf736d2fcd9e742fde87b2e7df1acdd3c039a3",
-    "server/serviceIntakePrompt.js": "ecae2e4379cfb408cb3840a0146cff4bb0792f48f37f51d4cd4ef1d6dc9243c0",
-    "server/confirmationConversationPolicy.js": "7d883a0be93193e2302e0ea131215bc1b9d60efcf39b9a786be8b52cb49380e2",
+    "server/serviceIntakePrompt.js": "dc6816d26d4fd9cb8b6fb788bc3dfeb138657d091476b3d1f19524e5c8bfb746",
+    "server/confirmationConversationPolicy.js": "fbaaeccc26c0bd150453a84438e295c04d4a21409a0de843d2c31406d4527188",
     "server/compositeCallNotifications.js": "746f8c3395480278e209304eef194f7b423472c68ca0b0da6602a479aeea23be",
     "server/incidentInvestigationBridge.js": "06b9d43752e95c2bccedefd78350a662c5483ef107a9eb5e041eefbbdfd0eb3b",
     "server/operationalErrorClassifier.js": "198553dfc0679b1bb1293a01099124706b1069923a0643651173b49c82fb5365",
@@ -144,7 +144,7 @@
     "server/signupPurchaseEvidence.js": "be1d01063d570fb6bd4c80bc9076db2650b724f49d1a6c35c48800d932f82b7f",
     "server/confirmedCallRequest.js": "d83c474b57d5bd9a56e3988bbf9c46fde15abdcd1b5d15fa4c696c18962ad928",
     "server/agentTools.js": "a670231ccd6b00e2fb4acf4063398076f8e0e0180561d2c7971d1226ffe61bb0",
-    "server/callNotificationEvidence.js": "9a4e9435e85ceebd3f3587f8ae05358552dc94730e9db541e7b4aa958fd33839",
+    "server/callNotificationEvidence.js": "4ff305acbd764603885234b997d698637d3100aa8b615644688d573412a62e7d",
     "server/notificationOutcomes.js": "f076cbf603264e58aa076f72fa797f6b8b9e760919ea1ce37f2598a03fd08eff",
     "server/twilioStatusInbox.js": "7b3506be697af1993886a87da42d48873148f87d8cbf01dedfc7e88cb251a1d4",
     "server/smsSuppression.js": "a32968a7ab0a0513b061d47f04fde340bd8890ce115f975204ae2c240fd30ab7",
@@ -155,9 +155,11 @@
     "scripts/activate-confirmed-notifications.js": "8747cdd10ffdbc3d8152540d754227822f4b57f6fcf45e9d4b7e0fc6c7417f31",
     "server/newSignupAutomaticNotifications.js": "e9a53edca8972d24ad32af72dfe26dd4f7b02aca9965621ced9c9f9d7e67674b",
     "server/automaticConfirmationPrompt.js": "3e86007f4afd3bc338ba4c4c0925b73f098a9235d51f7391179d6506bf28495e",
-    "server/automaticCallNotifications.js": "29029f3af2ea1abb2c1d8f9d4f3a50fed2adb624d8a708c8f9d884b62be95446",
-    "server/combinedCallConfirmation.js": "6794c091a6d5a07e34b79d0dd73f0b6bdd3ecd771749c9cdf32adbdcc701e310",
-    "server/signupAssistantVerification.js": "2b7715b55961f24d3a1e9c903fa001c6a93d26abafd9cf1ffd8aa8c7997f2c13"
+    "server/automaticCallNotifications.js": "df02a14990e66073f083f31b4aa6178c242be013f95635aae27858146b192f5a",
+    "server/combinedCallConfirmation.js": "4576efbf411b92ebed8a0142ebb631424bc606dc6b4da5b8c25b60bd79a6ace0",
+    "server/signupAssistantVerification.js": "2b7715b55961f24d3a1e9c903fa001c6a93d26abafd9cf1ffd8aa8c7997f2c13",
+    "server/automaticCallbackConfirmation.js": "bb60c714342b6cccbbc4168ab3d375a6cb59d95762589ced4080bfd7b7ae8efd",
+    "server/runtimeIncidentStore.js": "43e4285733d1254f3b3f731357b3a85192654371c36632aa384d000ae2777f7e"
   },
   "signupReceiptHardeningContinuation": {
     "baseRelease": "ab5d61a7d7403205a93eb34e146cd74e49635fbe",
@@ -188,5 +190,16 @@
     "tests": [
       "tests/new-signup-automatic-notifications.test.js"
     ]
+  },
+  "confirmationIntakeRepairContinuation": {
+    "baseRelease": "6177b03684204aa3d27e32ed3134e4b936a274f5",
+    "previousRuntimeSha256": {
+      "server/serviceIntakePrompt.js": "ecae2e4379cfb408cb3840a0146cff4bb0792f48f37f51d4cd4ef1d6dc9243c0",
+      "server/confirmationConversationPolicy.js": "7d883a0be93193e2302e0ea131215bc1b9d60efcf39b9a786be8b52cb49380e2",
+      "server/callNotificationEvidence.js": "9a4e9435e85ceebd3f3587f8ae05358552dc94730e9db541e7b4aa958fd33839",
+      "server/automaticCallNotifications.js": "29029f3af2ea1abb2c1d8f9d4f3a50fed2adb624d8a708c8f9d884b62be95446",
+      "server/combinedCallConfirmation.js": "6794c091a6d5a07e34b79d0dd73f0b6bdd3ecd771749c9cdf32adbdcc701e310"
+    },
+    "scope": "Bind candidate automatic-only consent, callback correction and notification evidence repairs for fresh sealed HTTP/SQL/full CI. Historical fixture revisions and no-send boundaries remain unchanged. Not release authorization or live delivery proof."
   }
 }

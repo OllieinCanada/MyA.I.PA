@@ -107,7 +107,13 @@ function createAttentionItem(incident, previous = null) {
   const sourceSnapshot = incident?.snapshot && typeof incident.snapshot === "object" && !Array.isArray(incident.snapshot)
     ? incident.snapshot
     : {};
-  const snapshot = Object.fromEntries(Object.entries(sourceSnapshot)
+  // Business is appended by runtimeAlerts after its diagnostic fields. Reserve
+  // its place before applying the bounded snapshot cap; retain redaction.
+  const entries = Object.entries(sourceSnapshot);
+  const snapshot = Object.fromEntries([
+    ...entries.filter(([key]) => key === "Business" || key === "business"),
+    ...entries.filter(([key]) => key !== "Business" && key !== "business"),
+  ]
     .slice(0, 12)
     .map(([key, value]) => [
       redactIncidentText(String(key || "Detail"), { maxLength: 50 }) || "Detail",

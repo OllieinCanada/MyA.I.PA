@@ -189,9 +189,48 @@ for (const [label,question,reply,tail] of [
  ['correction',combined(call.customer.number),'Yes, but change the street.',[]],
  ['uncertainty',combined(call.customer.number),'Maybe.',[]],
  ['later withdrawal',combined(call.customer.number),'Yes.',[{role:'user',message:'Wait.'}]],
- ['consumed answer',combined(call.customer.number),'Yes.',[{role:'user',message:'Yes.'}]],
+ ['unfinished second chunk',combined(call.customer.number),'Yes.',[{role:'user',message:"Yes. I've got"}]],
  ['intervening question',combined(call.customer.number),'Yes.',[{role:'bot',message:'Anything else?'}]],
 ]) test('combined consent blocks '+label+' with zero writes or sends',async()=>{
  const f=fixture();f.options.message.artifact.messages=[{role:'bot',message:question},{role:'user',message:reply},...tail];
  assert.equal((await f.run()).complete,false);assert.equal(f.posts.length,0);assert.equal(f.gate.rows.size,0);
+});
+
+test('complete naturally punctuated text permission and affirmative speech chunks send exactly once',async()=>{
+ const f=fixture();
+ f.options.message.artifact.messages=[
+  {role:'bot',message:'A fictitious request. Is that right? And may I text the team and send your confirmation to 905 555 0102.'},
+  {role:'user',message:'Yes.'},{role:'user',message:"Yes. And that's correct."},
+ ];
+ assert.equal((await f.run()).complete,true);await f.run();assert.equal(f.posts.length,2);
+});
+
+test('a corrected immediate callback requires matching arguments and corrected read-back before any writes',async()=>{
+ const f=fixture();
+ Object.assign(f.options.toolCall.parameters,{requestType:'repair',jobDetails:'Repair a light',
+  streetAddress:'10 Example Road',city:'Exampletown',preferredStartDate:'Next week',workDetailsConfirmed:true});
+ f.options.toolCall.parameters.bestCallbackTime='Business hours between 9 and 5';
+ f.options.message.artifact.messages=[
+  {role:'bot',message:combined(call.customer.number)},
+  {role:'user',message:"I'd like them to call me back right away. We need this job completed."},
+  {role:'bot',message:"I'll note that you'd like the team to call you back immediately. May I text the team and send your confirmation to the number you're calling from, 905 555 0102."},
+  {role:'user',message:'Yes. That would be great.'},
+ ];
+ const blocked=await f.run();assert.equal(blocked.clarification,'CALLBACK_CORRECTION_NOT_CONFIRMED');
+ assert.equal(blocked.actionAttempted,false);assert.equal(f.posts.length,0);assert.equal(f.gate.rows.size,0);
+ f.options.toolCall.parameters.bestCallbackTime='Call me back immediately';
+ const approved=await f.run();assert.equal(approved.complete,true);assert.equal(f.posts.length,2);
+ assert.ok(f.posts.every(p=>/immediately/i.test(p.Body)));assert.ok(f.posts.every(p=>!p.Body.includes('9 and 5')));
+});
+
+test('changed arguments cannot override an old callback recap or an interrupted permission question',async()=>{
+ for(const lastQuestion of [
+  'Callback during business hours between 9 and 5. '+combined(call.customer.number),
+  'Callback immediately. Is that right? And may I text the',
+ ]){
+  const f=fixture();f.options.toolCall.parameters.bestCallbackTime='Immediately';
+  f.options.message.artifact.messages=[{role:'user',message:'Call me back right away.'},
+   {role:'bot',message:lastQuestion},{role:'user',message:'Yes.'}];
+  assert.equal((await f.run()).complete,false);assert.equal(f.posts.length,0);assert.equal(f.gate.rows.size,0);
+ }
 });

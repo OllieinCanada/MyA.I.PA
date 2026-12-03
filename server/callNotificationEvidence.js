@@ -35,6 +35,20 @@ function parseToolResult(value) {
     return { ok: value === 'Success.' ? true : null, sent: null, status: value === 'Success.' ? 'completed' : 'unknown',
       errorCode: '', error: '', owner: null, customer: null };
   }
+  const contradictoryRole = role => role != null && (typeof role !== 'object' || Array.isArray(role)
+    || role.attempted === true || role.sent === true
+    || role.messageIdSet || role.messageId || role.messageSid || role.sid || role.requiresReconciliation === true
+    || STATES.includes(role.status) || ['transport_error','rejected'].includes(role.status));
+  if (parsed.ok === false && parsed.complete === false && parsed.actionAttempted === false
+    && parsed.needsClarification === true && parsed.errorCode === 'FRESH_SEND_CONFIRMATION_REQUIRED'
+    && parsed.sent !== true && !STATES.includes(parsed.status)
+    && !['transport_error','rejected'].includes(parsed.status) && !parsed.messageIdSet
+    && !parsed.messageId && !parsed.messageSid && !parsed.sid
+    && !parsed.requiresReconciliation && !contradictoryRole(parsed.owner) && !contradictoryRole(parsed.customer)) {
+    const role = roleResult({ attempted: false, sent: false, status: 'rejected_before_execution', errorCode: parsed.errorCode });
+    return { ok: false, complete: false, sent: false, status: 'rejected_before_execution',
+      errorCode: parsed.errorCode, error: '', rejectedBeforeExecution: true, owner: role, customer: role };
+  }
   return { ok: typeof parsed.ok === 'boolean' ? parsed.ok : null, sent: typeof parsed.sent === 'boolean' ? parsed.sent : null,
     complete: parsed.complete === true, status: String(parsed.status || '').slice(0, 80),
     errorCode: /^[a-z0-9_-]{1,80}$/i.test(String(parsed.errorCode || parsed.code || '')) ? String(parsed.errorCode || parsed.code) : '',
@@ -52,8 +66,11 @@ function mergeToolSummaries(existing, next) {
   if (!existing.toolCallIds?.length) return next;
   const toolCallIds = [...new Set([...existing.toolCallIds, ...(next.toolCallIds || [])])];
   const results = new Map();
-  const confidence = r => Number(r.rejectedBeforeExecution === true) * 2 + Number(r.ok != null)
-    + Number(r.owner?.sent != null) + Number(r.customer?.sent != null);
+  const confidence = r => (r.owner?.messageIdSet || r.customer?.messageIdSet ? 100
+    : r.owner?.attempted === true || r.customer?.attempted === true
+      || r.owner?.requiresReconciliation || r.customer?.requiresReconciliation ? 50
+      : r.rejectedBeforeExecution === true ? 20 : 0)
+    + Number(r.ok != null) + Number(r.owner?.sent != null) + Number(r.customer?.sent != null);
   for (const result of [...(existing.results || []), ...(next.results || [])]) {
     const id = result.toolCallId || result.name;
     if (!results.has(id) || confidence(result) >= confidence(results.get(id))) results.set(id, result);
@@ -65,7 +82,8 @@ function mergeToolSummaries(existing, next) {
 
 function recipientEvidence(result, receipt, receiptsAvailable) {
   let state = 'unconfirmed';
-  if (result?.status === 'rejected_before_execution') state = 'not_submitted';
+  if (result?.requiresReconciliation) state = 'unconfirmed';
+  else if (result?.status === 'rejected_before_execution') state = 'not_submitted';
   else if (result?.status === 'disabled_by_policy') state = 'disabled';
   else if (result?.sent === true && result.messageIdSet) state = 'accepted';
   else if (result?.attempted === false) state = result.status === 'waiting_for_customer_number' ? 'needs_number' : 'not_submitted';
@@ -90,15 +108,24 @@ function recipientEvidence(result, receipt, receiptsAvailable) {
 
 function notificationEvidence(summary, receipts = new Map(), receiptsAvailable = false) {
   const result = latestNotificationResult(summary);
-  const owner = recipientEvidence(result?.owner, receipts.get(result?.owner?.messageId), receiptsAvailable);
-  const customer = recipientEvidence(result?.customer, receipts.get(result?.customer?.messageId), receiptsAvailable);
-  const submission = result?.rejectedBeforeExecution ? 'not_submitted' : owner.accepted ? 'owner_notification_accepted'
+  const results = (summary?.results || []).filter(r => /^send_call_summaries_/i.test(r.name || ''));
+  const rejected = results.length > 0 && results.every(r => r.rejectedBeforeExecution === true);
+  const roleEvidence = leg => {
+    // A later refusal never erases an earlier accepted or uncertain attempt.
+    const accepted = results.filter(r => r[leg]?.messageIdSet && r[leg]?.sent === true).at(-1);
+    const uncertain = results.filter(r => !r.rejectedBeforeExecution
+      && (!r[leg] || r[leg].attempted !== false || r[leg].requiresReconciliation)).at(-1);
+    const role = (accepted || uncertain || result)?.[leg];
+    return recipientEvidence(role, receipts.get(role?.messageId), receiptsAvailable);
+  };
+  const owner = roleEvidence('owner'), customer = roleEvidence('customer');
+  const submission = owner.accepted ? 'owner_notification_accepted' : rejected ? 'not_submitted'
     : owner.state === 'disabled' ? 'owner_notification_disabled' : 'unconfirmed';
   return { available: Boolean(result), submission,
     submissionLabel: submission === 'not_submitted' ? 'Request not submitted: confirmation rejected'
       : submission === 'owner_notification_accepted' ? 'Owner handoff accepted by messaging provider'
         : submission === 'owner_notification_disabled' ? 'Owner notification disabled by policy' : 'Request handoff unconfirmed',
-    rejectedBeforeExecution: result?.rejectedBeforeExecution === true,
+    rejectedBeforeExecution: rejected,
     uniqueToolCalls: summary?.count ?? null, countIsExact: summary?.countIsExact === true,
     owner, customer,
     summary: 'Call completion, request handoff, message acceptance and carrier delivery are separate checks.' };
@@ -106,8 +133,8 @@ function notificationEvidence(summary, receipts = new Map(), receiptsAvailable =
 
 async function enrichNotificationEvidence(prisma, calls) {
   const ids = new Set(calls.flatMap(call => {
-    const r = latestNotificationResult(call.toolCallSummary);
-    return [r?.owner?.messageId, r?.customer?.messageId].filter(id => SID.test(id || ''));
+    return (call.toolCallSummary?.results || []).filter(r => /^send_call_summaries_/i.test(r.name || ''))
+      .flatMap(r => [r?.owner?.messageId, r?.customer?.messageId]).filter(id => SID.test(id || ''));
   }));
   const receipts = new Map();
   let available = ids.size === 0;
