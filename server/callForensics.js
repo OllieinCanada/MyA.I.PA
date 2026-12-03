@@ -70,4 +70,31 @@ async function readTwilioMessage(id, { env = process.env, fetchImpl = fetch } = 
   if (!r.ok) throw Error('MESSAGE_ACCESS_UNAVAILABLE');
   return r.json();
 }
-module.exports = { readTwilioMessage, conversation, result, summary };
+async function findWindowMessages({ from, recipients, start, end, env, fetchImpl = fetch }) {
+  if (!/^\+[1-9]\d{7,14}$/.test(from || '') || !Array.isArray(recipients)
+    || !recipients.length || recipients.length > 2 || recipients.some(n => !/^\+[1-9]\d{7,14}$/.test(n || ''))
+    || !Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > 25 * 60000
+    || !/^AC[a-f0-9]{32}$/i.test(env.TWILIO_ACCOUNT_SID || '')) throw Error('MESSAGE_WINDOW_UNAVAILABLE');
+  const user = env.TWILIO_API_KEY_SID || env.TWILIO_ACCOUNT_SID;
+  const password = env.TWILIO_API_KEY_SID ? env.TWILIO_API_KEY_SECRET : env.TWILIO_AUTH_TOKEN;
+  if (!password) throw Error('MESSAGE_WINDOW_UNAVAILABLE');
+  const matches = new Map(); let truncated = false;
+  for (const to of new Set(recipients)) {
+    const url = new URL(`https://api.twilio.com/2010-04-01/Accounts/${env.TWILIO_ACCOUNT_SID}/Messages.json`);
+    url.searchParams.set('From', from); url.searchParams.set('To', to); url.searchParams.set('PageSize', '100');
+    url.searchParams.set('DateSent>=', new Date(start).toISOString().slice(0,10));
+    const r = await fetchImpl(url.toString(), { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(5000),
+      headers: { authorization: 'Basic ' + Buffer.from(user + ':' + password).toString('base64') } });
+    if (!r.ok) throw Error('MESSAGE_WINDOW_UNAVAILABLE');
+    const p = await r.json();
+    if (!Array.isArray(p.messages) || p.messages.length > 100) throw Error('MESSAGE_WINDOW_UNAVAILABLE');
+    truncated ||= Boolean(p.next_page_uri);
+    for (const m of p.messages) {
+      const at = Date.parse(m.date_sent || m.date_created);
+      if (m.account_sid === env.TWILIO_ACCOUNT_SID && SID.test(m.sid || '') && m.from === from && m.to === to && at >= start && at <= end)
+        matches.set(m.sid, m);
+    }
+  }
+  return { messages: [...matches.values()], truncated };
+}
+module.exports = { readTwilioMessage, findWindowMessages, conversation, result, summary };

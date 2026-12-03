@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const { operate } = require('../scripts/inspect-exact-call-forensics');
-const { conversation, readTwilioMessage } = require('../server/callForensics');
+const { conversation, readTwilioMessage, findWindowMessages } = require('../server/callForensics');
 const { makeReferences } = require('../server/callRecordVerification');
 const id = '11111111-1111-4111-8111-111111111111', sid = 'SM' + 'a'.repeat(32);
 const refs = makeReferences(id, 7), tool = 'send_call_summaries_auto_2026_abcdef12_v1';
@@ -78,7 +78,7 @@ test('wrong business proof stops before saved call or receipt reads', async () =
 });
 test('Twilio read failure is unknown, never a failed or delivered message claim', async () => {
   const p = decrypt(await operate(fixture({ messageUnavailable: true })));
-  assert.deepEqual(p.messages, [{ sid, status: 'read_unavailable' }]);
+  assert.deepEqual(p.messages, [{ sid, linkage: 'recorded_tool_message_id', status: 'read_unavailable' }]);
 });
 test('unrelated tools and system prompts are excluded', () => {
   assert.deepEqual(conversation([{ role: 'system', content: 'SECRET' }, { role: 'tool', name: 'other', content: 'SECRET' }]), { turns: [], tools: [], truncated: false });
@@ -87,4 +87,20 @@ test('malformed message IDs cannot become provider paths', async () => {
   let read = false;
   await assert.rejects(readTwilioMessage('../Messages', { fetchImpl: () => { read = true; } }));
   assert.equal(read, false);
+});
+test('window lookup filters by exact account, sender, recipient and time without assuming call linkage', async () => {
+  const env = { TWILIO_ACCOUNT_SID: 'AC' + 'c'.repeat(32), TWILIO_AUTH_TOKEN: 'synthetic' };
+  const from = '+15555550001', to = '+15555550002', start = Date.parse('2026-12-03T12:00:00Z'), end = start + 60000;
+  let reads = 0;
+  const base = { account_sid: env.TWILIO_ACCOUNT_SID, from, to, date_sent: new Date(start).toISOString() };
+  const found = await findWindowMessages({ env, from, recipients: [to,to], start, end, fetchImpl: async (url, init) => {
+    assert.equal(init.method, 'GET'); assert.equal(new URL(url).searchParams.get('To'), to); reads++;
+    return { ok: true, json: async () => ({ next_page_uri: '/more', messages: [
+      { ...base, sid }, { ...base, sid: 'SM' + 'b'.repeat(32), from: '+15555559999' },
+      { ...base, sid: 'SM' + 'd'.repeat(32), date_sent: new Date(end + 1).toISOString() },
+      { ...base, sid: 'SM' + 'e'.repeat(32), account_sid: 'foreign' },
+    ] }) };
+  } });
+  assert.equal(reads, 1); assert.equal(found.messages.length, 1); assert.equal(found.truncated, true);
+  await assert.rejects(findWindowMessages({ env, from, recipients: [to], start, end: start + 26 * 60000 }));
 });

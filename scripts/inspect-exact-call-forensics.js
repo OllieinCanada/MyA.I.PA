@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const crypto = require('node:crypto');
 const { parseQuery, makeReferences } = require('../server/callRecordVerification');
-const { conversation, summary, readTwilioMessage } = require('../server/callForensics');
+const { conversation, summary, readTwilioMessage, findWindowMessages } = require('../server/callForensics');
 const { sealEvidence } = require('./postrelease-evidence-envelope');
 const { totpCode } = require('../server/adminSecurity');
 const SERVICE = 'srv-d92503a8qa3s73crdpog', WORKSPACE = 'tea-d9247q1o3t8c73avjscg';
@@ -90,16 +90,29 @@ async function operate({ env = process.env, fetchImpl = fetch, now = Date.now() 
     try {
       const m = await readTwilioMessage(sid, { env: selected, fetchImpl });
       if (m.sid !== sid) throw Error('MESSAGE_IDENTITY_CHANGED');
-      messages.push({ sid, status: String(m.status || '').slice(0,80), body: String(m.body || '').slice(0,2000),
+      messages.push({ sid, linkage: 'recorded_tool_message_id', status: String(m.status || '').slice(0,80), body: String(m.body || '').slice(0,2000),
         errorCode: Number.isInteger(m.error_code) ? m.error_code : null, toLast4: String(m.to || '').replace(/\D/g,'').slice(-4),
         fromLast4: String(m.from || '').replace(/\D/g,'').slice(-4), dateSent: typeof m.date_sent === 'string' ? m.date_sent.slice(0,100) : null });
-    } catch { messages.push({ sid, status: 'read_unavailable' }); }
+    } catch { messages.push({ sid, linkage: 'recorded_tool_message_id', status: 'read_unavailable' }); }
   }
+  let windowSearch = { status: 'unavailable', truncated: false, candidates: [] };
+  try {
+    const start = Date.parse(call.startedAt || call.createdAt), reportedEnd = Date.parse(call.endedAt || call.updatedAt);
+    const end = Math.min(Number.isFinite(reportedEnd) ? reportedEnd : start + 20 * 60000, start + 20 * 60000);
+    const found = await findWindowMessages({ from: signup.twilioPhoneNumber,
+      recipients: [...new Set([signup.ownerPhone || signup.businessPhone, call.customer?.number])],
+      start: start - 60000, end: end + 2 * 60000, env: selected, fetchImpl });
+    windowSearch = { status: 'read', truncated: found.truncated, candidates: found.messages.slice(0, 20).map(m => ({
+      sid: m.sid, linkage: ids.has(m.sid) ? 'recorded_tool_message_id' : 'time_and_number_match_only',
+      status: String(m.status || '').slice(0,80), body: String(m.body || '').slice(0,2000),
+      dateSent: typeof m.date_sent === 'string' ? m.date_sent.slice(0,100) : null,
+      toLast4: String(m.to || '').replace(/\D/g,'').slice(-4) })), candidateLimitExceeded: found.messages.length > 20 };
+  } catch { /* A failed read or missing routing cannot become proof of no text. */ }
   return sealEvidence({ schemaVersion: 1, readOnly: true, ...query, callId: call.id,
     businessId: signup.businessId, businessName: String(signup.businessName || '').slice(0,200),
     savedBusinessName: String(saved[0].business?.name || '').slice(0,200), assistantId: call.assistantId,
     observedAt: new Date(now).toISOString(), savedSummary, conversation: live, receipts,
-    receiptCoverageComplete: outcomes.complete === true, messages, messageLimitExceeded: ids.size > 8,
+    receiptCoverageComplete: outcomes.complete === true, messages, windowSearch, messageLimitExceeded: ids.size > 8,
     providerWrites: 0, messagesSent: 0, routingChanged: false }, env.INSPECTION_PUBLIC_KEY);
 }
 if (require.main === module) operate().then(p => {
