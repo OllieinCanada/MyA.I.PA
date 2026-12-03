@@ -41,3 +41,22 @@
 @media(max-width:360px){.onboarding-stage-two .onboarding-number{padding:12px;margin:10px 0}.onboarding-stage-two>.onboarding-title+p{font-size:13px;margin-bottom:10px}.onboarding-forward-actions{margin:9px 0;gap:6px}.onboarding-forward-actions .onboarding-primary,.onboarding-forward-actions .onboarding-secondary{font-size:12px;padding:9px 6px}.onboarding-page .onboarding-stage-three>.onboarding-title{font-size:24px;margin:6px 0 12px}.onboarding-reminder{padding:11px;margin-bottom:8px;gap:9px}.onboarding-reminder p{font-size:13px}}
 
 .onboarding-editor input,.onboarding-editor textarea{font-size:16px}
+
+/* Ruby LED finish: keep the compact geometry and controls unchanged. */
+.onboarding-panel{background:linear-gradient(155deg,#fff 12%,#fff5f6 100%);border-color:#ffb0be;box-shadow:inset 0 1px 0 #fff,0 0 0 3px #fff,0 8px 28px #b0002414}
+.onboarding-number,.onboarding-stage-two .onboarding-number{border-color:#ffb3c0;background:radial-gradient(ellipse at 88% 0,#ffb9c647,transparent 35%),radial-gradient(ellipse at 85% 115%,#df002e85,transparent 65%),linear-gradient(155deg,#820019 0,#49000f 58%,#6e0018 100%);box-shadow:inset 0 1px 0 #fff9,inset 0 0 0 1px #ff567580,0 0 0 1px #ff294d,0 0 9px #ff173d8c,0 0 23px #eb123c47}
+.onboarding-number-label,.onboarding-destination-label,.onboarding-instructions:not([open]) summary{color:#fff5f7}
+.onboarding-number-value{text-shadow:0 0 9px #fff3,0 0 20px #ff335777}.onboarding-number-value .onboarding-icon{color:#fff0f3;filter:drop-shadow(0 0 4px #ff3357)}
+.onboarding-number .onboarding-secondary{border-color:#ffb7c5;background:linear-gradient(160deg,#ffffff20,#ffffff08);box-shadow:inset 0 1px 0 #fff4,0 0 9px #ff234733}
+.onboarding-primary{border-color:#ff9aaa;background:linear-gradient(180deg,#ff8194 0,#dc1235 10%,#bc0025 48%,#98001e 100%);box-shadow:inset 0 1px 0 #fff9,inset 0 -2px 0 #65001466,0 0 0 1px #e91a3d,0 3px 10px #c9002c40,0 0 16px #f51b3c26}
+.onboarding-primary:hover{background:linear-gradient(180deg,#ff9daf 0,#c90c2e 10%,#a50020 55%,#800018 100%)}
+.onboarding-secondary{border-color:#ee3656;color:#ab0022;background:linear-gradient(160deg,#fff,#fff3f5);box-shadow:inset 0 1px 0 #fff,0 0 0 1px #ffe0e7,0 2px 9px #e3183b19}
+.onboarding-secondary:hover{background:#ffe8ee}.onboarding-primary:disabled{box-shadow:inset 0 1px 0 #fff5}
+.onboarding-test{border-color:#ff9caf;background:linear-gradient(145deg,#fff9fa,#fff0f3);box-shadow:inset 0 1px 0 #fff,0 0 12px #ff234710}
+.onboarding-progress [aria-current=step] .onboarding-step-number{background:linear-gradient(155deg,#ee2247,#ac0024);box-shadow:inset 0 1px 0 #ffb2c1,0 0 12px #e3183b66}
+.onboarding-provider-form select,.onboarding-command,.onboarding-editor input,.onboarding-editor textarea{border-color:#ed8297;box-shadow:inset 0 1px 0 #fff,0 0 0 2px #ffedf1,0 0 10px #f51b3c15}
+.onboarding-editor input:focus,.onboarding-editor textarea:focus{border-color:#d0002b;box-shadow:0 0 0 3px #f52c4e24,0 0 15px #f52c4e30}
+.onboarding-help-footer .onboarding-secondary{background:none;box-shadow:none}
+
+.onboarding-number .onboarding-secondary:hover{background:linear-gradient(160deg,#830d29,#530015);color:#fff;border-color:#ffd0dc}
+.onboarding-number .onboarding-secondary:focus-visible{outline-color:#fff;outline-offset:3px}
