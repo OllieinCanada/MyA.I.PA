@@ -33,7 +33,7 @@ function fixture(options = {}) {
     else if (u.origin === 'https://api.render.com') data = { id: 'srv-d92503a8qa3s73crdpog', ownerId: options.wrongWorkspace ? 'wrong' : 'tea-d9247q1o3t8c73avjscg', branch: 'main', repo: 'https://github.com/OllieinCanada/MyA.I.PA' };
     else if (u.pathname === '/api/admin/login') data = { ok: true };
     else if (u.origin === 'https://api.vapi.ai' && u.pathname === '/call') data = [call];
-    else if (u.origin === 'https://api.vapi.ai' && u.pathname === '/call/' + id) data = { ...call,
+    else if (u.origin === 'https://api.vapi.ai' && u.pathname === '/call/' + id) data = { ...call, transcript: 'Caller: Install two fixtures. Assistant: May I send your confirmation?',
       artifact: { messages: [{ role: 'system', message: 'SECRET_SYSTEM' }, { role: 'bot', toolCalls: [{ id: 'second', function: { name: tool,
         arguments: JSON.stringify({ jobDetails: 'Install two fixtures', headers: 'SECRET_ARGUMENT' }) } }] },
       { role: 'tool', toolCallId: 'second', message: JSON.stringify({ errorCode: 'notification_conversation_required', actionAttempted: false, headers: 'SECRET_RESULT', requestCapture: { state: 'unconfirmed', errorCode: 'notification_request_store_unavailable', token: 'SECRET_CAPTURE' } }) },
@@ -59,6 +59,7 @@ test('exact-call investigation keeps accepted and later rejected attempts, job, 
   assert.equal(p.conversation.tools[1].result.errorCode, 'notification_conversation_required');
   assert.equal(p.conversation.tools[1].result.requestCapture.errorCode, 'notification_request_store_unavailable');
   assert.equal(p.conversation.tools[0].arguments.jobDetails, 'Install two fixtures');
+  assert.ok(p.transcript.startsWith('Caller: Install two fixtures.')); assert.equal(p.transcriptTruncated, false);
   assert.equal(p.messages[0].body, 'Job: Install two fixtures'); assert.equal(p.messages[0].status, 'delivered');
   assert.equal(p.receipts.length, 1); assert.equal(p.receipts[0].deliveryProven, true);
   assert.equal(p.messagesSent, 0); assert.equal(p.routingChanged, false);

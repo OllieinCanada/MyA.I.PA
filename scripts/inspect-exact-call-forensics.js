@@ -112,6 +112,10 @@ async function operate({ env = process.env, fetchImpl = fetch, now = Date.now() 
     businessId: signup.businessId, businessName: String(signup.businessName || '').slice(0,200),
     savedBusinessName: String(saved[0].business?.name || '').slice(0,200), assistantId: call.assistantId,
     observedAt: new Date(now).toISOString(), savedSummary, conversation: live, receipts,
+    transcript: typeof (call.artifact?.transcript || call.transcript) === 'string'
+      ? (call.artifact?.transcript || call.transcript).slice(0,60000) : '',
+    transcriptTruncated: typeof (call.artifact?.transcript || call.transcript) === 'string'
+      && (call.artifact?.transcript || call.transcript).length > 60000,
     receiptCoverageComplete: outcomes.complete === true, messages, windowSearch, messageLimitExceeded: ids.size > 8,
     providerWrites: 0, messagesSent: 0, routingChanged: false }, env.INSPECTION_PUBLIC_KEY);
 }
