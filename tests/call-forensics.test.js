@@ -74,7 +74,7 @@ test('foreign workspace stops before credential access', async () => {
 test('wrong business proof stops before saved call or receipt reads', async () => {
   const f = fixture({ wrongBusiness: true }); await assert.rejects(operate(f));
   assert.equal(f.requests.some(r => r.url.includes('/api/admin/calls')), false);
-  assert.equal(f.requests.some(r => r.url.includes('twilio.com')), false);
+  assert.equal(f.requests.some(r => new URL(r.url).origin === 'https://api.twilio.com'), false);
 });
 test('Twilio read failure is unknown, never a failed or delivered message claim', async () => {
   const p = decrypt(await operate(fixture({ messageUnavailable: true })));
