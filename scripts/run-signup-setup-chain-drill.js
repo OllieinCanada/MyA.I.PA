@@ -100,7 +100,10 @@ async function main(){
         const assistant=evidence.assistants.find(a=>a.id===record.vapiAssistantId);
         assert.equal(assistant.metadata.myaipaSignupNotifications,'new_signup_confirmed_texts_v1');
         assert.equal(assistant.model.tools.filter(t=>/^send_call_summaries_auto_/.test(t.function?.name||'')).length,1);
-        assert.match(assistant.model.messages.find(m=>m.role==='system').content,/Should I send this request to the team now\?/);
+        const prompt=assistant.model.messages.find(m=>m.role==='system').content;
+        assert.match(prompt,/Is that right, and may I text the team and send your confirmation to \[the full caller number\]\?/);
+        assert.match(prompt,/\{\{customer\.number\}\}/);
+        assert.doesNotMatch(prompt,/SEPARATE RECAP AND PERMISSION/);
         assert.doesNotMatch(assistant.model.messages.find(m=>m.role==='system').content,/Should I save this request for review/);
         assert.equal(record.agentTestOwnerProviderStatus,'delivered',JSON.stringify(record));
         assert.equal(record.agentTestCustomerProviderStatus,'delivered',JSON.stringify(record));
