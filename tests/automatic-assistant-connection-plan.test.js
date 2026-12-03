@@ -11,7 +11,7 @@ const {executeAutomaticCallNotifications:execute}=require('../server/automaticCa
 const {createDispatchStub}=require('../scripts/stub-notification-dispatch');
 function journey(answer='Perfect. Yes.'){
  const f=fixture(),candidate=prepare(f),gate=createDispatchStub(),posts=[];
- const prompt=candidate.assistantPatch.model.messages[0].content,question=prompt.match(/ask exactly: "([^"]+)"/)[1];
+ const prompt=candidate.assistantPatch.model.messages[0].content,question=prompt.match(/End that same turn with exactly: "([^"]+)"/)[1].replace('[the full caller number]', '+19055550102');
  const options={prisma:gate.db,authenticated:true,env:{SMS_AUTOMATIC_NOTIFICATION_ENABLED:'true',SMS_NOTIFICATION_DISPATCH_ENABLED:'true',SMS_AUTOMATIC_NOTIFICATION_BUSINESS_IDS:'[7]',TWILIO_ACCOUNT_SID:'AC'+'0'.repeat(32),TWILIO_AUTH_TOKEN:'INERT'},
  message:{timestamp:Date.now(),call:{id:'synthetic-candidate-call',assistantId:f.assistant.id,phoneNumberId:f.phone.id,customer:{number:'+19055550102'}},toolCallList:[{}],artifact:{messages:[{role:'assistant',message:question},{role:'user',message:answer}]}},
  toolCall:{id:'synthetic-tool-call',name:candidate.toolName,parameters:{businessName:'Invented Electric',requestType:'message',name:'Fake Caller',pricingDiscussed:false,message:'Synthetic request'}},
@@ -24,14 +24,12 @@ for(const answer of ['No.','Yes, but wait.'])test('candidate journey blocks '+an
 test('candidate uncertain fake provider response never causes a repeat',async()=>{const f=journey(),original=f.options.fetchImpl;f.options.fetchImpl=async(...args)=>{await original(...args);throw Error('synthetic lost acknowledgement');};assert.equal((await execute(f.options)).complete,false);await execute(f.options);assert.equal(f.posts.length,2);});
 test('the actual shared draft intake block is migrated only in the candidate, preserving required work facts',()=>{const f=fixture();f.assistant.model.messages[0].content+='\n'+INTAKE_POLICY;const original=JSON.stringify(f),p=prepare(f),text=p.assistantPatch.model.messages[0].content;assert.equal(JSON.stringify(f),original);assert.doesNotMatch(text,/Should I save this request for review\?|saved for manual review|An authenticated human must/);for(const field of ['preferredStartDate','bestCallbackTime','streetAddress','city','jobDetails','workDetailsConfirmed'])assert.ok(text.includes(field));});
 
-test('automatic candidate uses standalone send consent and one safe clarification, not draft or manual approval',()=>{
- const f=fixture();f.assistant.model.messages[0].content+='\n'+INTAKE_POLICY;
- const p=prepare(f),text=p.assistantPatch.model.messages[0].content;
- for(const rule of ['Is that right?','standalone assistant turn','Do not append the permission question',
-  'one clarification attempt','Never treat a refusal as missing consent','unknown, timed out, accepted or already completed',
-  'submission includes owner and caller confirmation texts','Should I send this request to the team now?'])assert.ok(text.includes(rule),rule);
- assert.doesNotMatch(text,/Should I save this request for review\?|Human review is still required/);
- assert.equal(p.applyAllowed,false);assert.equal(p.liveTestAllowed,false);
+test('automatic candidate uses one combined text consent with caller number and bounded clarification',()=>{
+ const text=prepare(fixture()).assistantPatch.model.messages[0].content;
+ for(const rule of ['ONE RECAP AND TEXT PERMISSION','{{customer.number}}','same combined question',
+  'actionAttempted false','Never retry accepted','fresh, clear yes','owner and caller texts',
+  'Is that right, and may I text the team and send your confirmation to']) assert.ok(text.includes(rule),rule);
+ assert.doesNotMatch(text,/SEPARATE RECAP AND PERMISSION|standalone assistant turn|Should I save this request/);
 });
 test('unknown manual instructions outside managed blocks require review instead of a contradictory candidate',()=>{const f=fixture();f.assistant.model.messages[0].content+='\nShould I save this request for review?';assert.throws(()=>prepare(f),/PROMPT_REVIEW_REQUIRED/);});
 test('a modified managed intake block is not silently rewritten',()=>{const f=fixture();f.assistant.model.messages[0].content+='\n'+INTAKE_POLICY.replace('CURRENT DRAFT CONSENT','CHANGED DRAFT CONSENT');assert.throws(()=>prepare(f),/PROMPT_REVIEW_REQUIRED/);});

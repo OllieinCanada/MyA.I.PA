@@ -4,7 +4,7 @@ const { isDeepStrictEqual } = require('node:util');
 const { automaticSummaryToolDefinition, SUMMARY_TOOL } = require('./automaticCallNotifications');
 const { updateMessages, assistantTimingPatch, assistantSecurityPatch, isManagedIsolatedTool,
   SHARED_CUSTOMER_TOOL_ID, SHARED_OWNER_TOOL_ID } = require('./vapiIsolatedSmsProvisioning');
-const { automaticConfirmationPrompt } = require('./automaticConfirmationPrompt');
+const { automaticConfirmationPrompt, restoreAutomaticResidentialPolicy } = require('./automaticConfirmationPrompt');
 const { signupBusinessKey, isClosedSignup } = require('./signupBusinessIdentity');
 const { readProvisioningStep } = require('./provisioningState');
 const MODE = 'automatic_after_caller_approval';
@@ -24,7 +24,7 @@ async function newSignupAutomaticPolicy({ prisma, signup, assistantId, aiNumber 
   return data.status === 'completed' && data.result?.notificationMode === MODE
     && data.result?.assistantId === assistantId && data.result?.assignedPhone === aiNumber;
 }
-function newSignupAutomaticPatch({ assistant, aiNumber, tools = [], webhookUrl, webhookSecret }) {
+function newSignupAutomaticPatch({ assistant, aiNumber, tools = [], webhookUrl, webhookSecret, combined = true }) {
   if (!assistant?.id || !/^\+1[2-9]\d{9}$/.test(aiNumber || '')
     || !/^https:\/\//.test(webhookUrl || '') || !webhookSecret) throw Error('NEW_SIGNUP_AUTOMATIC_CONFIGURATION_REQUIRED');
   const name = toolName(assistant.id, aiNumber);
@@ -34,11 +34,11 @@ function newSignupAutomaticPatch({ assistant, aiNumber, tools = [], webhookUrl, 
   model.toolIds = (model.toolIds || []).filter(id => !removed.has(id));
   model.tools = (model.tools || []).filter(t => !SUMMARY_TOOL.test(t.function?.name || ''));
   if (model.tools.some(t=>/^send_call_summaries_/i.test(t.function?.name || ''))) throw Error('NEW_SIGNUP_AUTOMATIC_TOOL_CONFLICT');
-  model.tools.push(automaticSummaryToolDefinition(name));
-  const sourceMessages = model.messages.map(m=>m.role==='system' ? {...m,content:String(m.content).replace(/\n*## MYAIPA AUTOMATIC CONFIRMATION[\s\S]*?## END MYAIPA AUTOMATIC CONFIRMATION/g,'')} : m);
+  model.tools.push(automaticSummaryToolDefinition(name,{combined}));
+  const sourceMessages = model.messages.map(m=>m.role==='system' ? {...m,content:restoreAutomaticResidentialPolicy(String(m.content)).replace(/\n*## MYAIPA AUTOMATIC CONFIRMATION[\s\S]*?## END MYAIPA AUTOMATIC CONFIRMATION/g,'')} : m);
   model.messages = updateMessages(sourceMessages,name).map(m=>m.role==='system'
-    ? {...m,content:automaticConfirmationPrompt(m.content,name)} : m);
-  return {model,...assistantTimingPatch(assistant),...assistantSecurityPatch(assistant),
+    ? {...m,content:automaticConfirmationPrompt(m.content,name,{combined})} : m);
+  return {model,...assistantTimingPatch(assistant),...assistantSecurityPatch({...assistant,model:{...assistant.model,messages:sourceMessages}}),
     server:{...(assistant.server || {}),url:webhookUrl,secret:webhookSecret},
     serverMessages:[...new Set([...(assistant.serverMessages || []),'tool-calls','end-of-call-report'])]};
 }
@@ -63,7 +63,7 @@ async function provisionNewSignupAutomaticNotifications({assistant,aiNumber,tool
     assistantId:assistant.id,toolId:'',toolName:toolName(assistant.id,aiNumber),notificationMode:MODE,
     audit:{healthy:true,checks:{automaticToolVerified:true,authenticatedCallbackConfigured:true,providerCredentialValueVerified:live.server.secret===webhookSecret,deliveryVerified:false}}};
 }
-function automaticExpectedConfig(config,assistantId,aiNumber) {
-  return {...config,model:newSignupAutomaticPatch({assistant:{...config,id:assistantId},aiNumber,webhookUrl:'https://verification.invalid/vapi',webhookSecret:'verification-only'}).model};
+function automaticExpectedConfig(config,assistantId,aiNumber,{combined=true}={}) {
+  return {...config,model:newSignupAutomaticPatch({assistant:{...config,id:assistantId},aiNumber,webhookUrl:'https://verification.invalid/vapi',webhookSecret:'verification-only',combined}).model};
 }
 module.exports={automaticExpectedConfig,MODE,MARKER,toolName,newSignupAutomaticPolicy,newSignupAutomaticPatch,provisionNewSignupAutomaticNotifications};

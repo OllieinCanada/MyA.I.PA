@@ -2,6 +2,7 @@
 // Backend-only admission. No model-provided approval, recipient or claim token
 // can authorize a send. The legacy phone claim endpoint remains closed.
 const { assessConfirmationHistory } = require('./callConfirmation');
+const { normalizeCombinedConfirmation } = require('./combinedCallConfirmation');
 const { executeCompositeNotifications, getVapiCompositeToolDefinition } = require('./compositeCallNotifications');
 const { withDispatchLock, claimNotificationDispatch, completeNotificationDispatch, dispatchContext } = require('./smsNotificationDispatch');
 const crypto = require('node:crypto');
@@ -79,7 +80,7 @@ async function executeAutomaticCallNotifications({ prisma, authenticated, messag
     const conversation = confirmationMessages(message);
     // A yes to saving a draft is NOT a yes to send it. Keep the shared legacy
     // draft conversation guard intact; only this automatic path excludes it.
-    const proof = assessConfirmationHistory(conversation.map(row => row.role === 'assistant'
+    const proof = assessConfirmationHistory(normalizeCombinedConfirmation(conversation,call.customer?.number).map(row => row.role === 'assistant'
       && /should i save this request for review\?/i.test(row.content)
       ? { ...row, content: row.content + ' [Draft review does not authorize sending.]' } : row));
     if (!proof.allowed) return { ok: false, complete: false, actionAttempted: false, needsClarification: true, errorCode: proof.reason };
@@ -163,10 +164,10 @@ async function executeAutomaticCallNotifications({ prisma, authenticated, messag
 // Pure migration preparation, never patches a provider. The assistant's existing
 // authenticated Server URL must deliver tool-calls with the conversation artifact.
 // No Twilio credentials belong in the replacement function tool.
-function automaticSummaryToolDefinition(name) {
+function automaticSummaryToolDefinition(name, {combined = true} = {}) {
   if (!SUMMARY_TOOL.test(name || '')) throw fail('notification_tool_name_invalid');
   return { type: 'function', function: { name,
-    description: 'After reading back the request and the caller clearly approves sending it now, submit owner and caller confirmation once. A refusal or correction requires clarification and fresh approval. Do not retry uncertain outcomes; do not claim delivery from provider acceptance.',
+    description: combined ? 'After one short recap and a combined question that explicitly requests texts to the team and this caller’s full number, submit owner and caller confirmation once only after fresh clear approval. A refusal or correction requires clarification and fresh approval. Do not retry uncertain outcomes; do not claim delivery from provider acceptance.' : 'After reading back the request and the caller clearly approves sending it now, submit owner and caller confirmation once. A refusal or correction requires clarification and fresh approval. Do not retry uncertain outcomes; do not claim delivery from provider acceptance.',
     parameters: getVapiCompositeToolDefinition().function.parameters } };
 }
 module.exports = { executeAutomaticCallNotifications, confirmationMessages, SUMMARY_TOOL, automaticSummaryToolDefinition };

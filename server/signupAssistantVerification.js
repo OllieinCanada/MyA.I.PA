@@ -131,9 +131,18 @@ function assessSignupAssistantContentWithReceipt({
   const receiptFingerprint = clean(result.contentFingerprint);
   const automatic = receiptData.status === 'completed' && result.notificationMode === 'automatic_after_caller_approval'
     && receiptAssistantId === expectedAssistantId && /^\+1[2-9]\d{9}$/.test(result.assignedPhone || '');
+  const originalExpectedConfig = expectedConfig;
   if (automatic) expectedConfig = require('./newSignupAutomaticNotifications').automaticExpectedConfig(expectedConfig, expectedAssistantId, result.assignedPhone);
   const assessment = assessSignupAssistantContent({ expectedConfig, liveAssistant });
   if (assessment.passed) return {...assessment,verificationSource:automatic?'durable_automatic_signup_receipt':'dashboard_reconstruction'};
+  // Accept only the exact previous managed automatic template, reconstructed
+  // from the same current business facts. A prompt upgrade must not disable an
+  // existing assistant or trust an arbitrary stored/model-provided fingerprint.
+  if (automatic) {
+    const legacyExpected = require('./newSignupAutomaticNotifications').automaticExpectedConfig(originalExpectedConfig, expectedAssistantId, result.assignedPhone, {combined:false});
+    const legacyAssessment = assessSignupAssistantContent({expectedConfig:legacyExpected,liveAssistant});
+    if (legacyAssessment.passed) return {...legacyAssessment,verificationSource:'durable_legacy_automatic_signup_receipt'};
+  }
   const receiptVerified = (
     !automatic && receiptData.status === "completed"
     && receiptAssistantId

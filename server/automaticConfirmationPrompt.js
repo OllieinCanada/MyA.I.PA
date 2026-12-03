@@ -2,13 +2,19 @@
 const {PROMPT_MARKER}=require('./vapiIsolatedSmsProvisioning');
 const {INTAKE_POLICY}=require('./serviceIntakePrompt');
 const {confirmationConversationPolicy}=require('./confirmationConversationPolicy');
+const {RESIDENTIAL_CONVERSATION_POLICY}=require('./signupSpeechPolicy');
+const oldResidentialConsent="After additions are finished, follow the current workflow's separate recap, confirmation and standalone permission question.";
+const newResidentialConsent="After additions are finished, follow the current workflow's one combined recap and text-permission question, including this call's full number.";
+function restoreAutomaticResidentialPolicy(prompt){
+ return prompt.replace(RESIDENTIAL_CONVERSATION_POLICY.replace(oldResidentialConsent,newResidentialConsent),RESIDENTIAL_CONVERSATION_POLICY);
+}
 const intakeStart='## MYAIPA CONFIRMED SERVICE INTAKE',intakeEnd='## END MYAIPA CONFIRMED SERVICE INTAKE';
-function automaticConfirmationPrompt(prompt,name){
+function automaticConfirmationPrompt(prompt,name,{combined=true}={}){
  const end='## END MYAIPA ISOLATED SMS ROUTING';
  if(prompt.split(PROMPT_MARKER).length!==2||prompt.split(end).length!==2||prompt.indexOf(end)<prompt.indexOf(PROMPT_MARKER))throw Error('AUTOMATIC_CONNECTION_PROMPT_REVIEW_REQUIRED');
- // Keep the existing server-recognized confirmation sentence exactly. A novel
- // question would sound reasonable but fail the deterministic admission guard.
- const block=`## MYAIPA AUTOMATIC CONFIRMATION\n${confirmationConversationPolicy('automatic')}\nOnly after clear caller approval, call ${name} once. A refusal before submission prevents it; a correction requires a new read-back and approval. Never ask for manual operator approval. Do not retry an unknown outcome. Provider acceptance is not delivery. Report the tool result honestly; never promise delivery or claim submission if it failed.\n## END MYAIPA AUTOMATIC CONFIRMATION`;
+ // Use the exact combined sentence recognized by the automatic route, with
+ // the actual caller number. Legacy draft tools retain their separate guard.
+ const block=`## MYAIPA AUTOMATIC CONFIRMATION\n${confirmationConversationPolicy('automatic',{combined})}\nOnly after clear caller approval, call ${name} once. A refusal before submission prevents it; a correction requires a new read-back and approval. Never ask for manual operator approval. Do not retry an unknown outcome. Provider acceptance is not delivery. Report the tool result honestly; never promise delivery or claim submission if it failed.\n## END MYAIPA AUTOMATIC CONFIRMATION`;
  let updated=prompt.slice(0,prompt.indexOf(PROMPT_MARKER))+block+prompt.slice(prompt.indexOf(end)+end.length);
  // The shared intake policy intentionally remains draft-only for legacy tools.
  // Migrate its exact known block in this candidate only; never append a
@@ -18,13 +24,14 @@ function automaticConfirmationPrompt(prompt,name){
    const prefix=INTAKE_POLICY.slice(0,INTAKE_POLICY.indexOf('CURRENT DRAFT CONSENT AND CLARIFICATION:'))
     .replaceAll('permission to save a draft','permission to submit the request');
    const policy=prefix+'CURRENT AUTOMATIC CONSENT AND CLARIFICATION:\n'
-    +confirmationConversationPolicy('automatic')+'\n'
+    +confirmationConversationPolicy('automatic',{combined})+'\n'
     +'- A refusal or correction before submission blocks execution until fresh corrected readback and clear approval.\n'
     +'- Invoke the automatic tool once. Unknown outcomes require receipt inspection, never retries.\n'
     +'- Distinguish requestSaved, accepted, not sent and unknown from verified delivery. Do not claim completion when the tool reports failure. No manual operator approval is required.\n'+intakeEnd;
    updated=updated.replace(INTAKE_POLICY,policy);
  }
  if(['Should I save this request for review?','spoken yes never authorizes','saved for manual review','An authenticated human must'].some(text=>updated.includes(text)))throw Error('AUTOMATIC_CONNECTION_PROMPT_REVIEW_REQUIRED');
+ if(combined) updated=updated.replace(oldResidentialConsent,newResidentialConsent);
  return updated;
 }
-module.exports={automaticConfirmationPrompt};
+module.exports={automaticConfirmationPrompt,restoreAutomaticResidentialPolicy};
