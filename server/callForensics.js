@@ -18,8 +18,15 @@ function result(value) {
   // Never return arbitrary provider errors, headers, credentials or assistant configuration.
   const out = { ...parsed };
   for (const k of ['actionAttempted','needsClarification','needsIntakeDetails','requiresInspection',
-    'requiresReconciliation','partialSuccess','draftStored']) if (typeof raw?.[k] === 'boolean') out[k] = raw[k];
+    'requiresReconciliation','partialSuccess','draftStored','needsCustomerNumber']) if (typeof raw?.[k] === 'boolean') out[k] = raw[k];
   if (Array.isArray(raw?.missingFields)) out.missingFields = raw.missingFields.filter(k => fields.includes(k));
+  if (raw?.requestCapture && typeof raw.requestCapture === 'object') {
+    const capture = raw.requestCapture;
+    out.requestCapture = { state: text(capture.state, 80),
+      requestSaved: typeof capture.requestSaved === 'boolean' ? capture.requestSaved : null,
+      leadSaved: typeof capture.leadSaved === 'boolean' ? capture.leadSaved : null,
+      errorCode: /^[a-z0-9_-]{1,80}$/i.test(capture.errorCode || '') ? capture.errorCode : '' };
+  }
   return out;
 }
 function conversation(messages) {

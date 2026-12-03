@@ -36,7 +36,7 @@ function fixture(options = {}) {
     else if (u.origin === 'https://api.vapi.ai' && u.pathname === '/call/' + id) data = { ...call,
       artifact: { messages: [{ role: 'system', message: 'SECRET_SYSTEM' }, { role: 'bot', toolCalls: [{ id: 'second', function: { name: tool,
         arguments: JSON.stringify({ jobDetails: 'Install two fixtures', headers: 'SECRET_ARGUMENT' }) } }] },
-      { role: 'tool', toolCallId: 'second', message: JSON.stringify({ errorCode: 'notification_conversation_required', actionAttempted: false, headers: 'SECRET_RESULT' }) },
+      { role: 'tool', toolCallId: 'second', message: JSON.stringify({ errorCode: 'notification_conversation_required', actionAttempted: false, headers: 'SECRET_RESULT', requestCapture: { state: 'unconfirmed', errorCode: 'notification_request_store_unavailable', token: 'SECRET_CAPTURE' } }) },
       { role: 'user', message: 'Yes, please.' }] }, assistant: { environmentVariables: 'SECRET_CONFIG' } };
     else if (u.pathname === '/api/admin/signups') data = { signups: [{ businessId: options.wrongBusiness ? 8 : 7, businessName: 'Synthetic Electric', vapiAssistantId: call.assistantId, vapiPhoneNumberId: call.phoneNumberId }] };
     else if (u.pathname === '/api/admin/calls') data = { calls: [{ externalProvider: 'vapi', externalId: id, businessId: 7,
@@ -57,6 +57,7 @@ test('exact-call investigation keeps accepted and later rejected attempts, job, 
   assert.equal(p.businessId, 7); assert.equal(p.businessName, 'Synthetic Electric');
   assert.equal(p.savedSummary.results[0].result.owner.messageId, sid);
   assert.equal(p.conversation.tools[1].result.errorCode, 'notification_conversation_required');
+  assert.equal(p.conversation.tools[1].result.requestCapture.errorCode, 'notification_request_store_unavailable');
   assert.equal(p.conversation.tools[0].arguments.jobDetails, 'Install two fixtures');
   assert.equal(p.messages[0].body, 'Job: Install two fixtures'); assert.equal(p.messages[0].status, 'delivered');
   assert.equal(p.receipts.length, 1); assert.equal(p.receipts[0].deliveryProven, true);
