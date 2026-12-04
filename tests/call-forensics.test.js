@@ -81,13 +81,13 @@ test('invalid encryption key fails before any private request', async () => {
 test('retained-log projection stays encrypted and is fetched only after exact saved identity verification', async () => {
   const f = fixture({ logs: true }), envelope = await operate(f), p = decrypt(envelope);
   assert.equal(p.retainedLogEvidence.status, 'snapshots_found');
-  const assetIndex = f.requests.findIndex(r => r.url.startsWith('https://storage.vapi.ai'));
+  const assetIndex = f.requests.findIndex(r => new URL(r.url).origin === 'https://storage.vapi.ai');
   assert.ok(assetIndex > f.requests.findIndex(r => r.url.includes('/api/admin/calls')));
   assert.equal(JSON.stringify(p).includes('SECRET'), false);
   assert.equal(JSON.stringify(envelope).includes('snapshots_found'), false);
   const wrong = fixture({ logs: true, wrongBusiness: true });
   await assert.rejects(operate(wrong));
-  assert.equal(wrong.requests.some(r => r.url.startsWith('https://storage.vapi.ai')), false);
+  assert.equal(wrong.requests.some(r => new URL(r.url).origin === 'https://storage.vapi.ai'), false);
 });
 test('foreign workspace stops before credential access', async () => {
   const f = fixture({ wrongWorkspace: true }); await assert.rejects(operate(f)); assert.equal(f.requests.length, 1);
