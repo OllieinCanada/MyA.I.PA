@@ -58,7 +58,8 @@ function fixture(options = {}) {
     } else throw Error('Unexpected read ' + url);
     return { ok: true, headers: { get: () => 'admin_session=SECRET_COOKIE; HttpOnly' }, json: async () => data };
   };
-  return { env, fetchImpl, requests, now: Date.parse('2026-12-03T19:00:00Z') };
+  return { env, fetchImpl, requests, logFetchImpl: fetchImpl,
+    logLookup: async () => [{ address: '93.184.216.34', family: 4 }], now: Date.parse('2026-12-03T19:00:00Z') };
 }
 test('exact-call investigation keeps accepted and later rejected attempts, job, receipts and provider body; ciphertext only', async () => {
   const f = fixture(), envelope = await operate(f), p = decrypt(envelope);

@@ -2,7 +2,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const zlib = require('node:zlib');
-const { allowedAsset, projectEntries, callLogConfirmationEvidence } = require('../scripts/call-log-confirmation-evidence');
+const { allowedAsset, projectEntries, callLogConfirmationEvidence: inspect } = require('../scripts/call-log-confirmation-evidence');
+const callLogConfirmationEvidence = (call, options = {}) => inspect(call, {
+  lookup: async () => [{ address: '93.184.216.34', family: 4 }], ...options });
 const call = { id: 'synthetic-call', assistantId: 'a', phoneNumberId: 'p', customer: { number: '+15555551234' } };
 const tool = { id: 'synthetic-tool', name: 'send_call_summaries_auto_2026_abcdef12_v1' };
 const envelope = () => ({ type: 'tool-calls', timestamp: 123, call,
@@ -51,18 +53,31 @@ test('asset GET has no credentials, no redirect following, and supports gzip JSO
   assert.equal(reads, 1); assert.equal(p.status, 'snapshots_found'); assert.equal(p.malformedLines, 1);
   assert.equal(JSON.stringify(p).includes('SECRET'), false);
 });
-test('unavailable assets, blocked hosts, redirects and failures remain unknown, never proof of absence', async () => {
-  for (const url of ['http://storage.vapi.ai/log', 'https://127.0.0.1/log', 'https://api.vapi.ai/log',
-    'https://storage.vapi.ai.evil.example/log', 'https://u:p@storage.vapi.ai/log', 'https://storage.vapi.ai:444/log']) {
+test('unavailable assets, unsafe URLs, redirects and failures remain unknown, never proof of absence', async () => {
+  for (const url of ['http://storage.vapi.ai/log', 'https://127.0.0.1/log', 'https://[::1]/log',
+    'https://storage.vapi.ai/log#fragment', 'https://u:p@storage.vapi.ai/log', 'https://storage.vapi.ai:444/log']) {
     assert.equal(allowedAsset(url), false);
     const p = await callLogConfirmationEvidence({ ...call, artifact: { logUrl: url } }, {
       fetchImpl: () => { throw Error('Must not fetch'); } });
-    assert.equal(p.status, 'log_asset_host_not_allowed');
+    assert.equal(p.status, 'log_asset_url_not_allowed');
   }
   assert.equal((await callLogConfirmationEvidence(call)).status, 'log_asset_unavailable');
   const p = await callLogConfirmationEvidence({ ...call, artifact: { logUrl: asset } }, {
     fetchImpl: () => { throw Error('SECRET_URL_FAILURE'); } });
-  assert.deepEqual(p, { status: 'log_asset_read_unavailable', snapshots: [] });
+  assert.deepEqual(p, { status: 'log_asset_read_unavailable', assetHost: 'storage.vapi.ai', snapshots: [] });
+});
+test('provider storage host can vary, while private DNS is refused and only hostname metadata is returned', async () => {
+  let reads = 0;
+  const c = { ...call, artifact: { presignedLogUrl: 'https://provider-storage.example/call.log?signature=SECRET' } };
+  const p = await callLogConfirmationEvidence(c, { fetchImpl: async () => {
+    reads++; return response(Buffer.from(JSON.stringify({ message: envelope() })));
+  } });
+  assert.equal(p.status, 'snapshots_found'); assert.equal(reads, 1);
+  assert.equal(p.assetHost, 'provider-storage.example'); assert.equal(JSON.stringify(p).includes('SECRET'), false);
+  const blocked = await callLogConfirmationEvidence(c, {
+    lookup: async () => [{ address: '169.254.169.254', family: 4 }],
+    fetchImpl: async () => { throw Error('Must not fetch'); } });
+  assert.equal(blocked.status, 'log_asset_network_unavailable');
 });
 test('bounded input, decompression, traversal and snapshot counts report limits', async () => {
   for (const r of [response(Buffer.from(''), { 'content-length': String(21 * 1024 * 1024) }),

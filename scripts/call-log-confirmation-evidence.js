@@ -2,15 +2,8 @@
 // Read-only, encrypted-operator diagnostic. Never return raw logs or asset URLs.
 const zlib = require('node:zlib');
 const { conversation } = require('../server/callForensics');
+const { allowedAsset, publicAssetTarget, readPinnedAsset, assetUrlMetadata } = require('./public-provider-asset');
 const LIMIT = 20 * 1024 * 1024;
-function allowedAsset(value) {
-  try {
-    const u = new URL(value);
-    return u.protocol === 'https:' && !u.username && !u.password && !u.port
-      && (u.hostname === 'storage.vapi.ai'
-        || /^vapi[a-z0-9-]*\.s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/.test(u.hostname));
-  } catch { return false; }
-}
 function projectEntries(entries, call) {
   const snapshots = [], seen = new Set();
   let visited = 0, limited = false;
@@ -58,13 +51,18 @@ function projectEntries(entries, call) {
     // A pipeline log is not proof of HTTP delivery or backend receipt.
     backendReceiptProven: false };
 }
-async function callLogConfirmationEvidence(call, { fetchImpl = fetch } = {}) {
+async function callLogConfirmationEvidence(call, { fetchImpl, lookup } = {}) {
   const url = call.artifact?.presignedLogUrl || call.artifact?.logUrl;
   if (!url) return { status: 'log_asset_unavailable', snapshots: [] };
-  if (!allowedAsset(url)) return { status: 'log_asset_host_not_allowed', snapshots: [] };
+  if (!allowedAsset(url)) return { status: 'log_asset_url_not_allowed', urlMetadata: assetUrlMetadata(url), snapshots: [] };
+  const assetHost = new URL(url).hostname;
+  let target;
+  try { target = await publicAssetTarget(url, { lookup }); }
+  catch { return { status: 'log_asset_network_unavailable', assetHost, snapshots: [] }; }
   try {
-    const r = await fetchImpl(url, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(20000) });
-    if (!r.ok) return { status: 'log_asset_read_unavailable', snapshots: [] };
+    const options = { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(20000) };
+    const r = fetchImpl ? await fetchImpl(url, options) : await readPinnedAsset(target, options);
+    if (!r.ok) return { status: 'log_asset_read_unavailable', assetHost, snapshots: [] };
     if (Number(r.headers.get('content-length')) > LIMIT) throw Error('LIMIT');
     // Streaming bounds apply even when Content-Length is missing or incorrect.
     const parts = []; let bytes = 0;
@@ -81,7 +79,7 @@ async function callLogConfirmationEvidence(call, { fetchImpl = fetch } = {}) {
       if (line.length > 1000000) { oversizedLines++; continue; }
       try { entries.push(JSON.parse(line)); } catch { malformedLines++; }
     }
-    return { ...projectEntries(entries, call), malformedLines, oversizedLines };
-  } catch { return { status: 'log_asset_read_unavailable', snapshots: [] }; }
+    return { ...projectEntries(entries, call), assetHost, malformedLines, oversizedLines };
+  } catch { return { status: 'log_asset_read_unavailable', assetHost, snapshots: [] }; }
 }
 module.exports = { allowedAsset, projectEntries, callLogConfirmationEvidence };
