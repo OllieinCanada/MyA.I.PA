@@ -702,6 +702,18 @@
       "type": "operational",
       "checkName": "operational_health",
       "firstDetectedAt": "2026-12-03T18:15:14.670Z"
+    },
+    "issue:operational_health:public_6f4a336b0f72acfbb35c53d696585489": {
+      "lifecycleId": "public_3b2609bea577a091a9a57e7f",
+      "type": "operational",
+      "checkName": "operational_health",
+      "firstDetectedAt": "2026-12-04T09:45:02.643Z"
+    },
+    "issue:operational_health:public_457957c7e469f8fd9548e192c6e854fd": {
+      "lifecycleId": "public_0d6af2cdb290f33f8dac34ca",
+      "type": "operational",
+      "checkName": "operational_health",
+      "firstDetectedAt": "2026-12-04T09:45:02.643Z"
     }
   }
 }
