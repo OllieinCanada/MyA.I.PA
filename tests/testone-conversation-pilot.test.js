@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),crypto=require('node:crypto'),fs=require('node:fs');
-const {TARGET,MARKER,TOOL_NAME,POLICY,patchFor,run}=require('../scripts/testone-conversation-pilot');
+const {TARGET,MARKER,TOOL_NAME,END_CALL_ID,POLICY,patchFor,run}=require('../scripts/testone-conversation-pilot');
 const {automaticSummaryToolDefinition}=require('../server/automaticCallNotifications');
 const {operate}=require('../scripts/run-testone-conversation-pilot');
 const {confirmationConversationPolicy}=require('../server/confirmationConversationPolicy');
@@ -8,7 +8,7 @@ const {assessConfirmationHistory}=require('../server/callConfirmation');
 const {normalizeCombinedConfirmation}=require('../server/combinedCallConfirmation');
 const release='a'.repeat(40);
 function fixture(){
- const original={id:TARGET.assistantId,firstMessage:'Existing greeting and recording notice.',voice:{provider:'fixture',voiceId:'existing'},server:{url:'https://existing.invalid'},model:{provider:'openai',model:'gpt-4o',temperature:0.2,toolIds:['fixture-tool'],tools:[{id:'fixture-tool'},automaticSummaryToolDefinition(TOOL_NAME)],messages:[{role:'system',content:'Business facts: Synthetic Electric; visit $123.45; labour $65.50; selected free quotes.\n## MYAIPA CONFIRMED SERVICE INTAKE\n'+confirmationConversationPolicy('automatic')+'\n## END MYAIPA CONFIRMED SERVICE INTAKE\n## MYAIPA AUTOMATIC CONFIRMATION\n'+confirmationConversationPolicy('automatic')+'\n## END MYAIPA AUTOMATIC CONFIRMATION'}]}};
+ const original={id:TARGET.assistantId,firstMessage:'Existing greeting and recording notice.',voice:{provider:'fixture',voiceId:'existing'},server:{url:'https://existing.invalid'},model:{provider:'openai',model:'gpt-4o',temperature:0.2,toolIds:[END_CALL_ID],tools:[{id:END_CALL_ID},automaticSummaryToolDefinition(TOOL_NAME)],messages:[{role:'system',content:'Business facts: Synthetic Electric; visit $123.45; labour $65.50; selected free quotes.\n## MYAIPA CONFIRMED SERVICE INTAKE\n'+confirmationConversationPolicy('automatic')+'\n## END MYAIPA CONFIRMED SERVICE INTAKE\n## MYAIPA AUTOMATIC CONFIRMATION\n'+confirmationConversationPolicy('automatic')+'\n## END MYAIPA AUTOMATIC CONFIRMATION'}]}};
  let live=structuredClone(original);const writes=[],backups=[],publications=[];const signup={businessId:TARGET.businessId,signupAttemptId:'fixture-signup',vapiAssistantId:TARGET.assistantId,vapiPhoneNumberId:TARGET.phoneNumberId,twilioPhoneNumber:TARGET.number,agentRouteBindingMode:'trial-gate'};
  const f={original,signup,writes,backups,publications,calls:[{status:'ended'}],phone:{id:TARGET.phoneNumberId,number:TARGET.number,server:{url:'https://api.myaipa.ca/api/webhooks/voice'}},publicationOk:true,release};
  f.io={admin:async(path,options)=>{
@@ -38,7 +38,7 @@ test('patch preserves business facts, voice, greeting, tools and model; only kno
  assert.deepEqual(patch.model.tools[0].function.parameters,before.model.tools[1].function.parameters);
  assert.equal(patch.model.tools[0].function.name,TOOL_NAME);
  assert.match(patch.model.messages[0].content,/visit \$123\.45; labour \$65\.50/);
- assert.equal(patch.model.messages[0].content.split(MARKER).length,5);
+ assert.equal(patch.model.messages[0].content.split(MARKER).length,3);
  assert.doesNotMatch(patch.model.messages[0].content,/ONE RECAP AND TEXT PERMISSION/);
 });
 for(const mutate of [a=>a.id='other',a=>a.model.messages.push({role:'system',content:'custom'}),a=>a.model.messages[0].content='unknown',a=>a.model.tools.push({type:'function'}),a=>a.model.toolIds=[]])test('unknown identity, policy or tool layout refuses before mutation',()=>{

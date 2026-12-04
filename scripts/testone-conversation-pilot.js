@@ -11,6 +11,7 @@ const TARGET = Object.freeze({ businessId:57, assistantId:'9ff7159f-3b58-4ba7-99
   phoneNumberId:'d958504c-0d34-46e7-ab1a-e39287cad7b2', number:'+13653346636' });
 const MARKER = 'TESTONE OBJECTIVE INTAKE PILOT v1';
 const TOOL_NAME = 'send_call_summaries_auto_6636_1f3e13e8_v1';
+const END_CALL_ID = '1bf11961-f731-43b7-9f97-d765acdb51cd';
 const POLICY = `${MARKER}
 - Sound like a helpful receptionist: short acknowledgements, one question per turn, flexible ordering. Reuse information the caller already supplied. Do not read internal field names or a checklist aloud.
 - First understand whether this is an installation/quote, repair/service, general message or a current hazard. Apply only the existing business's relevant pricing and safety policy. Do not give repair rates before identifying the request type; never change saved rates, invent a quote, book a visit or promise dispatch.
@@ -34,7 +35,7 @@ END ${MARKER}`;
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 function modelSnapshot(assistant) {
   const { tools, ...model } = assistant.model || {};
-  if (!Array.isArray(model.toolIds) || model.toolIds.length !== 1 || !Array.isArray(tools))
+  if (!Array.isArray(model.toolIds) || model.toolIds.length !== 1 || model.toolIds[0] !== END_CALL_ID || !Array.isArray(tools))
     throw Error('PILOT_TOOL_LAYOUT_UNPROVEN');
   // GET can expand saved toolIds alongside the automatic inline function.
   // Remove only the expanded references; preserve the actual inline sender.
@@ -54,7 +55,10 @@ function patchFor(assistant) {
   if (system.content.split(original).length !== 3) throw Error('PILOT_SOURCE_POLICY_CHANGED');
   if (!system.content.includes('## MYAIPA AUTOMATIC CONFIRMATION') || !system.content.includes('## MYAIPA CONFIRMED SERVICE INTAKE'))
     throw Error('PILOT_SOURCE_POLICY_CHANGED');
-  system.content = system.content.split(original).join(POLICY).replace(
+  if (system.content.indexOf('## MYAIPA CONFIRMED SERVICE INTAKE') > system.content.indexOf('## MYAIPA AUTOMATIC CONFIRMATION')) throw Error('PILOT_SOURCE_POLICY_CHANGED');
+  const parts = system.content.split(original);
+  system.content = (parts[0] + 'Use the objective-intake policy in the automatic-confirmation block below. Keep recap and permission as separate turns.'
+    + parts[1] + POLICY + parts[2]).replace(
     "After additions are finished, follow the current workflow's one combined recap and text-permission question, including this call's full number.",
     "After additions are finished, follow the current workflow's separate recap, confirmation and standalone permission question.");
   model.tools[0].function.description = automaticSummaryToolDefinition(TOOL_NAME,{combined:false}).function.description
@@ -101,4 +105,4 @@ async function run({io,action='preview',expectedDigest,release,saveBackup}) {
   if (!publication.ok || (publication.mode === 'trial-gate' && publication.refreshed !== true)) throw Error('PILOT_SNAPSHOT_UNCONFIRMED');
   return {status:'applied',target:TARGET,promptHash:promptHash(live),digest:plan.digest,snapshot:publication,providerWrites:1,messagesSent:0,liveConversationVerified:false};
 }
-module.exports = {TARGET,MARKER,TOOL_NAME,POLICY,modelSnapshot,patchFor,prepare,run};
+module.exports = {TARGET,MARKER,TOOL_NAME,END_CALL_ID,POLICY,modelSnapshot,patchFor,prepare,run};
