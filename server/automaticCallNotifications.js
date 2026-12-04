@@ -8,6 +8,7 @@ const { executeCompositeNotifications, getVapiCompositeToolDefinition } = requir
 const { withDispatchLock, claimNotificationDispatch, completeNotificationDispatch, dispatchContext } = require('./smsNotificationDispatch');
 const crypto = require('node:crypto');
 const { captureConfirmedRequest } = require('./confirmedCallRequest');
+const { receivedConfirmationCheck, evaluatedConfirmationCheck, confirmationAuditRecord } = require('./confirmationDecisionDiagnostics');
 const fail = code => Object.assign(new Error(code), { code });
 const hash = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 // A distinct name prevents this default-off path from changing legacy tools.
@@ -60,8 +61,8 @@ function validateArguments(input) {
   }
   if (!input.name.trim() || !input.requestType || input.requestType === 'message' && !String(input.message || '').trim()) throw fail('notification_arguments_invalid');
 }
-async function executeAutomaticCallNotifications({ prisma, authenticated, message, toolCall, readContext,
-  suppressionChecker, env = process.env, fetchImpl = global.fetch, captureRequest = captureConfirmedRequest }) {
+async function executeAutomaticCallNotificationsInternal({ prisma, authenticated, message, toolCall, readContext,
+  suppressionChecker, env = process.env, fetchImpl = global.fetch, captureRequest = captureConfirmedRequest, observeConfirmation }) {
   let actionAttempted = false;
   let requestCapture = { state: 'not_saved', requestSaved: false, leadSaved: false };
   try {
@@ -81,9 +82,11 @@ async function executeAutomaticCallNotifications({ prisma, authenticated, messag
     const conversation = confirmationMessages(message);
     // A yes to saving a draft is NOT a yes to send it. Keep the shared legacy
     // draft conversation guard intact; only this automatic path excludes it.
-    const proof = assessConfirmationHistory(normalizeCombinedConfirmation(conversation,call.customer?.number).map(row => row.role === 'assistant'
+    const normalized = normalizeCombinedConfirmation(conversation,call.customer?.number).map(row => row.role === 'assistant'
       && /should i save this request for review\?/i.test(row.content)
-      ? { ...row, content: row.content + ' [Draft review does not authorize sending.]' } : row));
+      ? { ...row, content: row.content + ' [Draft review does not authorize sending.]' } : row);
+    const proof = assessConfirmationHistory(normalized);
+    observeConfirmation(normalized,proof);
     if (!proof.allowed) return { ok: false, complete: false, actionAttempted: false, needsClarification: true, errorCode: proof.reason };
     const context = validateContext(await readContext(call), call), fingerprint = hash(context);
     if (context.automaticSignupEnrolled === true && context.automaticSignupToolName !== toolCall.name) throw fail('notification_tool_binding_invalid');
@@ -166,6 +169,30 @@ async function executeAutomaticCallNotifications({ prisma, authenticated, messag
       requiresInspection: actionAttempted || requestCapture.state === 'unconfirmed',
       errorCode: /^notification_|^automatic_notification_/.test(e.code || '') ? e.code : 'notification_authority_unavailable' };
   }
+}
+async function executeAutomaticCallNotifications(options) {
+  let confirmationCheck, diagnosticCallId, diagnosticToolId;
+  // Diagnostic failures must not alter the original admission/send result.
+  if (options.authenticated === true && typeof options.onConfirmationCheck === 'function') {
+    try {
+      confirmationCheck = receivedConfirmationCheck(options.message);
+      diagnosticCallId = options.message?.call?.id;
+      diagnosticToolId = options.toolCall?.id;
+    } catch { /* No raw errors logged. */ }
+  }
+  const result = await executeAutomaticCallNotificationsInternal({ ...options, observeConfirmation: (normalized,proof) => {
+    if (!confirmationCheck) return;
+    try { confirmationCheck = evaluatedConfirmationCheck(confirmationCheck,normalized,proof); }
+    catch { confirmationCheck = { ...confirmationCheck, phase: 'diagnostic_unavailable' }; }
+  } });
+  if (confirmationCheck && typeof options.onConfirmationCheck === 'function') {
+    try {
+      const record = confirmationAuditRecord(confirmationCheck,result,diagnosticCallId,diagnosticToolId);
+      // Logging is a side channel only; never await it or modify the tool reply.
+      if (record) Promise.resolve(options.onConfirmationCheck(record)).catch(() => {});
+    } catch { /* Observability cannot turn a send/refusal into a different result. */ }
+  }
+  return result;
 }
 // Pure migration preparation, never patches a provider. The assistant's existing
 // authenticated Server URL must deliver tool-calls with the conversation artifact.

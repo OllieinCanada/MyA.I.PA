@@ -87,7 +87,7 @@
   "sha256": {
     "scripts/run-composite-recovery-ci.js": "9a3c2069cb268c25d8add52cbf4884d076cca9a7f4e8db55b9d4ee3d60d4c4ae",
     "scripts/composite-recovery-fixture.js": "46085044ab3ef3df77401c0c7f954691206ea52d5d71893a5f7ed1f02cd1d4e7",
-    "server/index.js": "3942c904c71897d599a329259a659b5668003f84879c71490ce21de82bf3f509",
+    "server/index.js": "81ff8a907ab6e657e3f68a089992be7efda78d9a8ea4e41d4c6fa168508cd251",
     "server/provisioningRequestTrace.js": "4b417465c2ea5898a9b868b95921e0b07f54cd7de593fc72c39d13e7685b3c4a",
     "server/signupFailureDiagnosis.js": "1894fb8efeeccbeb999923d4430944466dd21e23105a358af8e8007b2d1c7f75",
     "server/signupExecutionEvidence.js": "dc367c0a76623b15cfcca94f609a38445be3e15b23ee65efe58483778b18a25f",
@@ -155,11 +155,13 @@
     "scripts/activate-confirmed-notifications.js": "8747cdd10ffdbc3d8152540d754227822f4b57f6fcf45e9d4b7e0fc6c7417f31",
     "server/newSignupAutomaticNotifications.js": "e9a53edca8972d24ad32af72dfe26dd4f7b02aca9965621ced9c9f9d7e67674b",
     "server/automaticConfirmationPrompt.js": "3e86007f4afd3bc338ba4c4c0925b73f098a9235d51f7391179d6506bf28495e",
-    "server/automaticCallNotifications.js": "df02a14990e66073f083f31b4aa6178c242be013f95635aae27858146b192f5a",
+    "server/automaticCallNotifications.js": "558dfad2a8fdff9f85c97aa7b463d68eed8d177f07bdfdac82de4ff38139b3e2",
     "server/combinedCallConfirmation.js": "4576efbf411b92ebed8a0142ebb631424bc606dc6b4da5b8c25b60bd79a6ace0",
     "server/signupAssistantVerification.js": "2b7715b55961f24d3a1e9c903fa001c6a93d26abafd9cf1ffd8aa8c7997f2c13",
     "server/automaticCallbackConfirmation.js": "bb60c714342b6cccbbc4168ab3d375a6cb59d95762589ced4080bfd7b7ae8efd",
-    "server/runtimeIncidentStore.js": "43e4285733d1254f3b3f731357b3a85192654371c36632aa384d000ae2777f7e"
+    "server/runtimeIncidentStore.js": "43e4285733d1254f3b3f731357b3a85192654371c36632aa384d000ae2777f7e",
+    "server/confirmationDecisionDiagnostics.js": "2ceee3a25d4095fd6037fa85b94f5233ecd6e9605f1d312548c2f2959bcca106",
+    "server/callConfirmation.js": "bf2a92ede1a7eb8b8c0a51fdd804a482bde7525eb9409516b2368b82b8f50a56"
   },
   "signupReceiptHardeningContinuation": {
     "baseRelease": "ab5d61a7d7403205a93eb34e146cd74e49635fbe",
@@ -201,5 +203,13 @@
       "server/combinedCallConfirmation.js": "6794c091a6d5a07e34b79d0dd73f0b6bdd3ecd771749c9cdf32adbdcc701e310"
     },
     "scope": "Bind candidate automatic-only consent, callback correction and notification evidence repairs for fresh sealed HTTP/SQL/full CI. Historical fixture revisions and no-send boundaries remain unchanged. Not release authorization or live delivery proof."
+  },
+  "receiverConfirmationDiagnosticsContinuation": {
+    "baseRelease": "9a5280630cf944f28efa35af822ce7b233574923",
+    "previousRuntimeSha256": {
+      "server/index.js": "3942c904c71897d599a329259a659b5668003f84879c71490ce21de82bf3f509",
+      "server/automaticCallNotifications.js": "df02a14990e66073f083f31b4aa6178c242be013f95635aae27858146b192f5a"
+    },
+    "scope": "Candidate best-effort, fixed-enum receiver confirmation diagnostics with hashed call/tool correlation. Conversation assessment, tool replies, recipient authority, dispatch, consent and no-replay rules are unchanged. New helper and its unchanged shared guard dependency are source-pinned for fresh exact-head SQL/HTTP/full CI. No historical input reconstruction, production repair, release approval or live message delivery is claimed."
   }
 }
