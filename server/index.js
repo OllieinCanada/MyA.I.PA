@@ -14351,7 +14351,8 @@ app.post(
             readContext: createAutomaticNotificationContextReader({ prisma,
               readGate: readTrialGateConfiguration, listSignups: listSignupDashboardRecords,
               resolveBusinessId: resolveBusinessIdForVapiCall }),
-            suppressionChecker: phone => isSmsSuppressed(phone), env: process.env });
+            suppressionChecker: phone => isSmsSuppressed(phone), env: process.env,
+            onConfirmationCheck: record => console.info('[voice:confirmation-check]',JSON.stringify(record)) });
           const alert = automaticNotificationAlert(result, vapiMessage.call?.id);
           console.info('[sms:outcome]', JSON.stringify(alert));
           result.outcomeAlert = alert;

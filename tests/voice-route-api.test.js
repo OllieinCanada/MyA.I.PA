@@ -68,6 +68,31 @@ async function call(id='synthetic-call'){
   return fetch(`${base}/api/webhooks/voice`,{method:'POST',headers:{'content-type':'application/json','x-vapi-secret':'synthetic-voice-route-secret'},
     body:JSON.stringify({message:{type:'assistant-request',call:{id,phoneNumberId:'voice-phone',customer:{number:'+15555550102'},transport:{forwardedFrom:signup.ownerPhone}}}})});
 }
+for(const loggerFails of [false,true])test('real HTTP receiver emits private guard diagnostics and preserves its refusal even when logger fails: '+loggerFails,async t=>{
+ const previous=process.env.SMS_AUTOMATIC_NOTIFICATION_ENABLED,logs=[];
+ process.env.SMS_AUTOMATIC_NOTIFICATION_ENABLED='true';
+ t.mock.method(console,'info',(...args)=>{
+  if(args[0]==='[voice:confirmation-check]'){
+   logs.push(JSON.parse(args[1]));if(loggerFails)throw Error('Synthetic diagnostic logger failure');
+  }
+ });
+ try{
+  const response=await fetch(`${base}/api/webhooks/voice`,{method:'POST',headers:{'content-type':'application/json','x-vapi-secret':'synthetic-voice-route-secret'},
+   body:JSON.stringify({message:{type:'tool-calls',timestamp:Date.now(),
+    call:{id:'synthetic-auto-denied',assistantId:'voice-assistant',phoneNumberId:'voice-phone',customer:{number:'+15555550102'}},
+    toolCallList:[{id:'private-tool-id',function:{name:'send_call_summaries_auto_0100_deadbeef_v2',arguments:'{}'}}],
+    artifact:{messages:[{role:'bot',message:'Should I send this request to the team now?'},
+     {role:'user',message:'Yes.'},{role:'bot',message:'1 moment.'}]}}})});
+  assert.equal(response.status,200);const body=await response.json(),result=JSON.parse(body.results[0].result);
+  assert.equal(result.errorCode,'FRESH_SEND_CONFIRMATION_REQUIRED');assert.equal(result.actionAttempted,false);
+  assert.equal('confirmationCheck' in result,false);assert.equal(transactions,0);
+  assert.equal(logs.length,1);assert.equal(logs[0].resultCategory,'confirmation_required');
+  assert.equal(logs[0].confirmationCheck.detail,'assistant_after_approval');
+  assert.equal(logs[0].confirmationCheck.lastAssistantKind,'numeric_one_moment');
+  assert.equal(JSON.stringify(logs).includes('+15555550102'),false);
+  assert.equal(JSON.stringify(logs).includes('private-tool-id'),false);
+ }finally{if(previous==null)delete process.env.SMS_AUTOMATIC_NOTIFICATION_ENABLED;else process.env.SMS_AUTOMATIC_NOTIFICATION_ENABLED=previous;}
+});
 test('real HTTP assistant-request authorizes the exact saved assistant and reserves allowance once',async()=>{
   const response=await call();assert.equal(response.status,200);assert.deepEqual(await response.json(),{assistantId:'voice-assistant'});
   const replay=await call();assert.deepEqual(await replay.json(),{assistantId:'voice-assistant'});

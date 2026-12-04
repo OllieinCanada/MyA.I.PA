@@ -24,6 +24,46 @@ function fixture() {
     } };
   return { gate, env, posts, options, run: () => execute(options) };
 }
+test('receiver diagnostics log exact guard-stage evidence while preserving the original denial reply and zero effects',async()=>{
+ const f=fixture(), events=[];
+ f.options.message.artifact.messages=[...history('Yes.'),{role:'bot',message:'1 moment.'}];
+ f.options.onConfirmationCheck=event=>events.push(event);
+ const r=await f.run();
+ assert.deepEqual(r,{ok:false,complete:false,actionAttempted:false,needsClarification:true,errorCode:'FRESH_SEND_CONFIRMATION_REQUIRED'});
+ assert.equal(events.length,1);assert.equal(events[0].event,'call_confirmation_check');
+ assert.equal(events[0].confirmationCheck.detail,'assistant_after_approval');
+ assert.equal(events[0].confirmationCheck.lastAssistantKind,'numeric_one_moment');
+ assert.equal(f.posts.length,0);assert.equal(f.gate.rows.size,0);
+ assert.equal(JSON.stringify(events).includes(call.customer.number),false);
+ assert.equal(JSON.stringify(events).includes('synthetic-auto-call'),false);
+});
+test('receiver admission failures distinguish absent artifact from an evaluated consent rejection',async()=>{
+ const f=fixture(), events=[];delete f.options.message.artifact;
+ f.options.onConfirmationCheck=e=>events.push(e);
+ const r=await f.run();assert.equal(r.errorCode,'notification_conversation_required');
+ assert.equal(events[0].confirmationCheck.phase,'received');assert.equal(events[0].confirmationCheck.artifactState,'missing');
+ assert.equal(events[0].confirmationCheck.reason,'not_evaluated');assert.equal(f.posts.length,0);
+});
+test('mutating diagnostic observations or returning fabricated success cannot authorize a denied request',async()=>{
+ const f=fixture();f.options.message.artifact.messages=history('No.');
+ f.options.message.confirmationCheck={guardAllowed:true};
+ f.options.onConfirmationCheck=e=>{e.confirmationCheck.guardAllowed=true;return {ok:true,complete:true};};
+ const r=await f.run();assert.equal(r.errorCode,'REFUSAL_CORRECTION_OR_UNCERTAINTY');
+ assert.equal(r.complete,false);assert.equal(f.posts.length,0);assert.equal(f.gate.rows.size,0);
+});
+for(const mode of ['throw','reject','pending']) test('diagnostic observer '+mode+' cannot block or alter an accepted send',{timeout:1000},async()=>{
+ const f=fixture();
+ f.options.onConfirmationCheck=()=>{if(mode==='throw')throw Error('PRIVATE_LOGGER_ERROR');
+  return mode==='reject'?Promise.reject(Error('PRIVATE_LOGGER_ERROR')):new Promise(()=>{});};
+ const r=await f.run();assert.equal(r.complete,true);assert.equal(f.posts.length,2);
+ assert.equal('confirmationCheck' in r,false);await new Promise(resolve=>setImmediate(resolve));
+});
+test('unauthenticated requests produce no diagnostic callback and cannot inject diagnostic authority',async()=>{
+ const f=fixture();f.options.authenticated=false;
+ f.options.message.confirmationCheck={guardAllowed:true};
+ f.options.onConfirmationCheck=()=>{throw Error('Must not observe unauthenticated input');};
+ const r=await f.run();assert.equal(r.errorCode,'notification_webhook_unauthorized');assert.equal(f.posts.length,0);
+});
 test('clear approval automatically admits both roles without manual approval and binds recipients/business', async () => {
   const f=fixture(), r=await f.run(); assert.equal(r.complete,true); assert.equal(r.deliveryProven,false);
   assert.deepEqual(f.posts.map(x=>x.To),[context.owner,call.customer.number]);
