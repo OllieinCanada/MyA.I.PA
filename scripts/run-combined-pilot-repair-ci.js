@@ -24,7 +24,9 @@ const TESTS={entry:['tests/bounded-mapping-control.integration.cjs','tests/bound
     'tests/sms-dispatch-readiness.test.js','tests/signup-agent-testing.test.js','tests/automatic-assistant-connection-plan.test.js',
     'tests/automatic-notification-activation.test.js','tests/automatic-notification-activation-evidence.test.js',
     'tests/automatic-notification-activation-api.test.js','tests/activate-confirmed-notifications.test.js',
-    'tests/private-notification-activation.test.js','tests/new-signup-automatic-notifications.test.js','tests/combined-call-confirmation.test.js']};
+    'tests/private-notification-activation.test.js','tests/new-signup-automatic-notifications.test.js','tests/combined-call-confirmation.test.js',
+    'tests/automatic-call-notifications.test.js','tests/automatic-callback-confirmation.test.js',
+    'tests/call-notification-evidence.test.js','tests/runtime-incident-store.test.js']};
 const SOURCES=[...new Set([...Object.keys(provenance.runtimeSha256),...Object.values(TESTS).flat(),
   'server/leadHandoffs.js','server/vapiSms.js','server/vapiInventoryCoverage.js','scripts/recovery-notification-state.js',
   'scripts/prepare-call-sync-simulation-evidence.js',

@@ -7,6 +7,32 @@ const result = () => ({ name: 'send_call_summaries_test', toolCallId: 'notify-1'
   owner: { attempted: true, sent: true, status: 'queued', messageId: ownerSid },
   customer: { attempted: true, sent: true, status: 'queued', messageId: customerSid } }) });
 const summary = r => ({ count: 2, countIsExact: true, toolCallIds: ['notify-1', 'end-1'], toolNames: ['send_call_summaries_test', 'endCall'], results: [r] });
+const preExecution = {ok:false,complete:false,actionAttempted:false,needsClarification:true,errorCode:'FRESH_SEND_CONFIRMATION_REQUIRED'};
+test('structured refusal proves no execution only with the full proof tuple and no contradictory evidence',()=>{
+ const r={name:'send_call_summaries_test',...parseToolResult(JSON.stringify(preExecution))};
+ assert.equal(notificationEvidence(summary(r)).submission,'not_submitted');
+ for(const change of [{actionAttempted:true},{actionAttempted:undefined},{needsClarification:false},{ok:true},{complete:true},
+  {owner:{attempted:true,status:'transport_error'}},{customer:{sent:true,messageId:customerSid}},
+  {requiresReconciliation:true},{status:'queued'},{status:'transport_error'},
+  {owner:{attempted:false,requiresReconciliation:true,status:'transport_error'}},
+  {owner:'unknown'},{customer:[]},
+ ]){
+  const altered={name:r.name,...parseToolResult({...preExecution,...change})};
+  assert.equal(altered.rejectedBeforeExecution,false,JSON.stringify(change));
+ }
+});
+test('later pre-execution refusal cannot erase accepted or uncertain earlier attempts',()=>{
+ const rejected={name:'send_call_summaries_test',toolCallId:'notify-2',...parseToolResult(preExecution)};
+ for(const first of [result(),{name:rejected.name,...parseToolResult({owner:{attempted:true,sent:false,status:'transport_error'}})}]){
+  const s=summary(first);s.results.push(rejected);
+  const evidence=notificationEvidence(s);assert.equal(evidence.rejectedBeforeExecution,false);
+  assert.notEqual(evidence.submission,'not_submitted');
+  if(first.owner.sent)assert.equal(evidence.owner.accepted,true);
+ }
+ const accepted={...result(),toolCallId:'notify-1'};
+ const merged=mergeToolSummaries(summary(accepted),summary({...rejected,toolCallId:'notify-1'}));
+ assert.equal(notificationEvidence(merged).owner.accepted,true);
+});
 test('plain-text Vapi rejection remains a definite pre-execution failure, not an empty success', () => {
   const r = { name: 'send_call_summaries_test', ...parseToolResult('Tool call rejected based on configured rejection plan') };
   assert.equal(r.ok, false);assert.equal(r.errorCode, 'SMS_CONFIRMATION_REJECTED');

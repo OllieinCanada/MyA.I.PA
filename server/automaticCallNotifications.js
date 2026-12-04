@@ -3,6 +3,7 @@
 // can authorize a send. The legacy phone claim endpoint remains closed.
 const { assessConfirmationHistory } = require('./callConfirmation');
 const { normalizeCombinedConfirmation } = require('./combinedCallConfirmation');
+const { callbackCorrectionConflict } = require('./automaticCallbackConfirmation');
 const { executeCompositeNotifications, getVapiCompositeToolDefinition } = require('./compositeCallNotifications');
 const { withDispatchLock, claimNotificationDispatch, completeNotificationDispatch, dispatchContext } = require('./smsNotificationDispatch');
 const crypto = require('node:crypto');
@@ -89,6 +90,11 @@ async function executeAutomaticCallNotifications({ prisma, authenticated, messag
     targetEnabled(env, context.businessId, context.automaticSignupEnrolled);
     const args = { ...toolCall.parameters, businessName: context.businessName };
     validateArguments(args);
+    if (callbackCorrectionConflict(conversation, args)) return {
+      ok: false, complete: false, actionAttempted: false, needsClarification: true,
+      errorCode: 'FRESH_SEND_CONFIRMATION_REQUIRED', clarification: 'CALLBACK_CORRECTION_NOT_CONFIRMED',
+      message: 'No submission was attempted. Replace the old callback window with the caller’s immediate callback preference in bestCallbackTime. Read back the corrected details, ask the full text-permission question with the caller number, and wait for fresh approval before submitting.',
+    };
     if (args.pricingDiscussed === true && !context.pricingOptions) throw fail('notification_pricing_policy_unproven');
     const fresh = async () => {
       targetEnabled(env, context.businessId, context.automaticSignupEnrolled);

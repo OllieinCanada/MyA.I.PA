@@ -11,6 +11,18 @@ const {
   updateRuntimeIncidentRemediation,
 } = require("../server/runtimeIncidentStore");
 
+test('business identity survives a full diagnostic snapshot without increasing its cap',t=>{
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'myaipa-business-snapshot-'));
+ t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
+ const filePath=path.join(directory,'incidents.json');
+ const snapshot=Object.fromEntries(Array.from({length:12},(_,i)=>['Diagnostic '+i,'safe']));
+ snapshot.Business='Synthetic Electrical';
+ const {item}=recordRuntimeIncident(filePath,{incidentId:'abcdefabcdefabcdefabcdef',
+  reasonCode:'SMS_CONFIRMATION_REJECTED',whatFailed:'Request not submitted',snapshot});
+ assert.equal(item.businessName,'Synthetic Electrical');assert.equal(item.snapshot.Business,'Synthetic Electrical');
+ assert.equal(Object.keys(item.snapshot).length,12);
+});
+
 test("runtime incidents persist as redacted, acknowledgeable admin snapshots", (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "myaipa-runtime-store-"));
   const filePath = path.join(directory, "runtime-incidents.json");
