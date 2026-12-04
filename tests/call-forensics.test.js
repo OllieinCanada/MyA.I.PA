@@ -34,7 +34,8 @@ function fixture(options = {}) {
     else if (u.pathname === '/api/admin/login') data = { ok: true };
     else if (u.origin === 'https://api.vapi.ai' && u.pathname === '/call') data = [call];
     else if (u.origin === 'https://api.vapi.ai' && u.pathname === '/call/' + id) data = { ...call, transcript: 'Caller: Install two fixtures. Assistant: May I send your confirmation?',
-      artifact: { messages: [{ role: 'system', message: 'SECRET_SYSTEM' }, { role: 'bot', toolCalls: [{ id: 'second', function: { name: tool,
+      artifact: { presignedLogUrl: options.logs ? 'https://storage.vapi.ai/synthetic.jsonl?signature=SECRET_URL' : undefined,
+      messages: [{ role: 'system', message: 'SECRET_SYSTEM' }, { role: 'bot', toolCalls: [{ id: 'second', function: { name: tool,
         arguments: JSON.stringify({ jobDetails: 'Install two fixtures', headers: 'SECRET_ARGUMENT' }) } }] },
       { role: 'tool', toolCallId: 'second', message: JSON.stringify({ errorCode: 'notification_conversation_required', actionAttempted: false, headers: 'SECRET_RESULT', requestCapture: { state: 'unconfirmed', errorCode: 'notification_request_store_unavailable', token: 'SECRET_CAPTURE' } }) },
       { role: 'user', message: 'Yes, please.' }] }, assistant: { environmentVariables: 'SECRET_CONFIG' } };
@@ -43,6 +44,14 @@ function fixture(options = {}) {
       business: { name: 'Synthetic Electric' }, toolCallSummary: { results: [success] }, caller: { phone: 'SECRET_IGNORED_PHONE' } }] };
     else if (u.pathname === '/api/admin/call-notification-outcomes') data = { complete: true, alerts: [{ callReference: crypto.createHash('sha256').update(id).digest('hex'), recipientRole: 'owner', receiptStatus: 'delivered', deliveryProven: true },
       { callReference: 'foreign', recipientRole: 'owner', body: 'SECRET_FOREIGN' }] };
+    else if (u.origin === 'https://storage.vapi.ai') {
+      assert.equal(init.headers, undefined);
+      const log = JSON.stringify({ message: { type: 'tool-calls', call,
+        toolCallList: [{ id: 'second', name: tool }],
+        artifact: { messages: [{ role: 'user', message: 'Yes.' }] },
+        headers: { authorization: 'SECRET_LOG_HEADER' } } });
+      return { ok: true, headers: { get: () => null }, body: (async function* () { yield Buffer.from(log); })() };
+    }
     else if (u.origin === 'https://api.twilio.com' && u.pathname.endsWith('/Messages/' + sid + '.json')) {
       if (options.messageUnavailable) throw Error('SECRET_FAILURE');
       data = { sid, status: 'delivered', body: 'Job: Install two fixtures', to: '+15555551234', auth_token: 'SECRET_PROVIDER' };
@@ -68,6 +77,17 @@ test('exact-call investigation keeps accepted and later rejected attempts, job, 
 test('invalid encryption key fails before any private request', async () => {
   const f = fixture(); f.env.INSPECTION_PUBLIC_KEY = 'bad';
   await assert.rejects(operate(f)); assert.equal(f.requests.length, 0);
+});
+test('retained-log projection stays encrypted and is fetched only after exact saved identity verification', async () => {
+  const f = fixture({ logs: true }), envelope = await operate(f), p = decrypt(envelope);
+  assert.equal(p.retainedLogEvidence.status, 'snapshots_found');
+  const assetIndex = f.requests.findIndex(r => new URL(r.url).origin === 'https://storage.vapi.ai');
+  assert.ok(assetIndex > f.requests.findIndex(r => r.url.includes('/api/admin/calls')));
+  assert.equal(JSON.stringify(p).includes('SECRET'), false);
+  assert.equal(JSON.stringify(envelope).includes('snapshots_found'), false);
+  const wrong = fixture({ logs: true, wrongBusiness: true });
+  await assert.rejects(operate(wrong));
+  assert.equal(wrong.requests.some(r => new URL(r.url).origin === 'https://storage.vapi.ai'), false);
 });
 test('foreign workspace stops before credential access', async () => {
   const f = fixture({ wrongWorkspace: true }); await assert.rejects(operate(f)); assert.equal(f.requests.length, 1);
