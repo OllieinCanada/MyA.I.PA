@@ -29,7 +29,7 @@ jobs:
         with:
           node-version: '24.22.3'
       - name: Check read-only and privacy boundaries
-        run: node --test tests/call-forensics.test.js tests/call-log-confirmation-evidence.test.js tests/public-provider-asset.test.js tests/safe-website-fetch.test.js
+        run: node --test tests/call-speech-timing-evidence.test.js tests/call-forensics.test.js tests/call-log-confirmation-evidence.test.js tests/public-provider-asset.test.js tests/safe-website-fetch.test.js
       - name: Read exact call and encrypt evidence
         env:
           RENDER_DIAGNOSTICS_API_KEY: ${{ secrets.RENDER_DIAGNOSTICS_API_KEY }}

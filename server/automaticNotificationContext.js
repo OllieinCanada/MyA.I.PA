@@ -3,6 +3,7 @@ const { selectTrialSignup } = require('./trialSignupSelection');
 const { getTrialLifecycle } = require('./trialUsagePolicy');
 const { normalizeE164 } = require('./compositeCallNotifications');
 const { pricingSummaryOptionsFromAssistant } = require('../src/features/signup/pricingPolicy');
+const { snapshotMode } = require('./testoneTextConsent');
 const refuse = () => { throw Object.assign(new Error('notification_route_or_eligibility_unproven'), { code: 'notification_route_or_eligibility_unproven' }); };
 
 // Existing exact voice-gate and open-signup selection; no name/contact matching,
@@ -24,7 +25,8 @@ function createAutomaticNotificationContextReader({ prisma, readGate, listSignup
       || normalizeE164(signup.twilioPhoneNumber) !== from
       || (call.phoneNumber?.number && normalizeE164(call.phoneNumber.number) !== from)) refuse();
     const automaticSignupEnrolled = await require('./newSignupAutomaticNotifications').newSignupAutomaticPolicy({prisma,signup,assistantId:gate.assistantId,aiNumber:from});
-    return { ...(automaticSignupEnrolled ? {automaticSignupEnrolled:true,automaticSignupToolName:require('./newSignupAutomaticNotifications').toolName(gate.assistantId,from)} : {}), businessId: routed, businessName: business.name, assistantId: gate.assistantId,
+    const textPermissionMode = snapshotMode(gate);
+    return { ...(textPermissionMode ? {textPermissionMode} : {}), ...(automaticSignupEnrolled ? {automaticSignupEnrolled:true,automaticSignupToolName:require('./newSignupAutomaticNotifications').toolName(gate.assistantId,from)} : {}), businessId: routed, businessName: business.name, assistantId: gate.assistantId,
       phoneNumberId: gate.phoneNumberId, from, owner, eligible: true,
       signupAttemptId: signup.signupAttemptId, subscriptionId: signup.subscriptionId,
       lifecycle: lifecycle.state, periodEnd: lifecycle.endAt,

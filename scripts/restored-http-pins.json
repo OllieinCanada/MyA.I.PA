@@ -155,13 +155,15 @@
     "scripts/activate-confirmed-notifications.js": "8747cdd10ffdbc3d8152540d754227822f4b57f6fcf45e9d4b7e0fc6c7417f31",
     "server/newSignupAutomaticNotifications.js": "e9a53edca8972d24ad32af72dfe26dd4f7b02aca9965621ced9c9f9d7e67674b",
     "server/automaticConfirmationPrompt.js": "3e86007f4afd3bc338ba4c4c0925b73f098a9235d51f7391179d6506bf28495e",
-    "server/automaticCallNotifications.js": "558dfad2a8fdff9f85c97aa7b463d68eed8d177f07bdfdac82de4ff38139b3e2",
+    "server/automaticCallNotifications.js": "64727a8478fdcd672aaf8b15ac003db1c7bdd525bceb47efcc2c5100aed8879f",
     "server/combinedCallConfirmation.js": "4576efbf411b92ebed8a0142ebb631424bc606dc6b4da5b8c25b60bd79a6ace0",
     "server/signupAssistantVerification.js": "2b7715b55961f24d3a1e9c903fa001c6a93d26abafd9cf1ffd8aa8c7997f2c13",
     "server/automaticCallbackConfirmation.js": "bb60c714342b6cccbbc4168ab3d375a6cb59d95762589ced4080bfd7b7ae8efd",
     "server/runtimeIncidentStore.js": "43e4285733d1254f3b3f731357b3a85192654371c36632aa384d000ae2777f7e",
     "server/confirmationDecisionDiagnostics.js": "2ceee3a25d4095fd6037fa85b94f5233ecd6e9605f1d312548c2f2959bcca106",
-    "server/callConfirmation.js": "bf2a92ede1a7eb8b8c0a51fdd804a482bde7525eb9409516b2368b82b8f50a56"
+    "server/callConfirmation.js": "bf2a92ede1a7eb8b8c0a51fdd804a482bde7525eb9409516b2368b82b8f50a56",
+    "server/automaticNotificationContext.js": "aa0a48aed1924f5a132cd523f49f99e037f03f4cb89c65823fadf35dc47ee808",
+    "server/testoneTextConsent.js": "e27190032a51aed112d3991f404be6374580a586f14fea556fb9025ba0bb215d"
   },
   "signupReceiptHardeningContinuation": {
     "baseRelease": "ab5d61a7d7403205a93eb34e146cd74e49635fbe",
@@ -211,5 +213,13 @@
       "server/automaticCallNotifications.js": "df02a14990e66073f083f31b4aa6178c242be013f95635aae27858146b192f5a"
     },
     "scope": "Candidate best-effort, fixed-enum receiver confirmation diagnostics with hashed call/tool correlation. Conversation assessment, tool replies, recipient authority, dispatch, consent and no-replay rules are unchanged. New helper and its unchanged shared guard dependency are source-pinned for fresh exact-head SQL/HTTP/full CI. No historical input reconstruction, production repair, release approval or live message delivery is claimed."
+  },
+  "testoneConversationV2Continuation": {
+    "baseRelease": "44deed8dad468ef12ddb299e860a7e045e34268c",
+    "previousRuntimeSha256": {
+      "server/automaticCallNotifications.js": "558dfad2a8fdff9f85c97aa7b463d68eed8d177f07bdfdac82de4ff38139b3e2",
+      "server/automaticNotificationContext.js": "82e98f6cced00d6e900c2a7fddb8e5a3b6042992f4f8fafa0dcb6108f9a2e208"
+    },
+    "scope": "Candidate exact-Testone verified-snapshot v2 consent: explicit permission for both texts, scoped missing-intake refusal, and coherent operator prompt consolidation. V1 and other businesses retain existing guards. Requires exact-head CI, approved backend deployment, then privately reviewed operator preview/apply and snapshot readback. Source pins are not live conversational or delivery proof; no timing change, call or replay is included."
   }
 }

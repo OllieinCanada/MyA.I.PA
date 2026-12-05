@@ -65,7 +65,7 @@ function patchFor(assistant) {
     +' First explain both business and caller texts. Ask a complete short standalone permission question and wait for fresh clear approval. Keep corrected callback timing separate from number confirmation; never pass Yes as callback timing.';
   return { model };
 }
-async function prepare(io) {
+async function prepare(io,{makePatch=patchFor}={}) {
   const inventory = await io.admin('/api/admin/signups');
   const matches = inventory.signups?.filter(s => !s.archivedAt && (s.businessId === TARGET.businessId || s.vapiAssistantId === TARGET.assistantId || s.vapiPhoneNumberId === TARGET.phoneNumberId));
   const signup = matches?.[0];
@@ -77,15 +77,15 @@ async function prepare(io) {
   if (phone.id !== TARGET.phoneNumberId || phone.number !== TARGET.number || (phone.assistantId
     ? phone.assistantId !== TARGET.assistantId
     : signup.agentRouteBindingMode !== 'trial-gate' || phone.server?.url !== 'https://api.myaipa.ca/api/webhooks/voice')) throw Error('PILOT_ROUTE_UNPROVEN');
-  const original = modelSnapshot(assistant), patch = patchFor(assistant);
+  const original = modelSnapshot(assistant), patch = makePatch(assistant);
   return { signupAttemptId:signup.signupAttemptId, assistant, phone, patch,
     digest:digest({target:TARGET,signupAttemptId:signup.signupAttemptId,original,phone,patch}) };
 }
-async function run({io,action='preview',expectedDigest,release,saveBackup}) {
+async function run({io,action='preview',expectedDigest,release,saveBackup,makePatch=patchFor}) {
   if (!['preview','apply'].includes(action) || !/^[a-f0-9]{40}$/.test(release || '')) throw Error('PILOT_INPUT_INVALID');
   const health = await io.admin('/api/health/ready');
   if (!health.ok || health.releaseCommit !== release) throw Error('PILOT_RELEASE_CHANGED');
-  const plan = await prepare(io);
+  const plan = await prepare(io,{makePatch});
   // Prove lifecycle and protected-route publication access BEFORE provider writes.
   const preflight = await io.admin('/api/admin/vapi/refresh-trial-snapshot',{method:'POST',body:{businessId:TARGET.businessId,assistantId:TARGET.assistantId,phoneNumberId:TARGET.phoneNumberId,
     signupAttemptId:plan.signupAttemptId,expectedFingerprint:fingerprintAssistantContent(plan.assistant),expectedPromptHash:promptHash(plan.assistant),apply:false}});
@@ -93,7 +93,7 @@ async function run({io,action='preview',expectedDigest,release,saveBackup}) {
   if (action === 'preview') return {status:'preview',digest:plan.digest,target:TARGET,originalMessages:plan.assistant.model.messages,candidateMessages:plan.patch.model.messages,providerWrites:0,messagesSent:0};
   if (!/^[a-f0-9]{64}$/.test(expectedDigest || '') || plan.digest !== expectedDigest) throw Error('PILOT_PLAN_CHANGED');
   await saveBackup({target:TARGET,originalModel:modelSnapshot(plan.assistant),digest:plan.digest});
-  const fresh = await prepare(io);
+  const fresh = await prepare(io,{makePatch});
   if (fresh.digest !== plan.digest) throw Error('PILOT_PLAN_CHANGED');
   await io.api('/assistant/'+TARGET.assistantId,{method:'PATCH',body:plan.patch});
   const live = await io.api('/assistant/'+TARGET.assistantId);
