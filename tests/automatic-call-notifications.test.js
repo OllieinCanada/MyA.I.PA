@@ -24,6 +24,34 @@ function fixture() {
     } };
   return { gate, env, posts, options, run: () => execute(options) };
 }
+function testoneFixture(){
+ const f=fixture(),{TARGET,MODE,QUESTIONS}=require('../server/testoneTextConsent');
+ Object.assign(f.options.message.call,{assistantId:TARGET.assistantId,phoneNumberId:TARGET.phoneNumberId});
+ const scoped={...context,businessId:TARGET.businessId,assistantId:TARGET.assistantId,phoneNumberId:TARGET.phoneNumberId,textPermissionMode:MODE};
+ f.env.SMS_AUTOMATIC_NOTIFICATION_BUSINESS_IDS='[57]';f.options.readContext=async()=>structuredClone(scoped);
+ f.options.message.artifact.messages=[{role:'bot',message:QUESTIONS[0]},{role:'user',message:'Yes.'}];
+ return {...f,scoped};
+}
+test('Testone v2 sends once after ONE explicit approved two-text question and preserves duplicate fencing',async()=>{
+ const f=testoneFixture();assert.equal((await f.run()).complete,true);assert.equal(f.posts.length,2);
+ f.options.toolCall.id='new-tool-id-same-approved-job';assert.equal((await f.run()).complete,true);assert.equal(f.posts.length,2);
+});
+test('Testone v2 rejects legacy generic send permission before capture or dispatch',async()=>{
+ const f=testoneFixture();f.options.message.artifact.messages=history('Yes.');const r=await f.run();assert.equal(r.errorCode,'FRESH_SEND_CONFIRMATION_REQUIRED');assert.equal(f.posts.length,0);assert.equal(f.gate.rows.size,0);
+});
+test('Testone v2 rejects yes-as-callback and missing job data before writes',async()=>{
+ const f=testoneFixture();Object.assign(f.options.toolCall.parameters,{requestType:'repair',bestCallbackTime:'Yes.'});const r=await f.run();assert.equal(r.needsIntakeDetails,true);assert.deepEqual(r.missingFields,['jobDetails','streetAddress','city','bestCallbackTime']);assert.equal(r.actionAttempted,false);assert.equal(f.posts.length,0);assert.equal(f.gate.rows.size,0);
+});
+test('non-Testone businesses cannot opt into new permission through model or call fields',async()=>{
+ const f=fixture(),{MODE,QUESTIONS}=require('../server/testoneTextConsent');f.options.message.call.textPermissionMode=MODE;f.options.message.artifact.messages=[{role:'bot',message:QUESTIONS[0]},{role:'user',message:'Yes.'}];assert.equal((await f.run()).complete,false);assert.equal(f.posts.length,0);
+ f.options.message.artifact.messages=history('Yes.');assert.equal((await f.run()).complete,true);assert.equal(f.posts.length,2);
+});
+test('Testone v1 remains compatible before the verified v2 snapshot is published',async()=>{
+ const f=testoneFixture();delete f.scoped.textPermissionMode;f.options.message.artifact.messages=history('Yes.');assert.equal((await f.run()).complete,true);assert.equal(f.posts.length,2);
+});
+test('pilot-mode drift during final authority lookup blocks provider execution',async()=>{
+ const f=testoneFixture();let reads=0;f.options.readContext=async()=>({...f.scoped,...(++reads>=2?{textPermissionMode:'changed'}:{})});assert.equal((await f.run()).complete,false);assert.equal(f.posts.length,0);
+});
 test('receiver diagnostics log exact guard-stage evidence while preserving the original denial reply and zero effects',async()=>{
  const f=fixture(), events=[];
  f.options.message.artifact.messages=[...history('Yes.'),{role:'bot',message:'1 moment.'}];
@@ -201,6 +229,15 @@ function readerFixture(){
  return{gate,signup,business,inputs,read:()=>createAutomaticNotificationContextReader(inputs)(call)};
 }
 test('real context reader admits exact paid signup without writes or billing calls',async()=>{const f=readerFixture();assert.equal((await f.read()).eligible,true);});
+test('real context reader derives Testone v2 from its verified snapshot, not caller text',async()=>{
+ const f=readerFixture(),{TARGET,MARKER,MODE}=require('../server/testoneTextConsent');
+ Object.assign(f.gate,TARGET);Object.assign(f.signup,{businessId:57,vapiAssistantId:TARGET.assistantId,vapiPhoneNumberId:TARGET.phoneNumberId});f.business.id=57;f.inputs.resolveBusinessId=async()=>57;
+ f.gate.assistantSnapshot={model:{messages:[{role:'system',content:MARKER}]}};
+ const c={...call,assistantId:TARGET.assistantId,phoneNumberId:TARGET.phoneNumberId};
+ const read=()=>createAutomaticNotificationContextReader(f.inputs)(c);
+ assert.equal((await read()).textPermissionMode,MODE);
+ f.gate.assistantSnapshot.model.messages[0].role='user';c.textPermissionMode=MODE;assert.equal((await read()).textPermissionMode,undefined);
+});
 for(const kind of ['expired','archived','wrong-owner','wrong-business','wrong-assistant','ambiguous-signup','unknown-trial-end'])test('real reader refuses '+kind,async()=>{
  const f=readerFixture();
  if(kind==='expired')f.signup.subscriptionStatus='paused';

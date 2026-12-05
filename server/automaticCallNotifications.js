@@ -3,6 +3,7 @@
 // can authorize a send. The legacy phone claim endpoint remains closed.
 const { assessConfirmationHistory } = require('./callConfirmation');
 const { normalizeCombinedConfirmation } = require('./combinedCallConfirmation');
+const {MODE:TESTONE_MODE,TARGET:TESTONE_TARGET,isTargetCall,normalizeTextConsent,missingIntake}=require('./testoneTextConsent');
 const { callbackCorrectionConflict } = require('./automaticCallbackConfirmation');
 const { executeCompositeNotifications, getVapiCompositeToolDefinition } = require('./compositeCallNotifications');
 const { withDispatchLock, claimNotificationDispatch, completeNotificationDispatch, dispatchContext } = require('./smsNotificationDispatch');
@@ -80,23 +81,34 @@ async function executeAutomaticCallNotificationsInternal({ prisma, authenticated
     const conversationTimestamp = message.timestamp;
     requireFreshConversation(conversationTimestamp);
     const conversation = confirmationMessages(message);
+    // Select the pilot only from the verified server-owned route snapshot.
+    // Reading context is not a send/claim. Other businesses retain their path.
+    const pilotContext = isTargetCall(call) ? validateContext(await readContext(call),call) : null;
+    const explicitTexts = pilotContext?.businessId === TESTONE_TARGET.businessId && pilotContext?.textPermissionMode === TESTONE_MODE;
     // A yes to saving a draft is NOT a yes to send it. Keep the shared legacy
     // draft conversation guard intact; only this automatic path excludes it.
-    const normalized = normalizeCombinedConfirmation(conversation,call.customer?.number).map(row => row.role === 'assistant'
+    const normalized = (explicitTexts ? normalizeTextConsent(conversation,call.customer?.number)
+      : normalizeCombinedConfirmation(conversation,call.customer?.number)).map(row => row.role === 'assistant'
       && /should i save this request for review\?/i.test(row.content)
       ? { ...row, content: row.content + ' [Draft review does not authorize sending.]' } : row);
     const proof = assessConfirmationHistory(normalized);
     observeConfirmation(normalized,proof);
     if (!proof.allowed) return { ok: false, complete: false, actionAttempted: false, needsClarification: true, errorCode: proof.reason };
-    const context = validateContext(await readContext(call), call), fingerprint = hash(context);
+    const context = pilotContext || validateContext(await readContext(call), call), fingerprint = hash(context);
     if (context.automaticSignupEnrolled === true && context.automaticSignupToolName !== toolCall.name) throw fail('notification_tool_binding_invalid');
     targetEnabled(env, context.businessId, context.automaticSignupEnrolled);
     const args = { ...toolCall.parameters, businessName: context.businessName };
     validateArguments(args);
+    if(explicitTexts){
+      const missingFields=missingIntake(args);
+      if(missingFields.length)return {ok:false,complete:false,actionAttempted:false,needsIntakeDetails:true,
+        missingFields,errorCode:'notification_intake_required',message:'Nothing was submitted. Clarify only the missing details, update the recap, then obtain fresh permission for both texts. Do not repeat an unanswered question indefinitely.'};
+    }
     if (callbackCorrectionConflict(conversation, args)) return {
       ok: false, complete: false, actionAttempted: false, needsClarification: true,
       errorCode: 'FRESH_SEND_CONFIRMATION_REQUIRED', clarification: 'CALLBACK_CORRECTION_NOT_CONFIRMED',
-      message: 'No submission was attempted. Replace the old callback window with the caller’s immediate callback preference in bestCallbackTime. Read back the corrected details, ask the full text-permission question with the caller number, and wait for fresh approval before submitting.',
+      message: explicitTexts ? 'Nothing was submitted. Replace the old callback window with the immediate callback preference, confirm the correction, then ask permission for both business and caller texts and wait for fresh approval.'
+        : 'No submission was attempted. Replace the old callback window with the caller’s immediate callback preference in bestCallbackTime. Read back the corrected details, ask the full text-permission question with the caller number, and wait for fresh approval before submitting.',
     };
     if (args.pricingDiscussed === true && !context.pricingOptions) throw fail('notification_pricing_policy_unproven');
     const fresh = async () => {
