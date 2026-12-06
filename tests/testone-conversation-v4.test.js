@@ -1,0 +1,10 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {buildPrompt,patchFor,run}=require('../scripts/testone-conversation-v4');
+const {MARKER,toolDefinition}=require('../server/testoneRequestRecord');
+const {modelSnapshot,TARGET,TOOL_NAME,END_CALL_ID}=require('../scripts/testone-conversation-pilot');
+const {automaticSummaryToolDefinition}=require('../server/automaticCallNotifications');
+const source='Facts and safety unchanged.\nTESTONE CONVERSATION V2\n## Selected pricing\nOriginal pricing.\n## Collect the request\nOld intake.\n## END MYAIPA AUTOMATIC CONFIRMATION';
+test('consolidated record instructions preserve original facts/prices and replace old intake',()=>{const p=buildPrompt(source);assert.ok(p.startsWith(source.slice(0,source.indexOf('## Collect'))));assert.ok(p.split('\n').includes(MARKER));assert.ok(!p.includes('Old intake.'));assert.ok(p.includes('BEFORE asking for recap confirmation'));assert.ok(p.includes("save 'Not provided'"));assert.ok(p.includes('Only the team can confirm availability'));assert.throws(()=>buildPrompt(p),/SOURCE_CHANGED/);});
+test('publisher permits only the exact additional record tool on the exact v4 layout',()=>{const a={model:{messages:[{role:'system',content:buildPrompt(source)}],toolIds:[END_CALL_ID],tools:[automaticSummaryToolDefinition(TOOL_NAME),toolDefinition()]}};assert.equal(modelSnapshot(a).tools.length,2);a.model.tools[1].function.name='other';assert.throws(()=>modelSnapshot(a),/LAYOUT_UNPROVEN/);a.model.tools[1]=toolDefinition();a.model.messages[0].content='no marker';assert.throws(()=>modelSnapshot(a),/LAYOUT_UNPROVEN/);});
+test('wrong original prompt and undeployed source refuse before operator access',async()=>{assert.throws(()=>patchFor({id:TARGET.assistantId,model:{messages:[{role:'system',content:source}]}}),/SOURCE_CHANGED/);let accessed=false;await assert.rejects(run({release:'a'.repeat(40),sourceRelease:'b'.repeat(40),io:{admin:()=>{accessed=true;}}}),/DEPLOYED_SOURCE_REQUIRED/);assert.equal(accessed,false);});

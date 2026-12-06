@@ -26,7 +26,8 @@ function createAutomaticNotificationContextReader({ prisma, readGate, listSignup
       || (call.phoneNumber?.number && normalizeE164(call.phoneNumber.number) !== from)) refuse();
     const automaticSignupEnrolled = await require('./newSignupAutomaticNotifications').newSignupAutomaticPolicy({prisma,signup,assistantId:gate.assistantId,aiNumber:from});
     const textPermissionMode = snapshotMode(gate);
-    return { ...(textPermissionMode ? {textPermissionMode} : {}), ...(automaticSignupEnrolled ? {automaticSignupEnrolled:true,automaticSignupToolName:require('./newSignupAutomaticNotifications').toolName(gate.assistantId,from)} : {}), businessId: routed, businessName: business.name, assistantId: gate.assistantId,
+    const requestRecordMode = gate.businessId===57 && require('./testoneTextConsent').isTargetCall(gate) && gate.assistantSnapshot?.model?.messages?.some(m=>m.role==='system'&&typeof m.content==='string'&&m.content.split('\n').includes(require('./testoneRequestRecord').MARKER));
+    return { ...(requestRecordMode?{requestRecordMode:true}:{}), ...(textPermissionMode ? {textPermissionMode} : {}), ...(automaticSignupEnrolled ? {automaticSignupEnrolled:true,automaticSignupToolName:require('./newSignupAutomaticNotifications').toolName(gate.assistantId,from)} : {}), businessId: routed, businessName: business.name, assistantId: gate.assistantId,
       phoneNumberId: gate.phoneNumberId, from, owner, eligible: true,
       signupAttemptId: signup.signupAttemptId, subscriptionId: signup.subscriptionId,
       lifecycle: lifecycle.state, periodEnd: lifecycle.endAt,
