@@ -82,7 +82,7 @@ async function callLogConfirmationEvidence(call, { fetchImpl, lookup } = {}) {
     const diagnosticMentions={transcriber:0,transport:0,media:0};
     for(const entry of entries){
       const level=String(entry?.level||entry?.severity||'').toLowerCase();
-      if(!['error','warn','warning','fatal'].includes(level))continue;
+      if(!['error','warn','warning','fatal'].includes(level)&&!(Number.isFinite(Number(level))&&Number(level)>=40))continue;
       const text=JSON.stringify(entry);
       if(/transcrib|deepgram|speech.to.text/i.test(text))diagnosticMentions.transcriber++;
       if(/transport|websocket|socket|connection|disconnect/i.test(text))diagnosticMentions.transport++;

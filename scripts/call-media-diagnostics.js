@@ -17,6 +17,9 @@ async function diagnose(call,{env,fetchImpl=fetch}={}){
  const record=await read(`https://api.twilio.com/2010-04-01/Accounts/${account}/Calls/${sid}.json`);
  if(record.status!=='read'||record.data.sid!==sid||record.data.account_sid!==account){result.twilio={status:'unavailable',reason:'exact_carrier_identity_unverified',httpStatus:record.httpStatus??null};return result;}
  result.twilio={status:'identity_verified',callSid:sid,callState:record.data.status,duration:record.data.duration,sipResponseCode:record.data.sip_response_code??null};
+ const settings=await read('https://insights.twilio.com/v1/Voice/Settings?AccountSid='+account);
+ if(settings.status==='read'&&settings.data.account_sid===account)result.twilio.insightsSettings={status:'read',advancedFeatures:typeof settings.data.advanced_features==='boolean'?settings.data.advanced_features:null,voiceTrace:typeof settings.data.voice_trace==='boolean'?settings.data.voice_trace:null};
+ else result.twilio.insightsSettings={status:'unavailable',httpStatus:settings.httpStatus??null};
  const base=`https://insights.twilio.com/v1/Voice/${sid}`;
  const summary=await read(base+'/Summary');
  if(summary.status==='read'){
