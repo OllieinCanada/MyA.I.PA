@@ -1,0 +1,87 @@
+'use strict';
+// Testone-only durable intake. This module has no provider/message client.
+const crypto=require('node:crypto');
+const {TARGET,MODE,isTargetCall,missingIntake}=require('./testoneTextConsent');
+const {requestFields}=require('./confirmedCallRequest');
+const TOOL='manage_testone_request',MARKER='TESTONE REQUEST RECORD V4';
+const hash=x=>crypto.createHash('sha256').update(JSON.stringify(x)).digest('hex');
+const keyFor=call=>'testone-intake:v1:'+hash(call.id);
+const fail=code=>Object.assign(Error(code),{code});
+const FIELDS=['name','requestType','jobDetails','streetAddress','city','message','preferredStartDate','bestCallbackTime','pricingDiscussed','safetyConcern'];
+function enabled(context,call){return context?.businessId===TARGET.businessId&&isTargetCall(call)&&context.requestRecordMode===true&&context.textPermissionMode===MODE;}
+function history(message){
+ const rows=message?.artifact?.messages;if(!Array.isArray(rows)||!rows.length||rows.length>1000)throw fail('notification_record_history_required');
+ const out=[];
+ for(const row of rows){if(!['bot','assistant','user'].includes(row.role))continue;const content=row.message??row.content;if(typeof content!=='string'||content.length>20000)throw fail('notification_record_history_invalid');
+ const role=row.role==='bot'?'assistant':row.role,time=row.time,end=row.endTime,prior=out.at(-1);
+ // Only identical same-role, overlapping provider intervals are duplicate events.
+ if(prior&&prior.role===role&&prior.content===content&&Number.isFinite(time)&&Number.isFinite(end)&&Number.isFinite(prior.time)&&Number.isFinite(prior.end)&&time<=prior.end&&end>=prior.time)continue;
+ out.push({role,content,time:Number.isFinite(time)?time:null,end:Number.isFinite(end)?end:null});
+ }return out;
+}
+const textHistory=message=>history(message).map(({role,content})=>({role,content}));
+const YES=/^(yes|yes please|yeah|yep|sure|correct|that'?s correct|yes that'?s correct)[.!\s]*$/i;
+function numberConfirmed(message){const h=history(message);let confirmed=false;
+ for(let i=0;i<h.length;i++)if(h[i].role==='assistant'&&/can the team call you back on this number[?.]?$/i.test(h[i].content.trim())){
+ const next=h[i+1];if(next?.role==='user')confirmed=YES.test(next.content.trim());
+ }return confirmed;
+}
+function missing(fields,number){let list=missingIntake(fields);if(!fields.requestType)list.unshift('requestType');
+ if(fields.requestType==='message'){if(!fields.message?.trim())list.push('message');}
+ else for(const k of ['jobDetails','streetAddress','city'])if(!fields[k]?.trim())list.push(k);
+ if(typeof fields.pricingDiscussed!=='boolean')list.push('pricingDiscussed');if(!number)list.push('callbackNumber');return [...new Set(list)];}
+function reply(row,message){const number=numberConfirmed(message),pending=missing(row.fields,number);return{ok:true,actionAttempted:false,revision:row.revision,fields:row.fields,callbackNumberConfirmed:number,missingFields:pending,nextField:pending[0]||null,ready:!pending.length,prepared:!!row.prepared,...(row.prepared?{submissionArguments:row.prepared.args}:{}),
+ instruction:pending.length?'Ask only the next missing item. Preserve collected answers; do not restart completed questions.':'Intake facts are present. Prepare before recap and notification permission. Optional timing stays Not provided unless the caller supplies a separate preference.'};}
+function scope(context,call){return hash([context,call.id,call.customer?.number]);}
+function assertAccess({authenticated,message,context,env,toolCall}){
+ if(authenticated!==true||!enabled(context,message?.call)||context.eligible!==true||context.assistantId!==message.call.assistantId||context.phoneNumberId!==message.call.phoneNumberId||!/^\+[1-9]\d{7,14}$/.test(message.call.customer?.number||'')||env.SMS_AUTOMATIC_NOTIFICATION_ENABLED!=='true'||env.SMS_NOTIFICATION_DISPATCH_ENABLED!=='true')throw fail('notification_record_scope_refused');
+ if(!Number.isSafeInteger(message.timestamp)||Date.now()-message.timestamp>60000||message.timestamp-Date.now()>5000||message.toolCallList?.length!==1||typeof toolCall?.id!=='string'||!toolCall.id)throw fail('notification_record_freshness_required');
+}
+async function locked(prisma,call,fn){if(!prisma?.$transaction||!prisma.runtimeStore)throw fail('notification_record_store_unavailable');return prisma.$transaction(async tx=>{await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${keyFor(call)}))::text`;return fn(tx);},{maxWait:500,timeout:3000});}
+async function execute({prisma,authenticated,message,toolCall,readContext,env=process.env}){
+ try{if(authenticated!==true||typeof readContext!=='function'||!isTargetCall(message?.call))throw fail('notification_record_scope_refused');const context=await readContext(message.call);assertAccess({authenticated,message,context,env,toolCall});if(toolCall.name!==TOOL)throw fail('notification_record_tool_invalid');
+ const a=toolCall.parameters;if(!a||Object.keys(a).some(k=>!['action','expectedRevision','fields'].includes(k))||!['update','prepare','inspect'].includes(a.action)||!Number.isSafeInteger(a.expectedRevision)||a.expectedRevision<0)throw fail('notification_record_arguments_invalid');
+ const patch=a.fields||{};if(typeof patch!=='object'||Array.isArray(patch)||Object.entries(patch).some(([k,v])=>!FIELDS.includes(k)||(k==='pricingDiscussed'?typeof v!=='boolean':typeof v!=='string'||v.length>1600))||a.action!=='update'&&Object.keys(patch).length)throw fail('notification_record_arguments_invalid');
+ if(patch.requestType&&!['installation','new installation','new_installation','repair','maintenance','quote','message','service'].includes(patch.requestType))throw fail('notification_record_arguments_invalid');
+ for(const k of ['bestCallbackTime','preferredStartDate'])if(typeof patch[k]==='string'&&/^(yes|no|okay|ok|yeah)[.!\s]*$/i.test(patch[k]))throw fail('notification_record_timing_invalid');
+ if(patch.bestCallbackTime!==undefined){
+ const h=history(message),at=h.findLastIndex(r=>r.role==='user'),utterance=h[at]?.content||'',question=h.slice(0,at).findLast(r=>r.role==='assistant')?.content||'';
+ if(!/\b(call me|callback|call back)\b/i.test(utterance)&&!/(when|what time|good time|prefer).*(call|callback)|call.*(when|what time)/i.test(question))throw fail('notification_record_callback_preference_unproven');
+ }
+ return await locked(prisma,message.call,async tx=>{
+ const key=keyFor(message.call),saved=await tx.runtimeStore.findUnique({where:{key}});let row=saved?.data||{version:1,scope:scope(context,message.call),revision:0,expiresAt:Date.now()+3600000,fields:{preferredStartDate:'Not provided',bestCallbackTime:'Not provided'},operations:[],prepared:null};
+ if(!Number.isFinite(row.expiresAt)||row.expiresAt<Date.now())throw fail('notification_record_expired');
+ if(row.scope!==scope(context,message.call))throw fail('notification_record_scope_changed');
+ const op=hash([toolCall.id,a]);const oldOp=row.operations.find(x=>x.id===toolCall.id);if(oldOp){if(oldOp.hash!==op)throw fail('notification_record_operation_conflict');return reply(row,message);}
+ if(a.action==='inspect'||a.expectedRevision!==row.revision)return{...reply(row,message),ok:a.action==='inspect',errorCode:a.action==='inspect'?null:'notification_record_revision_changed'};
+ if(row.revision>=100)throw fail('notification_record_update_limit');
+ if(a.action==='update'){row={...row,fields:{...row.fields,...patch},prepared:null};}
+ const pending=missing(row.fields,numberConfirmed(message));
+ if(a.action==='prepare'&&pending.length)return{...reply(row,message),ok:false,errorCode:'notification_record_intake_required'};
+ if(a.action==='prepare'){
+ const args={...row.fields,workDetailsConfirmed:true,businessName:context.businessName};
+ requestFields(args,context,message.call); // Same validator used by durable request capture.
+ const h=textHistory(message);row.prepared={args,historyHash:hash(h),historyLength:h.length,at:message.timestamp};
+ }
+ const fresh=await readContext(message.call);assertAccess({authenticated,message,context:fresh,env,toolCall});if(scope(fresh,message.call)!==row.scope)throw fail('notification_record_scope_changed');
+ row={...row,revision:row.revision+1,operations:[...row.operations,{id:toolCall.id,hash:op}]};
+ if(saved)await tx.runtimeStore.update({where:{key},data:{data:row}});else await tx.runtimeStore.create({data:{key,data:row}});
+ return{...reply(row,message),...(row.prepared?{submissionArguments:row.prepared.args}:{}),instruction:row.prepared?'Recap only these prepared fields, describing times as preferences. Ask Is that right? Resolve corrections through update and prepare again. Then ask the existing explicit two-text permission question once. Clear approval permits one send.':'Ask only the next missing field; do not repeat answered questions.'};
+ });
+ }catch(e){return{ok:false,actionAttempted:false,errorCode:/^notification_/.test(e.code||'')?e.code:'notification_record_unavailable'};}
+}
+async function preparedArguments({prisma,message,context,provided}){
+ const row=(await prisma.runtimeStore.findUnique({where:{key:keyFor(message.call)}}))?.data;
+ if(!row||!Number.isFinite(row.expiresAt)||row.expiresAt<Date.now()||row.scope!==scope(context,message.call)||!row.prepared||message.timestamp-row.prepared.at>60000||row.prepared.at>message.timestamp)throw fail('notification_record_prepare_required');
+ const h=textHistory(message),length=row.prepared.historyLength;
+ if(h.length<length||hash(h.slice(0,length))!==row.prepared.historyHash)throw fail('notification_record_history_changed');
+ // Any new caller detail, correction, question, refusal or incomplete answer invalidates preparation.
+ const suffix=h.slice(length);
+ const recap=suffix.findIndex(r=>r.role==='assistant'&&/is that (right|correct)[?.]?$/i.test(r.content.trim()));
+ if(recap<0||suffix[recap+1]?.role!=='user'||!YES.test(suffix[recap+1].content.trim()))throw fail('notification_record_recap_required');
+ if(suffix.some(r=>r.role==='user'&&!YES.test(r.content.trim())))throw fail('notification_record_prepare_required');
+ for(const k of FIELDS)if(provided[k]!==undefined&&provided[k]!==row.prepared.args[k])throw fail('notification_record_fields_changed');
+ return {args:{...row.prepared.args},revision:row.revision};
+}
+function toolDefinition(){return{type:'function',function:{name:TOOL,description:'Testone private intake record. No notifications. After each completed caller answer use update to save changed fields only. Use returned revision; inspect on a revision conflict. Before recap/permission use prepare with no fields. Corrections require update then prepare again. Never infer callback timing from work timing. Never call send until prepared and separately approved.',parameters:{type:'object',additionalProperties:false,required:['action','expectedRevision'],properties:{action:{type:'string',enum:['update','prepare','inspect']},expectedRevision:{type:'integer',minimum:0},fields:{type:'object',additionalProperties:false,properties:Object.fromEntries(FIELDS.map(k=>[k,{type:k==='pricingDiscussed'?'boolean':'string'}]))}}}}};}
+module.exports={TOOL,MARKER,enabled,execute,preparedArguments,toolDefinition,history,numberConfirmed,missing,keyFor};

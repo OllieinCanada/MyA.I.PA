@@ -173,7 +173,7 @@
     "server/boundedBusinessMappingAdapters.js": "69cc5596edc20e8a2e689ff826bb2e424e4beaff8f41fa970ee40efa4aed3744",
     "server/boundedBusinessMappingWriter.js": "c8b129211d807e780d55600695362cbcb813c29ac784a147dbed1b9ca746db6a",
     "server/boundedMappingControl.js": "6bdf571cea3fc1d2a52c20e8bc89a49d10ffbe069a7d2fd463eaadb25354b36a",
-    "server/index.js": "81ff8a907ab6e657e3f68a089992be7efda78d9a8ea4e41d4c6fa168508cd251",
+    "server/index.js": "a7e711504118167b358ac635c9cde9e2e9d75857984faf402f1ea759c0d07888",
     "server/provisioningRequestTrace.js": "4b417465c2ea5898a9b868b95921e0b07f54cd7de593fc72c39d13e7685b3c4a",
     "server/signupFailureDiagnosis.js": "1894fb8efeeccbeb999923d4430944466dd21e23105a358af8e8007b2d1c7f75",
     "server/signupExecutionEvidence.js": "dc367c0a76623b15cfcca94f609a38445be3e15b23ee65efe58483778b18a25f",
@@ -230,8 +230,8 @@
     "server/trialCalendarPolicy.js": "c1c7340b49fc85a35f1fa222a3abc6d5ebff43e60143adadb92df9867712c40e",
     "server/stripeTrialBilling.js": "bf14c9e88e23e91bc702f6f9f9eea2189eae993dbdd0c9ee3214014df50d84bc",
     "server/trialUsagePolicy.js": "8bc0a71f814852e3a525720998b2da249bc1fdc0c078f72fb1c98690c701fe81",
-    "server/automaticCallNotifications.js": "64727a8478fdcd672aaf8b15ac003db1c7bdd525bceb47efcc2c5100aed8879f",
-    "server/automaticNotificationContext.js": "aa0a48aed1924f5a132cd523f49f99e037f03f4cb89c65823fadf35dc47ee808",
+    "server/automaticCallNotifications.js": "02ca00cfae383bb063d0328d24f15ccd896f79a7c1dce79a46d4adbaaeccba64",
+    "server/automaticNotificationContext.js": "b7d06bb1bea4062c2171c161ac0b376178d1eea4cbb7dac99e2603ce5202d0a9",
     "server/notificationOutcomes.js": "f076cbf603264e58aa076f72fa797f6b8b9e760919ea1ce37f2598a03fd08eff",
     "server/compositeCallNotifications.js": "746f8c3395480278e209304eef194f7b423472c68ca0b0da6602a479aeea23be",
     "server/callNotificationEvidence.js": "4ff305acbd764603885234b997d698637d3100aa8b615644688d573412a62e7d",
@@ -252,7 +252,8 @@
     "server/runtimeIncidentStore.js": "43e4285733d1254f3b3f731357b3a85192654371c36632aa384d000ae2777f7e",
     "server/confirmationDecisionDiagnostics.js": "2ceee3a25d4095fd6037fa85b94f5233ecd6e9605f1d312548c2f2959bcca106",
     "server/callConfirmation.js": "bf2a92ede1a7eb8b8c0a51fdd804a482bde7525eb9409516b2368b82b8f50a56",
-    "server/testoneTextConsent.js": "e27190032a51aed112d3991f404be6374580a586f14fea556fb9025ba0bb215d"
+    "server/testoneTextConsent.js": "e27190032a51aed112d3991f404be6374580a586f14fea556fb9025ba0bb215d",
+    "server/testoneRequestRecord.js": "75378f7b1d71182becdbd0689ccddcac463360b73332bf93d8b8a461cc3db35a"
   },
   "scope": "Actual combined runtime, not reconstructed historical code. Synthetic CI only. No release, activation or production correction authorized.",
   "signupReceiptHardeningContinuation": {
@@ -311,5 +312,14 @@
       "server/automaticNotificationContext.js": "82e98f6cced00d6e900c2a7fddb8e5a3b6042992f4f8fafa0dcb6108f9a2e208"
     },
     "scope": "Candidate exact-Testone verified-snapshot v2 consent: explicit permission for both texts, scoped missing-intake refusal, and coherent operator prompt consolidation. V1 and other businesses retain existing guards. Requires exact-head CI, approved backend deployment, then privately reviewed operator preview/apply and snapshot readback. Source pins are not live conversational or delivery proof; no timing change, call or replay is included."
+  },
+  "testoneRequestRecordContinuation": {
+    "baseRelease": "f635e7ec5dce85e108b4b7f9e8391d6dac34c454",
+    "previousRuntimeSha256": {
+      "server/index.js": "81ff8a907ab6e657e3f68a089992be7efda78d9a8ea4e41d4c6fa168508cd251",
+      "server/automaticCallNotifications.js": "64727a8478fdcd672aaf8b15ac003db1c7bdd525bceb47efcc2c5100aed8879f",
+      "server/automaticNotificationContext.js": "aa0a48aed1924f5a132cd523f49f99e037f03f4cb89c65823fadf35dc47ee808"
+    },
+    "scope": "Candidate exact-Testone verified-snapshot intake record and prepared submission. Durable revision fencing, shared capture preflight, separate optional preferences, deduplicated overlapping intake events and existing consent/dispatch controls require fresh exact-head SQL/HTTP/full CI. Pins bind source bytes and do not establish release approval, production repair, live conversational behavior or SMS delivery."
   }
 }

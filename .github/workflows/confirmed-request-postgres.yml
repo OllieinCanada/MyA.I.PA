@@ -43,7 +43,7 @@ jobs:
       - name: Unit and actual authenticated HTTP tests with fake transport
         run: node --test --test-concurrency=1 tests/confirmed-call-request.test.js tests/automatic-call-notifications.test.js tests/automatic-call-notifications-api.test.js tests/automatic-notification-failures.test.js
       - name: Real SQL capture, call linkage, rollback and concurrency
-        run: node --test tests/confirmed-call-request-postgres.test.js
+        run: node --test --test-concurrency=1 tests/confirmed-call-request-postgres.test.js tests/testone-request-record-postgres.test.js
       - name: Preserve synthetic exact-head evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -51,4 +51,6 @@ jobs:
           name: confirmed-request-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           retention-days: 7
           if-no-files-found: error
-          path: diagnostics/confirmed-request-ci/report.json
+          path: |
+            diagnostics/confirmed-request-ci/report.json
+            diagnostics/testone-record-ci/report.json

@@ -4,6 +4,7 @@
 const { assessConfirmationHistory } = require('./callConfirmation');
 const { normalizeCombinedConfirmation } = require('./combinedCallConfirmation');
 const {MODE:TESTONE_MODE,TARGET:TESTONE_TARGET,isTargetCall,normalizeTextConsent,missingIntake}=require('./testoneTextConsent');
+const requestRecord=require('./testoneRequestRecord');
 const { callbackCorrectionConflict } = require('./automaticCallbackConfirmation');
 const { executeCompositeNotifications, getVapiCompositeToolDefinition } = require('./compositeCallNotifications');
 const { withDispatchLock, claimNotificationDispatch, completeNotificationDispatch, dispatchContext } = require('./smsNotificationDispatch');
@@ -97,7 +98,9 @@ async function executeAutomaticCallNotificationsInternal({ prisma, authenticated
     const context = pilotContext || validateContext(await readContext(call), call), fingerprint = hash(context);
     if (context.automaticSignupEnrolled === true && context.automaticSignupToolName !== toolCall.name) throw fail('notification_tool_binding_invalid');
     targetEnabled(env, context.businessId, context.automaticSignupEnrolled);
-    const args = { ...toolCall.parameters, businessName: context.businessName };
+    let args = { ...toolCall.parameters, businessName: context.businessName };
+    let recordRevision=null;
+    if(requestRecord.enabled(context,call)){const prepared=await requestRecord.preparedArguments({prisma,message,context,provided:toolCall.parameters});args=prepared.args;recordRevision=prepared.revision;}
     validateArguments(args);
     if(explicitTexts){
       const missingFields=missingIntake(args);
@@ -112,6 +115,7 @@ async function executeAutomaticCallNotificationsInternal({ prisma, authenticated
     };
     if (args.pricingDiscussed === true && !context.pricingOptions) throw fail('notification_pricing_policy_unproven');
     const fresh = async () => {
+      if(recordRevision!==null){const prepared=await requestRecord.preparedArguments({prisma,message,context,provided:toolCall.parameters});if(prepared.revision!==recordRevision)throw fail('notification_record_revision_changed');}
       targetEnabled(env, context.businessId, context.automaticSignupEnrolled);
       requireFreshConversation(conversationTimestamp);
       if (hash(validateContext(await readContext(call), call)) !== fingerprint) throw fail('notification_authority_changed');

@@ -9,6 +9,7 @@ const crypto = require("crypto");
 const { createProvisioningRequestTrace } = require('./provisioningRequestTrace');
 const { rejectCompressedRequests } = require('./requestSecurity');
 const { dispatchHandler: notificationDispatchHandler, dispatchReadinessHandler } = require('./smsNotificationDispatch');
+const testoneRequestRecord = require('./testoneRequestRecord');
 const { executeAutomaticCallNotifications, SUMMARY_TOOL: AUTOMATIC_SUMMARY_TOOL } = require('./automaticCallNotifications');
 const { createAutomaticNotificationContextReader } = require('./automaticNotificationContext');
 const { automaticNotificationAlert, listNotificationOutcomeAlerts } = require('./notificationOutcomes');
@@ -14343,6 +14344,10 @@ app.post(
           const result = await handleStagingIntakeTool({ prisma, authenticated: req.vapiWebhookAuthenticated === true,
             businessId: routedBusinessId, call: vapiMessage.call || {}, toolCall });
           results.push({ name: toolCall.name, toolCallId: toolCall.id, result: JSON.stringify({ ok: true, ...result }) });
+        } else if (toolName === testoneRequestRecord.TOOL) {
+          const result = await testoneRequestRecord.execute({prisma,authenticated:req.vapiWebhookAuthenticated===true,message:vapiMessage,toolCall,
+            readContext:createAutomaticNotificationContextReader({prisma,readGate:readTrialGateConfiguration,listSignups:listSignupDashboardRecords,resolveBusinessId:resolveBusinessIdForVapiCall}),env:process.env});
+          results.push({name:toolCall.name,toolCallId:toolCall.id,result:JSON.stringify(result)});
         } else if (AUTOMATIC_SUMMARY_TOOL.test(toolName)) {
           // Normal automatic-confirmation path. It is inert unless explicitly
           // enabled; it never falls through to legacy lead/provider execution.

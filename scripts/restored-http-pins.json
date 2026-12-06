@@ -87,7 +87,7 @@
   "sha256": {
     "scripts/run-composite-recovery-ci.js": "9a3c2069cb268c25d8add52cbf4884d076cca9a7f4e8db55b9d4ee3d60d4c4ae",
     "scripts/composite-recovery-fixture.js": "46085044ab3ef3df77401c0c7f954691206ea52d5d71893a5f7ed1f02cd1d4e7",
-    "server/index.js": "81ff8a907ab6e657e3f68a089992be7efda78d9a8ea4e41d4c6fa168508cd251",
+    "server/index.js": "a7e711504118167b358ac635c9cde9e2e9d75857984faf402f1ea759c0d07888",
     "server/provisioningRequestTrace.js": "4b417465c2ea5898a9b868b95921e0b07f54cd7de593fc72c39d13e7685b3c4a",
     "server/signupFailureDiagnosis.js": "1894fb8efeeccbeb999923d4430944466dd21e23105a358af8e8007b2d1c7f75",
     "server/signupExecutionEvidence.js": "dc367c0a76623b15cfcca94f609a38445be3e15b23ee65efe58483778b18a25f",
@@ -155,15 +155,16 @@
     "scripts/activate-confirmed-notifications.js": "8747cdd10ffdbc3d8152540d754227822f4b57f6fcf45e9d4b7e0fc6c7417f31",
     "server/newSignupAutomaticNotifications.js": "e9a53edca8972d24ad32af72dfe26dd4f7b02aca9965621ced9c9f9d7e67674b",
     "server/automaticConfirmationPrompt.js": "3e86007f4afd3bc338ba4c4c0925b73f098a9235d51f7391179d6506bf28495e",
-    "server/automaticCallNotifications.js": "64727a8478fdcd672aaf8b15ac003db1c7bdd525bceb47efcc2c5100aed8879f",
+    "server/automaticCallNotifications.js": "02ca00cfae383bb063d0328d24f15ccd896f79a7c1dce79a46d4adbaaeccba64",
     "server/combinedCallConfirmation.js": "4576efbf411b92ebed8a0142ebb631424bc606dc6b4da5b8c25b60bd79a6ace0",
     "server/signupAssistantVerification.js": "2b7715b55961f24d3a1e9c903fa001c6a93d26abafd9cf1ffd8aa8c7997f2c13",
     "server/automaticCallbackConfirmation.js": "bb60c714342b6cccbbc4168ab3d375a6cb59d95762589ced4080bfd7b7ae8efd",
     "server/runtimeIncidentStore.js": "43e4285733d1254f3b3f731357b3a85192654371c36632aa384d000ae2777f7e",
     "server/confirmationDecisionDiagnostics.js": "2ceee3a25d4095fd6037fa85b94f5233ecd6e9605f1d312548c2f2959bcca106",
     "server/callConfirmation.js": "bf2a92ede1a7eb8b8c0a51fdd804a482bde7525eb9409516b2368b82b8f50a56",
-    "server/automaticNotificationContext.js": "aa0a48aed1924f5a132cd523f49f99e037f03f4cb89c65823fadf35dc47ee808",
-    "server/testoneTextConsent.js": "e27190032a51aed112d3991f404be6374580a586f14fea556fb9025ba0bb215d"
+    "server/automaticNotificationContext.js": "b7d06bb1bea4062c2171c161ac0b376178d1eea4cbb7dac99e2603ce5202d0a9",
+    "server/testoneTextConsent.js": "e27190032a51aed112d3991f404be6374580a586f14fea556fb9025ba0bb215d",
+    "server/testoneRequestRecord.js": "75378f7b1d71182becdbd0689ccddcac463360b73332bf93d8b8a461cc3db35a"
   },
   "signupReceiptHardeningContinuation": {
     "baseRelease": "ab5d61a7d7403205a93eb34e146cd74e49635fbe",
@@ -221,5 +222,14 @@
       "server/automaticNotificationContext.js": "82e98f6cced00d6e900c2a7fddb8e5a3b6042992f4f8fafa0dcb6108f9a2e208"
     },
     "scope": "Candidate exact-Testone verified-snapshot v2 consent: explicit permission for both texts, scoped missing-intake refusal, and coherent operator prompt consolidation. V1 and other businesses retain existing guards. Requires exact-head CI, approved backend deployment, then privately reviewed operator preview/apply and snapshot readback. Source pins are not live conversational or delivery proof; no timing change, call or replay is included."
+  },
+  "testoneRequestRecordContinuation": {
+    "baseRelease": "f635e7ec5dce85e108b4b7f9e8391d6dac34c454",
+    "previousRuntimeSha256": {
+      "server/index.js": "81ff8a907ab6e657e3f68a089992be7efda78d9a8ea4e41d4c6fa168508cd251",
+      "server/automaticCallNotifications.js": "64727a8478fdcd672aaf8b15ac003db1c7bdd525bceb47efcc2c5100aed8879f",
+      "server/automaticNotificationContext.js": "aa0a48aed1924f5a132cd523f49f99e037f03f4cb89c65823fadf35dc47ee808"
+    },
+    "scope": "Candidate exact-Testone verified-snapshot intake record and prepared submission. Durable revision fencing, shared capture preflight, separate optional preferences, deduplicated overlapping intake events and existing consent/dispatch controls require fresh exact-head SQL/HTTP/full CI. Pins bind source bytes and do not establish release approval, production repair, live conversational behavior or SMS delivery."
   }
 }

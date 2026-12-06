@@ -40,7 +40,10 @@ function modelSnapshot(assistant) {
   // GET can expand saved toolIds alongside the automatic inline function.
   // Remove only the expanded references; preserve the actual inline sender.
   const inline = tools.filter(t => !t.id || !model.toolIds.includes(t.id));
-  if (inline.length !== 1 || inline[0].id || inline[0].type !== 'function' || inline[0].function?.name !== TOOL_NAME
+  const record=require('../server/testoneRequestRecord');
+  const recordLayout=inline.length===2&&model.messages?.some(m=>m.role==='system'&&m.content?.split('\n').includes(record.MARKER))
+    &&isDeepStrictEqual(inline[1],record.toolDefinition());
+  if (!(inline.length===1||recordLayout) || inline[0].id || inline[0].type !== 'function' || inline[0].function?.name !== TOOL_NAME
     || !isDeepStrictEqual(inline[0].function.parameters,automaticSummaryToolDefinition(TOOL_NAME).function.parameters)
     || inline[0].rejectionPlan?.conditions?.length) throw Error('PILOT_TOOL_LAYOUT_UNPROVEN');
   return {...model,tools:inline};
