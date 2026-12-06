@@ -744,6 +744,12 @@
       "type": "operational",
       "checkName": "operational_health",
       "firstDetectedAt": "2026-12-05T09:16:27.446Z"
+    },
+    "issue:operational_health:public_f7cebdfceb3d16043538df9617c4c2de": {
+      "lifecycleId": "public_e0e5919c5dc399a8618c5504",
+      "type": "operational",
+      "checkName": "operational_health",
+      "firstDetectedAt": "2026-12-06T07:49:52.559Z"
     }
   }
 }
