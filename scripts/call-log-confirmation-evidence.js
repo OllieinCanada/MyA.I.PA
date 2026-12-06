@@ -79,7 +79,16 @@ async function callLogConfirmationEvidence(call, { fetchImpl, lookup } = {}) {
       if (line.length > 1000000) { oversizedLines++; continue; }
       try { entries.push(JSON.parse(line)); } catch { malformedLines++; }
     }
-    return { ...projectEntries(entries, call), assetHost, malformedLines, oversizedLines };
+    const diagnosticMentions={transcriber:0,transport:0,media:0};
+    for(const entry of entries){
+      const level=String(entry?.level||entry?.severity||'').toLowerCase();
+      if(!['error','warn','warning','fatal'].includes(level))continue;
+      const text=JSON.stringify(entry);
+      if(/transcrib|deepgram|speech.to.text/i.test(text))diagnosticMentions.transcriber++;
+      if(/transport|websocket|socket|connection|disconnect/i.test(text))diagnosticMentions.transport++;
+      if(/packet.loss|jitter|rtp|audio|media/i.test(text))diagnosticMentions.media++;
+    }
+    return { ...projectEntries(entries, call), diagnosticMentions, diagnosticMentionLimitation:'Keyword counts on warning/error records are clues, not verified root causes; absence does not prove no error.', assetHost, malformedLines, oversizedLines };
   } catch { return { status: 'log_asset_read_unavailable', assetHost, snapshots: [] }; }
 }
 module.exports = { allowedAsset, projectEntries, callLogConfirmationEvidence };

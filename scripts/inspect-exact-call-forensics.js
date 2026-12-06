@@ -7,6 +7,7 @@ const { conversation, summary, readTwilioMessage, findWindowMessages } = require
 const { sealEvidence } = require('./postrelease-evidence-envelope');
 const { totpCode } = require('../server/adminSecurity');
 const { callLogConfirmationEvidence } = require('./call-log-confirmation-evidence');
+const { diagnose } = require('./call-media-diagnostics');
 const { speechTimingEvidence } = require('./call-speech-timing-evidence');
 const SERVICE = 'srv-d92503a8qa3s73crdpog', WORKSPACE = 'tea-d9247q1o3t8c73avjscg';
 const hash = v => crypto.createHash('sha256').update(v).digest('hex');
@@ -111,11 +112,12 @@ async function operate({ env = process.env, fetchImpl = fetch, now = Date.now(),
       toLast4: String(m.to || '').replace(/\D/g,'').slice(-4) })), candidateLimitExceeded: found.messages.length > 20 };
   } catch { /* A failed read or missing routing cannot become proof of no text. */ }
   // Only inspect the provider artifact after exact call and signup ownership are established.
+  const mediaDiagnostics = await diagnose(call, {env:selected,fetchImpl});
   const retainedLogEvidence = await callLogConfirmationEvidence(call, { fetchImpl: logFetchImpl, lookup: logLookup });
   return sealEvidence({ schemaVersion: 1, readOnly: true, ...query, callId: call.id,
     businessId: signup.businessId, businessName: String(signup.businessName || '').slice(0,200),
     savedBusinessName: String(saved[0].business?.name || '').slice(0,200), assistantId: call.assistantId,
-    observedAt: new Date(now).toISOString(), savedSummary, conversation: live, retainedLogEvidence, speechTiming:speechTimingEvidence(call), receipts,
+    mediaDiagnostics, observedAt: new Date(now).toISOString(), savedSummary, conversation: live, retainedLogEvidence, speechTiming:speechTimingEvidence(call), receipts,
     transcript: typeof (call.artifact?.transcript || call.transcript) === 'string'
       ? (call.artifact?.transcript || call.transcript).slice(0,60000) : '',
     transcriptTruncated: typeof (call.artifact?.transcript || call.transcript) === 'string'
