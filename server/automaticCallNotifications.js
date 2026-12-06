@@ -182,6 +182,8 @@ async function executeAutomaticCallNotificationsInternal({ prisma, authenticated
   } catch (e) {
     // Never expose raw provider/database errors or treat uncertainty as success.
     return { ok: false, complete: false, actionAttempted, requestCapture,
+      ...(!actionAttempted && requestCapture.state==='not_saved' && /^notification_record_(?:prepare_required|recap_required|history_changed|fields_changed|revision_changed|expired)$/.test(e.code||'')
+        ? {needsIntakeDetails:true,nextAction:'inspect_prepare_recap_permission',message:'Nothing was submitted. Inspect the saved request; resolve only the reported gap, prepare it again, confirm the recap and obtain fresh explicit permission. Do not repeat completed intake.'}:{}),
       requiresInspection: actionAttempted || requestCapture.state === 'unconfirmed',
       errorCode: /^notification_|^automatic_notification_/.test(e.code || '') ? e.code : 'notification_authority_unavailable' };
   }
