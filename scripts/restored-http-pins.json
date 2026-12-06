@@ -155,12 +155,12 @@
     "scripts/activate-confirmed-notifications.js": "8747cdd10ffdbc3d8152540d754227822f4b57f6fcf45e9d4b7e0fc6c7417f31",
     "server/newSignupAutomaticNotifications.js": "e9a53edca8972d24ad32af72dfe26dd4f7b02aca9965621ced9c9f9d7e67674b",
     "server/automaticConfirmationPrompt.js": "3e86007f4afd3bc338ba4c4c0925b73f098a9235d51f7391179d6506bf28495e",
-    "server/automaticCallNotifications.js": "9efb472c407e26b4911688cfcc590b6fb19d8b2c200f3927d856a890cdab497b",
+    "server/automaticCallNotifications.js": "41120355b904aafb2343eac70ee7526a825840eb3cc0d772987119e63b7764ea",
     "server/combinedCallConfirmation.js": "4576efbf411b92ebed8a0142ebb631424bc606dc6b4da5b8c25b60bd79a6ace0",
     "server/signupAssistantVerification.js": "2b7715b55961f24d3a1e9c903fa001c6a93d26abafd9cf1ffd8aa8c7997f2c13",
     "server/automaticCallbackConfirmation.js": "bb60c714342b6cccbbc4168ab3d375a6cb59d95762589ced4080bfd7b7ae8efd",
     "server/runtimeIncidentStore.js": "43e4285733d1254f3b3f731357b3a85192654371c36632aa384d000ae2777f7e",
-    "server/confirmationDecisionDiagnostics.js": "2ceee3a25d4095fd6037fa85b94f5233ecd6e9605f1d312548c2f2959bcca106",
+    "server/confirmationDecisionDiagnostics.js": "0a45db21ae335fa4a3a728f49ffcefcc52deae963b9e6607ef95abeaa709cb82",
     "server/callConfirmation.js": "bf2a92ede1a7eb8b8c0a51fdd804a482bde7525eb9409516b2368b82b8f50a56",
     "server/automaticNotificationContext.js": "b7d06bb1bea4062c2171c161ac0b376178d1eea4cbb7dac99e2603ce5202d0a9",
     "server/testoneTextConsent.js": "e27190032a51aed112d3991f404be6374580a586f14fea556fb9025ba0bb215d",
@@ -231,5 +231,13 @@
       "server/automaticNotificationContext.js": "aa0a48aed1924f5a132cd523f49f99e037f03f4cb89c65823fadf35dc47ee808"
     },
     "scope": "Candidate exact-Testone verified-snapshot intake record and prepared submission. Durable revision fencing, shared capture preflight, separate optional preferences, deduplicated overlapping intake events and existing consent/dispatch controls require fresh exact-head SQL/HTTP/full CI. Pins bind source bytes and do not establish release approval, production repair, live conversational behavior or SMS delivery."
+  },
+  "testoneProtectedHistoryContinuation": {
+    "baseRelease": "303873e8d74d7e0f18130e5810fbe13c9d205921",
+    "previousRuntimeSha256": {
+      "server/automaticCallNotifications.js": "9efb472c407e26b4911688cfcc590b6fb19d8b2c200f3927d856a890cdab497b",
+      "server/confirmationDecisionDiagnostics.js": "2ceee3a25d4095fd6037fa85b94f5233ecd6e9605f1d312548c2f2959bcca106"
+    },
+    "scope": "Temporary Testone-only rejected-send encrypted consent history; existing send admission and historical fixtures unchanged."
   }
 }

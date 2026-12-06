@@ -114,3 +114,43 @@ function confirmationAuditRecord(check, result, callId, toolId) {
     actionAttempted: typeof result?.actionAttempted === 'boolean' ? result.actionAttempted : null, confirmationCheck };
 }
 module.exports = { receivedConfirmationCheck, evaluatedConfirmationCheck, projectConfirmationCheck, confirmationAuditRecord };
+
+// Temporary Testone-only encrypted receiver evidence. The private key is never deployed.
+const HISTORY_CAPTURE_CONFIG = Object.freeze({"expiresAt":"2026-12-08T23:47:29.964Z","publicKey":"-----BEGIN PUBLIC KEY-----\nMIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAmM485VDfg7uL9p4J+l6n\nz2jh2vAkxndD6qanG6/NRLXUnXelNnfZmC1ZNMnws/QXMED7bVVxuPqRivgTkff6\njBsVOt6MNl50zHTy5YsNDFtv40hZRu2zYGLp8mpsz4sFhAZXmc3fe6oDEYSNUkn+\nr88U17dNrqbBn6TtrfLdeo7vRX2p9AH58OEH2n5PekTL0+2jErlcfWbEbE3D8OfO\nSZssifaqmMmPixjxhPhVs1+bUE+KEhnof9ZOEnBGGLxMaNbvbqR7raqbEM+h7Eb7\n5fPUCN0+70rlcNDAGjh8tnPhk8Mau5xbitn3QHkjBrU0hsjpxydEZfNHvQGHI8XN\njhTW7TPnAhfIx5O8JrykIjaUtg24hqEqb4GoDlQTKSDRDyOqxsLiCUWt82ULvh9D\ngkenn9na02re5LbTIA9pzQ9ujiFjP1bk4z9YJ+R7a9/dR/ALAWiIMWG1TZ+sZ5lK\nVdEyPtNW7MlV2oY4437XHD98gIoXxxgZk9bYGC11iqLVAgMBAAE=\n-----END PUBLIC KEY-----\n"});
+function createProtectedHistoryCapture(config = HISTORY_CAPTURE_CONFIG) {
+  const counts = new Map();
+  return function capture({message,normalized,verifiedTestone,result,now=Date.now()}) {
+    try {
+      const {TARGET,isTargetCall}=require('./testoneTextConsent');
+      if(!verifiedTestone || !isTargetCall(message?.call) || TARGET.businessId!==57
+        || !Number.isFinite(Date.parse(config.expiresAt)) || now>=Date.parse(config.expiresAt)
+        || !Number.isSafeInteger(message?.timestamp) || Math.abs(now-message.timestamp)>60000
+        || result?.actionAttempted!==false || result?.errorCode!=='FRESH_SEND_CONFIRMATION_REQUIRED') return;
+      const id=message.call.id,rows=message.artifact?.messages;
+      if(typeof id!=='string'||!id||id.length>180||!Array.isArray(rows)||rows.length>1000||!Array.isArray(normalized)||normalized.length!==rows.length)return;
+      if((counts.get(id)||0)>=2 || !counts.has(id)&&counts.size>=3)return;
+      const turns=[];
+      for(let i=0;i<rows.length;i++){
+        const r=rows[i];if(!['bot','assistant','user'].includes(r?.role))continue;
+        const n=normalized[i], raw=r.message??r.content??'';
+        if(typeof raw!=='string'||typeof n?.content!=='string')return;
+        const clip=v=>({text:v.slice(0,1000),length:v.length,truncated:v.length>1000});
+        turns.push({index:i,role:r.role,source:r.message!=null?'message':'content',raw:clip(raw),normalized:clip(n.content)});
+      }
+      const payload={version:1,expiresAt:config.expiresAt,observedAt:new Date(now).toISOString(),inputMessageCount:rows.length,
+        omittedSemanticTurns:Math.max(0,turns.length-4),turns:turns.slice(-4)};
+      const encoded=Buffer.from(JSON.stringify(payload));if(encoded.length>8000)return;
+      const publicKey=crypto.createPublicKey(config.publicKey);
+      if(publicKey.asymmetricKeyType!=='rsa'||publicKey.asymmetricKeyDetails?.modulusLength<3072)return;
+      const secret=crypto.randomBytes(32),iv=crypto.randomBytes(12),aad=Buffer.from('testone-consent-history:v1:'+id);
+      const cipher=crypto.createCipheriv('aes-256-gcm',secret,iv);cipher.setAAD(aad);
+      let ciphertext,encryptedKey;
+      try{ciphertext=Buffer.concat([cipher.update(encoded),cipher.final()]);encryptedKey=crypto.publicEncrypt({key:publicKey,oaepHash:'sha256',padding:crypto.constants.RSA_PKCS1_OAEP_PADDING},secret);}finally{secret.fill(0);encoded.fill(0);}
+      counts.set(id,(counts.get(id)||0)+1);
+      return {version:1,algorithm:'RSA-OAEP-SHA256+AES-256-GCM',expiresAt:config.expiresAt,
+        encryptedKey:encryptedKey.toString('base64'),iv:iv.toString('base64'),authTag:cipher.getAuthTag().toString('base64'),ciphertext:ciphertext.toString('base64')};
+    }catch{return;}
+  };
+}
+module.exports.createProtectedHistoryCapture=createProtectedHistoryCapture;
+module.exports.protectedHistoryCapture=createProtectedHistoryCapture();

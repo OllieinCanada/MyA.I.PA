@@ -10,7 +10,7 @@ const { executeCompositeNotifications, getVapiCompositeToolDefinition } = requir
 const { withDispatchLock, claimNotificationDispatch, completeNotificationDispatch, dispatchContext } = require('./smsNotificationDispatch');
 const crypto = require('node:crypto');
 const { captureConfirmedRequest } = require('./confirmedCallRequest');
-const { receivedConfirmationCheck, evaluatedConfirmationCheck, confirmationAuditRecord } = require('./confirmationDecisionDiagnostics');
+const { receivedConfirmationCheck, evaluatedConfirmationCheck, confirmationAuditRecord, protectedHistoryCapture } = require('./confirmationDecisionDiagnostics');
 const fail = code => Object.assign(new Error(code), { code });
 const hash = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 // A distinct name prevents this default-off path from changing legacy tools.
@@ -93,7 +93,7 @@ async function executeAutomaticCallNotificationsInternal({ prisma, authenticated
       && /should i save this request for review\?/i.test(row.content)
       ? { ...row, content: row.content + ' [Draft review does not authorize sending.]' } : row);
     const proof = assessConfirmationHistory(normalized);
-    observeConfirmation(normalized,proof);
+    observeConfirmation(normalized,proof,explicitTexts);
     if (!proof.allowed) return { ok: false, complete: false, actionAttempted: false, needsClarification: true, errorCode: proof.reason };
     const context = pilotContext || validateContext(await readContext(call), call), fingerprint = hash(context);
     if (context.automaticSignupEnrolled === true && context.automaticSignupToolName !== toolCall.name) throw fail('notification_tool_binding_invalid');
@@ -189,7 +189,7 @@ async function executeAutomaticCallNotificationsInternal({ prisma, authenticated
   }
 }
 async function executeAutomaticCallNotifications(options) {
-  let confirmationCheck, diagnosticCallId, diagnosticToolId;
+  let confirmationCheck, diagnosticCallId, diagnosticToolId, protectedRows, verifiedTestone = false;
   // Diagnostic failures must not alter the original admission/send result.
   if (options.authenticated === true && typeof options.onConfirmationCheck === 'function') {
     try {
@@ -198,7 +198,8 @@ async function executeAutomaticCallNotifications(options) {
       diagnosticToolId = options.toolCall?.id;
     } catch { /* No raw errors logged. */ }
   }
-  const result = await executeAutomaticCallNotificationsInternal({ ...options, observeConfirmation: (normalized,proof) => {
+  const result = await executeAutomaticCallNotificationsInternal({ ...options, observeConfirmation: (normalized,proof,explicitTexts) => {
+    protectedRows=normalized; verifiedTestone=explicitTexts;
     if (!confirmationCheck) return;
     try { confirmationCheck = evaluatedConfirmationCheck(confirmationCheck,normalized,proof); }
     catch { confirmationCheck = { ...confirmationCheck, phase: 'diagnostic_unavailable' }; }
@@ -207,7 +208,11 @@ async function executeAutomaticCallNotifications(options) {
     try {
       const record = confirmationAuditRecord(confirmationCheck,result,diagnosticCallId,diagnosticToolId);
       // Logging is a side channel only; never await it or modify the tool reply.
-      if (record) Promise.resolve(options.onConfirmationCheck(record)).catch(() => {});
+      if (record) {
+        const encryptedHistory=protectedHistoryCapture({message:options.message,normalized:protectedRows,verifiedTestone,result});
+        if(encryptedHistory)record.encryptedHistory=encryptedHistory;
+        Promise.resolve(options.onConfirmationCheck(record)).catch(() => {});
+      }
     } catch { /* Observability cannot turn a send/refusal into a different result. */ }
   }
   return result;

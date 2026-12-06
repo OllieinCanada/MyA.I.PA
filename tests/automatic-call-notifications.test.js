@@ -311,3 +311,13 @@ test('changed arguments cannot override an old callback recap or an interrupted 
   assert.equal((await f.run()).complete,false);assert.equal(f.posts.length,0);assert.equal(f.gate.rows.size,0);
  }
 });
+
+test('verified Testone denial emits encrypted history without changing rejection or producing dispatch',async()=>{
+ const f=testoneFixture(),events=[];f.options.message.call.id='capture-integration';
+ f.options.message.artifact.messages=[{role:'bot',message:'May I text the business these and send you a confirmation?'},{role:'user',message:'Sure. Yeah.'}];
+ f.options.onConfirmationCheck=e=>events.push(e);const r=await f.run();
+ assert.equal(r.errorCode,'FRESH_SEND_CONFIRMATION_REQUIRED');assert.equal(r.actionAttempted,false);assert.equal(f.posts.length,0);assert.equal(f.gate.rows.size,0);
+ assert.ok(events[0].encryptedHistory);assert.equal(JSON.stringify(events).includes('Sure. Yeah.'),false);
+ const other=fixture(),otherEvents=[];other.options.message.artifact.messages=f.options.message.artifact.messages;
+ other.options.onConfirmationCheck=e=>otherEvents.push(e);await other.run();assert.equal(otherEvents[0].encryptedHistory,undefined);
+});
