@@ -2,12 +2,13 @@
 // Operator-only, exact-call inspection. No send, replay, sync or incident action.
 const { parseToolResult } = require('./callNotificationEvidence');
 const SID = /^(SM|MM)[a-f0-9]{32}$/i;
-const TOOL = /^send_call_summaries_/i;
+const TOOL = /^(?:send_call_summaries_|manage_testone_request$)/i;
 const text = (v, max = 2000) => typeof v === 'string' ? v.slice(0, max) : '';
 const fields = ['name','requestType','jobDetails','message','streetAddress','city','preferredStartDate',
   'bestCallbackTime','pricingDiscussed','workDetailsConfirmed','safetyConcern','urgency'];
 function args(value) {
   if (typeof value === 'string') { try { value = JSON.parse(value); } catch { return { invalid: true }; } }
+  if(value?.action&&['update','prepare','inspect'].includes(value.action))return {action:value.action,expectedRevision:Number.isSafeInteger(value.expectedRevision)?value.expectedRevision:null,fields:args(value.fields||{})};
   return Object.fromEntries(fields.filter(k => ['string','boolean'].includes(typeof value?.[k]))
     .map(k => [k, typeof value[k] === 'string' ? text(value[k]) : value[k]]));
 }
@@ -17,6 +18,11 @@ function result(value) {
   const parsed = parseToolResult(value);
   // Never return arbitrary provider errors, headers, credentials or assistant configuration.
   const out = { ...parsed };
+  for(const k of ['ready','prepared','callbackNumberConfirmed'])if(typeof raw?.[k]==='boolean')out[k]=raw[k];
+  if(Number.isSafeInteger(raw?.revision))out.revision=raw.revision;
+  if(raw?.fields)out.fields=args(raw.fields);
+  if(raw?.submissionArguments)out.submissionArguments=args(raw.submissionArguments);
+  if(typeof raw?.nextField==='string')out.nextField=text(raw.nextField,80);
   for (const k of ['actionAttempted','needsClarification','needsIntakeDetails','requiresInspection',
     'requiresReconciliation','partialSuccess','draftStored','needsCustomerNumber']) if (typeof raw?.[k] === 'boolean') out[k] = raw[k];
   if (Array.isArray(raw?.missingFields)) out.missingFields = raw.missingFields.filter(k => fields.includes(k));
