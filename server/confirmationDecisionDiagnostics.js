@@ -154,3 +154,5 @@ function createProtectedHistoryCapture(config = HISTORY_CAPTURE_CONFIG) {
 }
 module.exports.createProtectedHistoryCapture=createProtectedHistoryCapture;
 module.exports.protectedHistoryCapture=createProtectedHistoryCapture();
+
+module.exports.historyCaptureExpiresAt=HISTORY_CAPTURE_CONFIG.expiresAt;
