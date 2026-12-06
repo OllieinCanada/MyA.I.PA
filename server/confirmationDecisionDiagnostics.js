@@ -119,7 +119,7 @@ module.exports = { receivedConfirmationCheck, evaluatedConfirmationCheck, projec
 const HISTORY_CAPTURE_CONFIG = Object.freeze({"expiresAt":"2026-12-08T23:47:29.964Z","publicKey":"-----BEGIN PUBLIC KEY-----\nMIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAmM485VDfg7uL9p4J+l6n\nz2jh2vAkxndD6qanG6/NRLXUnXelNnfZmC1ZNMnws/QXMED7bVVxuPqRivgTkff6\njBsVOt6MNl50zHTy5YsNDFtv40hZRu2zYGLp8mpsz4sFhAZXmc3fe6oDEYSNUkn+\nr88U17dNrqbBn6TtrfLdeo7vRX2p9AH58OEH2n5PekTL0+2jErlcfWbEbE3D8OfO\nSZssifaqmMmPixjxhPhVs1+bUE+KEhnof9ZOEnBGGLxMaNbvbqR7raqbEM+h7Eb7\n5fPUCN0+70rlcNDAGjh8tnPhk8Mau5xbitn3QHkjBrU0hsjpxydEZfNHvQGHI8XN\njhTW7TPnAhfIx5O8JrykIjaUtg24hqEqb4GoDlQTKSDRDyOqxsLiCUWt82ULvh9D\ngkenn9na02re5LbTIA9pzQ9ujiFjP1bk4z9YJ+R7a9/dR/ALAWiIMWG1TZ+sZ5lK\nVdEyPtNW7MlV2oY4437XHD98gIoXxxgZk9bYGC11iqLVAgMBAAE=\n-----END PUBLIC KEY-----\n"});
 function createProtectedHistoryCapture(config = HISTORY_CAPTURE_CONFIG) {
   const counts = new Map();
-  return function capture({message,normalized,verifiedTestone,result,now=Date.now()}) {
+  return function capture({message,normalized,verifiedTestone,textPermissionMode=false,result,now=Date.now()}) {
     try {
       const {TARGET,isTargetCall}=require('./testoneTextConsent');
       if(!verifiedTestone || !isTargetCall(message?.call) || TARGET.businessId!==57
@@ -137,7 +137,7 @@ function createProtectedHistoryCapture(config = HISTORY_CAPTURE_CONFIG) {
         const clip=v=>({text:v.slice(0,1000),length:v.length,truncated:v.length>1000});
         turns.push({index:i,role:r.role,source:r.message!=null?'message':'content',raw:clip(raw),normalized:clip(n.content)});
       }
-      const payload={version:1,expiresAt:config.expiresAt,observedAt:new Date(now).toISOString(),inputMessageCount:rows.length,
+      const payload={version:1,textPermissionMode:textPermissionMode===true,expiresAt:config.expiresAt,observedAt:new Date(now).toISOString(),inputMessageCount:rows.length,
         omittedSemanticTurns:Math.max(0,turns.length-4),turns:turns.slice(-4)};
       const encoded=Buffer.from(JSON.stringify(payload));if(encoded.length>8000)return;
       const publicKey=crypto.createPublicKey(config.publicKey);

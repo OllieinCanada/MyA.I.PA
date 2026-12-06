@@ -93,7 +93,7 @@ async function executeAutomaticCallNotificationsInternal({ prisma, authenticated
       && /should i save this request for review\?/i.test(row.content)
       ? { ...row, content: row.content + ' [Draft review does not authorize sending.]' } : row);
     const proof = assessConfirmationHistory(normalized);
-    observeConfirmation(normalized,proof,explicitTexts);
+    observeConfirmation(normalized,proof,explicitTexts,pilotContext?.businessId === TESTONE_TARGET.businessId);
     if (!proof.allowed) return { ok: false, complete: false, actionAttempted: false, needsClarification: true, errorCode: proof.reason };
     const context = pilotContext || validateContext(await readContext(call), call), fingerprint = hash(context);
     if (context.automaticSignupEnrolled === true && context.automaticSignupToolName !== toolCall.name) throw fail('notification_tool_binding_invalid');
@@ -189,7 +189,7 @@ async function executeAutomaticCallNotificationsInternal({ prisma, authenticated
   }
 }
 async function executeAutomaticCallNotifications(options) {
-  let confirmationCheck, diagnosticCallId, diagnosticToolId, protectedRows, verifiedTestone = false;
+  let confirmationCheck, diagnosticCallId, diagnosticToolId, protectedRows, verifiedTestone = false, diagnosticTextMode = false;
   // Diagnostic failures must not alter the original admission/send result.
   if (options.authenticated === true && typeof options.onConfirmationCheck === 'function') {
     try {
@@ -198,8 +198,8 @@ async function executeAutomaticCallNotifications(options) {
       diagnosticToolId = options.toolCall?.id;
     } catch { /* No raw errors logged. */ }
   }
-  const result = await executeAutomaticCallNotificationsInternal({ ...options, observeConfirmation: (normalized,proof,explicitTexts) => {
-    protectedRows=normalized; verifiedTestone=explicitTexts;
+  const result = await executeAutomaticCallNotificationsInternal({ ...options, observeConfirmation: (normalized,proof,explicitTexts,verifiedRoute) => {
+    protectedRows=normalized; verifiedTestone=verifiedRoute; diagnosticTextMode=explicitTexts;
     if (!confirmationCheck) return;
     try { confirmationCheck = evaluatedConfirmationCheck(confirmationCheck,normalized,proof); }
     catch { confirmationCheck = { ...confirmationCheck, phase: 'diagnostic_unavailable' }; }
@@ -209,7 +209,7 @@ async function executeAutomaticCallNotifications(options) {
       const record = confirmationAuditRecord(confirmationCheck,result,diagnosticCallId,diagnosticToolId);
       // Logging is a side channel only; never await it or modify the tool reply.
       if (record) {
-        const encryptedHistory=protectedHistoryCapture({message:options.message,normalized:protectedRows,verifiedTestone,result});
+        const encryptedHistory=protectedHistoryCapture({message:options.message,normalized:protectedRows,verifiedTestone,textPermissionMode:diagnosticTextMode,result});
         if(encryptedHistory)record.encryptedHistory=encryptedHistory;
         Promise.resolve(options.onConfirmationCheck(record)).catch(() => {});
       }

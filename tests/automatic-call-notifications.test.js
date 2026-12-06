@@ -321,3 +321,10 @@ test('verified Testone denial emits encrypted history without changing rejection
  const other=fixture(),otherEvents=[];other.options.message.artifact.messages=f.options.message.artifact.messages;
  other.options.onConfirmationCheck=e=>otherEvents.push(e);await other.run();assert.equal(otherEvents[0].encryptedHistory,undefined);
 });
+
+test('verified Testone route captures mode drift too; the model cannot enable capture on another route',async()=>{
+ const f=testoneFixture(),events=[];f.options.message.call.id='capture-mode-drift';delete f.scoped.textPermissionMode;
+ f.options.message.artifact.messages=[{role:'bot',message:require('../server/testoneTextConsent').QUESTIONS[0]},{role:'user',message:'Yes.'}];
+ f.options.onConfirmationCheck=e=>events.push(e);assert.equal((await f.run()).errorCode,'FRESH_SEND_CONFIRMATION_REQUIRED');
+ assert.equal(Boolean(events[0].encryptedHistory),Date.now()<Date.parse(require('../server/confirmationDecisionDiagnostics').historyCaptureExpiresAt));assert.equal(f.posts.length,0);
+});
