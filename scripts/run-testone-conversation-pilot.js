@@ -23,7 +23,7 @@ async function operate({env=process.env,fetchImpl=fetch,makeClients=clients}={})
   }
   if(!complete||!selected.ADMIN_PASSWORD||!selected.VAPI_API_KEY)throw Error('OPERATOR_ACCESS_UNAVAILABLE');
   const io=await makeClients(selected);
-  const execute=env.PILOT_VERSION==='v2'?require('./testone-conversation-v2').run:run;
+  const execute=env.PILOT_VERSION==='v3'?require('./testone-conversation-v3').run:env.PILOT_VERSION==='v2'?require('./testone-conversation-v2').run:run;
   const result=await execute({io,action:env.PILOT_ACTION,release:env.PILOT_RELEASE,sourceRelease:env.GITHUB_SHA,expectedDigest:env.PILOT_DIGEST,
     saveBackup:async backup=>fs.writeFileSync('testone-pilot-backup.encrypted.json',JSON.stringify(sealEvidence(backup,env.INSPECTION_PUBLIC_KEY)),{mode:0o600,flag:'wx'})});
   return sealEvidence(result,env.INSPECTION_PUBLIC_KEY);
