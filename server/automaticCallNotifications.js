@@ -88,7 +88,7 @@ async function executeAutomaticCallNotificationsInternal({ prisma, authenticated
     const explicitTexts = pilotContext?.businessId === TESTONE_TARGET.businessId && pilotContext?.textPermissionMode === TESTONE_MODE;
     // A yes to saving a draft is NOT a yes to send it. Keep the shared legacy
     // draft conversation guard intact; only this automatic path excludes it.
-    const normalized = (explicitTexts ? normalizeTextConsent(conversation,call.customer?.number)
+    const normalized = (explicitTexts ? normalizeTextConsent(conversation,call.customer?.number,message.artifact.messages)
       : normalizeCombinedConfirmation(conversation,call.customer?.number)).map(row => row.role === 'assistant'
       && /should i save this request for review\?/i.test(row.content)
       ? { ...row, content: row.content + ' [Draft review does not authorize sending.]' } : row);

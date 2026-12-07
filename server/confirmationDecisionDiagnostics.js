@@ -135,7 +135,7 @@ function createProtectedHistoryCapture(config = HISTORY_CAPTURE_CONFIG) {
         const n=normalized[i], raw=r.message??r.content??'';
         if(typeof raw!=='string'||typeof n?.content!=='string')return;
         const clip=v=>({text:v.slice(0,1000),length:v.length,truncated:v.length>1000});
-        turns.push({index:i,role:r.role,source:r.message!=null?'message':'content',raw:clip(raw),normalized:clip(n.content)});
+        turns.push({index:i,role:r.role,normalizedRole:n.role,source:r.message!=null?'message':'content',raw:clip(raw),normalized:clip(n.content)});
       }
       const payload={version:1,textPermissionMode:textPermissionMode===true,expiresAt:config.expiresAt,observedAt:new Date(now).toISOString(),inputMessageCount:rows.length,
         omittedSemanticTurns:Math.max(0,turns.length-4),turns:turns.slice(-4)};

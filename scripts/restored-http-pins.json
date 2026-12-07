@@ -155,16 +155,16 @@
     "scripts/activate-confirmed-notifications.js": "8747cdd10ffdbc3d8152540d754227822f4b57f6fcf45e9d4b7e0fc6c7417f31",
     "server/newSignupAutomaticNotifications.js": "e9a53edca8972d24ad32af72dfe26dd4f7b02aca9965621ced9c9f9d7e67674b",
     "server/automaticConfirmationPrompt.js": "3e86007f4afd3bc338ba4c4c0925b73f098a9235d51f7391179d6506bf28495e",
-    "server/automaticCallNotifications.js": "b485a046e1106c194d0c4dbea9b19a4327a34bed6e58ff4f65ce15a92e510edf",
+    "server/automaticCallNotifications.js": "f25594a55de04a544d9940f45c43a6a6bfe08ea2a60abe59fccfbee1e2332e04",
     "server/combinedCallConfirmation.js": "4576efbf411b92ebed8a0142ebb631424bc606dc6b4da5b8c25b60bd79a6ace0",
     "server/signupAssistantVerification.js": "2b7715b55961f24d3a1e9c903fa001c6a93d26abafd9cf1ffd8aa8c7997f2c13",
     "server/automaticCallbackConfirmation.js": "bb60c714342b6cccbbc4168ab3d375a6cb59d95762589ced4080bfd7b7ae8efd",
     "server/runtimeIncidentStore.js": "43e4285733d1254f3b3f731357b3a85192654371c36632aa384d000ae2777f7e",
-    "server/confirmationDecisionDiagnostics.js": "81a4844bde61ab8a250f80e65bc3eb8cb1dd4faaad9e705aa829f83af8228f4a",
+    "server/confirmationDecisionDiagnostics.js": "508bbe26f33e1f4a7cb69b06bc2e9dcf9bb2251f7e47d04d2a608abbc1296b19",
     "server/callConfirmation.js": "bf2a92ede1a7eb8b8c0a51fdd804a482bde7525eb9409516b2368b82b8f50a56",
     "server/automaticNotificationContext.js": "445a5af157d27bb70d3c3732a04b668e65c33da10605e367b425c7acb9363ca7",
-    "server/testoneTextConsent.js": "e27190032a51aed112d3991f404be6374580a586f14fea556fb9025ba0bb215d",
-    "server/testoneRequestRecord.js": "04de914c3110ea05f64645e38df78d3a7ad6c0e6b9998bd8dc3e6f038c7fd70c"
+    "server/testoneTextConsent.js": "67bb5e910c29125c40248b1023a240a0afa4edcbcee102cc15d13721c8a67fde",
+    "server/testoneRequestRecord.js": "c6f0726017db2d3692de94e6ab544ba6c0943cca7ad7df278521a401cbd5c4db"
   },
   "signupReceiptHardeningContinuation": {
     "baseRelease": "ab5d61a7d7403205a93eb34e146cd74e49635fbe",
@@ -247,5 +247,15 @@
       "server/automaticNotificationContext.js": "b7d06bb1bea4062c2171c161ac0b376178d1eea4cbb7dac99e2603ce5202d0a9"
     },
     "scope": "Testone v5 explicit optional timing question completion and quiet tool start messages; v4 behavior and historical fixture bytes remain unchanged."
+  },
+  "testonePhraseRegressionContinuation": {
+    "baseRelease": "65e67233ce726a79d97acc07a92b579b16191430",
+    "previousRuntimeSha256": {
+      "server/testoneRequestRecord.js": "04de914c3110ea05f64645e38df78d3a7ad6c0e6b9998bd8dc3e6f038c7fd70c",
+      "server/testoneTextConsent.js": "e27190032a51aed112d3991f404be6374580a586f14fea556fb9025ba0bb215d",
+      "server/automaticCallNotifications.js": "b485a046e1106c194d0c4dbea9b19a4327a34bed6e58ff4f65ce15a92e510edf",
+      "server/confirmationDecisionDiagnostics.js": "81a4844bde61ab8a250f80e65bc3eb8cb1dd4faaad9e705aa829f83af8228f4a"
+    },
+    "scope": "Testone transcript-derived phrase corpus, compound affirmative handling, exact overlapping provider-event normalization and constrained optional timing. Historical fixtures and unrelated business paths remain unchanged."
   }
 }

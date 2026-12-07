@@ -12,7 +12,19 @@ function snapshotMode(gate){
   return gate?.businessId===TARGET.businessId&&isTargetCall(gate)
     &&gate.assistantSnapshot?.model?.messages?.some(m=>m.role==='system'&&typeof m.content==='string'&&m.content.split('\n').includes(MARKER))?MODE:null;
 }
-function normalizeTextConsent(rows,caller){
+function normalizeTextConsent(rows,caller,sourceRows){
+  // Same-length projection preserves diagnostic indexes. Only identical user
+  // events with positive overlapping provider intervals can be ignored; never
+  // join segmented speech or erase a later correction/refusal.
+  if(Array.isArray(sourceRows)&&sourceRows.length===rows.length)rows=rows.map((row,i)=>{
+    const raw=sourceRows[i],prior=sourceRows[i-1],p=rows[i-1];
+    if(row.role==='user'&&p?.role==='user'&&raw?.role==='user'&&prior?.role==='user'
+      &&row.content===p.content&&row.content===(raw.message??raw.content??'')&&p.content===(prior.message??prior.content??'')
+      &&[raw.time,raw.endTime,prior.time,prior.endTime].every(Number.isFinite)
+      &&raw.time<raw.endTime&&prior.time<prior.endTime&&raw.time<prior.endTime&&raw.endTime>prior.time)
+      return{role:'tool',content:''};
+    return row;
+  });
   if(!/^\+[1-9]\d{7,14}$/.test(caller||''))return rows.map(r=>r.role==='assistant'?{...r,content:r.content+' [Caller identity unavailable.]'}:r);
   return rows.map(row=>{
     if(row.role!=='assistant')return row;
