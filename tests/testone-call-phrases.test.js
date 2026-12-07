@@ -75,3 +75,7 @@ test('non-Testone automatic sender cannot opt into Testone question handling thr
  f.message.artifact.messages=[a(QUESTIONS[0]),...corpus.duplicates.intervals.map(([time,endTime])=>({...u('Yes.'),time,endTime}))];
  const x=await require('../server/automaticCallNotifications').executeAutomaticCallNotifications({...f.options,toolCall:{id:'other-send',name:'send_call_summaries_auto_6636_1f3e13e8_v1',parameters:{}},suppressionChecker:async()=>false});assert.equal(x.errorCode,'FRESH_SEND_CONFIRMATION_REQUIRED');assert.equal(x.actionAttempted,false);
 });
+test('overlap chains cannot transitively erase a distinct later reply',()=>{
+ const rows=[a(QUESTIONS[0]),...[[0,10],[9,20],[19,30]].map(([time,endTime])=>({...u('Yes.'),time,endTime}))];
+ assert.equal(proof(rows).allowed,false);assert.equal(r.history({artifact:{messages:rows}}).filter(v=>v.role==='user').length,2);
+});

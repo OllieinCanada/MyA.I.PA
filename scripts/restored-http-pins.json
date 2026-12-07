@@ -163,7 +163,7 @@
     "server/confirmationDecisionDiagnostics.js": "508bbe26f33e1f4a7cb69b06bc2e9dcf9bb2251f7e47d04d2a608abbc1296b19",
     "server/callConfirmation.js": "bf2a92ede1a7eb8b8c0a51fdd804a482bde7525eb9409516b2368b82b8f50a56",
     "server/automaticNotificationContext.js": "445a5af157d27bb70d3c3732a04b668e65c33da10605e367b425c7acb9363ca7",
-    "server/testoneTextConsent.js": "67bb5e910c29125c40248b1023a240a0afa4edcbcee102cc15d13721c8a67fde",
+    "server/testoneTextConsent.js": "0c9934dcfa71c61fdef58fd2f9c31ad5cff90a38899f0ac802d77e905bd9fa33",
     "server/testoneRequestRecord.js": "c6f0726017db2d3692de94e6ab544ba6c0943cca7ad7df278521a401cbd5c4db"
   },
   "signupReceiptHardeningContinuation": {

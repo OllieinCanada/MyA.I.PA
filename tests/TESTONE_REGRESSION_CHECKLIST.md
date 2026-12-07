@@ -16,7 +16,7 @@ The fixture selects non-identifying phrases from three final provider transcript
 | “Yes. I want a ceiling fan fixed.” / garage-wiring request | Calls A/B | An initial yes plus a new request is not permission | Corpus guard |
 | “I'll look”, “No. Ceiling pan.” | Call C transcript | Do not manufacture permission from partial or ambiguous transcription | Corpus guard; semantic clarification still needs voice review |
 | Duplicate “Yes.” events with positive overlapping provider intervals | Call A, relative timing preserved | Count an identical repeated provider event once in Testone; retain original evidence indexes | Normalizer + automatic sender + intake history |
-| Separate, boundary-touching, missing, zero-length or reversed intervals | Synthetic controls | Do not merge user turns; do not erase a later no/correction | Negative normalizer controls |
+| Separate, boundary-touching, chained-overlap, missing, zero-length or reversed intervals | Synthetic controls | Do not merge user turns; do not erase a later no/correction | Negative normalizer controls |
 | “Go ahead.” | Synthetic control | Valid after a complete send question; not a number-suitability answer | Corpus + automatic sender |
 | “Yes, but change the address.”, “Don't text me.”, “Wait.” | Synthetic controls | No capture or provider action | Guard + automatic sender |
 | “No preference.”, “Whenever.”, “I don't know.” | Synthetic controls | Optional preference declined only in its own question context | Timing record |
