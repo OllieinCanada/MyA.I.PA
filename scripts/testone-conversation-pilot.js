@@ -42,7 +42,7 @@ function modelSnapshot(assistant) {
   const inline = tools.filter(t => !t.id || !model.toolIds.includes(t.id));
   const record=require('../server/testoneRequestRecord');
   const recordLayout=inline.length===2&&model.messages?.some(m=>m.role==='system'&&m.content?.split('\n').includes(record.MARKER))
-    &&isDeepStrictEqual(inline[1],record.toolDefinition());
+    &&isDeepStrictEqual(inline[1],model.messages?.some(m=>m.role==='system'&&m.content?.split('\n').includes(record.TIMING_MARKER))?record.quietToolDefinition():record.toolDefinition());
   if (!(inline.length===1||recordLayout) || inline[0].id || inline[0].type !== 'function' || inline[0].function?.name !== TOOL_NAME
     || !isDeepStrictEqual(inline[0].function.parameters,automaticSummaryToolDefinition(TOOL_NAME).function.parameters)
     || inline[0].rejectionPlan?.conditions?.length) throw Error('PILOT_TOOL_LAYOUT_UNPROVEN');

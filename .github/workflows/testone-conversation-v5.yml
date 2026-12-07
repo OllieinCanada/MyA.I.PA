@@ -1,0 +1,56 @@
+name: Testone timing and quiet tools v5
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        type: choice
+        options: [preview, apply]
+        default: preview
+        required: true
+      release:
+        description: Exact currently deployed backend SHA
+        type: string
+        required: true
+      plan_digest:
+        description: Reviewed encrypted preview digest; required for apply
+        type: string
+        required: false
+      inspection_public_key:
+        description: RSA3072 or RSA4096 public key for encrypted results
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: scoped-testone-conversation-pilot
+  cancel-in-progress: false
+jobs:
+  pilot:
+    if: github.repository == 'OllieinCanada/MyA.I.PA' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24.22.3'
+      - name: Verify pilot scope and recovery boundaries
+        run: node --test tests/testone-conversation-pilot.test.js tests/testone-conversation-v2.test.js tests/testone-conversation-v3.test.js tests/testone-request-record.test.js tests/testone-conversation-v4.test.js tests/testone-conversation-v5.test.js
+      - name: Preview or apply the exact Testone pilot
+        env:
+          RENDER_DIAGNOSTICS_API_KEY: ${{ secrets.RENDER_DIAGNOSTICS_API_KEY }}
+          INSPECTION_PUBLIC_KEY: ${{ inputs.inspection_public_key }}
+          PILOT_VERSION: v5
+          PILOT_ACTION: ${{ inputs.action }}
+          PILOT_RELEASE: ${{ inputs.release }}
+          PILOT_DIGEST: ${{ inputs.plan_digest }}
+        run: node scripts/run-testone-conversation-pilot.js
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: encrypted-testone-pilot-${{ github.run_id }}
+          path: testone-pilot-*.encrypted.json
+          retention-days: 1
+          if-no-files-found: error

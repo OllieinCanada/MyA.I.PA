@@ -231,7 +231,7 @@
     "server/stripeTrialBilling.js": "bf14c9e88e23e91bc702f6f9f9eea2189eae993dbdd0c9ee3214014df50d84bc",
     "server/trialUsagePolicy.js": "8bc0a71f814852e3a525720998b2da249bc1fdc0c078f72fb1c98690c701fe81",
     "server/automaticCallNotifications.js": "b485a046e1106c194d0c4dbea9b19a4327a34bed6e58ff4f65ce15a92e510edf",
-    "server/automaticNotificationContext.js": "b7d06bb1bea4062c2171c161ac0b376178d1eea4cbb7dac99e2603ce5202d0a9",
+    "server/automaticNotificationContext.js": "445a5af157d27bb70d3c3732a04b668e65c33da10605e367b425c7acb9363ca7",
     "server/notificationOutcomes.js": "f076cbf603264e58aa076f72fa797f6b8b9e760919ea1ce37f2598a03fd08eff",
     "server/compositeCallNotifications.js": "746f8c3395480278e209304eef194f7b423472c68ca0b0da6602a479aeea23be",
     "server/callNotificationEvidence.js": "4ff305acbd764603885234b997d698637d3100aa8b615644688d573412a62e7d",
@@ -253,7 +253,7 @@
     "server/confirmationDecisionDiagnostics.js": "81a4844bde61ab8a250f80e65bc3eb8cb1dd4faaad9e705aa829f83af8228f4a",
     "server/callConfirmation.js": "bf2a92ede1a7eb8b8c0a51fdd804a482bde7525eb9409516b2368b82b8f50a56",
     "server/testoneTextConsent.js": "e27190032a51aed112d3991f404be6374580a586f14fea556fb9025ba0bb215d",
-    "server/testoneRequestRecord.js": "75378f7b1d71182becdbd0689ccddcac463360b73332bf93d8b8a461cc3db35a"
+    "server/testoneRequestRecord.js": "04de914c3110ea05f64645e38df78d3a7ad6c0e6b9998bd8dc3e6f038c7fd70c"
   },
   "scope": "Actual combined runtime, not reconstructed historical code. Synthetic CI only. No release, activation or production correction authorized.",
   "signupReceiptHardeningContinuation": {
@@ -329,5 +329,13 @@
       "server/confirmationDecisionDiagnostics.js": "2ceee3a25d4095fd6037fa85b94f5233ecd6e9605f1d312548c2f2959bcca106"
     },
     "scope": "Temporary Testone-only rejected-send encrypted consent history; existing send admission and historical fixtures unchanged."
+  },
+  "testoneTimingQuietContinuation": {
+    "baseRelease": "0e756e169be5d5a869dc657603938681021b5482",
+    "previousRuntimeSha256": {
+      "server/testoneRequestRecord.js": "75378f7b1d71182becdbd0689ccddcac463360b73332bf93d8b8a461cc3db35a",
+      "server/automaticNotificationContext.js": "b7d06bb1bea4062c2171c161ac0b376178d1eea4cbb7dac99e2603ce5202d0a9"
+    },
+    "scope": "Testone v5 explicit optional timing question completion and quiet tool start messages; v4 behavior and historical fixture bytes remain unchanged."
   }
 }
