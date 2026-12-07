@@ -25,3 +25,36 @@ test('automatic sender uses prepared canonical optional fields, and still requir
 test('interrupted permission and approval followed by a correction cannot dispatch',async()=>{for(const kind of ['interrupted','correction']){const f=fixture();await f.run('update',0,fields);await f.run('prepare',1);approvals(f);if(kind==='interrupted')f.message.artifact.messages.at(-2).message='May I text the business these details and send you a';else f.message.artifact.messages.push({role:'user',message:'Change the street.'});let sends=0;const result=await require('../server/automaticCallNotifications').executeAutomaticCallNotifications({...f.options,toolCall:{id:'send',name:'send_call_summaries_auto_0100_deadbeef_v2',parameters:fields},suppressionChecker:async()=>false,captureRequest:async()=>{throw Error('must not capture');},fetchImpl:async()=>{sends++;}});assert.equal(result.complete,false);assert.equal(sends,0);}});
 test('expired records, changed routes and edited prepared history refuse submission',async()=>{for(const kind of ['expired','route','history']){const f=fixture();await f.run('update',0,fields);await f.run('prepare',1);approvals(f);if(kind==='route')f.context.owner='+19055550999';if(kind==='history')f.message.artifact.messages[0].message='Different history';if(kind==='expired'){const row=f.gate.rows.get(r.keyFor(f.message.call));row.data.expiresAt=0;}await assert.rejects(r.preparedArguments({...f.options,context:f.context,provided:{}}));}});
 test('recovery identifies missing job data before consent and state is isolated by exact call',async()=>{const f=fixture();await f.run('update',0,{...fields,city:''});const result=await f.run('prepare',1);assert.deepEqual(result.missingFields,['city']);assert.equal(result.prepared,false);assert.equal(result.actionAttempted,false);await f.run('update',1,{city:'Corrected'});assert.equal((await f.run('prepare',2)).prepared,true);f.message.call.id='other-call';await assert.rejects(r.preparedArguments({...f.options,context:f.context,provided:{}}),/prepare_required/);});
+
+const timingFixture=()=>{const f=fixture();f.context.timingQuestionsMode=true;return f;};
+const answer=(f,key,text)=>f.message.artifact.messages.push({role:'bot',message:r.TIMING_QUESTIONS[key]},{role:'user',message:text});
+test('v5 refuses unasked timing and returns each question once; no silent Not provided defaults',async()=>{
+ const f=timingFixture();let x=await f.run('update',0,fields);assert.deepEqual(x.missingFields,['preferredStartDate','bestCallbackTime']);assert.equal(x.nextQuestion,r.TIMING_QUESTIONS.preferredStartDate);assert.equal(x.fields.bestCallbackTime,undefined);
+ assert.equal((await f.run('prepare',1)).errorCode,'notification_record_intake_required');
+ answer(f,'preferredStartDate','Next week.');x=await f.run('update',1,{preferredStartDate:'Next week'});assert.equal(x.timing.preferredStartDate,'answered');assert.equal(x.nextQuestion,r.TIMING_QUESTIONS.bestCallbackTime);
+ answer(f,'bestCallbackTime','Around six PM.');x=await f.run('update',2,{bestCallbackTime:'Around six PM'});assert.equal(x.ready,true);assert.equal(x.nextQuestion,null);assert.equal((await f.run('prepare',3)).prepared,true);
+ x=await f.run('inspect',4);assert.equal(x.timing.bestCallbackTime,'answered');assert.equal(x.nextQuestion,null);
+});
+test('v5 treats an explicit decline as complete but cannot invent a decline or copy work timing to callback',async()=>{
+ const f=timingFixture();await f.run('update',0,fields);
+ assert.equal((await f.run('update',1,{preferredStartDate:'Not provided'})).errorCode,'notification_record_timing_answer_unproven');
+ answer(f,'preferredStartDate','As soon as possible.');assert.equal((await f.run('update',1,{bestCallbackTime:'As soon as possible'})).ok,false);
+ await f.run('update',1,{preferredStartDate:'ASAP'});answer(f,'bestCallbackTime','No preference.');const x=await f.run('update',2,{});assert.equal(x.timing.bestCallbackTime,'declined');assert.equal(x.fields.bestCallbackTime,'Not provided');assert.equal((await f.run('prepare',3)).prepared,true);
+});
+test('v5 interrupted timing question remains asked without advancing or repeating the question',async()=>{
+ const f=timingFixture();await f.run('update',0,fields);answer(f,'preferredStartDate','Wait.');let x=await f.run('update',1,{});assert.equal(x.timing.preferredStartDate,'asked');assert.equal(x.nextQuestion,null);assert.match(x.instruction,/already asked/);assert.equal((await f.run('prepare',2)).prepared,false);
+ assert.equal((await f.run('update',2,{preferredStartDate:'Next week'})).errorCode,'notification_record_timing_answer_unproven');
+ f.message.artifact.messages.push({role:'user',message:'Next week.'});x=await f.run('update',2,{preferredStartDate:'Next week'});assert.equal(x.nextQuestion,r.TIMING_QUESTIONS.bestCallbackTime);
+});
+test('v5 reuses early preferences, accepts explicit no preference, and retains the other answer on correction',async()=>{
+ const f=timingFixture();f.message.artifact.messages.push({role:'user',message:'I want the work to start next week, and call me around six PM.'});let x=await f.run('update',0,{...fields,preferredStartDate:'Next week',bestCallbackTime:'Around six PM'});assert.equal(x.ready,true);assert.equal(x.nextQuestion,null);
+ f.message.artifact.messages.push({role:'user',message:'Actually, call me after lunch.'});x=await f.run('update',1,{bestCallbackTime:'After lunch'});assert.equal(x.fields.preferredStartDate,'Next week');assert.equal(x.timing.preferredStartDate,'answered');assert.equal(x.fields.bestCallbackTime,'After lunch');assert.equal(x.nextQuestion,null);
+});
+test('v5 general messages require callback preference but never ask a work date',async()=>{
+ const f=timingFixture();let x=await f.run('update',0,{name:'Fixture',requestType:'message',message:'Please call me',pricingDiscussed:false});assert.deepEqual(x.missingFields,['bestCallbackTime']);assert.equal(x.timing.preferredStartDate,'not_applicable');answer(f,'bestCallbackTime',"I don't know.");x=await f.run('update',1,{});assert.equal(x.ready,true);assert.equal((await f.run('prepare',2)).prepared,true);
+});
+test('v5 cannot mark empty or model-defaulted timing as answered and keeps defaults distinct from caller declines',async()=>{
+ const f=timingFixture();await f.run('update',0,fields);answer(f,'preferredStartDate','Next week.');
+ for(const value of ['', '   ', 'Not provided','not provided'])assert.equal((await f.run('update',1,{preferredStartDate:value})).errorCode,'notification_record_timing_answer_unproven');
+ assert.equal((await f.run('prepare',1)).prepared,false);assert.equal((await f.run('update',1,{preferredStartDate:'Next week'})).ok,true);
+});

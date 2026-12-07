@@ -25,11 +25,11 @@ const TESTS={entry:['tests/bounded-mapping-control.integration.cjs','tests/bound
     'tests/automatic-notification-activation.test.js','tests/automatic-notification-activation-evidence.test.js',
     'tests/automatic-notification-activation-api.test.js','tests/activate-confirmed-notifications.test.js',
     'tests/private-notification-activation.test.js','tests/new-signup-automatic-notifications.test.js','tests/combined-call-confirmation.test.js',
-    'tests/automatic-call-notifications.test.js','tests/automatic-callback-confirmation.test.js','tests/confirmation-decision-diagnostics.test.js','tests/voice-route-api.test.js','tests/testone-conversation-v2.test.js','tests/testone-request-record.test.js','tests/testone-conversation-v4.test.js',
+    'tests/automatic-call-notifications.test.js','tests/automatic-callback-confirmation.test.js','tests/confirmation-decision-diagnostics.test.js','tests/voice-route-api.test.js','tests/testone-conversation-v2.test.js','tests/testone-request-record.test.js','tests/testone-conversation-v4.test.js','tests/testone-conversation-v5.test.js',
     'tests/call-notification-evidence.test.js','tests/runtime-incident-store.test.js']};
 const SOURCES=[...new Set([...Object.keys(provenance.runtimeSha256),...Object.values(TESTS).flat(),
   'server/leadHandoffs.js','server/vapiSms.js','server/vapiInventoryCoverage.js','scripts/recovery-notification-state.js',
-  'scripts/prepare-call-sync-simulation-evidence.js','scripts/testone-conversation-pilot.js','scripts/testone-conversation-v2.js','scripts/testone-conversation-v4.js',
+  'scripts/prepare-call-sync-simulation-evidence.js','scripts/testone-conversation-pilot.js','scripts/testone-conversation-v2.js','scripts/testone-conversation-v4.js','scripts/testone-conversation-v5.js',
   'tests/helpers/telegram-webhook-fixture.js',
   'tests/helpers/call-sync-workload-fixture.js',
   'tests/fixtures/telegram-bot-api-e032da4.cjs',

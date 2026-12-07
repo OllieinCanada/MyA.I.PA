@@ -26,12 +26,41 @@ function numberConfirmed(message){const h=history(message);let confirmed=false;
  const next=h[i+1];if(next?.role==='user')confirmed=YES.test(next.content.trim());
  }return confirmed;
 }
-function missing(fields,number){let list=missingIntake(fields);if(!fields.requestType)list.unshift('requestType');
+const TIMING_MARKER='TESTONE TIMING QUESTIONS V5';
+const TIMING_QUESTIONS=Object.freeze({preferredStartDate:'When would you prefer the work to start?',bestCallbackTime:'When would you prefer a callback?'});
+const timingQuestion=(key,text)=>key==='bestCallbackTime'?/(when|what time|good time|prefer).*(call|callback)|call.*(when|what time)/i.test(text):/(when|what date|which date|prefer).*(work|job|installation|repair).*(start|done|begin)|when.*(?:start|schedule).*work/i.test(text);
+const timingMention=(key,text)=>key==='bestCallbackTime'?/\b(call me|callback|call back)\b/i.test(text):/\b(work|job|installation|repair)\b.*\b(start|next week|tomorrow|date|asap)\b|\b(start|schedule)\b.*\b(work|job|installation|repair)\b/i.test(text);
+const declined=text=>/^(?:no(?: thanks| thank you| preference| specific preference| particular preference)?|not sure|i(?:'m| am) not sure|(?:i )?don['’]?t know|anytime|any time|whenever|skip(?: it)?|not provided)[.!\s]*$/i.test(text.trim())||/\b(no preference|no specific preference|no particular preference|don['’]?t (?:have|know|mind)|doesn['’]?t matter|not sure|any time|anytime)\b/i.test(text);
+const incomplete=text=>YES.test(text.trim())||/^(?:wait|hold on|one moment|um|uh|sorry|what|no)[.!?\s]*$/i.test(text.trim());
+function timingProgress(row,message){
+ if(!row.timingMode)return null;const h=history(message),out={...row.timing};
+ for(const key of Object.keys(TIMING_QUESTIONS)){
+  if(key==='preferredStartDate'&&row.fields.requestType==='message'){out[key]='not_applicable';continue;}
+  if(out[key]==='not_applicable')out[key]='not_asked';
+  if(!['answered','declined'].includes(out[key]))out[key]=h.some(r=>r.role==='assistant'&&timingQuestion(key,r.content))?'asked':'not_asked';
+ }return out;
+}
+function updateTiming(row,patch,message){
+ if(!row.timingMode)return row;const h=history(message),last=h.at(-1),question=h.slice(0,-1).findLast(r=>r.role==='assistant')?.content||'';
+ const fields={...row.fields,...patch},timing=timingProgress({...row,fields},message);
+ for(const key of Object.keys(TIMING_QUESTIONS)){
+  if(timing[key]==='not_applicable'){fields[key]='Not provided';continue;}
+  const supplied=Object.hasOwn(patch,key),asked=timingQuestion(key,question),explicit=timingMention(key,last?.content||'');
+  const answer=last?.role==='user'&&(asked||explicit),refused=answer&&declined(last.content);
+  if(supplied){
+   if(!patch[key].trim()||!answer||incomplete(last.content)&&!refused||/^not provided$/i.test(patch[key].trim())&&!refused)throw fail('notification_record_timing_answer_unproven');
+   if(refused)fields[key]='Not provided';
+   timing[key]=refused?'declined':'answered';
+  }else if(refused){fields[key]='Not provided';timing[key]='declined';}
+  if(timing[key]==='not_asked'&&fields[key]==='Not provided')delete fields[key];
+ }return{...row,fields,timing};
+}
+function missing(fields,number,timing){let list=missingIntake(fields);if(!fields.requestType)list.unshift('requestType');
  if(fields.requestType==='message'){if(!fields.message?.trim())list.push('message');}
  else for(const k of ['jobDetails','streetAddress','city'])if(!fields[k]?.trim())list.push(k);
- if(typeof fields.pricingDiscussed!=='boolean')list.push('pricingDiscussed');if(!number)list.push('callbackNumber');return [...new Set(list)];}
-function reply(row,message){const number=numberConfirmed(message),pending=missing(row.fields,number);return{ok:true,actionAttempted:false,revision:row.revision,fields:row.fields,callbackNumberConfirmed:number,missingFields:pending,nextField:pending[0]||null,ready:!pending.length,prepared:!!row.prepared,...(row.prepared?{submissionArguments:row.prepared.args}:{}),
- instruction:pending.length?'Ask only the next missing item. Preserve collected answers; do not restart completed questions.':'Intake facts are present. Prepare before recap and notification permission. Optional timing stays Not provided unless the caller supplies a separate preference.'};}
+ if(typeof fields.pricingDiscussed!=='boolean')list.push('pricingDiscussed');if(!number)list.push('callbackNumber');if(timing)for(const key of Object.keys(TIMING_QUESTIONS))if(!['answered','declined','not_applicable'].includes(timing[key]))list.push(key);return [...new Set(list)];}
+function reply(row,message){const number=numberConfirmed(message),timing=timingProgress(row,message),pending=missing(row.fields,number,timing);return{ok:true,actionAttempted:false,revision:row.revision,fields:row.fields,...(timing?{timing,nextQuestion:timing[pending[0]]==='not_asked'?TIMING_QUESTIONS[pending[0]]||null:null}:{}),callbackNumberConfirmed:number,missingFields:pending,nextField:pending[0]||null,ready:!pending.length,prepared:!!row.prepared,...(row.prepared?{submissionArguments:row.prepared.args}:{}),
+ instruction:timing&&pending.length&&timing[pending[0]]==='asked'?'This timing question was already asked. Save the answer if supplied; otherwise let the caller finish or clarify once. Do not repeat the question.':pending.length?'Ask only the next missing item. Preserve collected answers; do not restart completed questions.':'Intake facts are present. Prepare before recap and notification permission. Optional timing stays Not provided unless the caller supplies a separate preference.'};}
 function scope(context,call){return hash([context,call.id,call.customer?.number]);}
 function assertAccess({authenticated,message,context,env,toolCall}){
  if(authenticated!==true||!enabled(context,message?.call)||context.eligible!==true||context.assistantId!==message.call.assistantId||context.phoneNumberId!==message.call.phoneNumberId||!/^\+[1-9]\d{7,14}$/.test(message.call.customer?.number||'')||env.SMS_AUTOMATIC_NOTIFICATION_ENABLED!=='true'||env.SMS_NOTIFICATION_DISPATCH_ENABLED!=='true')throw fail('notification_record_scope_refused');
@@ -44,19 +73,19 @@ async function execute({prisma,authenticated,message,toolCall,readContext,env=pr
  const patch=a.fields||{};if(typeof patch!=='object'||Array.isArray(patch)||Object.entries(patch).some(([k,v])=>!FIELDS.includes(k)||(k==='pricingDiscussed'?typeof v!=='boolean':typeof v!=='string'||v.length>1600))||a.action!=='update'&&Object.keys(patch).length)throw fail('notification_record_arguments_invalid');
  if(patch.requestType&&!['installation','new installation','new_installation','repair','maintenance','quote','message','service'].includes(patch.requestType))throw fail('notification_record_arguments_invalid');
  for(const k of ['bestCallbackTime','preferredStartDate'])if(typeof patch[k]==='string'&&/^(yes|no|okay|ok|yeah)[.!\s]*$/i.test(patch[k]))throw fail('notification_record_timing_invalid');
- if(patch.bestCallbackTime!==undefined){
+ if(patch.bestCallbackTime!==undefined&&!context.timingQuestionsMode){
  const h=history(message),at=h.findLastIndex(r=>r.role==='user'),utterance=h[at]?.content||'',question=h.slice(0,at).findLast(r=>r.role==='assistant')?.content||'';
  if(!/\b(call me|callback|call back)\b/i.test(utterance)&&!/(when|what time|good time|prefer).*(call|callback)|call.*(when|what time)/i.test(question))throw fail('notification_record_callback_preference_unproven');
  }
  return await locked(prisma,message.call,async tx=>{
- const key=keyFor(message.call),saved=await tx.runtimeStore.findUnique({where:{key}});let row=saved?.data||{version:1,scope:scope(context,message.call),revision:0,expiresAt:Date.now()+3600000,fields:{preferredStartDate:'Not provided',bestCallbackTime:'Not provided'},operations:[],prepared:null};
+ const key=keyFor(message.call),saved=await tx.runtimeStore.findUnique({where:{key}});let row=saved?.data||{version:1,scope:scope(context,message.call),revision:0,expiresAt:Date.now()+3600000,fields:context.timingQuestionsMode?{}:{preferredStartDate:'Not provided',bestCallbackTime:'Not provided'},...(context.timingQuestionsMode?{timingMode:true,timing:{preferredStartDate:'not_asked',bestCallbackTime:'not_asked'}}:{}),operations:[],prepared:null};
  if(!Number.isFinite(row.expiresAt)||row.expiresAt<Date.now())throw fail('notification_record_expired');
  if(row.scope!==scope(context,message.call))throw fail('notification_record_scope_changed');
  const op=hash([toolCall.id,a]);const oldOp=row.operations.find(x=>x.id===toolCall.id);if(oldOp){if(oldOp.hash!==op)throw fail('notification_record_operation_conflict');return reply(row,message);}
  if(a.action==='inspect'||a.expectedRevision!==row.revision)return{...reply(row,message),ok:a.action==='inspect',errorCode:a.action==='inspect'?null:'notification_record_revision_changed'};
  if(row.revision>=100)throw fail('notification_record_update_limit');
- if(a.action==='update'){row={...row,fields:{...row.fields,...patch},prepared:null};}
- const pending=missing(row.fields,numberConfirmed(message));
+ if(a.action==='update'){row=row.timingMode?{...updateTiming(row,patch,message),prepared:null}:{...row,fields:{...row.fields,...patch},prepared:null};}
+ const pending=missing(row.fields,numberConfirmed(message),timingProgress(row,message));
  if(a.action==='prepare'&&pending.length)return{...reply(row,message),ok:false,errorCode:'notification_record_intake_required'};
  if(a.action==='prepare'){
  const args={...row.fields,workDetailsConfirmed:true,businessName:context.businessName};
@@ -66,7 +95,7 @@ async function execute({prisma,authenticated,message,toolCall,readContext,env=pr
  const fresh=await readContext(message.call);assertAccess({authenticated,message,context:fresh,env,toolCall});if(scope(fresh,message.call)!==row.scope)throw fail('notification_record_scope_changed');
  row={...row,revision:row.revision+1,operations:[...row.operations,{id:toolCall.id,hash:op}]};
  if(saved)await tx.runtimeStore.update({where:{key},data:{data:row}});else await tx.runtimeStore.create({data:{key,data:row}});
- return{...reply(row,message),...(row.prepared?{submissionArguments:row.prepared.args}:{}),instruction:row.prepared?'Recap only these prepared fields, describing times as preferences. Ask Is that right? Resolve corrections through update and prepare again. Then ask the existing explicit two-text permission question once. Clear approval permits one send.':'Ask only the next missing field; do not repeat answered questions.'};
+ return{...reply(row,message),...(row.prepared?{submissionArguments:row.prepared.args}:{}),...(row.prepared?{instruction:'Recap only these prepared fields, describing times as preferences. Ask Is that right? Resolve corrections through update and prepare again. Then ask the existing explicit two-text permission question once. Clear approval permits one send.'}:{} )};
  });
  }catch(e){return{ok:false,actionAttempted:false,errorCode:/^notification_/.test(e.code||'')?e.code:'notification_record_unavailable'};}
 }
@@ -84,4 +113,5 @@ async function preparedArguments({prisma,message,context,provided}){
  return {args:{...row.prepared.args},revision:row.revision};
 }
 function toolDefinition(){return{type:'function',function:{name:TOOL,description:'Testone private intake record. No notifications. After each completed caller answer use update to save changed fields only. Use returned revision; inspect on a revision conflict. Before recap/permission use prepare with no fields. Corrections require update then prepare again. Never infer callback timing from work timing. Never call send until prepared and separately approved.',parameters:{type:'object',additionalProperties:false,required:['action','expectedRevision'],properties:{action:{type:'string',enum:['update','prepare','inspect']},expectedRevision:{type:'integer',minimum:0},fields:{type:'object',additionalProperties:false,properties:Object.fromEntries(FIELDS.map(k=>[k,{type:k==='pricingDiscussed'?'boolean':'string'}]))}}}}};}
-module.exports={TOOL,MARKER,enabled,execute,preparedArguments,toolDefinition,history,numberConfirmed,missing,keyFor};
+const quietToolDefinition=()=>({...toolDefinition(),messages:[{type:'request-start',content:''}]});
+module.exports={TIMING_MARKER,TIMING_QUESTIONS,quietToolDefinition,TOOL,MARKER,enabled,execute,preparedArguments,toolDefinition,history,numberConfirmed,missing,keyFor};
