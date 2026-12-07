@@ -96,3 +96,24 @@ test('audit correlates by hashed call/tool IDs, never serializes phone, speech, 
   assert.equal(confirmationAuditRecord(d,{errorCode:'__proto__'},'x','y').resultCategory,'other_failure');
   assert.equal(confirmationAuditRecord(d,{clarification:'CALLBACK_CORRECTION_NOT_CONFIRMED'},'x','y').resultCategory,'callback_correction_required');
 });
+
+test('temporary Testone capture encrypts the exact bounded raw and normalized tail and authenticates the call',()=>{
+ const {createProtectedHistoryCapture}=require('../server/confirmationDecisionDiagnostics');
+ const keys=crypto.generateKeyPairSync('rsa',{modulusLength:3072});const now=Date.now();
+ const config={expiresAt:new Date(now+60000).toISOString(),publicKey:keys.publicKey.export({type:'spki',format:'pem'})};
+ const capture=createProtectedHistoryCapture(config);const target=require('../server/testoneTextConsent').TARGET;
+ const rows=[{role:'system',message:'SECRET SYSTEM MUST NOT BE COPIED'},...Array.from({length:6},(_,i)=>({role:i%2?'user':'bot',message:'PRIVATE TURN '+i}))];
+ const message={timestamp:now,call:{id:'test-call',assistantId:target.assistantId,phoneNumberId:target.phoneNumberId,customer:{number:'+19055550123'}},artifact:{messages:rows}};
+ const normalized=rows.map(r=>({role:r.role==='bot'?'assistant':r.role,content:r.message+' NORMALIZED'}));
+ const input={message,normalized,verifiedTestone:true,result:{actionAttempted:false,errorCode:'FRESH_SEND_CONFIRMATION_REQUIRED'},now};
+ const encrypted=capture(input);assert.ok(encrypted);const serialized=JSON.stringify(encrypted);assert.equal(serialized.includes('PRIVATE'),false);assert.equal(serialized.includes('SECRET'),false);
+ const secret=crypto.privateDecrypt({key:keys.privateKey,oaepHash:'sha256',padding:crypto.constants.RSA_PKCS1_OAEP_PADDING},Buffer.from(encrypted.encryptedKey,'base64'));
+ const decipher=crypto.createDecipheriv('aes-256-gcm',secret,Buffer.from(encrypted.iv,'base64'));decipher.setAAD(Buffer.from('testone-consent-history:v1:test-call'));decipher.setAuthTag(Buffer.from(encrypted.authTag,'base64'));
+ const decoded=JSON.parse(Buffer.concat([decipher.update(Buffer.from(encrypted.ciphertext,'base64')),decipher.final()]));
+ assert.equal(decoded.omittedSemanticTurns,2);assert.equal(decoded.turns.length,4);assert.equal(decoded.turns[0].index,3);assert.equal(decoded.turns[0].raw.text,'PRIVATE TURN 2');assert.equal(decoded.turns[0].normalized.text,'PRIVATE TURN 2 NORMALIZED');
+ assert.ok(capture(input));assert.equal(capture(input),undefined);
+ for(const change of [{verifiedTestone:false},{now:now+60001},{result:{actionAttempted:true,errorCode:'FRESH_SEND_CONFIRMATION_REQUIRED'}},{result:{actionAttempted:false,errorCode:'OTHER'}},{message:{...message,call:{...message.call,assistantId:'other'}}},{message:{...message,timestamp:now-61000}}])assert.equal(createProtectedHistoryCapture(config)({...input,...change}),undefined);
+ for(const id of ['second','third'])assert.ok(capture({...input,message:{...message,call:{...message.call,id}}}));
+ assert.equal(capture({...input,message:{...message,call:{...message.call,id:'fourth'}}}),undefined);
+ const broken=createProtectedHistoryCapture({...config,publicKey:'bad'});assert.equal(broken(input),undefined);
+});
