@@ -1,6 +1,7 @@
 'use strict';
 // Testone-only durable intake. This module has no provider/message client.
 const crypto=require('node:crypto');
+const {acceptsConfirmation}=require('./callConfirmation');
 const {TARGET,MODE,isTargetCall,missingIntake}=require('./testoneTextConsent');
 const {requestFields}=require('./confirmedCallRequest');
 const TOOL='manage_testone_request',MARKER='TESTONE REQUEST RECORD V4';
@@ -15,12 +16,16 @@ function history(message){
  for(const row of rows){if(!['bot','assistant','user'].includes(row.role))continue;const content=row.message??row.content;if(typeof content!=='string'||content.length>20000)throw fail('notification_record_history_invalid');
  const role=row.role==='bot'?'assistant':row.role,time=row.time,end=row.endTime,prior=out.at(-1);
  // Only identical same-role, overlapping provider intervals are duplicate events.
- if(prior&&prior.role===role&&prior.content===content&&Number.isFinite(time)&&Number.isFinite(end)&&Number.isFinite(prior.time)&&Number.isFinite(prior.end)&&time<=prior.end&&end>=prior.time)continue;
+ if(prior&&prior.role===role&&prior.content===content&&Number.isFinite(time)&&Number.isFinite(end)&&Number.isFinite(prior.time)&&Number.isFinite(prior.end)&&time<end&&prior.time<prior.end&&time<prior.end&&end>prior.time)continue;
  out.push({role,content,time:Number.isFinite(time)?time:null,end:Number.isFinite(end)?end:null});
  }return out;
 }
 const textHistory=message=>history(message).map(({role,content})=>({role,content}));
-const YES=/^(yes|yes please|yeah|yep|sure|correct|that'?s correct|yes that'?s correct)[.!\s]*$/i;
+// Intake/recap needs an affirmative answer, not a command such as "send it".
+const affirmative="(?:yes|yeah|yep|yup|sure|correct|that(?:['’]s| is) (?:correct|right))";
+const YES=new RegExp("^\\s*(?:(?:uh+|um+)[\\s,.!]+)*"+affirmative+"(?:[\\s,.;:!]+(?:and[\\s,.;:!]+)?(?:"+affirmative+"|please|thanks|thank you))*[\\s,.!]*$",'i');
+const recapApproval=text=>YES.test(text)||/^(?:yes|yeah|yep|sure)[\s,.!]+that works[.!\s]*$/i.test(text);
+const sendApproval=text=>acceptsConfirmation(text,'Should I send this request to the team now?');
 function numberConfirmed(message){const h=history(message);let confirmed=false;
  for(let i=0;i<h.length;i++)if(h[i].role==='assistant'&&/can the team call you back on this number[?.]?$/i.test(h[i].content.trim())){
  const next=h[i+1];if(next?.role==='user')confirmed=YES.test(next.content.trim());
@@ -30,7 +35,9 @@ const TIMING_MARKER='TESTONE TIMING QUESTIONS V5';
 const TIMING_QUESTIONS=Object.freeze({preferredStartDate:'When would you prefer the work to start?',bestCallbackTime:'When would you prefer a callback?'});
 const timingQuestion=(key,text)=>key==='bestCallbackTime'?/(when|what time|good time|prefer).*(call|callback)|call.*(when|what time)/i.test(text):/(when|what date|which date|prefer).*(work|job|installation|repair).*(start|done|begin)|when.*(?:start|schedule).*work/i.test(text);
 const timingMention=(key,text)=>key==='bestCallbackTime'?/\b(call me|callback|call back)\b/i.test(text):/\b(work|job|installation|repair)\b.*\b(start|next week|tomorrow|date|asap)\b|\b(start|schedule)\b.*\b(work|job|installation|repair)\b/i.test(text);
-const declined=text=>/^(?:no(?: thanks| thank you| preference| specific preference| particular preference)?|not sure|i(?:'m| am) not sure|(?:i )?don['’]?t know|anytime|any time|whenever|skip(?: it)?|not provided)[.!\s]*$/i.test(text.trim())||/\b(no preference|no specific preference|no particular preference|don['’]?t (?:have|know|mind)|doesn['’]?t matter|not sure|any time|anytime)\b/i.test(text);
+// A whole optional-preference decline only. "No preference, except after six"
+// and "I don't know the exact time, but after six" still contain a constraint.
+const declined=text=>/^(?:no(?: thanks| thank you)?|(?:(?:i have )?no (?:specific |particular )?preference)(?: (?:for|about|on) (?:the )?(?:callback(?: time)?|work(?: start)?(?: date| time)?|date|time|either))?|(?:i )?don['’]?t have (?:a |any )?(?:specific |particular )?preference(?: (?:for|about|on) (?:the )?(?:callback(?: time)?|work(?: start)?(?: date| time)?|date|time|either))?|not sure|i(?:'m| am) not sure|(?:i )?don['’]?t (?:know|mind)(?: (?:the )?(?:date|time|when))?|(?:it )?doesn['’]?t matter|anytime|any time|whenever|skip(?: it)?|not provided)[.!\s]*$/i.test(text.trim());
 const incomplete=text=>YES.test(text.trim())||/^(?:wait|hold on|one moment|um|uh|sorry|what|no)[.!?\s]*$/i.test(text.trim());
 function timingProgress(row,message){
  if(!row.timingMode)return null;const h=history(message),out={...row.timing};
@@ -107,8 +114,8 @@ async function preparedArguments({prisma,message,context,provided}){
  // Any new caller detail, correction, question, refusal or incomplete answer invalidates preparation.
  const suffix=h.slice(length);
  const recap=suffix.findIndex(r=>r.role==='assistant'&&/is that (right|correct)[?.]?$/i.test(r.content.trim()));
- if(recap<0||suffix[recap+1]?.role!=='user'||!YES.test(suffix[recap+1].content.trim()))throw fail('notification_record_recap_required');
- if(suffix.some(r=>r.role==='user'&&!YES.test(r.content.trim())))throw fail('notification_record_prepare_required');
+ if(recap<0||suffix[recap+1]?.role!=='user'||!recapApproval(suffix[recap+1].content.trim()))throw fail('notification_record_recap_required');
+ if(suffix.some((r,i)=>r.role==='user'&&i!==recap+1&&!sendApproval(r.content.trim())))throw fail('notification_record_prepare_required');
  for(const k of FIELDS)if(provided[k]!==undefined&&provided[k]!==row.prepared.args[k])throw fail('notification_record_fields_changed');
  return {args:{...row.prepared.args},revision:row.revision};
 }

@@ -88,7 +88,7 @@ async function executeAutomaticCallNotificationsInternal({ prisma, authenticated
     const explicitTexts = pilotContext?.businessId === TESTONE_TARGET.businessId && pilotContext?.textPermissionMode === TESTONE_MODE;
     // A yes to saving a draft is NOT a yes to send it. Keep the shared legacy
     // draft conversation guard intact; only this automatic path excludes it.
-    const normalized = (explicitTexts ? normalizeTextConsent(conversation,call.customer?.number)
+    const normalized = (explicitTexts ? normalizeTextConsent(conversation,call.customer?.number,message.artifact.messages)
       : normalizeCombinedConfirmation(conversation,call.customer?.number)).map(row => row.role === 'assistant'
       && /should i save this request for review\?/i.test(row.content)
       ? { ...row, content: row.content + ' [Draft review does not authorize sending.]' } : row);
@@ -183,7 +183,9 @@ async function executeAutomaticCallNotificationsInternal({ prisma, authenticated
     // Never expose raw provider/database errors or treat uncertainty as success.
     return { ok: false, complete: false, actionAttempted, requestCapture,
       ...(!actionAttempted && requestCapture.state==='not_saved' && /^notification_record_(?:prepare_required|recap_required|history_changed|fields_changed|revision_changed|expired)$/.test(e.code||'')
-        ? {needsIntakeDetails:true,nextAction:'inspect_prepare_recap_permission',message:'Nothing was submitted. Inspect the saved request; resolve only the reported gap, prepare it again, confirm the recap and obtain fresh explicit permission. Do not repeat completed intake.'}:{}),
+        ? e.code==='notification_record_recap_required'
+          ? {needsRecapConfirmation:true,nextAction:'reconfirm_prepared_recap_then_text_permission',message:'Nothing was submitted. The recap answer was not accepted. Inspect the prepared request and repeat only its recap, then ask Is that right? Wait for a clear recap answer. Only then ask the full two-text permission question and wait for approval. Asking text permission alone does not resolve this error. Do not restart completed intake.'}
+          : {needsIntakeDetails:true,nextAction:'inspect_prepare_recap_permission',message:'Nothing was submitted. Inspect the saved request; resolve only the reported gap, prepare it again, confirm the recap and obtain fresh explicit permission. Do not repeat completed intake.'}:{}),
       requiresInspection: actionAttempted || requestCapture.state === 'unconfirmed',
       errorCode: /^notification_|^automatic_notification_/.test(e.code || '') ? e.code : 'notification_authority_unavailable' };
   }

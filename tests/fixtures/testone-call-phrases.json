@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "evidence": "Selected non-identifying phrases from final provider transcripts; not historical incoming webhook envelopes. Call aliases map to private evidence outside the repository. Synthetic controls are explicitly labelled.",
+  "phrases": [
+    {"id":"yes-please","origin":"actual-call","source":"call-A-and-B","text":"Yes, please.","sendApproval":true,"intakeApproval":true},
+    {"id":"sure-yeah","origin":"actual-call","source":"call-B","text":"Sure. Yeah.","sendApproval":true,"intakeApproval":true},
+    {"id":"yes-correct","origin":"actual-call","source":"call-A","text":"Yes. That's correct.","sendApproval":true,"intakeApproval":true},
+    {"id":"yes","origin":"actual-call","source":"call-A-and-B","text":"Yes.","sendApproval":true,"intakeApproval":true},
+    {"id":"yeah","origin":"actual-call","source":"call-C","text":"Yeah.","sendApproval":true,"intakeApproval":true},
+    {"id":"sorry-what","origin":"actual-call","source":"call-B","text":"Sorry. What?","sendApproval":false,"intakeApproval":false},
+    {"id":"combined-correction","origin":"actual-call","source":"call-B","text":"No. I want you to call me back around 6 PM, and I want the work date to start around next week.","sendApproval":false,"intakeApproval":false},
+    {"id":"work-asap","origin":"actual-call","source":"call-A","text":"As soon as possible.","sendApproval":false,"intakeApproval":false},
+    {"id":"price-question","origin":"actual-call","source":"call-A","text":"I'd like to get a price. I'd like to know how much it's going to cost.","sendApproval":false,"intakeApproval":false},
+    {"id":"job-details","origin":"actual-call","source":"call-B","text":"Yeah. It's not, uh, working when I turn it on.","sendApproval":false,"intakeApproval":false},
+    {"id":"garage-request","origin":"actual-call","source":"call-A","text":"I need some, uh, my garage wired up.","sendApproval":false,"intakeApproval":false},
+    {"id":"fan-request","origin":"actual-call","source":"call-B","text":"Yes. I want a ceiling fan fixed.","sendApproval":false,"intakeApproval":false},
+    {"id":"partial-answer","origin":"actual-call","source":"call-C","text":"I'll look","sendApproval":false,"intakeApproval":false},
+    {"id":"unclear-transcription","origin":"actual-call","source":"call-C","text":"No. Ceiling pan.","sendApproval":false,"intakeApproval":false},
+    {"id":"go-ahead","origin":"synthetic-control","text":"Go ahead.","sendApproval":true,"intakeApproval":false},
+    {"id":"conditional-approval","origin":"synthetic-control","text":"Yes, but change the address.","sendApproval":false,"intakeApproval":false},
+    {"id":"withdrawal","origin":"synthetic-control","text":"Don't text me.","sendApproval":false,"intakeApproval":false},
+    {"id":"wait","origin":"synthetic-control","text":"Wait.","sendApproval":false,"intakeApproval":false},
+    {"id":"quoted-yes","origin":"synthetic-control","text":"He said yes.","sendApproval":false,"intakeApproval":false},
+    {"id":"no-preference","origin":"synthetic-control","text":"No preference.","sendApproval":false,"intakeApproval":false},
+    {"id":"unknown-time","origin":"synthetic-control","text":"I don't know.","sendApproval":false,"intakeApproval":false},
+    {"id":"preference-exception","origin":"synthetic-control","text":"No preference, except call me after six.","sendApproval":false,"intakeApproval":false},
+    {"id":"uncertain-with-time","origin":"synthetic-control","text":"I don't know the exact time, but call me after six.","sendApproval":false,"intakeApproval":false},
+    {"id":"recap-that-works","origin":"actual-call","source":"call-D","text":"Yeah. That works.","sendApproval":false,"intakeApproval":false,"recapApproval":true}
+  ],
+  "duplicates": {"origin":"actual-call-relative-timing","source":"call-A","text":"Yes.","intervals":[[68780,69179.98999023438],[68840.00390625,69240]]}
+}

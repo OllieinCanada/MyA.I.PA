@@ -12,9 +12,26 @@ function snapshotMode(gate){
   return gate?.businessId===TARGET.businessId&&isTargetCall(gate)
     &&gate.assistantSnapshot?.model?.messages?.some(m=>m.role==='system'&&typeof m.content==='string'&&m.content.split('\n').includes(MARKER))?MODE:null;
 }
-function normalizeTextConsent(rows,caller){
+function normalizeTextConsent(rows,caller,sourceRows){
+  // Same-length projection preserves diagnostic indexes. Only identical user
+  // events with positive overlapping provider intervals can be ignored; never
+  // erase a later correction/refusal. Genuine plain Yes replies are handled
+  // separately below; this block only removes overlapping provider duplicates.
+  if(Array.isArray(sourceRows)&&sourceRows.length===rows.length){
+   let previous=-1;
+   rows=rows.map((row,i)=>{
+    const raw=sourceRows[i],prior=sourceRows[previous],p=rows[previous];
+    if(row.role==='user'&&p?.role==='user'&&raw?.role==='user'&&prior?.role==='user'
+      &&row.content===p.content&&row.content===(raw.message??raw.content??'')&&p.content===(prior.message??prior.content??'')
+      &&[raw.time,raw.endTime,prior.time,prior.endTime].every(Number.isFinite)
+      &&raw.time<raw.endTime&&prior.time<prior.endTime&&raw.time<prior.endTime&&raw.endTime>prior.time)
+      return{role:'tool',content:''};
+    if(['user','assistant'].includes(row.role))previous=i;
+    return row;
+   });
+  }
   if(!/^\+[1-9]\d{7,14}$/.test(caller||''))return rows.map(r=>r.role==='assistant'?{...r,content:r.content+' [Caller identity unavailable.]'}:r);
-  return rows.map(row=>{
+  const normalized=rows.map(row=>{
     if(row.role!=='assistant')return row;
     const text=row.content.trim().toLowerCase().replace(/[?.]$/,'');
     // Entire terminal question required; no partial, suffix speech or tool/user quotations.
@@ -24,6 +41,26 @@ function normalizeTextConsent(rows,caller){
       return{...row,content:row.content+' [Explicit business and caller text permission required.]'};
     return row;
   });
+  // At most two genuine plain Yes turns after the
+  // same complete two-text question; preserve all array indexes.
+  let active=false,previous=-1,count=0;
+  const projected=[];
+  for(const row of normalized){
+    const i=projected.length;projected.push(row);
+    if(row.role==='assistant'){
+      active=row.content==='Should I send this request to the team now?';previous=-1;count=0;
+    }else if(row.role==='user'){
+      const raw=sourceRows?.[i];
+      const sourceValid=Array.isArray(sourceRows)&&sourceRows.length===normalized.length&&raw?.role==='user'
+        &&(raw.message??raw.content??'')===row.content
+        &&(raw.time===undefined&&raw.endTime===undefined||Number.isFinite(raw.time)&&Number.isFinite(raw.endTime)&&raw.time<raw.endTime);
+      if(!active||!sourceValid||!/^yes[.!\s]*$/i.test(row.content.trim())){active=false;previous=-1;continue;}
+      count++;
+      if(count===2&&previous>=0)projected[previous]={role:'tool',content:''};
+      previous=i;
+    }else if(!['system','tool','tool_call_result','tool_calls'].includes(row.role)){active=false;previous=-1;}
+  }
+  return projected;
 }
 function missingIntake(args){
  const present=v=>typeof v==='string'&&v.trim().length>0;
