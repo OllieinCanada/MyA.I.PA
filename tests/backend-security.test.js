@@ -2417,6 +2417,22 @@ test("authenticated Vapi informational events are acknowledged without a busines
   assert.equal(unauthenticated.status, 401);
 });
 
+test('only authenticated spoken-history updates release a held Testone permission check through the webhook',async()=>{
+  const {permissionHistory}=require('../server/testonePermissionHistory');
+  const {TARGET,MODE,QUESTIONS}=require('../server/testoneTextConsent');
+  const now=Date.now(),call={id:'synthetic-http-permission-race',...TARGET,customer:{number:'+15555550123'}};
+  const message={timestamp:now,call,artifact:{messages:[
+    {role:'bot',message:'May I text the business these details and send',time:now-3000,endTime:now-1800},
+    {role:'user',message:'Yes.',time:now-1500,endTime:now-1000}]}};
+  const update={type:'conversation-update',timestamp:now+155,call,artifact:structuredClone(message.artifact)};
+  update.artifact.messages[0].message=QUESTIONS[0];update.artifact.messages[0].endTime=now-1600;
+  let settled=false;const pending=permissionHistory.wait({authenticated:true,message,context:{businessId:57,textPermissionMode:MODE}}).then(x=>{settled=true;return x});
+  const rejected=await request('/api/webhooks/voice',{method:'POST',body:{message:update}});assert.equal(rejected.status,401);assert.equal(settled,false);
+  const accepted=await request('/api/webhooks/voice',{method:'POST',headers:{'x-vapi-secret':process.env.VAPI_WEBHOOK_SECRET},body:{message:update}});
+  assert.equal(accepted.status,200);assert.deepEqual(await accepted.json(),{ok:true,eventType:'conversation-update',informational:true});
+  assert.equal((await pending).reconciled,true);
+});
+
 test("CORS only reflects configured origins", async () => {
   const allowed = await request("/api/health", { headers: { origin: "https://www.myaipa.ca" } });
   assert.equal(allowed.headers.get("access-control-allow-origin"), "https://www.myaipa.ca");

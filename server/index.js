@@ -10,6 +10,7 @@ const { createProvisioningRequestTrace } = require('./provisioningRequestTrace')
 const { rejectCompressedRequests } = require('./requestSecurity');
 const { dispatchHandler: notificationDispatchHandler, dispatchReadinessHandler } = require('./smsNotificationDispatch');
 const testoneRequestRecord = require('./testoneRequestRecord');
+const {permissionHistory:testonePermissionHistory,configureAssistant:configureTestonePermissionHistory}=require('./testonePermissionHistory');
 const { executeAutomaticCallNotifications, SUMMARY_TOOL: AUTOMATIC_SUMMARY_TOOL } = require('./automaticCallNotifications');
 const { createAutomaticNotificationContextReader } = require('./automaticNotificationContext');
 const { automaticNotificationAlert, listNotificationOutcomeAlerts } = require('./notificationOutcomes');
@@ -9429,11 +9430,11 @@ async function handleTrialAssistantRequest(message, guard) {
     return { error: "This phone assistant is temporarily unavailable. Please try again later." };
   }
   return {
-    assistant: sanitizeTransientAssistant(config.assistantSnapshot, {
+    assistant: configureTestonePermissionHistory(sanitizeTransientAssistant(config.assistantSnapshot, {
       maxDurationSeconds: decision.allowanceSeconds,
       serverUrl: TRIAL_USAGE_GATE_WEBHOOK_URL,
       serverSecret: getVapiWebhookSecret(),
-    }),
+    }),config),
   };
 }
 
@@ -14253,6 +14254,7 @@ app.post(
     const payload = req.body || {};
     const vapiMessage = payload.message && typeof payload.message === "object" ? payload.message : null;
     const vapiMessageType = String(vapiMessage?.type || "").toLowerCase();
+    testonePermissionHistory.observe({authenticated:req.vapiWebhookAuthenticated===true,message:vapiMessage});
     // Informational events contain no action request. Acknowledge them before
     // legacy business lookup; otherwise every speech update becomes a 422.
     if (["assistant.started", "conversation-update", "speech-update", "transcript", "model-output"].includes(vapiMessageType)) {
@@ -14351,13 +14353,18 @@ app.post(
         } else if (AUTOMATIC_SUMMARY_TOOL.test(toolName)) {
           // Normal automatic-confirmation path. It is inert unless explicitly
           // enabled; it never falls through to legacy lead/provider execution.
-          const result = await executeAutomaticCallNotifications({ prisma,
+          const waiting = new AbortController();
+          const cancelWait = () => { if (!res.writableFinished) waiting.abort(); };
+          res.once('close',cancelWait);
+          let result;
+          try { result = await executeAutomaticCallNotifications({ prisma,signal:waiting.signal,
             authenticated: req.vapiWebhookAuthenticated === true, message: vapiMessage, toolCall,
             readContext: createAutomaticNotificationContextReader({ prisma,
               readGate: readTrialGateConfiguration, listSignups: listSignupDashboardRecords,
               resolveBusinessId: resolveBusinessIdForVapiCall }),
             suppressionChecker: phone => isSmsSuppressed(phone), env: process.env,
             onConfirmationCheck: record => console.info('[voice:confirmation-check]',JSON.stringify(record)) });
+          } finally { res.removeListener('close',cancelWait); }
           const alert = automaticNotificationAlert(result, vapiMessage.call?.id);
           console.info('[sms:outcome]', JSON.stringify(alert));
           result.outcomeAlert = alert;
