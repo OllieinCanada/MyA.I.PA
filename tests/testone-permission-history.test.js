@@ -32,7 +32,7 @@ for(const [name,mutate] of [
  ['another phone',x=>({message:{...x,call:{...x.call,phoneNumberId:'other'}}})],
  ['generated model output',x=>({message:{...x,type:'model-output'}})],
  ['partial transcript',x=>({message:{...x,type:'transcript',role:'assistant',transcriptType:'partial'}})],
- ['stale event',x=>({message:{...x,timestamp:x.timestamp-16000}})],
+ ['stale event',x=>({message:{...x,timestamp:x.timestamp-61000}})],
  ['future event',x=>({message:{...x,timestamp:x.timestamp+6000}})],
 ])test(`${name} cannot repair the permission question`,async()=>{const f=fixture({waitMs:5}),pending=f.wait();f.observe(mutate(f.update));assert.equal((await pending).reconciled,false)});
 for(const [name,change] of [
@@ -56,6 +56,11 @@ test('a final fragment without an updated spoken artifact cannot supply the miss
  const f=fixture({waitMs:5}),pending=f.wait();f.observe({message:{type:'transcript',timestamp:f.now+155,call:f.call,role:'assistant',transcriptType:'final',transcript:'you a confirmation?'}});assert.equal((await pending).reconciled,false);
 });
 test('current completed snapshot can arrive before its held tool invocation',async()=>{const f=fixture();f.observe();assert.equal((await f.wait()).reconciled,true)});
+test('slow dispatch retains the existing 60-second conversation budget after the short transcript wait',async()=>{
+ let clock=Date.now();const f=fixture({now:()=>clock}),pending=f.wait();f.observe();const x=await pending;
+ clock=f.now+20000;assert.doesNotThrow(x.assertCurrent);
+ clock=f.now+61000;assert.throws(x.assertCurrent,/changed/);
+});
 test('a newer withdrawal invalidates completed permission and an old replay cannot restore it',async()=>{
  const f=fixture(),pending=f.wait();f.observe();const x=await pending;
  const withdrawal=structuredClone(f.update);withdrawal.timestamp++;withdrawal.artifact.messages.push({role:'user',message:'No.'});

@@ -5,7 +5,7 @@ const crypto = require('node:crypto');
 const {TARGET,MODE,QUESTIONS,isTargetCall,snapshotMode} = require('./testoneTextConsent');
 const {assessConfirmationHistory} = require('./callConfirmation');
 const {normalizeTextConsent} = require('./testoneTextConsent');
-const WAIT_MS = 1500, TTL_MS = 15000, MAX_CALLS = 16;
+const WAIT_MS = 1500, TTL_MS = 60000, QUESTION_MAX_AGE_MS = 15000, MAX_CALLS = 16;
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const failure = () => Object.assign(Error('Spoken permission history changed or unavailable.'), {code:'notification_permission_history_changed'});
 function identity(call) {
@@ -39,7 +39,7 @@ function plan(message) {
   const fragment=(rows[question.index].message??rows[question.index].content).trim();
   // Only the observed final-clause boundary, never a generic incomplete prefix.
   const full=QUESTIONS.find(s=>s.slice(0,-' you a confirmation?'.length).toLowerCase()===fragment.toLowerCase());
-  if(!full||message.timestamp-question.time>TTL_MS||![question,...users].every(r=>Number.isFinite(r.time)&&Number.isFinite(r.endTime)&&r.time>0&&r.time<r.endTime&&r.endTime<=message.timestamp)
+  if(!full||message.timestamp-question.time>QUESTION_MAX_AGE_MS||![question,...users].every(r=>Number.isFinite(r.time)&&Number.isFinite(r.endTime)&&r.time>0&&r.time<r.endTime&&r.endTime<=message.timestamp)
     || users.some(r=>r.time<question.endTime))return null;
   const patched=structuredClone(rows);const key=patched[question.index].message!=null?'message':'content';patched[question.index][key]=full;
   if(patched[question.index].message!=null&&patched[question.index].content!=null)patched[question.index].content=full;
