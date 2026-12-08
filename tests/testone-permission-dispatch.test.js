@@ -29,7 +29,10 @@ async function fixture(){
 test('late full question releases one held sender; no save, claim or provider POST occurs before it',async()=>{
  const f=await fixture(),before=JSON.stringify([...f.db.rows]),original=JSON.stringify(f.message);
  const pending=send(f.options);await tick();assert.deepEqual(f.effects(),{posts:0,captures:0});assert.equal(JSON.stringify([...f.db.rows]),before);
- f.observe();const result=await pending;assert.equal(result.complete,true);assert.deepEqual(f.effects(),{posts:2,captures:1});assert.equal(JSON.stringify(f.message),original);
+ const started=Date.now(),release=setTimeout(()=>f.observe(),155);
+ let result;try{result=await pending;}finally{clearTimeout(release);}
+ assert.ok(Date.now()-started>=140,'the held sender must wait for the delayed spoken-history event');
+ assert.equal(result.complete,true);assert.deepEqual(f.effects(),{posts:2,captures:1});assert.equal(JSON.stringify(f.message),original);
  assert.equal((await send({...f.options,toolCall:{...f.options.toolCall,id:'duplicate-tool-attempt'}})).complete,true);assert.equal(f.effects().posts,2);
 });
 for(const kind of ['missing','refusal','changed details','later No','overlapping answer','disconnect'])test(`${kind} leaves durable sends and provider effects at zero`,async()=>{
