@@ -50,7 +50,7 @@ jobs:
             || e.algorithm !== 'RSA-OAEP-SHA256+AES-256-GCM'
             || ['authTag','ciphertext','encryptedKey','iv'].some(k => typeof e[k] !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(e[k]))) throw Error('SEALED_EVIDENCE_INVALID');
           const encoded = Buffer.from(JSON.stringify(report)).toString('base64');
-          if (encoded.length > 2000000) throw Error('SEALED_EVIDENCE_TOO_LARGE');
+          if (encoded.length > 64000000) throw Error('SEALED_EVIDENCE_TOO_LARGE');
           for (let i = 0; i < encoded.length; i += 4000) console.log('SEALED_CALL_CHUNK:' + (i / 4000) + ':' + encoded.slice(i, i + 4000));
           console.log('SEALED_CALL_CHUNKS:' + Math.ceil(encoded.length / 4000));
           NODE

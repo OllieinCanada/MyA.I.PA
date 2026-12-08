@@ -2,13 +2,23 @@
 // Provider log projection only; never export complete records, headers or URLs.
 const blocked = /authorization|cookie|password|secret|token|api.?key|headers|environment|server|system|url|signature/i;
 function streamLogEvidence(entries) {
-  const schema = {}, titles = {}, matches = [];
+  const schema = {}, titles = {}, matches = [], events = [];
   let visited = 0, limited = false;
   for (const [line, entry] of entries.entries()) {
     const stamp = entry?.timestamp ?? entry?.time ?? entry?.ts;
     const timestamp = typeof stamp === 'number' && Number.isFinite(stamp) ? stamp
       : typeof stamp === 'string' && Number.isFinite(Date.parse(stamp)) ? stamp : null;
     const title = entry?.msg ?? entry?.message;
+    const a=entry?.attributes;
+    if(a&&typeof a==='object'&&events.length<1500){
+      const event={line,timestamp};
+      for(const k of ['service','category','event','provider','model','voiceId','channel','turn','turnId','eventStatus','wasInterruption','isBotMuted','isUserMuted','confidence','numWords','duration','latencyMs','isFinal','speechFinal']){
+        const v=a[k];if(typeof v==='boolean'||typeof v==='number'&&Number.isFinite(v)||typeof v==='string'&&/^[a-zA-Z0-9_.:-]{1,100}$/.test(v))event[k]=v;
+      }
+      for(const k of ['transcript','completionText'])if(typeof a[k]==='string'&&a[k].length<=3000&&!/authorization|api.?key|password|secret|Bearer|https?:\/\//i.test(a[k]))event[k]=a[k];
+      if(typeof entry.body==='string'&&entry.body.length<=200&&/^[A-Za-z .,:;()_-]+$/.test(entry.body)&&!blocked.test(entry.body))event.body=entry.body;
+      events.push(event);
+    }
     if (typeof title === 'string' && title.length <= 160 && /^[a-zA-Z .,:;()_-]+$/.test(title) && !blocked.test(title)) {
       titles[title] = (titles[title] || 0) + 1;
     }
@@ -36,6 +46,6 @@ function streamLogEvidence(entries) {
     }
     visit(entry, '$', 0);
   }
-  return {entryCount:entries.length,traversalLimited:limited,schema,titles,permissionMatches:matches};
+  return {entryCount:entries.length,traversalLimited:limited,schema,titles,permissionMatches:matches,events};
 }
 module.exports={streamLogEvidence};
