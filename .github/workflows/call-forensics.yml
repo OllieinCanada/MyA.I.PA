@@ -38,6 +38,22 @@ jobs:
           BUSINESS_REF: ${{ inputs.business_ref }}
           INSPECTION_PUBLIC_KEY: ${{ inputs.inspection_public_key }}
         run: node scripts/inspect-exact-call-forensics.js
+      - name: Export sealed evidence for authenticated log retrieval
+        if: always()
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const report = JSON.parse(fs.readFileSync('call-forensics.encrypted.json', 'utf8'));
+          const e = report.encryptedEvidence;
+          if (report.schemaVersion !== 1 || Object.keys(report).sort().join(',') !== 'encryptedEvidence,schemaVersion'
+            || !e || Object.keys(e).sort().join(',') !== 'algorithm,authTag,ciphertext,encryptedKey,iv'
+            || e.algorithm !== 'RSA-OAEP-SHA256+AES-256-GCM'
+            || ['authTag','ciphertext','encryptedKey','iv'].some(k => typeof e[k] !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(e[k]))) throw Error('SEALED_EVIDENCE_INVALID');
+          const encoded = Buffer.from(JSON.stringify(report)).toString('base64');
+          if (encoded.length > 2000000) throw Error('SEALED_EVIDENCE_TOO_LARGE');
+          for (let i = 0; i < encoded.length; i += 4000) console.log('SEALED_CALL_CHUNK:' + (i / 4000) + ':' + encoded.slice(i, i + 4000));
+          console.log('SEALED_CALL_CHUNKS:' + Math.ceil(encoded.length / 4000));
+          NODE
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
