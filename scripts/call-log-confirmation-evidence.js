@@ -1,6 +1,7 @@
 'use strict';
 // Read-only, encrypted-operator diagnostic. Never return raw logs or asset URLs.
 const zlib = require('node:zlib');
+const { streamLogEvidence } = require('./call-stream-log-evidence');
 const { conversation } = require('../server/callForensics');
 const { allowedAsset, publicAssetTarget, readPinnedAsset, assetUrlMetadata } = require('./public-provider-asset');
 const LIMIT = 20 * 1024 * 1024;
@@ -88,7 +89,7 @@ async function callLogConfirmationEvidence(call, { fetchImpl, lookup } = {}) {
       if(/transport|websocket|socket|connection|disconnect/i.test(text))diagnosticMentions.transport++;
       if(/packet.loss|jitter|rtp|audio|media/i.test(text))diagnosticMentions.media++;
     }
-    return { ...projectEntries(entries, call), diagnosticMentions, diagnosticMentionLimitation:'Keyword counts on warning/error records are clues, not verified root causes; absence does not prove no error.', assetHost, malformedLines, oversizedLines };
+    return { ...projectEntries(entries, call), streamEvidence:streamLogEvidence(entries), diagnosticMentions, diagnosticMentionLimitation:'Keyword counts on warning/error records are clues, not verified root causes; absence does not prove no error.', assetHost, malformedLines, oversizedLines };
   } catch { return { status: 'log_asset_read_unavailable', assetHost, snapshots: [] }; }
 }
 module.exports = { allowedAsset, projectEntries, callLogConfirmationEvidence };

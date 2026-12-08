@@ -30,7 +30,7 @@ async function publicAssetTarget(value, { lookup = dns.lookup } = {}) {
   } });
   return { url, addresses };
 }
-function readPinnedAsset(target, { signal }, { requestImpl = https.request } = {}) {
+function readPinnedAsset(target, { signal, retainErrorBody = false }, { requestImpl = https.request } = {}) {
   return new Promise((resolve, reject) => {
     const req = requestImpl(target.url, { method: 'GET', agent: false, signal,
       // No provider credentials, cookies, custom Host or redirect support.
@@ -40,7 +40,7 @@ function readPinnedAsset(target, { signal }, { requestImpl = https.request } = {
         else callback(null, target.addresses[0].address, 4);
       } }, res => {
       const ok = res.statusCode >= 200 && res.statusCode < 300;
-      if (!ok) res.destroy();
+      if (!ok && !retainErrorBody) res.destroy();
       resolve({ ok, status: res.statusCode, body: res,
         headers: { get: key => res.headers[key.toLowerCase()] ?? null } });
     });

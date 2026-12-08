@@ -120,6 +120,7 @@ async function operate({ env = process.env, fetchImpl = fetch, now = Date.now(),
     businessId: signup.businessId, businessName: String(signup.businessName || '').slice(0,200),
     savedBusinessName: String(saved[0].business?.name || '').slice(0,200), assistantId: call.assistantId,
     recording, mediaDiagnostics, observedAt: new Date(now).toISOString(), savedSummary, conversation: live, retainedLogEvidence, speechTiming:speechTimingEvidence(call), receipts,
+    artifactShape:{callKeys:Object.keys(call).filter(k=>/^[A-Za-z]{1,80}$/.test(k)),artifactKeys:Object.keys(call.artifact||{}).filter(k=>/^[A-Za-z]{1,80}$/.test(k)),recordingKeys:Object.keys(call.artifact?.recording||{}).filter(k=>/^[A-Za-z]{1,80}$/.test(k))},
     transcript: typeof (call.artifact?.transcript || call.transcript) === 'string'
       ? (call.artifact?.transcript || call.transcript).slice(0,60000) : '',
     transcriptTruncated: typeof (call.artifact?.transcript || call.transcript) === 'string'
