@@ -39,3 +39,11 @@ The fixture selects non-identifying phrases from four final provider transcripts
 - [ ] Review recordings for spoken name/address accuracy, interruptions, recognition errors, pricing delivery and implied availability. Text/receiver tests do not validate those audible behaviors or media quality.
 
 This is a growing regression corpus, not an exhaustive blacklist or a guarantee that every natural-language response will succeed. Add a minimized, privacy-reviewed case whenever a real failure is established. Never change a refusal test to “send” merely to improve a pass count.
+# Live transcript timing (call E)
+
+- Preserve the observed incomplete permission boundary, “May I text the business these details and send,” followed by Yes.
+- Keep the sender idle while an authenticated spoken-history update is pending; a matching full question arriving 155 milliseconds later may release the same invocation.
+- Preserve the same question start, caller answer, answer timing, earlier intake and recap. Require the completed question to finish before the caller answer starts.
+- Refuse on a missing final clause, timeout, mismatched history, refusal/correction, added speech, overlapping answer, disconnect or call termination. Generated text and partial transcript events cannot supply permission.
+- Recheck the latest spoken history after asynchronous admission reads. Verify duplicate invocations still produce exactly one business text and one caller text using synthetic transports.
+- This is a privacy-minimized reconstruction using the protected receiver text boundary and final provider intervals, not a byte-for-byte webhook replay or live speech proof.

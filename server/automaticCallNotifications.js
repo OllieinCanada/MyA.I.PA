@@ -5,6 +5,7 @@ const { assessConfirmationHistory } = require('./callConfirmation');
 const { normalizeCombinedConfirmation } = require('./combinedCallConfirmation');
 const {MODE:TESTONE_MODE,TARGET:TESTONE_TARGET,isTargetCall,normalizeTextConsent,missingIntake}=require('./testoneTextConsent');
 const requestRecord=require('./testoneRequestRecord');
+const {permissionHistory:defaultPermissionHistory}=require('./testonePermissionHistory');
 const { callbackCorrectionConflict } = require('./automaticCallbackConfirmation');
 const { executeCompositeNotifications, getVapiCompositeToolDefinition } = require('./compositeCallNotifications');
 const { withDispatchLock, claimNotificationDispatch, completeNotificationDispatch, dispatchContext } = require('./smsNotificationDispatch');
@@ -64,7 +65,8 @@ function validateArguments(input) {
   if (!input.name.trim() || !input.requestType || input.requestType === 'message' && !String(input.message || '').trim()) throw fail('notification_arguments_invalid');
 }
 async function executeAutomaticCallNotificationsInternal({ prisma, authenticated, message, toolCall, readContext,
-  suppressionChecker, env = process.env, fetchImpl = global.fetch, captureRequest = captureConfirmedRequest, observeConfirmation }) {
+  suppressionChecker, env = process.env, fetchImpl = global.fetch, captureRequest = captureConfirmedRequest, observeConfirmation,
+  permissionHistory=defaultPermissionHistory, signal }) {
   let actionAttempted = false;
   let requestCapture = { state: 'not_saved', requestSaved: false, leadSaved: false };
   try {
@@ -81,20 +83,25 @@ async function executeAutomaticCallNotificationsInternal({ prisma, authenticated
     // not silently turn an old artifact into current send authorization.
     const conversationTimestamp = message.timestamp;
     requireFreshConversation(conversationTimestamp);
-    const conversation = confirmationMessages(message);
+    let conversation = confirmationMessages(message);
     // Select the pilot only from the verified server-owned route snapshot.
     // Reading context is not a send/claim. Other businesses retain their path.
     const pilotContext = isTargetCall(call) ? validateContext(await readContext(call),call) : null;
     const explicitTexts = pilotContext?.businessId === TESTONE_TARGET.businessId && pilotContext?.textPermissionMode === TESTONE_MODE;
     // A yes to saving a draft is NOT a yes to send it. Keep the shared legacy
     // draft conversation guard intact; only this automatic path excludes it.
-    const normalized = (explicitTexts ? normalizeTextConsent(conversation,call.customer?.number,message.artifact.messages)
+    const normalize = () => (explicitTexts ? normalizeTextConsent(conversation,call.customer?.number,message.artifact.messages)
       : normalizeCombinedConfirmation(conversation,call.customer?.number)).map(row => row.role === 'assistant'
       && /should i save this request for review\?/i.test(row.content)
       ? { ...row, content: row.content + ' [Draft review does not authorize sending.]' } : row);
-    const proof = assessConfirmationHistory(normalized);
+    let normalized=normalize(),proof=assessConfirmationHistory(normalized),assertSpokenHistory=()=>{};
+    if(!proof.allowed&&explicitTexts){
+      const completed=await permissionHistory.wait({authenticated,message,context:pilotContext,signal});
+      if(completed.reconciled){message=completed.message;conversation=confirmationMessages(message);normalized=normalize();proof=assessConfirmationHistory(normalized);assertSpokenHistory=completed.assertCurrent;}
+    }
     observeConfirmation(normalized,proof,explicitTexts,pilotContext?.businessId === TESTONE_TARGET.businessId);
     if (!proof.allowed) return { ok: false, complete: false, actionAttempted: false, needsClarification: true, errorCode: proof.reason };
+    assertSpokenHistory();
     const context = pilotContext || validateContext(await readContext(call), call), fingerprint = hash(context);
     if (context.automaticSignupEnrolled === true && context.automaticSignupToolName !== toolCall.name) throw fail('notification_tool_binding_invalid');
     targetEnabled(env, context.businessId, context.automaticSignupEnrolled);
@@ -115,13 +122,16 @@ async function executeAutomaticCallNotificationsInternal({ prisma, authenticated
     };
     if (args.pricingDiscussed === true && !context.pricingOptions) throw fail('notification_pricing_policy_unproven');
     const fresh = async () => {
+      assertSpokenHistory();
       if(recordRevision!==null){const prepared=await requestRecord.preparedArguments({prisma,message,context,provided:toolCall.parameters});if(prepared.revision!==recordRevision)throw fail('notification_record_revision_changed');}
       targetEnabled(env, context.businessId, context.automaticSignupEnrolled);
       requireFreshConversation(conversationTimestamp);
+      assertSpokenHistory();
       if (hash(validateContext(await readContext(call), call)) !== fingerprint) throw fail('notification_authority_changed');
       // Eligibility reads can wait. Recheck mutable controls after the await.
       targetEnabled(env, context.businessId, context.automaticSignupEnrolled);
       requireFreshConversation(conversationTimestamp);
+      assertSpokenHistory();
     };
     requestCapture = { state: 'unconfirmed', requestSaved: null, leadSaved: false };
     requestCapture = await captureRequest({ prisma, call, context, args, assertFresh: fresh,
