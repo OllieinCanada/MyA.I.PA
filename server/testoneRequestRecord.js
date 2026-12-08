@@ -24,6 +24,7 @@ const textHistory=message=>history(message).map(({role,content})=>({role,content
 // Intake/recap needs an affirmative answer, not a command such as "send it".
 const affirmative="(?:yes|yeah|yep|yup|sure|correct|that(?:['’]s| is) (?:correct|right))";
 const YES=new RegExp("^\\s*(?:(?:uh+|um+)[\\s,.!]+)*"+affirmative+"(?:[\\s,.;:!]+(?:and[\\s,.;:!]+)?(?:"+affirmative+"|please|thanks|thank you))*[\\s,.!]*$",'i');
+const recapApproval=text=>YES.test(text)||/^(?:yes|yeah|yep|sure)[\s,.!]+that works[.!\s]*$/i.test(text);
 const sendApproval=text=>acceptsConfirmation(text,'Should I send this request to the team now?');
 function numberConfirmed(message){const h=history(message);let confirmed=false;
  for(let i=0;i<h.length;i++)if(h[i].role==='assistant'&&/can the team call you back on this number[?.]?$/i.test(h[i].content.trim())){
@@ -113,8 +114,8 @@ async function preparedArguments({prisma,message,context,provided}){
  // Any new caller detail, correction, question, refusal or incomplete answer invalidates preparation.
  const suffix=h.slice(length);
  const recap=suffix.findIndex(r=>r.role==='assistant'&&/is that (right|correct)[?.]?$/i.test(r.content.trim()));
- if(recap<0||suffix[recap+1]?.role!=='user'||!YES.test(suffix[recap+1].content.trim()))throw fail('notification_record_recap_required');
- if(suffix.some(r=>r.role==='user'&&!sendApproval(r.content.trim())))throw fail('notification_record_prepare_required');
+ if(recap<0||suffix[recap+1]?.role!=='user'||!recapApproval(suffix[recap+1].content.trim()))throw fail('notification_record_recap_required');
+ if(suffix.some((r,i)=>r.role==='user'&&i!==recap+1&&!sendApproval(r.content.trim())))throw fail('notification_record_prepare_required');
  for(const k of FIELDS)if(provided[k]!==undefined&&provided[k]!==row.prepared.args[k])throw fail('notification_record_fields_changed');
  return {args:{...row.prepared.args},revision:row.revision};
 }

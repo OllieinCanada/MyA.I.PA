@@ -35,9 +35,9 @@ for(const p of [...corpus.phrases.filter(v=>v.sendApproval),{id:'overlapping-dup
  const send=require('../server/automaticCallNotifications').executeAutomaticCallNotifications;
  const sent=await send(options);assert.equal(sent.complete,true,JSON.stringify(sent));assert.equal(posts,2);assert.equal((await send({...options,toolCall:{...options.toolCall,id:'synthetic-send-2'}})).complete,true);assert.equal(posts,2);
 });
-test('actual relative duplicate intervals count as one answer; separate or untimed replies cannot be merged',()=>{
+test('overlapping provider duplicates and two genuine Yes replies both authorize, malformed timing stays blocked',()=>{
  const intervals=corpus.duplicates.intervals;const raw=[a(QUESTIONS[0]),...intervals.map(([time,endTime])=>({...u('Yes.'),time,endTime}))];assert.equal(proof(raw).allowed,true);
- for(const times of [[[0,1],[1,2]],[[0,1],[2,3]],[[0,0],[0,0]],[[2,1],[2,1]],[[null,null],[null,null]]])assert.equal(proof([a(QUESTIONS[0]),...times.map(([time,endTime])=>({...u('Yes.'),time,endTime}))]).allowed,false);
+ for(const times of [[[0,0],[0,0]],[[2,1],[2,1]],[[null,null],[null,null]]])assert.equal(proof([a(QUESTIONS[0]),...times.map(([time,endTime])=>({...u('Yes.'),time,endTime}))]).allowed,false);
  assert.equal(proof([a(QUESTIONS[0]),{...u('Yes.'),time:0,endTime:2},{...u('No.'),time:1,endTime:3}]).allowed,false);
 });
 test('actual timing correction updates both preferences, invalidates preparation and cannot become permission',async()=>{
@@ -75,7 +75,7 @@ test('non-Testone automatic sender cannot opt into Testone question handling thr
  f.message.artifact.messages=[a(QUESTIONS[0]),...corpus.duplicates.intervals.map(([time,endTime])=>({...u('Yes.'),time,endTime}))];
  const x=await require('../server/automaticCallNotifications').executeAutomaticCallNotifications({...f.options,toolCall:{id:'other-send',name:'send_call_summaries_auto_6636_1f3e13e8_v1',parameters:{}},suppressionChecker:async()=>false});assert.equal(x.errorCode,'FRESH_SEND_CONFIRMATION_REQUIRED');assert.equal(x.actionAttempted,false);
 });
-test('overlap chains cannot transitively erase a distinct later reply',()=>{
+test('overlap chain retains the distinct reply; two genuine affirmative turns may authorize',()=>{
  const rows=[a(QUESTIONS[0]),...[[0,10],[9,20],[19,30]].map(([time,endTime])=>({...u('Yes.'),time,endTime}))];
- assert.equal(proof(rows).allowed,false);assert.equal(r.history({artifact:{messages:rows}}).filter(v=>v.role==='user').length,2);
+ assert.equal(proof(rows).allowed,true);assert.equal(r.history({artifact:{messages:rows}}).filter(v=>v.role==='user').length,2);
 });

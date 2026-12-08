@@ -2,7 +2,7 @@
 
 Run `npm run test:testone-phrases`. These are offline receiver/record tests with synthetic databases and transports. They never call Vapi, Twilio, Render or a production database.
 
-The fixture selects non-identifying phrases from three final provider transcripts. Call aliases A/B/C are mapped to retained evidence privately, outside this repository. Addresses, caller names and phone numbers are synthetic. Added controls are explicitly labelled. Final transcripts are **not** proof of what a historical webhook received. The live audit for call B proved clear approval and an unrecognized question; it did not retain the original question text. These tests do not establish that call's exact root cause or a cellular diagnosis.
+The fixture selects non-identifying phrases from four final provider transcripts. Call aliases A/B/C/D are mapped to retained evidence privately, outside this repository. Addresses, caller names and phone numbers are synthetic. Added controls are explicitly labelled. Final transcripts are **not** proof of what a historical webhook received. The live audit for call B proved clear approval and an unrecognized question; it did not retain the original question text. These tests do not establish that call's exact root cause or a cellular diagnosis.
 
 | Pattern / phrase | Origin | Expected outcome | Automated coverage |
 | --- | --- | --- | --- |
@@ -16,7 +16,10 @@ The fixture selects non-identifying phrases from three final provider transcript
 | “Yes. I want a ceiling fan fixed.” / garage-wiring request | Calls A/B | An initial yes plus a new request is not permission | Corpus guard |
 | “I'll look”, “No. Ceiling pan.” | Call C transcript | Do not manufacture permission from partial or ambiguous transcription | Corpus guard; semantic clarification still needs voice review |
 | Duplicate “Yes.” events with positive overlapping provider intervals | Call A, relative timing preserved | Count an identical repeated provider event once in Testone; retain original evidence indexes | Normalizer + automatic sender + intake history |
-| Separate, boundary-touching, chained-overlap, missing, zero-length or reversed intervals | Synthetic controls | Do not merge user turns; do not erase a later no/correction | Negative normalizer controls |
+| Two genuinely spoken “Yes.” replies after the same complete text question | Call D, protected incoming history and caller confirmation | Accept at most two plain Yes replies; preserve indexes, reject a third reply or intervening correction/assistant speech; caller identity and raw-source consistency remain required | Prepared sender, zero-effects controls, dispatch fence |
+| “Yeah. That works.” | Call D, retained provider transcript | Accept as recap only; do not treat it as text permission or number confirmation | Prepared sender + separate permission controls |
+| Malformed timing, source conflicts, refusal/correction, three genuine Yes turns | Synthetic controls | Do not manufacture consent; overlap deduplication remains separate from accepting two genuine affirmative turns | Negative normalizer controls |
+| Rejected recap | Call D, exact tool result | Return recap-specific recovery; ask for recap confirmation before asking text permission again | Structured recovery assertions |
 | “Go ahead.” | Synthetic control | Valid after a complete send question; not a number-suitability answer | Corpus + automatic sender |
 | “Yes, but change the address.”, “Don't text me.”, “Wait.” | Synthetic controls | No capture or provider action | Guard + automatic sender |
 | “No preference.”, “Whenever.”, “I don't know.” | Synthetic controls | Optional preference declined only in its own question context | Timing record |

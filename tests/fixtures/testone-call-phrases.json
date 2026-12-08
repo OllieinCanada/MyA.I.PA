@@ -24,7 +24,8 @@
     {"id":"no-preference","origin":"synthetic-control","text":"No preference.","sendApproval":false,"intakeApproval":false},
     {"id":"unknown-time","origin":"synthetic-control","text":"I don't know.","sendApproval":false,"intakeApproval":false},
     {"id":"preference-exception","origin":"synthetic-control","text":"No preference, except call me after six.","sendApproval":false,"intakeApproval":false},
-    {"id":"uncertain-with-time","origin":"synthetic-control","text":"I don't know the exact time, but call me after six.","sendApproval":false,"intakeApproval":false}
+    {"id":"uncertain-with-time","origin":"synthetic-control","text":"I don't know the exact time, but call me after six.","sendApproval":false,"intakeApproval":false},
+    {"id":"recap-that-works","origin":"actual-call","source":"call-D","text":"Yeah. That works.","sendApproval":false,"intakeApproval":false,"recapApproval":true}
   ],
   "duplicates": {"origin":"actual-call-relative-timing","source":"call-A","text":"Yes.","intervals":[[68780,69179.98999023438],[68840.00390625,69240]]}
 }
