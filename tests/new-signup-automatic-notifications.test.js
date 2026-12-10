@@ -158,4 +158,5 @@ for(const question of ['Which city or town is that in?','Could you spell the cit
   toolCall:{id:'clarification-send',name:context.automaticSignupToolName,parameters:{requestType:'message',name:'Fixture Caller',message:'Callback',pricingDiscussed:false}},
   captureRequest:async()=>{throw Error('must not capture');},fetchImpl:async()=>{sends++;throw Error('must not send');}});
  assert.equal(result.actionAttempted,false);assert.equal(result.complete,false);assert.equal(sends,0);
+ assert.equal(result.needsClarification,true);assert.equal(result.errorCode,'FRESH_SEND_CONFIRMATION_REQUIRED');
 });
