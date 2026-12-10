@@ -166,7 +166,7 @@
     "server/testoneTextConsent.js": "92311804a430ed9b7e34aff47f1e5c626aa3b8761b67beb65e8bd30b03dd44af",
     "server/testoneRequestRecord.js": "2ba2e64d90bdf370418bc8dfe42b1d54543f63a72056555ec0b0c0a5f1dfd27d",
     "server/testonePermissionHistory.js": "55beb11ccc41ef679d4463b92fca6f58102b6269945c86baf5531680a250f359",
-    "server/testoneIntakeRecovery.js": "7fe49e4232823a9e426b8ae617d1eaa3c82b850a9e5d0855715855081ac4980a"
+    "server/testoneIntakeRecovery.js": "4e63f574e60b028e8265aecf617d21c96521ac89dccabf3c6a7e2f5763007f94"
   },
   "signupReceiptHardeningContinuation": {
     "baseRelease": "ab5d61a7d7403205a93eb34e146cd74e49635fbe",

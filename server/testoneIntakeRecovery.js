@@ -42,8 +42,11 @@ function jobScope(fields, history) {
   if (fields.requestType === 'message' || !/\bceiling\b/i.test(fields.jobDetails || '')) return 'clear';
   const callers = history.filter(r => r.role === 'user');
   // A generated "fan" or "patch" is not caller evidence. Keep ambiguous work pending.
-  const electrical = /\b(fan|light|fixture|wiring|wire|electrical|outlet|socket|switch)\b/i;
-  const explicitElectrical = callers.some(r => electrical.test(r.content) && !/\b(no|not|isn['’]?t|without)\b.*\b(fan|light|fixture|electrical)\b/i.test(r.content));
+  const electrical = /\b(fans?|lights?|fixtures?|fittings?|wiring|wires?|electrical|outlets?|sockets?|switch(?:es)?)\b/i;
+  // "No power to the fan" and "not working, the fan" describe symptoms.
+  // Remove only an explicitly negated object, not everything after a negation.
+  const negatedObject = /\b(?:not|isn['’]?t|no)\s+(?:(?:a|an|the)\s+)?(?:ceiling\s+)?(?:fans?|lights?|fixtures?|fittings?)\b|\bwithout\s+(?:any\s+)?electrical\s+work\b/ig;
+  const explicitElectrical = callers.some(r => electrical.test(r.content.replace(negatedObject, ' ')));
   const nonElectrical = /\b(patch|plaster|drywall|paint|roof|hole)\b/i;
   if (nonElectrical.test(fields.jobDetails) && !electrical.test(fields.jobDetails)) return 'clarify';
   return electrical.test(fields.jobDetails) && explicitElectrical ? 'clear' : 'clarify';

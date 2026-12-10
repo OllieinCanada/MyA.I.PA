@@ -122,6 +122,15 @@ test('explicit non-electrical patching stays unresolved as an electrical job; a 
   f.say('Please leave the team a message about the drywall instead.'); x = await f.run('update', {requestType: 'message', message: 'Caller asks about ceiling drywall'});
   assert.equal(x.intakeRecovery.jobScope, 'clear'); assert.equal(x.nextField, 'bestCallbackTime');
 });
+for (const text of ['No power to the ceiling fan.', 'It is not working, the ceiling fan.', 'My ceiling fans are broken.', 'The ceiling lights need repair.']) test('clear electrical objects and negative symptoms stay understood: ' + text, async () => {
+  const f = fixture(); f.say(text); const x = await f.run('update', {...job, jobDetails: text, city: 'Fixture Town'});
+  assert.equal(x.intakeRecovery.jobScope, 'clear'); assert.equal(x.nextField, 'preferredStartDate'); assert.notEqual(x.nextQuestion, recovery.FIXTURE_QUESTION);
+});
+test('negating the fan does not manufacture electrical fixture evidence', async () => {
+  const f = fixture(); f.say('It is not the ceiling fan. The ceiling needs a patch.');
+  const x = await f.run('update', {...job, jobDetails: 'Ceiling fan repair', city: 'Fixture Town'});
+  assert.equal(x.intakeRecovery.jobScope, 'clarify'); assert.equal(x.nextQuestion, recovery.FIXTURE_QUESTION);
+});
 test('legacy record mode and unrelated routes do not gain recovery behavior', async () => {
   const f = fixture({legacy: true}); f.say('The ceiling needs a patch.'); const x = await f.run('update', {...job, jobDetails: 'Ceiling patch repair'});
   assert.equal(x.intakeRecovery, undefined); assert.equal(x.nextQuestion, null);
