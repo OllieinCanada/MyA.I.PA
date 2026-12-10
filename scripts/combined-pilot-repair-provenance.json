@@ -205,7 +205,7 @@
     "server/signupActivationSave.js": "ba9c565929bcee0654ccf4acc30be98d38162c7ff68b24a599806dda70177700",
     "server/signupActivationPreview.js": "e2d774ff038bc2195d09a23c4daa63bfa5cc44be840fe60bbdf9399320611f3a",
     "server/automaticAssistantConnectionPlan.js": "42004ce088feb539426b3bc52fcf736d2fcd9e742fde87b2e7df1acdd3c039a3",
-    "server/serviceIntakePrompt.js": "dc6816d26d4fd9cb8b6fb788bc3dfeb138657d091476b3d1f19524e5c8bfb746",
+    "server/serviceIntakePrompt.js": "1804a159f38e2745c3089dd80502534ef3f9e26c2586f7eb90424f781d8702eb",
     "server/confirmationConversationPolicy.js": "fbaaeccc26c0bd150453a84438e295c04d4a21409a0de843d2c31406d4527188",
     "server/incidentInvestigationBridge.js": "06b9d43752e95c2bccedefd78350a662c5483ef107a9eb5e041eefbbdfd0eb3b",
     "server/operationalErrorClassifier.js": "198553dfc0679b1bb1293a01099124706b1069923a0643651173b49c82fb5365",
@@ -247,7 +247,7 @@
     "server/newSignupAutomaticNotifications.js": "e9a53edca8972d24ad32af72dfe26dd4f7b02aca9965621ced9c9f9d7e67674b",
     "server/automaticConfirmationPrompt.js": "3e86007f4afd3bc338ba4c4c0925b73f098a9235d51f7391179d6506bf28495e",
     "server/combinedCallConfirmation.js": "4576efbf411b92ebed8a0142ebb631424bc606dc6b4da5b8c25b60bd79a6ace0",
-    "server/signupAssistantVerification.js": "2b7715b55961f24d3a1e9c903fa001c6a93d26abafd9cf1ffd8aa8c7997f2c13",
+    "server/signupAssistantVerification.js": "7b4ceeb901c18aed1ecae5c73f2b0eae6cea1cb9beb7577a59a90ae86f90532a",
     "server/automaticCallbackConfirmation.js": "bb60c714342b6cccbbc4168ab3d375a6cb59d95762589ced4080bfd7b7ae8efd",
     "server/runtimeIncidentStore.js": "43e4285733d1254f3b3f731357b3a85192654371c36632aa384d000ae2777f7e",
     "server/confirmationDecisionDiagnostics.js": "508bbe26f33e1f4a7cb69b06bc2e9dcf9bb2251f7e47d04d2a608abbc1296b19",
@@ -353,5 +353,14 @@
   "testoneIntakeRecoveryContinuation": {
     "baseRelease": "db639595f25bebd903f2bcb87429d7cbf23c793a",
     "scope": "Candidate Testone-only inline city/fixture instructions and bounded durable clarification state. Exact candidate bytes require fresh SQL/HTTP/full CI. Historical provenance stays unchanged. No live dialogue, delivery, deployment or release approval implied."
+  },
+  "signupNaturalIntakeContinuation": {
+    "baseHead": "770e45863d565e748bdbccab52bea317526ae38e",
+    "scope": "Shared signup intake instructions and exact previous-template receipt verification",
+    "updatedCurrentSources": [
+      "server/serviceIntakePrompt.js",
+      "server/signupAssistantVerification.js"
+    ],
+    "liveDialogueVerified": false
   }
 }

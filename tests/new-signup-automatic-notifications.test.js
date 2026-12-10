@@ -113,3 +113,50 @@ test('residential automatic prompt and receipt verification remain idempotent ac
  assert.equal(again.reused,true);
  assert.equal(assessSignupAssistantContentWithReceipt({expectedConfig:f.config,liveAssistant:f.live,durableReceipt:{data:f.receipt},assistantId:f.live.id}).passed,true);
 });
+
+test('fresh automatic signup provisions natural fixture and city instructions without changing tool or consent authority',async()=>{
+ const f=fixture();const before=structuredClone(f.live);
+ await provisionNewSignupAutomaticNotifications(f.options);
+ const text=f.live.model.messages[0].content;
+ for(const rule of ['Do you mean a ceiling fan or light fitting, or the ceiling itself?',
+  'Missing is different from unclear','spelling at most once','postal-code clarification at most once',
+  'Never repeat an issued spelling question','Current hazards always take priority',
+  'Finish the entire permission question','Is that right, and may I text the team and send your confirmation to'])assert.ok(text.includes(rule),rule);
+ assert.deepEqual(f.live.voice,before.voice);assert.equal(f.live.model.tools.length,1);
+ assert.equal(f.live.model.tools[0].function.name,toolName(f.live.id,f.signup.twilioPhoneNumber));
+ assert.equal(text.includes('manage_testone_request'),false);
+ assert.equal((await provisionNewSignupAutomaticNotifications({...f.options,assistant:f.live})).reused,true);
+});
+
+for(const combined of [true,false])test('receipt verification preserves the exact pre-natural-intake automatic template: combined='+combined,()=>{
+ const f=fixture();const {automaticExpectedConfig}=require('../server/newSignupAutomaticNotifications');
+ const {legacyIntakeAssistant}=require('../server/serviceIntakePrompt');
+ const old=legacyIntakeAssistant(automaticExpectedConfig(f.config,f.live.id,f.signup.twilioPhoneNumber,{combined}));
+ const input={expectedConfig:structuredClone(f.config),liveAssistant:structuredClone({...old,id:f.live.id}),durableReceipt:{data:structuredClone(f.receipt)},assistantId:f.live.id};
+ const before=JSON.stringify(input);let result=assessSignupAssistantContentWithReceipt(input);
+ assert.equal(result.passed,true);assert.equal(result.verificationSource,'durable_legacy_automatic_signup_receipt');assert.equal(JSON.stringify(input),before);
+ for(const mutate of [x=>x.liveAssistant.model.messages[0].content+=' Unexpected instruction.',
+  x=>x.liveAssistant.model.messages[0].content=x.liveAssistant.model.messages[0].content.replace('Synthetic Electric 7','Other business'),
+  x=>x.liveAssistant.model.messages[0].content=x.liveAssistant.model.messages[0].content.replace('Never infer a city','You may infer a city'),
+  x=>x.durableReceipt.data.status='running',x=>x.durableReceipt.data.result.assistantId='another-assistant',
+  x=>x.liveAssistant.voice.voiceId='Different Voice']){
+  const changed=structuredClone(input);mutate(changed);assert.equal(assessSignupAssistantContentWithReceipt(changed).passed,false);
+ }
+});
+
+for(const question of ['Which city or town is that in?','Could you spell the city for me?',
+ 'Could you give the postal code to help clarify the city?', 'Do you mean a ceiling fan or light fitting, or the ceiling itself?'])test('signup clarification yes never authorizes either text: '+question,async()=>{
+ const f=fixture();await provisionNewSignupAutomaticNotifications(f.options);let sends=0;
+ const context={businessId:7,businessName:f.signup.businessName,assistantId:f.live.id,phoneNumberId:f.signup.vapiPhoneNumberId,
+  from:f.signup.twilioPhoneNumber,owner:f.signup.ownerPhone,eligible:true,automaticSignupEnrolled:true,signupAttemptId:f.signup.signupAttemptId,
+  automaticSignupToolName:toolName(f.live.id,f.signup.twilioPhoneNumber)};
+ const result=await executeAutomaticCallNotifications({prisma:f.db.db,authenticated:true,readContext:async()=>context,
+  env:{SMS_AUTOMATIC_NOTIFICATION_ENABLED:'true',SMS_NOTIFICATION_DISPATCH_ENABLED:'true',TWILIO_ACCOUNT_SID:'AC'+'0'.repeat(32),TWILIO_AUTH_TOKEN:'INERT'},
+  suppressionChecker:async()=>false,message:{timestamp:Date.now(),toolCallList:[{}],
+   call:{id:'synthetic-clarification',assistantId:f.live.id,phoneNumberId:f.signup.vapiPhoneNumberId,customer:{number:'+19055550999'}},
+   artifact:{messages:[{role:'bot',message:question},{role:'user',message:'Yes.'}]}},
+  toolCall:{id:'clarification-send',name:context.automaticSignupToolName,parameters:{requestType:'message',name:'Fixture Caller',message:'Callback',pricingDiscussed:false}},
+  captureRequest:async()=>{throw Error('must not capture');},fetchImpl:async()=>{sends++;throw Error('must not send');}});
+ assert.equal(result.actionAttempted,false);assert.equal(result.complete,false);assert.equal(sends,0);
+ assert.equal(result.needsClarification,true);assert.equal(result.errorCode,'FRESH_SEND_CONFIRMATION_REQUIRED');
+});

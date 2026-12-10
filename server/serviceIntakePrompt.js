@@ -1,7 +1,9 @@
 const { confirmationConversationPolicy } = require('./confirmationConversationPolicy');
 const MARKER = '## MYAIPA CONFIRMED SERVICE INTAKE';
 const END = '## END MYAIPA CONFIRMED SERVICE INTAKE';
-const INTAKE_POLICY = `${MARKER}
+// Keep the previous managed bytes for receipt-bound compatibility only. New
+// provisioning and migrations always use INTAKE_POLICY below.
+const LEGACY_INTAKE_POLICY = `${MARKER}
 PRICING BEFORE ROUTINE INTAKE:
 - For an ordinary service call, repair or maintenance request, first explain the owner's selected statements from the verified Pricing section. Use the saved amounts exactly, including selected visit fee, hourly labour, assessment and parts policy. Never substitute defaults or change an unusual saved price.
 - If any service/repair pricing statement is selected, ask exactly: "Would you like to continue?" and wait before routine intake. A yes here is pricing agreement only, not permission to send notifications.
@@ -26,6 +28,38 @@ ${confirmationConversationPolicy('draft')}
 - Phone tools cannot send texts. An authenticated human must review exact recipients and content and approve separately. Never claim current spoken consent or a guaranteed response time. Missing or delayed speech cannot be excluded by waiting.
 ${END}`;
 
+const consentStart = 'CURRENT DRAFT CONSENT AND CLARIFICATION:';
+const LEGACY_INTAKE_PREFIX = LEGACY_INTAKE_POLICY.slice(0, LEGACY_INTAKE_POLICY.indexOf(consentStart));
+const NATURAL_INTAKE_RULES = `UNDERSTAND THE REQUEST BEFORE ROUTINE PRICING:
+- Reuse facts already supplied. "Fixed", "fix", "repair" or "not working" already establishes repair intent; do not ask installation versus repair again. Negative symptoms such as "no power to the fan" do not mean the caller ruled out the fan.
+- Preserve the object of the work, not just its location. On an electrical call, never turn "ceiling fan" into ceiling, drywall or patching. If transcription leaves only "ceiling fixed", "ceiling pan" or an uncertain "batch", ask once: "Do you mean a ceiling fan or light fitting, or the ceiling itself?" Clarify this before routine pricing. Never guess "fan" or "patch". A vague yes to this choice does not resolve it; pause if still unclear.
+- A clearly stated fixture repair needs no extra routing question. Check safety, then explain the saved matching repair prices once; ask what is wrong only if the symptom is missing. Current hazards always take priority over clarification and pricing.
+- Follow this business's verified trade and services. Do not assume every business does electrical work. If the clarified request is outside the saved services, explain that scope and offer a general message if the caller wants one, without quoting unrelated rates or inventing a service. A general message still requires the current workflow's recap and permission.
+`;
+const oldLocation = '- For work at a location, collect street address AND city. If the city is unclear or was not stated, ask: "Which city or town is that in?" Read an uncertain street or city back and wait for correction. Never infer a city from the service area, a directional phrase, an address fragment or a guess.';
+const naturalLocation = '- For work at a location, collect street address AND city. Missing is different from unclear: after a street-only answer, ask normally: "Which city or town is that in?" If both were already supplied, reuse them. Accept a clearly supplied city, including unfamiliar names, without demanding spelling. Read an uncertain candidate back once for confirmation. Only after normal clarification fails, offer spelling at most once, then postal-code clarification at most once. A postal code is only a clue, not a verified city or permission to invent a lookup. If still unclear, explain that the location cannot be confirmed and pause or offer the business\'s saved contact route. Never repeat an issued spelling question, even when earlier assistant transcript text arrives late. A partial transcript is not a new answer; let the caller finish. Never infer a city from the service area, caller ID, a directional phrase, an address fragment or a guess.';
+const INTAKE_PREFIX = LEGACY_INTAKE_PREFIX.replace(`${MARKER}\n`, `${MARKER}\n${NATURAL_INTAKE_RULES}`)
+  .replace('For an ordinary service call, repair or maintenance request, first explain', 'Once the request type and work object are clear and within the saved services, for an ordinary service call, repair or maintenance request, explain')
+  .replace(oldLocation, naturalLocation);
+const INTAKE_POLICY = INTAKE_PREFIX + LEGACY_INTAKE_POLICY.slice(LEGACY_INTAKE_PREFIX.length);
+
+// Reconstruct only the exact previous managed intake prefix, including an
+// automatic template's different consent suffix. Never accept arbitrary old
+// prompt text or remove business facts from a content comparison.
+function legacyIntakeAssistant(assistant) {
+  const messages = assistant?.model?.messages;
+  if (!Array.isArray(messages)) return assistant;
+  return {...assistant, model: {...assistant.model, messages: messages.map(message => {
+    if (message.role !== 'system' || typeof message.content !== 'string') return message;
+    for (const automatic of [false, true]) {
+      const prefix = value => automatic ? value.replaceAll('permission to save a draft', 'permission to submit the request') : value;
+      if (message.content.split(prefix(INTAKE_PREFIX)).length === 2)
+        return {...message, content: message.content.replace(prefix(INTAKE_PREFIX), prefix(LEGACY_INTAKE_PREFIX))};
+    }
+    return message;
+  })}};
+}
+
 // Remove only known retired execution instructions. Preserve business facts,
 // prices, safety, voice, privacy, scope and unrelated custom instructions.
 function consolidateServicePrompt(value) {
@@ -38,4 +72,4 @@ function consolidateServicePrompt(value) {
   return `${text.trimEnd()}\n\n${INTAKE_POLICY}`;
 }
 
-module.exports = { INTAKE_POLICY, consolidateServicePrompt };
+module.exports = { INTAKE_POLICY, LEGACY_INTAKE_POLICY, legacyIntakeAssistant, consolidateServicePrompt };
