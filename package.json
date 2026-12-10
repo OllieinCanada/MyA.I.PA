@@ -243,7 +243,7 @@
     "deploy:vapi-call-quality": "node scripts/deploy-vapi-call-quality.js",
     "rollout:vapi-signup-policy": "node scripts/rollout-signup-assistant-policy.js",
     "check:vapi-signup-policy": "node scripts/check-signup-policy-rollout.js",
-    "test:vapi-signup-policy": "node --test tests/rollout-signup-assistant-policy.test.js tests/repair-signup-speech.test.js tests/refresh-vapi-job-type.test.js tests/composite-call-notifications.test.js tests/signup-speech-policy.test.js tests/residential-electrical-conversation.test.js",
+    "test:vapi-signup-policy": "node --test tests/rollout-signup-assistant-policy.test.js tests/repair-signup-speech.test.js tests/refresh-vapi-job-type.test.js tests/composite-call-notifications.test.js tests/signup-speech-policy.test.js tests/residential-electrical-conversation.test.js tests/service-intake-prompt.test.js tests/new-signup-automatic-notifications.test.js tests/signup-assistant-verification.test.js",
     "deploy:vapi-electrician-playbook": "node scripts/deploy-vapi-electrician-playbook.js",
     "deploy:vapi-webhook-security": "node scripts/deploy-vapi-webhook-security.js",
     "rollback:vapi-webhook-security": "node scripts/rollback-vapi-webhook-security.js",

@@ -139,9 +139,13 @@ function assessSignupAssistantContentWithReceipt({
   // from the same current business facts. A prompt upgrade must not disable an
   // existing assistant or trust an arbitrary stored/model-provided fingerprint.
   if (automatic) {
-    const legacyExpected = require('./newSignupAutomaticNotifications').automaticExpectedConfig(originalExpectedConfig, expectedAssistantId, result.assignedPhone, {combined:false});
-    const legacyAssessment = assessSignupAssistantContent({expectedConfig:legacyExpected,liveAssistant});
-    if (legacyAssessment.passed) return {...legacyAssessment,verificationSource:'durable_legacy_automatic_signup_receipt'};
+    const {automaticExpectedConfig} = require('./newSignupAutomaticNotifications');
+    const {legacyIntakeAssistant} = require('./serviceIntakePrompt');
+    const separateExpected = automaticExpectedConfig(originalExpectedConfig, expectedAssistantId, result.assignedPhone, {combined:false});
+    for (const legacyExpected of [separateExpected, legacyIntakeAssistant(expectedConfig), legacyIntakeAssistant(separateExpected)]) {
+      const legacyAssessment = assessSignupAssistantContent({expectedConfig:legacyExpected,liveAssistant});
+      if (legacyAssessment.passed) return {...legacyAssessment,verificationSource:'durable_legacy_automatic_signup_receipt'};
+    }
   }
   const receiptVerified = (
     !automatic && receiptData.status === "completed"
