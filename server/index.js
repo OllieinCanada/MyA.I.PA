@@ -11,6 +11,7 @@ const { rejectCompressedRequests } = require('./requestSecurity');
 const { dispatchHandler: notificationDispatchHandler, dispatchReadinessHandler } = require('./smsNotificationDispatch');
 const testoneRequestRecord = require('./testoneRequestRecord');
 const {permissionHistory:testonePermissionHistory,configureAssistant:configureTestonePermissionHistory}=require('./testonePermissionHistory');
+const {configureAssistant:configureTestoneIntakeRecovery}=require('./testoneIntakeRecovery');
 const { executeAutomaticCallNotifications, SUMMARY_TOOL: AUTOMATIC_SUMMARY_TOOL } = require('./automaticCallNotifications');
 const { createAutomaticNotificationContextReader } = require('./automaticNotificationContext');
 const { automaticNotificationAlert, listNotificationOutcomeAlerts } = require('./notificationOutcomes');
@@ -9430,11 +9431,11 @@ async function handleTrialAssistantRequest(message, guard) {
     return { error: "This phone assistant is temporarily unavailable. Please try again later." };
   }
   return {
-    assistant: configureTestonePermissionHistory(sanitizeTransientAssistant(config.assistantSnapshot, {
+    assistant: configureTestoneIntakeRecovery(configureTestonePermissionHistory(sanitizeTransientAssistant(config.assistantSnapshot, {
       maxDurationSeconds: decision.allowanceSeconds,
       serverUrl: TRIAL_USAGE_GATE_WEBHOOK_URL,
       serverSecret: getVapiWebhookSecret(),
-    }),config),
+    }),config),config),
   };
 }
 

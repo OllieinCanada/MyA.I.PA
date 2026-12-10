@@ -4,6 +4,7 @@ const crypto=require('node:crypto');
 const {acceptsConfirmation}=require('./callConfirmation');
 const {TARGET,MODE,isTargetCall,missingIntake}=require('./testoneTextConsent');
 const {requestFields}=require('./confirmedCallRequest');
+const intakeRecovery=require('./testoneIntakeRecovery');
 const TOOL='manage_testone_request',MARKER='TESTONE REQUEST RECORD V4';
 const hash=x=>crypto.createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const keyFor=call=>'testone-intake:v1:'+hash(call.id);
@@ -66,8 +67,9 @@ function missing(fields,number,timing){let list=missingIntake(fields);if(!fields
  if(fields.requestType==='message'){if(!fields.message?.trim())list.push('message');}
  else for(const k of ['jobDetails','streetAddress','city'])if(!fields[k]?.trim())list.push(k);
  if(typeof fields.pricingDiscussed!=='boolean')list.push('pricingDiscussed');if(!number)list.push('callbackNumber');if(timing)for(const key of Object.keys(TIMING_QUESTIONS))if(!['answered','declined','not_applicable'].includes(timing[key]))list.push(key);return [...new Set(list)];}
-function reply(row,message){const number=numberConfirmed(message),timing=timingProgress(row,message),pending=missing(row.fields,number,timing);return{ok:true,actionAttempted:false,revision:row.revision,fields:row.fields,...(timing?{timing,nextQuestion:timing[pending[0]]==='not_asked'?TIMING_QUESTIONS[pending[0]]||null:null}:{}),callbackNumberConfirmed:number,missingFields:pending,nextField:pending[0]||null,ready:!pending.length,prepared:!!row.prepared,...(row.prepared?{submissionArguments:row.prepared.args}:{}),
- instruction:timing&&pending.length&&timing[pending[0]]==='asked'?'This timing question was already asked. Save the answer if supplied; otherwise let the caller finish or clarify once. Do not repeat the question.':pending.length?'Ask only the next missing item. Preserve collected answers; do not restart completed questions.':'Intake facts are present. Prepare before recap and notification permission. Optional timing stays Not provided unless the caller supplies a separate preference.'};}
+function pendingFor(row,message){const pending=missing(row.fields,numberConfirmed(message),timingProgress(row,message));if(row.intakeRecoveryMode&&intakeRecovery.scopeFor(row,history(message))!=='clear'&&!pending.includes('jobDetails'))pending.unshift('jobDetails');return pending;}
+function reply(row,message,recoveryQuestion){const number=numberConfirmed(message),timing=timingProgress(row,message),pending=pendingFor(row,message),recovery=intakeRecovery.status(row,history(message),pending),bounded=recovery&&(recovery.field==='city'||recovery.jobScope!=='clear');return{ok:true,actionAttempted:false,revision:row.revision,fields:row.fields,...(timing?{timing,nextQuestion:timing[pending[0]]==='not_asked'?TIMING_QUESTIONS[pending[0]]||null:null}:{}),...(recovery?{intakeRecovery:recovery}:{}),...(bounded?{nextQuestion:recoveryQuestion??null}:{}),callbackNumberConfirmed:number,missingFields:pending,nextField:pending[0]||null,ready:!pending.length,prepared:!!row.prepared,...(row.prepared?{submissionArguments:row.prepared.args}:{}),
+ instruction:bounded?intakeRecovery.instruction(recovery):timing&&pending.length&&timing[pending[0]]==='asked'?'This timing question was already asked. Save the answer if supplied; otherwise let the caller finish or clarify once. Do not repeat the question.':pending.length?'Ask only the next missing item. Preserve collected answers; do not restart completed questions.':'Intake facts are present. Prepare before recap and notification permission. Optional timing stays Not provided unless the caller supplies a separate preference.'};}
 function scope(context,call){return hash([context,call.id,call.customer?.number]);}
 function assertAccess({authenticated,message,context,env,toolCall}){
  if(authenticated!==true||!enabled(context,message?.call)||context.eligible!==true||context.assistantId!==message.call.assistantId||context.phoneNumberId!==message.call.phoneNumberId||!/^\+[1-9]\d{7,14}$/.test(message.call.customer?.number||'')||env.SMS_AUTOMATIC_NOTIFICATION_ENABLED!=='true'||env.SMS_NOTIFICATION_DISPATCH_ENABLED!=='true')throw fail('notification_record_scope_refused');
@@ -85,14 +87,16 @@ async function execute({prisma,authenticated,message,toolCall,readContext,env=pr
  if(!/\b(call me|callback|call back)\b/i.test(utterance)&&!/(when|what time|good time|prefer).*(call|callback)|call.*(when|what time)/i.test(question))throw fail('notification_record_callback_preference_unproven');
  }
  return await locked(prisma,message.call,async tx=>{
- const key=keyFor(message.call),saved=await tx.runtimeStore.findUnique({where:{key}});let row=saved?.data||{version:1,scope:scope(context,message.call),revision:0,expiresAt:Date.now()+3600000,fields:context.timingQuestionsMode?{}:{preferredStartDate:'Not provided',bestCallbackTime:'Not provided'},...(context.timingQuestionsMode?{timingMode:true,timing:{preferredStartDate:'not_asked',bestCallbackTime:'not_asked'}}:{}),operations:[],prepared:null};
+ const key=keyFor(message.call),saved=await tx.runtimeStore.findUnique({where:{key}});let row=saved?.data||{version:1,scope:scope(context,message.call),revision:0,expiresAt:Date.now()+3600000,fields:context.timingQuestionsMode?{}:{preferredStartDate:'Not provided',bestCallbackTime:'Not provided'},...(context.timingQuestionsMode?{timingMode:true,timing:{preferredStartDate:'not_asked',bestCallbackTime:'not_asked'}}:{}),...(context.intakeRecoveryMode?{intakeRecoveryMode:true,intakeRecovery:{}}:{}),operations:[],prepared:null};
  if(!Number.isFinite(row.expiresAt)||row.expiresAt<Date.now())throw fail('notification_record_expired');
  if(row.scope!==scope(context,message.call))throw fail('notification_record_scope_changed');
  const op=hash([toolCall.id,a]);const oldOp=row.operations.find(x=>x.id===toolCall.id);if(oldOp){if(oldOp.hash!==op)throw fail('notification_record_operation_conflict');return reply(row,message);}
  if(a.action==='inspect'||a.expectedRevision!==row.revision)return{...reply(row,message),ok:a.action==='inspect',errorCode:a.action==='inspect'?null:'notification_record_revision_changed'};
  if(row.revision>=100)throw fail('notification_record_update_limit');
  if(a.action==='update'){row=row.timingMode?{...updateTiming(row,patch,message),prepared:null}:{...row,fields:{...row.fields,...patch},prepared:null};}
- const pending=missing(row.fields,numberConfirmed(message),timingProgress(row,message));
+ if(a.action==='update'&&row.intakeRecoveryMode)row=intakeRecovery.rememberJob(row,history(message));
+ const pending=pendingFor(row,message);let recoveryQuestion;
+ if(a.action==='update'&&row.intakeRecoveryMode){const recovery=intakeRecovery.advance(row,history(message),pending);row=recovery.row;recoveryQuestion=recovery.nextQuestion;}
  if(a.action==='prepare'&&pending.length)return{...reply(row,message),ok:false,errorCode:'notification_record_intake_required'};
  if(a.action==='prepare'){
  const args={...row.fields,workDetailsConfirmed:true,businessName:context.businessName};
@@ -102,7 +106,7 @@ async function execute({prisma,authenticated,message,toolCall,readContext,env=pr
  const fresh=await readContext(message.call);assertAccess({authenticated,message,context:fresh,env,toolCall});if(scope(fresh,message.call)!==row.scope)throw fail('notification_record_scope_changed');
  row={...row,revision:row.revision+1,operations:[...row.operations,{id:toolCall.id,hash:op}]};
  if(saved)await tx.runtimeStore.update({where:{key},data:{data:row}});else await tx.runtimeStore.create({data:{key,data:row}});
- return{...reply(row,message),...(row.prepared?{submissionArguments:row.prepared.args}:{}),...(row.prepared?{instruction:'Recap only these prepared fields, describing times as preferences. Ask Is that right? Resolve corrections through update and prepare again. Then ask the existing explicit two-text permission question once. Clear approval permits one send.'}:{} )};
+ return{...reply(row,message,recoveryQuestion),...(row.prepared?{submissionArguments:row.prepared.args}:{}),...(row.prepared?{instruction:'Recap only these prepared fields, describing times as preferences. Ask Is that right? Resolve corrections through update and prepare again. Then ask the existing explicit two-text permission question once. Clear approval permits one send.'}:{} )};
  });
  }catch(e){return{ok:false,actionAttempted:false,errorCode:/^notification_/.test(e.code||'')?e.code:'notification_record_unavailable'};}
 }
