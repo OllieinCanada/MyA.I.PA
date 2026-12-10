@@ -87,7 +87,7 @@
   "sha256": {
     "scripts/run-composite-recovery-ci.js": "9a3c2069cb268c25d8add52cbf4884d076cca9a7f4e8db55b9d4ee3d60d4c4ae",
     "scripts/composite-recovery-fixture.js": "46085044ab3ef3df77401c0c7f954691206ea52d5d71893a5f7ed1f02cd1d4e7",
-    "server/index.js": "4321e827c0d4263d64ea920fff5b8b97895ad40a48a3c3eca2639cc00c7c4086",
+    "server/index.js": "58834d916bc535eb1730a0e5435755d79affe9e32e46a527fcaa5abe1432ecfb",
     "server/provisioningRequestTrace.js": "4b417465c2ea5898a9b868b95921e0b07f54cd7de593fc72c39d13e7685b3c4a",
     "server/signupFailureDiagnosis.js": "1894fb8efeeccbeb999923d4430944466dd21e23105a358af8e8007b2d1c7f75",
     "server/signupExecutionEvidence.js": "dc367c0a76623b15cfcca94f609a38445be3e15b23ee65efe58483778b18a25f",
@@ -162,10 +162,11 @@
     "server/runtimeIncidentStore.js": "43e4285733d1254f3b3f731357b3a85192654371c36632aa384d000ae2777f7e",
     "server/confirmationDecisionDiagnostics.js": "508bbe26f33e1f4a7cb69b06bc2e9dcf9bb2251f7e47d04d2a608abbc1296b19",
     "server/callConfirmation.js": "bf2a92ede1a7eb8b8c0a51fdd804a482bde7525eb9409516b2368b82b8f50a56",
-    "server/automaticNotificationContext.js": "445a5af157d27bb70d3c3732a04b668e65c33da10605e367b425c7acb9363ca7",
+    "server/automaticNotificationContext.js": "e931740fd72ab260738e82811446185e5658554aff75caf17f80661dad6db316",
     "server/testoneTextConsent.js": "92311804a430ed9b7e34aff47f1e5c626aa3b8761b67beb65e8bd30b03dd44af",
-    "server/testoneRequestRecord.js": "bfbce4445f5e56ebdad3e52d5a63c298dd16b365f463e10ab0883841e942c472",
-    "server/testonePermissionHistory.js": "55beb11ccc41ef679d4463b92fca6f58102b6269945c86baf5531680a250f359"
+    "server/testoneRequestRecord.js": "2ba2e64d90bdf370418bc8dfe42b1d54543f63a72056555ec0b0c0a5f1dfd27d",
+    "server/testonePermissionHistory.js": "55beb11ccc41ef679d4463b92fca6f58102b6269945c86baf5531680a250f359",
+    "server/testoneIntakeRecovery.js": "7fe49e4232823a9e426b8ae617d1eaa3c82b850a9e5d0855715855081ac4980a"
   },
   "signupReceiptHardeningContinuation": {
     "baseRelease": "ab5d61a7d7403205a93eb34e146cd74e49635fbe",
@@ -258,5 +259,9 @@
       "server/confirmationDecisionDiagnostics.js": "81a4844bde61ab8a250f80e65bc3eb8cb1dd4faaad9e705aa829f83af8228f4a"
     },
     "scope": "Testone transcript-derived phrase corpus, compound affirmative handling, exact overlapping provider-event normalization and constrained optional timing. Historical fixtures and unrelated business paths remain unchanged."
+  },
+  "testoneIntakeRecoveryContinuation": {
+    "baseRelease": "db639595f25bebd903f2bcb87429d7cbf23c793a",
+    "scope": "Candidate Testone-only inline city/fixture instructions and bounded durable clarification state. Exact candidate bytes require fresh SQL/HTTP/full CI. Historical provenance stays unchanged. No live dialogue, delivery, deployment or release approval implied."
   }
 }

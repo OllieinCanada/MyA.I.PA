@@ -1,0 +1,91 @@
+'use strict';
+// Testone's verified v5 inline assistant only. No provider client or send authority.
+const crypto = require('node:crypto');
+const {TARGET, MODE, snapshotMode, isTargetCall} = require('./testoneTextConsent');
+const MARKER = 'TESTONE NATURAL LOCATION AND FIXTURE RECOVERY V6';
+const RECORD = 'TESTONE REQUEST RECORD V4', TIMING = 'TESTONE TIMING QUESTIONS V5';
+const OLD_LOCATION = "- Preserve the caller's address. Never guess a city from caller ID, a nearby town or a similar sound. If street or city is unclear, ask only for that part: 'Could you spell the city for me?' Read back the spelling in ordinary words and wait for confirmation. A correction or another uncertain sound is not resolution. If spelling is still unclear, ask for the postal code to help clarify, without inventing a lookup result. After these two clarification strategies, explain that the location is still unclear and offer to pause or use the business's usual contact route; never submit a guessed address. Do not keep repeating the same question. Read numbers as digits only when useful or requested.";
+const OLD_RECORD = "For a city/street use spelling, read back for confirmation, then postal-code clarification if needed; unresolved required location means pause, not a guessed submission.";
+const LOCATION = "Preserve the caller's street and city wording. Missing is different from unclear: after a street-only answer, ask 'Which city is that in?' normally. Never start by demanding spelling, infer a city from caller ID or a nearby town, or replace an unfamiliar city with a familiar one. Save a clearly supplied city and confirm the full location in the recap. If uncertain, read back the candidate city once for confirmation before treating it as a fact. Use spelling only after normal clarification failed, at most once; then offer postal-code clarification once. A postal code is a clue, not a verified city or permission to invent a lookup. If still unresolved, pause without submitting. Read numbers as digits only when useful or requested.";
+function buildPrompt(source) {
+  if (typeof source !== 'string' || !source.split('\n').includes(RECORD) || !source.split('\n').includes(TIMING)
+    || source.includes(MARKER) || source.split(OLD_LOCATION).length !== 2 || source.split(OLD_RECORD).length !== 2
+    || source.split('## Selected pricing — one explanation').length !== 2 || source.split('## Prepare, recap, permission, submit').length !== 2
+    || !source.endsWith('## END MYAIPA AUTOMATIC CONFIRMATION')) return null;
+  return source.replace(OLD_LOCATION, '- ' + LOCATION).replace(OLD_RECORD, LOCATION)
+    .replace('## Selected pricing — one explanation', `${MARKER}
+## Understand the electrical work before pricing
+- Reuse a clear request type: 'fixed', 'fix', 'repair', 'not working' or a caller's repair answer already establishes repair. Do not ask installation versus repair again. A clearly stated ceiling-fan repair goes straight to the electrical safety check, then the saved repair pricing once; ask what is wrong with the fan only if that detail is missing.
+- Keep the object of the work. Never turn 'ceiling fan' into ceiling, drywall, plaster or patching. If transcription retains only 'ceiling fixed', or produces 'ceiling pan' or an uncertain 'batch', clarify once: 'Do you mean a ceiling fan or light fitting, or the ceiling itself?' Do this before routine pricing. Never fill in 'fan' or 'patch' by guessing. A vague yes to a multi-choice question does not identify the object.
+- If the caller explicitly wants drywall, plaster or ceiling patching without electrical work, explain that this assistant handles residential electrical requests. Do not quote electrical repair rates or submit it as an electrical repair. Offer a general message for the team if the caller wants one; it still needs the existing recap and explicit permission before any texts.
+## Selected pricing — one explanation`)
+    .replace('## Prepare, recap, permission, submit', `## Bounded clarification record
+- After every completed address or fixture clarification answer, including an unclear answer, silently update manage_testone_request with only proven fields, or empty fields if unresolved. Use its nextQuestion and intakeRecovery state instead of restarting a question from transcript memory. A partial transcript or delayed transcript update is not a new answer. Never repeat an issued spelling question. If nextQuestion is null, do not invent another clarification; let the caller finish, move to the next missing field, or explain the returned pause. Keep all previously collected facts.
+- For normal missing information ask the ordinary question first. A successful city answer completes city collection; do not require spelling of every city. If the caller supplies street and city together, save both and do not ask for the city again. Resolve corrections to only the changed field.
+## Prepare, recap, permission, submit`);
+}
+function enabledGate(gate) {
+  if (gate?.businessId !== TARGET.businessId || !isTargetCall(gate) || snapshotMode(gate) !== MODE) return false;
+  const messages = gate.assistantSnapshot?.model?.messages;
+  const system = messages?.filter(m => m.role === 'system');
+  return system?.length === 1 && buildPrompt(system[0].content) !== null;
+}
+function configureAssistant(assistant, gate) {
+  if (!enabledGate(gate)) return assistant;
+  const systems = assistant?.model?.messages?.filter(m => m.role === 'system');
+  if (systems?.length !== 1) return assistant;
+  const content = buildPrompt(systems[0].content);
+  if (!content) return assistant;
+  return {...assistant, model: {...assistant.model, messages: assistant.model.messages.map(m => m.role === 'system' ? {...m, content} : m)}};
+}
+function jobScope(fields, history) {
+  if (fields.requestType === 'message' || !/\bceiling\b/i.test(fields.jobDetails || '')) return 'clear';
+  const callers = history.filter(r => r.role === 'user');
+  // A generated "fan" or "patch" is not caller evidence. Keep ambiguous work pending.
+  const electrical = /\b(fan|light|fixture|wiring|wire|electrical|outlet|socket|switch)\b/i;
+  const explicitElectrical = callers.some(r => electrical.test(r.content) && !/\b(no|not|isn['’]?t|without)\b.*\b(fan|light|fixture|electrical)\b/i.test(r.content));
+  const nonElectrical = /\b(patch|plaster|drywall|paint|roof|hole)\b/i;
+  if (nonElectrical.test(fields.jobDetails) && !electrical.test(fields.jobDetails)) return 'clarify';
+  return electrical.test(fields.jobDetails) && explicitElectrical ? 'clear' : 'clarify';
+}
+const jobHash = fields => crypto.createHash('sha256').update(fields.jobDetails || '').digest('hex');
+function scopeFor(row, history) {
+  const count = history.filter(r => r.role === 'user').length;
+  if (row.verifiedJob?.hash === jobHash(row.fields) && count < row.verifiedJob.userCount) return 'clear';
+  return jobScope(row.fields, history);
+}
+function rememberJob(row, history) {
+  if (scopeFor(row, history) !== 'clear') return {...row, verifiedJob: null};
+  if (!/\bceiling\b/i.test(row.fields.jobDetails || '') || row.fields.requestType === 'message') return row;
+  return {...row, verifiedJob: {hash: jobHash(row.fields), userCount: Math.max(row.verifiedJob?.userCount || 0, history.filter(r => r.role === 'user').length)}};
+}
+function status(row, history, pending) {
+  if (!row.intakeRecoveryMode) return null;
+  const scope = scopeFor(row, history);
+  const field = scope !== 'clear' ? 'jobDetails' : pending[0];
+  const state = row.intakeRecovery?.[field];
+  return {field, jobScope: scope, attempts: state?.attempts || 0, paused: Boolean(state?.paused)};
+}
+const CITY_QUESTIONS = ['Which city is that in?', 'Could you spell the city for me?', 'Could you give the postal code to help clarify the city?'];
+const FIXTURE_QUESTION = 'Do you mean a ceiling fan or light fitting, or the ceiling itself?';
+function advance(row, history, pending) {
+  const current = status(row, history, pending);
+  if (!current || !['city', 'jobDetails'].includes(current.field) || current.field === 'jobDetails' && current.jobScope === 'clear') return {row};
+  const users = history.filter(r => r.role === 'user'), last = history.at(-1);
+  if (!users.length || last?.role !== 'user' || /^(?:wait|hold on|one moment|um|uh)[.!?\s]*$/i.test(last.content.trim())) return {row};
+  const previous = row.intakeRecovery?.[current.field];
+  // Durable ordinals survive delayed/shortened assistant history and repeated tool IDs.
+  const seenCount = Math.max(0, ...Object.values(row.intakeRecovery || {}).map(v => v.userCount));
+  if (users.length <= seenCount) return {row};
+  const questions = current.field === 'city' ? CITY_QUESTIONS : [FIXTURE_QUESTION];
+  const attempts = previous?.attempts || 0, paused = attempts >= questions.length;
+  const state = {attempts: Math.min(attempts + 1, questions.length), userCount: users.length, paused,
+    lastAnswerHash: crypto.createHash('sha256').update(last.content).digest('hex')};
+  return {row: {...row, intakeRecovery: {...row.intakeRecovery, [current.field]: state}},
+    nextQuestion: paused ? null : questions[attempts]};
+}
+function instruction(state) {
+  if (state.paused) return 'Required work or city remains unclear. Pause and explain that the request cannot yet be submitted. Do not repeat the question, guess a value, prepare, or send texts. The caller may choose to provide a clear correction or leave a general message.';
+  return 'Use nextQuestion only when non-null. This clarification is bounded and retained in the record. Do not restart or repeat an issued question, including when earlier assistant transcript text is missing. Save a clear answer; otherwise wait for the caller or use the returned next clarification. A postal code alone is not a city.';
+}
+module.exports = {MARKER, buildPrompt, enabledGate, configureAssistant, jobScope, scopeFor, rememberJob, status, advance, instruction, CITY_QUESTIONS, FIXTURE_QUESTION};

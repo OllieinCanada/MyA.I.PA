@@ -28,7 +28,8 @@ function createAutomaticNotificationContextReader({ prisma, readGate, listSignup
     const textPermissionMode = snapshotMode(gate);
     const requestRecordMode = gate.businessId===57 && require('./testoneTextConsent').isTargetCall(gate) && gate.assistantSnapshot?.model?.messages?.some(m=>m.role==='system'&&typeof m.content==='string'&&m.content.split('\n').includes(require('./testoneRequestRecord').MARKER));
     const timingQuestionsMode = requestRecordMode && gate.assistantSnapshot.model.messages.some(m=>m.role==='system'&&m.content?.split('\n').includes(require('./testoneRequestRecord').TIMING_MARKER));
-    return { ...(timingQuestionsMode?{timingQuestionsMode:true}:{}), ...(requestRecordMode?{requestRecordMode:true}:{}), ...(textPermissionMode ? {textPermissionMode} : {}), ...(automaticSignupEnrolled ? {automaticSignupEnrolled:true,automaticSignupToolName:require('./newSignupAutomaticNotifications').toolName(gate.assistantId,from)} : {}), businessId: routed, businessName: business.name, assistantId: gate.assistantId,
+    const intakeRecoveryMode = timingQuestionsMode && require('./testoneIntakeRecovery').enabledGate(gate);
+    return { ...(intakeRecoveryMode?{intakeRecoveryMode:true}:{}), ...(timingQuestionsMode?{timingQuestionsMode:true}:{}), ...(requestRecordMode?{requestRecordMode:true}:{}), ...(textPermissionMode ? {textPermissionMode} : {}), ...(automaticSignupEnrolled ? {automaticSignupEnrolled:true,automaticSignupToolName:require('./newSignupAutomaticNotifications').toolName(gate.assistantId,from)} : {}), businessId: routed, businessName: business.name, assistantId: gate.assistantId,
       phoneNumberId: gate.phoneNumberId, from, owner, eligible: true,
       signupAttemptId: signup.signupAttemptId, subscriptionId: signup.subscriptionId,
       lifecycle: lifecycle.state, periodEnd: lifecycle.endAt,

@@ -2,6 +2,8 @@
   "schemaVersion": 1,
   "evidence": "Selected non-identifying phrases from final provider transcripts; not historical incoming webhook envelopes. Call aliases map to private evidence outside the repository. Synthetic controls are explicitly labelled.",
   "phrases": [
+    {"id":"ceiling-object-lost","origin":"actual-call","source":"call-E","text":"Yes. I'm gonna get my ceiling fixed.","sendApproval":false,"intakeApproval":false},
+    {"id":"unclear-ceiling-detail","origin":"actual-call","source":"call-E","text":"I just need a batch.","sendApproval":false,"intakeApproval":false},
     {"id":"yes-please","origin":"actual-call","source":"call-A-and-B","text":"Yes, please.","sendApproval":true,"intakeApproval":true},
     {"id":"sure-yeah","origin":"actual-call","source":"call-B","text":"Sure. Yeah.","sendApproval":true,"intakeApproval":true},
     {"id":"yes-correct","origin":"actual-call","source":"call-A","text":"Yes. That's correct.","sendApproval":true,"intakeApproval":true},
