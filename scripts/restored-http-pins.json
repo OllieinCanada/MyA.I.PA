@@ -156,7 +156,7 @@
     "server/newSignupAutomaticNotifications.js": "104e732743bb530494667a2e049c3ff5313531d97ac1cb06290e951dc1fe1470",
     "server/automaticConfirmationPrompt.js": "b029b98d593f30ba3ae6edae3f06c4c1b049f0aa88fe424a2ea65dfa92b7e2a9",
     "server/automaticCallNotifications.js": "75b52b20f05b563728fc8db800e5fa213c2c6de8df9ebc5533ce600a6a5eb19e",
-    "server/combinedCallConfirmation.js": "fd4af18f6f7c976e520dd3da1e164c6eb8d2a9d16cfaa1d6c747ce37e4cad7fd",
+    "server/combinedCallConfirmation.js": "4c7dd0cec8f639e140ca12e268e83862708d670b4ad3664a6a6d9ed770c35d31",
     "server/signupAssistantVerification.js": "6157e5976cc8437ac16a566f4ac4975badeb426a6053ecfe5d749554437e81de",
     "server/automaticCallbackConfirmation.js": "bb60c714342b6cccbbc4168ab3d375a6cb59d95762589ced4080bfd7b7ae8efd",
     "server/runtimeIncidentStore.js": "43e4285733d1254f3b3f731357b3a85192654371c36632aa384d000ae2777f7e",
@@ -165,7 +165,7 @@
     "server/automaticNotificationContext.js": "e931740fd72ab260738e82811446185e5658554aff75caf17f80661dad6db316",
     "server/testoneTextConsent.js": "92311804a430ed9b7e34aff47f1e5c626aa3b8761b67beb65e8bd30b03dd44af",
     "server/testoneRequestRecord.js": "2ba2e64d90bdf370418bc8dfe42b1d54543f63a72056555ec0b0c0a5f1dfd27d",
-    "server/testonePermissionHistory.js": "2806f53589e6d2a3d618f341d4f42c255492fbdbd1fbb8c9b74d6b37d41bd7ef",
+    "server/testonePermissionHistory.js": "1e72f4bd7dbef84c6d0006f64f618569291ad9b9b63b8ea4e72a47471a35c603",
     "server/testoneIntakeRecovery.js": "4e63f574e60b028e8265aecf617d21c96521ac89dccabf3c6a7e2f5763007f94"
   },
   "signupReceiptHardeningContinuation": {

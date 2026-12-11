@@ -50,6 +50,14 @@ for(const changed of [false,true])test('recap in the same spoken turn stays boun
  const pending=send(f.options);await tick();f.observe();const result=await pending;
  assert.equal(result.complete,!changed,JSON.stringify(result));assert.equal(f.posts.length,changed?0:2);
 });
+for(const fragment of ['+1905','nine zero five'])test('a correctly bound partial caller number can finish: '+fragment,async()=>{
+ const f=fixture({fragment:QUESTION_PREFIX+fragment}),pending=send(f.options);await tick();f.observe();
+ assert.equal((await pending).complete,true);assert.equal(f.posts.length,2);
+});
+for(const fragment of ['+19055550103','another number'])test('completion cannot replace an inconsistent number fragment: '+fragment,async()=>{
+ const f=fixture({fragment:QUESTION_PREFIX+fragment,waitMs:5}),pending=send(f.options);await tick();f.observe();
+ assert.equal((await pending).complete,false);assert.equal(f.posts.length,0);assert.equal(f.captured.length,0);
+});
 for(const [name,change] of [
  ['wrong call',x=>x.call.id='other-call'],['wrong assistant',x=>x.call.assistantId='other-assistant'],
  ['wrong phone',x=>x.call.phoneNumberId='other-phone'],['wrong caller',x=>x.call.customer.number='+19055550103'],

@@ -5,7 +5,7 @@ const crypto = require('node:crypto');
 const {TARGET,MODE,QUESTIONS,isTargetCall,snapshotMode} = require('./testoneTextConsent');
 const {assessConfirmationHistory} = require('./callConfirmation');
 const {normalizeTextConsent} = require('./testoneTextConsent');
-const {QUESTION_PREFIX,matchesCombinedQuestion,normalizeCombinedConfirmation}=require('./combinedCallConfirmation');
+const {QUESTION_PREFIX,spokenDigits,matchesCombinedQuestion,normalizeCombinedConfirmation}=require('./combinedCallConfirmation');
 const WAIT_MS = 1500, TTL_MS = 60000, QUESTION_MAX_AGE_MS = 15000, MAX_CALLS = 16;
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const failure = () => Object.assign(Error('Spoken permission history changed or unavailable.'), {code:'notification_permission_history_changed'});
@@ -20,8 +20,11 @@ function stamp(value, now) {
 // Keep any recap before the permission clause byte-bound. A delayed final
 // clause may complete the question; it must never rewrite the confirmed job.
 function combinedParts(text,callerNumber) {
-  const match=text.match(/(?:^|[.!?]\s+)((?:(?:is that right[,?]\s+and |and ))?may i text the team and send your confirmation to[ \d+(),.a-z’'?-]*)$/i);
+  const match=text.match(/(?:^|[.!?]\s+)((?:(?:is that right[,?]\s+and |and ))?may i text the team and send your confirmation to([ \d+(),.a-z’'?-]*))$/i);
   if(!match)return null;
+  const numberPart=match[2].trim().replace(/\?$/,'').replace(/^the number you['’]re calling from,?\s+/i,'');
+  const digits=spokenDigits(numberPart,{minDigits:0}),expected=callerNumber.slice(1);
+  if(numberPart&&!digits||!expected.startsWith(digits)&&!(expected.length===11&&expected.startsWith('1')&&expected.slice(1).startsWith(digits)))return null;
   const lead=text.slice(0,match.index+match[0].length-match[1].length);
   return {full:lead+QUESTION_PREFIX+callerNumber+'?'};
 }
