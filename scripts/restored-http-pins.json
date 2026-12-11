@@ -87,7 +87,7 @@
   "sha256": {
     "scripts/run-composite-recovery-ci.js": "9a3c2069cb268c25d8add52cbf4884d076cca9a7f4e8db55b9d4ee3d60d4c4ae",
     "scripts/composite-recovery-fixture.js": "46085044ab3ef3df77401c0c7f954691206ea52d5d71893a5f7ed1f02cd1d4e7",
-    "server/index.js": "58834d916bc535eb1730a0e5435755d79affe9e32e46a527fcaa5abe1432ecfb",
+    "server/index.js": "1cec626a38ca03d781242c12b35606be00c00b86f02ebd9406d885bb7a89913c",
     "server/provisioningRequestTrace.js": "4b417465c2ea5898a9b868b95921e0b07f54cd7de593fc72c39d13e7685b3c4a",
     "server/signupFailureDiagnosis.js": "1894fb8efeeccbeb999923d4430944466dd21e23105a358af8e8007b2d1c7f75",
     "server/signupExecutionEvidence.js": "dc367c0a76623b15cfcca94f609a38445be3e15b23ee65efe58483778b18a25f",
@@ -122,7 +122,7 @@
     "server/signupActivationPreview.js": "e2d774ff038bc2195d09a23c4daa63bfa5cc44be840fe60bbdf9399320611f3a",
     "server/automaticAssistantConnectionPlan.js": "42004ce088feb539426b3bc52fcf736d2fcd9e742fde87b2e7df1acdd3c039a3",
     "server/serviceIntakePrompt.js": "1804a159f38e2745c3089dd80502534ef3f9e26c2586f7eb90424f781d8702eb",
-    "server/confirmationConversationPolicy.js": "fbaaeccc26c0bd150453a84438e295c04d4a21409a0de843d2c31406d4527188",
+    "server/confirmationConversationPolicy.js": "6557fd419e057b0d57e98c061a3d911ab51c75acb65722b621855ee7a24f66dd",
     "server/compositeCallNotifications.js": "746f8c3395480278e209304eef194f7b423472c68ca0b0da6602a479aeea23be",
     "server/incidentInvestigationBridge.js": "06b9d43752e95c2bccedefd78350a662c5483ef107a9eb5e041eefbbdfd0eb3b",
     "server/operationalErrorClassifier.js": "198553dfc0679b1bb1293a01099124706b1069923a0643651173b49c82fb5365",
@@ -153,19 +153,19 @@
     "server/automaticNotificationActivation.js": "59feac3e25a3272b8c3f771df5c2d90136248a6e7fec5a258d46b7a6cffe6776",
     "server/automaticNotificationActivationEvidence.js": "113f2a7b1d0e5fc5585afb2a5c92d956d080f238e898485a2ac2563307a74cf0",
     "scripts/activate-confirmed-notifications.js": "8747cdd10ffdbc3d8152540d754227822f4b57f6fcf45e9d4b7e0fc6c7417f31",
-    "server/newSignupAutomaticNotifications.js": "e9a53edca8972d24ad32af72dfe26dd4f7b02aca9965621ced9c9f9d7e67674b",
-    "server/automaticConfirmationPrompt.js": "3e86007f4afd3bc338ba4c4c0925b73f098a9235d51f7391179d6506bf28495e",
-    "server/automaticCallNotifications.js": "26041e5d5c4dc24e3b34f58b64ab28e291cfa2edfc502cefb0ec360f679e50fd",
-    "server/combinedCallConfirmation.js": "4576efbf411b92ebed8a0142ebb631424bc606dc6b4da5b8c25b60bd79a6ace0",
-    "server/signupAssistantVerification.js": "7b4ceeb901c18aed1ecae5c73f2b0eae6cea1cb9beb7577a59a90ae86f90532a",
+    "server/newSignupAutomaticNotifications.js": "104e732743bb530494667a2e049c3ff5313531d97ac1cb06290e951dc1fe1470",
+    "server/automaticConfirmationPrompt.js": "b029b98d593f30ba3ae6edae3f06c4c1b049f0aa88fe424a2ea65dfa92b7e2a9",
+    "server/automaticCallNotifications.js": "105b8d0e6305a67133511e6ae25912ee7fdda59a6f04e8dd38bb086393f4d158",
+    "server/combinedCallConfirmation.js": "fd4af18f6f7c976e520dd3da1e164c6eb8d2a9d16cfaa1d6c747ce37e4cad7fd",
+    "server/signupAssistantVerification.js": "6157e5976cc8437ac16a566f4ac4975badeb426a6053ecfe5d749554437e81de",
     "server/automaticCallbackConfirmation.js": "bb60c714342b6cccbbc4168ab3d375a6cb59d95762589ced4080bfd7b7ae8efd",
     "server/runtimeIncidentStore.js": "43e4285733d1254f3b3f731357b3a85192654371c36632aa384d000ae2777f7e",
     "server/confirmationDecisionDiagnostics.js": "508bbe26f33e1f4a7cb69b06bc2e9dcf9bb2251f7e47d04d2a608abbc1296b19",
-    "server/callConfirmation.js": "bf2a92ede1a7eb8b8c0a51fdd804a482bde7525eb9409516b2368b82b8f50a56",
+    "server/callConfirmation.js": "898d34b4c47b03e89698d27670ddba60cc9574399a6ca6a3e01b32fb098c9d95",
     "server/automaticNotificationContext.js": "e931740fd72ab260738e82811446185e5658554aff75caf17f80661dad6db316",
     "server/testoneTextConsent.js": "92311804a430ed9b7e34aff47f1e5c626aa3b8761b67beb65e8bd30b03dd44af",
     "server/testoneRequestRecord.js": "2ba2e64d90bdf370418bc8dfe42b1d54543f63a72056555ec0b0c0a5f1dfd27d",
-    "server/testonePermissionHistory.js": "55beb11ccc41ef679d4463b92fca6f58102b6269945c86baf5531680a250f359",
+    "server/testonePermissionHistory.js": "dd8408dfbbfdab448a6eb4d24247550633e39fef79586a328fa0463ff19c1184",
     "server/testoneIntakeRecovery.js": "4e63f574e60b028e8265aecf617d21c96521ac89dccabf3c6a7e2f5763007f94"
   },
   "signupReceiptHardeningContinuation": {
@@ -272,5 +272,20 @@
       "server/signupAssistantVerification.js"
     ],
     "liveDialogueVerified": false
+  },
+  "signupSinglePermissionContinuation": {
+    "baseHead": "0f9ceb43bba6bc5aa1528643009a38eab40b7760",
+    "previousRuntimeSha256": {
+      "server/automaticCallNotifications.js": "26041e5d5c4dc24e3b34f58b64ab28e291cfa2edfc502cefb0ec360f679e50fd",
+      "server/automaticConfirmationPrompt.js": "3e86007f4afd3bc338ba4c4c0925b73f098a9235d51f7391179d6506bf28495e",
+      "server/callConfirmation.js": "bf2a92ede1a7eb8b8c0a51fdd804a482bde7525eb9409516b2368b82b8f50a56",
+      "server/combinedCallConfirmation.js": "4576efbf411b92ebed8a0142ebb631424bc606dc6b4da5b8c25b60bd79a6ace0",
+      "server/confirmationConversationPolicy.js": "fbaaeccc26c0bd150453a84438e295c04d4a21409a0de843d2c31406d4527188",
+      "server/index.js": "58834d916bc535eb1730a0e5435755d79affe9e32e46a527fcaa5abe1432ecfb",
+      "server/newSignupAutomaticNotifications.js": "e9a53edca8972d24ad32af72dfe26dd4f7b02aca9965621ced9c9f9d7e67674b",
+      "server/signupAssistantVerification.js": "7b4ceeb901c18aed1ecae5c73f2b0eae6cea1cb9beb7577a59a90ae86f90532a",
+      "server/testonePermissionHistory.js": "55beb11ccc41ef679d4463b92fca6f58102b6269945c86baf5531680a250f359"
+    },
+    "scope": "Candidate single combined text permission, clear assent, authenticated call-bound final-clause reconciliation for enrolled signups, required work description and exact managed trial-snapshot refresh. Fresh exact-head SQL/HTTP/full CI and review required; source pins do not prove live speech, carrier delivery, deployment or release approval."
   }
 }

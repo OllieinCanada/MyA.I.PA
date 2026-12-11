@@ -24,7 +24,7 @@ async function newSignupAutomaticPolicy({ prisma, signup, assistantId, aiNumber 
   return data.status === 'completed' && data.result?.notificationMode === MODE
     && data.result?.assistantId === assistantId && data.result?.assignedPhone === aiNumber;
 }
-function newSignupAutomaticPatch({ assistant, aiNumber, tools = [], webhookUrl, webhookSecret, combined = true }) {
+function newSignupAutomaticPatch({ assistant, aiNumber, tools = [], webhookUrl, webhookSecret, combined = true, legacyCombined = false }) {
   if (!assistant?.id || !/^\+1[2-9]\d{9}$/.test(aiNumber || '')
     || !/^https:\/\//.test(webhookUrl || '') || !webhookSecret) throw Error('NEW_SIGNUP_AUTOMATIC_CONFIGURATION_REQUIRED');
   const name = toolName(assistant.id, aiNumber);
@@ -37,10 +37,11 @@ function newSignupAutomaticPatch({ assistant, aiNumber, tools = [], webhookUrl, 
   model.tools.push(automaticSummaryToolDefinition(name,{combined}));
   const sourceMessages = model.messages.map(m=>m.role==='system' ? {...m,content:restoreAutomaticResidentialPolicy(String(m.content)).replace(/\n*## MYAIPA AUTOMATIC CONFIRMATION[\s\S]*?## END MYAIPA AUTOMATIC CONFIRMATION/g,'')} : m);
   model.messages = updateMessages(sourceMessages,name).map(m=>m.role==='system'
-    ? {...m,content:automaticConfirmationPrompt(m.content,name,{combined})} : m);
+    ? {...m,content:automaticConfirmationPrompt(m.content,name,{combined,legacyCombined})} : m);
   return {model,...assistantTimingPatch(assistant),...assistantSecurityPatch({...assistant,model:{...assistant.model,messages:sourceMessages}}),
     server:{...(assistant.server || {}),url:webhookUrl,secret:webhookSecret},
-    serverMessages:[...new Set([...(assistant.serverMessages || []),'tool-calls','end-of-call-report'])]};
+    modelOutputInMessagesEnabled:false,
+    serverMessages:[...new Set([...(assistant.serverMessages || []),'tool-calls','end-of-call-report','conversation-update','transcript'])]};
 }
 function configurationMatches(patch, live) {
   if (!live || !live.server || (live.server.secret != null && live.server.secret !== patch.server.secret)) return false;
@@ -63,7 +64,7 @@ async function provisionNewSignupAutomaticNotifications({assistant,aiNumber,tool
     assistantId:assistant.id,toolId:'',toolName:toolName(assistant.id,aiNumber),notificationMode:MODE,
     audit:{healthy:true,checks:{automaticToolVerified:true,authenticatedCallbackConfigured:true,providerCredentialValueVerified:live.server.secret===webhookSecret,deliveryVerified:false}}};
 }
-function automaticExpectedConfig(config,assistantId,aiNumber,{combined=true}={}) {
-  return {...config,model:newSignupAutomaticPatch({assistant:{...config,id:assistantId},aiNumber,webhookUrl:'https://verification.invalid/vapi',webhookSecret:'verification-only',combined}).model};
+function automaticExpectedConfig(config,assistantId,aiNumber,{combined=true,legacyCombined=false}={}) {
+  return {...config,...(combined&&!legacyCombined?{modelOutputInMessagesEnabled:false}:{}),model:newSignupAutomaticPatch({assistant:{...config,id:assistantId},aiNumber,webhookUrl:'https://verification.invalid/vapi',webhookSecret:'verification-only',combined,legacyCombined}).model};
 }
 module.exports={automaticExpectedConfig,MODE,MARKER,toolName,newSignupAutomaticPolicy,newSignupAutomaticPatch,provisionNewSignupAutomaticNotifications};

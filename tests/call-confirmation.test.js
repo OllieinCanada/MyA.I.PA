@@ -9,11 +9,11 @@ test('Liquid literals escape backslashes before quotes', () => {
 const question = 'Your request is for electrical work next week. Should I send this request to the team now?';
 const approvals = ['Yes.', 'Perfect. Yes.', 'Perfect.Yes.', 'Perfect, yes please.', 'Yes. Please.', 'Yes, please.', 'Yes, go ahead.',
   'Sure, send it.', 'Okay. Yes.', 'Absolutely!', 'Yeah, please do.', 'Yep.', 'Yup', 'Sounds good.', 'Go ahead.',
-  'Uh, yes.', 'Um yes please.', 'Alright, yep.', 'That is right.', "That's correct.", 'Please send the request to the team.', 'Yes and please send it.'];
+  'Uh, yes.', 'Um yes please.', 'Alright, yep.', 'That is right.', "That's correct.", 'Please send the request to the team.', 'Yes and please send it.', 'Yes, you may.', 'Yes. You may.', 'You may.'];
 const refusals = ['No.', 'Not yet.', 'Maybe.', "I'm not sure.", 'Wait.', 'Hold on.', 'Cancel.', 'Never mind.',
   "Yes, don't send it.", 'Perfect, but change the city.', 'The address is correct, but do not text me.', "That's not correct.",
   'No, that is correct.', 'Yes unless I call back.', 'If I say yes, will you send it?', 'Yes?', 'Thanks.', '',
-  'I said yes earlier.', 'He said yes.', 'Send it if the price is lower.', 'Correct the address.', 'Yes. Stop.'];
+  'I said yes earlier.', 'He said yes.', 'Send it if the price is lower.', 'Correct the address.', 'Yes. Stop.', 'Yes, you may not.', 'You may, but change the job.', 'You may if it is free.'];
 function rejectedByPlan(user, assistant) {
   return !evaluateGeneratedPlan(toolRejectionPlan(), [{ role:'assistant',content:assistant },{ role:'user',content:user },{role:'assistant',tool_calls:[]}]);
 }

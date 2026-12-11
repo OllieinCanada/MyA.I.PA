@@ -113,7 +113,7 @@ test('effective automatic candidate preserves exact additions question and resul
     'Any correction requires an updated recap and fresh permission', 'successful handoff with complete true',
     'draftStored-only result is not a successful notification handoff', 'failed, missing or uncertain result',
     'Let the entire closing finish before invoking endCall', 'No manual operator approval is required', 'Never ask for manual operator approval',
-    'accepted is not delivered', 'Is that right, and may I text the team and send your confirmation to']) assert.ok(prompt.includes(rule), rule);
+    'accepted is not delivered', 'May I text the team and send your confirmation to']) assert.ok(prompt.includes(rule), rule);
   assert.doesNotMatch(prompt, /Should I save this request for review\?|Human review is still required|Thank you for calling\. Goodbye\./);
   assert.equal(candidate.applyAllowed, false);
   assert.equal(candidate.liveTestAllowed, false);
@@ -169,7 +169,7 @@ test('matching compiled candidate plus actual automatic handler: additional yes 
 });
 
 test('matching candidate dispatches once after a combined recap and text permission, never duplicate sends', async () => {
-  const f = dispatchFixture([a(ADDITIONAL_INFORMATION_QUESTION), u('No.'), a('Repair in Example City. Is that right, and may I text the team and send your confirmation to +19055550102?'), u('Yes.')]);
+  const f = dispatchFixture([a(ADDITIONAL_INFORMATION_QUESTION), u('No.'), a('Repair in Example City. May I text the team and send your confirmation to +19055550102?'), u('Yes.')]);
   const result = await executeAutomaticCallNotifications(f.options);
   assert.equal(result.complete, true);
   assert.deepEqual(f.posts.map(p => p.To), ['+19055550100', '+19055550102']);

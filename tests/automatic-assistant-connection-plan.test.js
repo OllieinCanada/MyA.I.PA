@@ -28,7 +28,7 @@ test('automatic candidate uses one combined text consent with caller number and 
  const text=prepare(fixture()).assistantPatch.model.messages[0].content;
  for(const rule of ['ONE RECAP AND TEXT PERMISSION','{{customer.number}}','same combined question',
   'actionAttempted false','Never retry accepted','fresh, clear yes','owner and caller texts',
-  'Is that right, and may I text the team and send your confirmation to']) assert.ok(text.includes(rule),rule);
+  'May I text the team and send your confirmation to']) assert.ok(text.includes(rule),rule);
  assert.doesNotMatch(text,/SEPARATE RECAP AND PERMISSION|standalone assistant turn|Should I save this request/);
 });
 test('unknown manual instructions outside managed blocks require review instead of a contradictory candidate',()=>{const f=fixture();f.assistant.model.messages[0].content+='\nShould I save this request for review?';assert.throws(()=>prepare(f),/PROMPT_REVIEW_REQUIRED/);});

@@ -142,7 +142,8 @@ function assessSignupAssistantContentWithReceipt({
     const {automaticExpectedConfig} = require('./newSignupAutomaticNotifications');
     const {legacyIntakeAssistant} = require('./serviceIntakePrompt');
     const separateExpected = automaticExpectedConfig(originalExpectedConfig, expectedAssistantId, result.assignedPhone, {combined:false});
-    for (const legacyExpected of [separateExpected, legacyIntakeAssistant(expectedConfig), legacyIntakeAssistant(separateExpected)]) {
+    const previousCombined = automaticExpectedConfig(originalExpectedConfig, expectedAssistantId, result.assignedPhone, {legacyCombined:true});
+    for (const legacyExpected of [previousCombined, legacyIntakeAssistant(previousCombined), separateExpected, legacyIntakeAssistant(expectedConfig), legacyIntakeAssistant(separateExpected)]) {
       const legacyAssessment = assessSignupAssistantContent({expectedConfig:legacyExpected,liveAssistant});
       if (legacyAssessment.passed) return {...legacyAssessment,verificationSource:'durable_legacy_automatic_signup_receipt'};
     }

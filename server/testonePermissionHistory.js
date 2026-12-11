@@ -5,17 +5,27 @@ const crypto = require('node:crypto');
 const {TARGET,MODE,QUESTIONS,isTargetCall,snapshotMode} = require('./testoneTextConsent');
 const {assessConfirmationHistory} = require('./callConfirmation');
 const {normalizeTextConsent} = require('./testoneTextConsent');
+const {QUESTION_PREFIX,matchesCombinedQuestion,normalizeCombinedConfirmation}=require('./combinedCallConfirmation');
 const WAIT_MS = 1500, TTL_MS = 60000, QUESTION_MAX_AGE_MS = 15000, MAX_CALLS = 16;
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const failure = () => Object.assign(Error('Spoken permission history changed or unavailable.'), {code:'notification_permission_history_changed'});
-function identity(call) {
-  return isTargetCall(call) && /^[a-zA-Z0-9][a-zA-Z0-9:_-]{1,179}$/.test(call.id||'')
+function identity(call,combined=false) {
+  return (combined || isTargetCall(call))
+    && ['assistantId','phoneNumberId'].every(k=>typeof call?.[k]==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9:_-]{1,179}$/.test(call[k])) && /^[a-zA-Z0-9][a-zA-Z0-9:_-]{1,179}$/.test(call.id||'')
     && /^\+[1-9]\d{7,14}$/.test(call.customer?.number||'') ? digest([call.id,call.assistantId,call.phoneNumberId,call.customer.number]) : null;
 }
 function stamp(value, now) {
   return Number.isSafeInteger(value) && value > 0 && now-value <= TTL_MS && value-now <= 5000;
 }
-function project(rows) {
+// Keep any recap before the permission clause byte-bound. A delayed final
+// clause may complete the question; it must never rewrite the confirmed job.
+function combinedParts(text,callerNumber) {
+  const match=text.match(/(?:^|[.!?]\s+)((?:(?:is that right[,?]\s+and |and ))?may i text the team and send your confirmation to[ \d+(),.a-z’'?-]*)$/i);
+  if(!match)return null;
+  const lead=text.slice(0,match.index+match[0].length-match[1].length);
+  return {full:lead+QUESTION_PREFIX+callerNumber+'?'};
+}
+function project(rows,call,combined=false) {
   if (!Array.isArray(rows) || !rows.length || rows.length>1000) return null;
   const spoken=[]; let bytes=0;
   for (const [index,row] of rows.entries()) {
@@ -26,25 +36,30 @@ function project(rows) {
     if (!['bot','assistant','user'].includes(row.role))continue;
     const role=row.role==='bot'?'assistant':row.role;
     spoken.push({index,role,hash:digest(text),time:row.time,endTime:row.endTime,
-      question:role==='assistant'&&QUESTIONS.includes(text.trim())?text.trim():null});
+      question:role==='assistant' ? combined
+        ? matchesCombinedQuestion(text,call?.customer?.number) ? combinedParts(text,call.customer.number)?.full||null : null
+        : QUESTIONS.includes(text.trim())?text.trim():null : null});
   }
   return spoken;
 }
-function plan(message) {
-  const rows=message?.artifact?.messages, spoken=project(rows);
+function plan(message,combined=false) {
+  const rows=message?.artifact?.messages, spoken=project(rows,message?.call,combined);
   if(!spoken)return null;
   let q=spoken.length-1;while(q>=0&&spoken[q].role==='user')q--;
   const question=spoken[q],users=spoken.slice(q+1);
   if(question?.role!=='assistant'||!users.length||users.length>2)return null;
   const fragment=(rows[question.index].message??rows[question.index].content).trim();
   // Only the observed final-clause boundary, never a generic incomplete prefix.
-  const full=QUESTIONS.find(s=>s.slice(0,-' you a confirmation?'.length).toLowerCase()===fragment.toLowerCase());
+  const full=combined
+    ? !matchesCombinedQuestion(fragment,message.call.customer.number) ? combinedParts(fragment,message.call.customer.number)?.full : null
+    : QUESTIONS.find(s=>s.slice(0,-' you a confirmation?'.length).toLowerCase()===fragment.toLowerCase());
   if(!full||message.timestamp-question.time>QUESTION_MAX_AGE_MS||![question,...users].every(r=>Number.isFinite(r.time)&&Number.isFinite(r.endTime)&&r.time>0&&r.time<r.endTime&&r.endTime<=message.timestamp)
     || users.some(r=>r.time<question.endTime))return null;
   const patched=structuredClone(rows);const key=patched[question.index].message!=null?'message':'content';patched[question.index][key]=full;
   if(patched[question.index].message!=null&&patched[question.index].content!=null)patched[question.index].content=full;
   const normalized=patched.map(r=>({role:r.role==='bot'?'assistant':r.role,content:r.message??r.content??''}));
-  if(!assessConfirmationHistory(normalizeTextConsent(normalized,message.call.customer.number,patched)).allowed)return null;
+  if(!assessConfirmationHistory(combined ? normalizeCombinedConfirmation(normalized,message.call.customer.number)
+    : normalizeTextConsent(normalized,message.call.customer.number,patched)).allowed)return null;
   return {spoken,q,question,users,full};
 }
 function same(a,b){return a.role===b.role&&a.hash===b.hash&&a.time===b.time&&a.endTime===b.endTime;}
@@ -68,8 +83,8 @@ function configureAssistant(assistant,gate) {
   if(gate?.businessId!==TARGET.businessId||snapshotMode(gate)!==MODE)return assistant;
   return {...assistant,modelOutputInMessagesEnabled:false,serverMessages:[...new Set([...(assistant.serverMessages||[]),'conversation-update','transcript'])]};
 }
-function createPermissionHistory({now=Date.now,waitMs=WAIT_MS,maxCalls=MAX_CALLS}={}) {
-  if(!Number.isInteger(waitMs)||waitMs<0||waitMs>WAIT_MS||!Number.isInteger(maxCalls)||maxCalls<1||maxCalls>MAX_CALLS)throw Error('Invalid permission wait bounds');
+function createPermissionHistory({combined=false,now=Date.now,waitMs=combined?5000:WAIT_MS,maxCalls=MAX_CALLS}={}) {
+  if(!Number.isInteger(waitMs)||waitMs<0||waitMs>(combined?5000:WAIT_MS)||!Number.isInteger(maxCalls)||maxCalls<1||maxCalls>MAX_CALLS)throw Error('Invalid permission wait bounds');
   const calls=new Map();
   const newState=()=>({listeners:new Set(),receivedAt:now(),snapshot:null,authorities:new Map(),facts:new Map()});
   const compatibleSuffix=(state,p)=>!state.overflow&&[...state.facts.values()].every(({ordinal,row})=>ordinal<=p.q||p.spoken[ordinal]&&same(row,p.spoken[ordinal]));
@@ -80,11 +95,25 @@ function createPermissionHistory({now=Date.now,waitMs=WAIT_MS,maxCalls=MAX_CALLS
     if(authenticated!==true||!terminal&&!['conversation-update','transcript'].includes(message?.type)
       ||message.type==='transcript'&&(!['assistant','user'].includes(message.role)||message.transcriptType!=='final')
       ||!stamp(message.timestamp,now()))return false;
-    const key=identity(message.call);if(!key)return false;
+    const key=identity(message.call,combined);if(!key)return false;
     const primary=message.artifact?.messages??message.messages;
-    if(primary===undefined&&!terminal)return false;
-    let rows=terminal?null:project(primary);
-    const alternate=message.artifact?.messages&&message.messages?project(message.messages):rows;
+    if(primary===undefined&&!terminal){
+      // A final caller withdrawal may precede the full conversation artifact.
+      // It can revoke a held send, but a bare Yes can never complete a question.
+      if(combined&&message.type==='transcript'&&message.role==='user'
+        &&!assessConfirmationHistory([{role:'assistant',content:'Should I send this request to the team now?'},
+          {role:'user',content:message.transcript||''}]).allowed){
+        prune();let state=calls.get(key);
+        if(!state){if(calls.size>=maxCalls)return false;state=newState();calls.set(key,state);}
+        state.unprojectedUserTimestamp=Math.max(state.unprojectedUserTimestamp||0,message.timestamp);
+        state.receivedAt=now();for(const authority of state.authorities.values())authority.revoked=true;
+        for(const listener of [...state.listeners])listener({timestamp:message.timestamp,rows:null});
+        return true;
+      }
+      return false;
+    }
+    let rows=terminal?null:project(primary,message.call,combined);
+    const alternate=message.artifact?.messages&&message.messages?project(message.messages,message.call,combined):rows;
     if(terminal||!rows||!alternate||digest(rows.map(({index,...r})=>r))!==digest(alternate.map(({index,...r})=>r)))rows=null;
     prune();let state=calls.get(key);
     if(!state){if(calls.size>=maxCalls)return false;state=newState();calls.set(key,state);}
@@ -111,13 +140,15 @@ function createPermissionHistory({now=Date.now,waitMs=WAIT_MS,maxCalls=MAX_CALLS
   }
   async function wait({authenticated,message,context,signal}) {
     const unchanged={message,reconciled:false};
-    if(authenticated!==true||context?.businessId!==TARGET.businessId||context.textPermissionMode!==MODE
+    if(authenticated!==true||(combined ? context?.automaticSignupEnrolled!==true
+      || context.assistantId!==message?.call?.assistantId || context.phoneNumberId!==message?.call?.phoneNumberId
+      : context?.businessId!==TARGET.businessId||context.textPermissionMode!==MODE)
       ||!stamp(message?.timestamp,now())||signal?.aborted)return unchanged;
-    const key=identity(message.call),p=key&&plan(message);if(!p)return unchanged;
+    const key=identity(message.call,combined),p=key&&plan(message,combined);if(!p)return unchanged;
     prune();let state=calls.get(key);
     if(!state){if(calls.size>=maxCalls)return unchanged;state=newState();calls.set(key,state);}
     const binding=authorityKey(p);
-    if(state.terminal||!compatibleSuffix(state,p)||state.authorities.get(binding)?.revoked||!state.authorities.has(binding)&&state.authorities.size>=4)return unchanged;
+    if(state.terminal||state.unprojectedUserTimestamp>=message.timestamp||!compatibleSuffix(state,p)||state.authorities.get(binding)?.revoked||!state.authorities.has(binding)&&state.authorities.size>=4)return unchanged;
     // Bound concurrent held invocations as well as retained call slots.
     if(state.listeners.size>=2)return unchanged;
     const eligible=s=>s&&s.timestamp>=message.timestamp&&stamp(s.timestamp,now());
@@ -139,7 +170,7 @@ function createPermissionHistory({now=Date.now,waitMs=WAIT_MS,maxCalls=MAX_CALLS
     if(!snapshot||signal?.aborted)return unchanged;
     const authority=state.authorities.get(binding);if(!authority)return unchanged;
     const assertCurrent=()=>{
-      if(authority.revoked||state.terminal||!compatibleSuffix(state,p)||signal?.aborted||!stamp(message.timestamp,now())||!eligible(state.snapshot)||!matches(p,state.snapshot.rows))throw failure();
+      if(authority.revoked||state.terminal||state.unprojectedUserTimestamp>=message.timestamp||!compatibleSuffix(state,p)||signal?.aborted||!stamp(message.timestamp,now())||!eligible(state.snapshot)||!matches(p,state.snapshot.rows))throw failure();
     };
     try{assertCurrent();}catch{return unchanged;}
     const rows=structuredClone(message.artifact.messages),row=rows[p.question.index],textKey=row.message!=null?'message':'content';
@@ -150,4 +181,5 @@ function createPermissionHistory({now=Date.now,waitMs=WAIT_MS,maxCalls=MAX_CALLS
   return {observe,wait};
 }
 const permissionHistory=createPermissionHistory();
-module.exports={createPermissionHistory,permissionHistory,configureAssistant,WAIT_MS};
+const signupPermissionHistory=createPermissionHistory({combined:true});
+module.exports={createPermissionHistory,permissionHistory,signupPermissionHistory,configureAssistant,WAIT_MS};

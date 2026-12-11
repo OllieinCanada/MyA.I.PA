@@ -2,7 +2,7 @@
 // request-field correctness, delivery or absence of an unseen withdrawal.
 const send = '(?:please )?(?:(?:you can|you may) )?(?:send|submit) (?:it|that|the request|this request)(?: to (?:the team|them))?(?: now| over)?';
 const benignNo = `no (?:problem|worries)[\\s,.]+(?:go ahead|${send})`;
-const positive = `(?:yes|yeah|yep|yup|sure|perfect|absolutely|certainly|okay|ok|correct|confirmed|i confirm|you bet|${benignNo}|looks good|sounds good|go ahead|please do|that(?:['’]s| is) (?:right|correct|fine)|${send})`;
+const positive = `(?:yes|yeah|yep|yup|sure|perfect|absolutely|certainly|okay|ok|correct|confirmed|i confirm|you bet|${benignNo}|looks good|sounds good|go ahead|please do|you may|that(?:['’]s| is) (?:right|correct|fine)|${send})`;
 const separator = '[\\s,.;:!?—-]+(?:and[\\s,.;:!?—-]+)?';
 const APPROVAL_REGEX = `(?i)^\\s*(?:(?:uh+|um+|erm|hmm|well|alright)${separator})*${positive}(?:${separator}(?:${positive}|please|thanks|thank you))*[\\s,.!?]*$`;
 const WITHDRAWAL_REGEX = "(?i)(?:\\b(?:no(?!\\s+(?:problem|worries)\\b)|not|cancel|stop|wait|hold|never\\s*mind|do\\s+not|don't|don’t|withdraw|wrong|incorrect|change|except|but|unless|maybe|perhaps|if)\\b|\\?)";

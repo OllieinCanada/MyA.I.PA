@@ -29,7 +29,7 @@ test('new setup installs one automatic tool, preserves endCall and business deta
  assert.equal(f.live.model.tools[0].server,undefined);assert.equal(f.live.server.url,f.options.webhookUrl);
  assert.ok(f.live.serverMessages.includes('tool-calls'));
  assert.equal(f.live.model.tools.length,1);assert.equal(f.live.model.tools[0].type,'function');
- const prompt=f.live.model.messages[0].content;assert.match(prompt,/Is that right, and may I text the team and send your confirmation to/);
+ const prompt=f.live.model.messages[0].content;assert.match(prompt,/May I text the team and send your confirmation to/);
  assert.doesNotMatch(prompt,/Should I save this request for review|Phone tools cannot send texts/);assert.match(prompt,/Synthetic Electric 7/);
  assert.equal(assessSignupAssistantContentWithReceipt({expectedConfig:f.config,liveAssistant:f.live,durableReceipt:{data:f.receipt},assistantId:f.live.id}).passed,true);
  const again=await provisionNewSignupAutomaticNotifications({...f.options,assistant:f.live});assert.equal(again.reused,true);assert.equal(patches,1);
@@ -61,7 +61,7 @@ for(const n of [7,8])test('new business '+n+' automatically sends to its owner a
  const call={id:'fixture-call-'+n,assistantId:f.live.id,phoneNumberId:f.signup.vapiPhoneNumberId,customer:{number:'+19055550999'}};
  const posts=[],env={SMS_AUTOMATIC_NOTIFICATION_ENABLED:'true',SMS_NOTIFICATION_DISPATCH_ENABLED:'true',SMS_AUTOMATIC_NOTIFICATION_BUSINESS_IDS:'[51]',TWILIO_ACCOUNT_SID:'AC'+'0'.repeat(32),TWILIO_AUTH_TOKEN:'INERT'};
  const options={prisma:f.db.db,authenticated:true,env,readContext,suppressionChecker:async()=>false,
-  message:{timestamp:Date.now(),call,toolCallList:[{}],artifact:{messages:[{role:'bot',message:'Callback request. Is that right, and may I text the team and send your confirmation to +19055550999?'},{role:'user',message:'Yes please.'}]}},
+  message:{timestamp:Date.now(),call,toolCallList:[{}],artifact:{messages:[{role:'bot',message:'Callback request. May I text the team and send your confirmation to +19055550999?'},{role:'user',message:'Yes please.'}]}},
   toolCall:{id:'tool-'+n,name:toolName(f.live.id,f.signup.twilioPhoneNumber),parameters:{businessName:'untrusted',requestType:'message',name:'Fixture Caller',message:'Synthetic callback request',pricingDiscussed:false}},
   fetchImpl:async(url,request)=>{posts.push(Object.fromEntries(new URLSearchParams(request.body)));return {ok:true,status:201,json:async()=>({sid:'SM'+String(posts.length).padStart(32,'0'),status:'queued'})};}};
  assert.equal((await readContext(call)).automaticSignupEnrolled,true);
@@ -121,7 +121,7 @@ test('fresh automatic signup provisions natural fixture and city instructions wi
  for(const rule of ['Do you mean a ceiling fan or light fitting, or the ceiling itself?',
   'Missing is different from unclear','spelling at most once','postal-code clarification at most once',
   'Never repeat an issued spelling question','Current hazards always take priority',
-  'Finish the entire permission question','Is that right, and may I text the team and send your confirmation to'])assert.ok(text.includes(rule),rule);
+  'Finish the entire permission question','May I text the team and send your confirmation to'])assert.ok(text.includes(rule),rule);
  assert.deepEqual(f.live.voice,before.voice);assert.equal(f.live.model.tools.length,1);
  assert.equal(f.live.model.tools[0].function.name,toolName(f.live.id,f.signup.twilioPhoneNumber));
  assert.equal(text.includes('manage_testone_request'),false);
@@ -159,4 +159,14 @@ for(const question of ['Which city or town is that in?','Could you spell the cit
   captureRequest:async()=>{throw Error('must not capture');},fetchImpl:async()=>{sends++;throw Error('must not send');}});
  assert.equal(result.actionAttempted,false);assert.equal(result.complete,false);assert.equal(sends,0);
  assert.equal(result.needsClarification,true);assert.equal(result.errorCode,'FRESH_SEND_CONFIRMATION_REQUIRED');
+});
+
+
+test('exact previous combined policy and its original model-output setting remain receipt-bound',()=>{
+ const f=fixture();const {automaticExpectedConfig}=require('../server/newSignupAutomaticNotifications');
+ const old=automaticExpectedConfig(f.config,f.live.id,f.signup.twilioPhoneNumber,{legacyCombined:true});
+ const input={expectedConfig:f.config,liveAssistant:{...old,id:f.live.id},durableReceipt:{data:f.receipt},assistantId:f.live.id};
+ assert.equal(assessSignupAssistantContentWithReceipt(input).passed,true);
+ input.liveAssistant=structuredClone(input.liveAssistant);input.liveAssistant.model.messages[0].content+=' Unreviewed instruction.';
+ assert.equal(assessSignupAssistantContentWithReceipt(input).passed,false);
 });

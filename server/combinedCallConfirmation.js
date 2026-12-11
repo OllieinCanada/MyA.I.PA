@@ -1,7 +1,7 @@
 'use strict';
 // Only the authenticated call's caller number can supply the confirmation target.
 // This recognizes explicit current SMS permission; it never selects recipients.
-const QUESTION_PREFIX = 'Is that right, and may I text the team and send your confirmation to ';
+const QUESTION_PREFIX = 'May I text the team and send your confirmation to ';
 const { assessConfirmationHistory } = require('./callConfirmation');
 const WORD_DIGITS = {zero:'0',oh:'0',one:'1',two:'2',three:'3',four:'4',five:'5',six:'6',seven:'7',eight:'8',nine:'9'};
 function spokenDigits(text) {

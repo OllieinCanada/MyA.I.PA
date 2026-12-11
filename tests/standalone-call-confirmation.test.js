@@ -20,7 +20,7 @@ test('conversation policy requires an explicit known workflow and never mixes sa
   }
   assert.ok(confirmationConversationPolicy('draft').includes(save));
   assert.ok(!confirmationConversationPolicy('draft').includes(send));
-  assert.ok(confirmationConversationPolicy('automatic').includes('Is that right, and may I text the team and send your confirmation to'));
+  assert.ok(confirmationConversationPolicy('automatic').includes('May I text the team and send your confirmation to'));
   assert.ok(confirmationConversationPolicy('automatic').includes('{{customer.number}}'));
   assert.ok(confirmationConversationPolicy('automatic').includes('dollars and cents'));
   assert.ok(confirmationConversationPolicy('automatic').includes('how the street name is pronounced or spelled'));
