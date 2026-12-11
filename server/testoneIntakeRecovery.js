@@ -17,7 +17,7 @@ function buildPrompt(source) {
     || source.split(OLD_CALLBACK).length !== 2 || source.includes(MARKER) || source.split(OLD_LOCATION).length !== 2 || source.split(OLD_RECORD).length !== 2
     || source.split('## Selected pricing — one explanation').length !== 2 || source.split('## Prepare, recap, permission, submit').length !== 2
     || !source.endsWith('## END MYAIPA AUTOMATIC CONFIRMATION')) return null;
-  return source.replace(OLD_CALLBACK, CALLBACK).replace(OLD_LOCATION, '- ' + LOCATION).replace(OLD_RECORD, LOCATION)
+  return source.replace('For an actual error give one truthful, specific explanation; do not repeat waiting phrases.', 'Follow the returned recovery instruction. Correct tool-argument mistakes silently. If unresolved after the allowed recovery, give one truthful specific limitation without promising a callback or restarting collection.').replace(OLD_CALLBACK, CALLBACK).replace(OLD_LOCATION, '- ' + LOCATION).replace(OLD_RECORD, LOCATION)
     .replace('## Selected pricing — one explanation', `${MARKER}
 ## Understand the electrical work before pricing
 - Reuse a clear request type: 'fixed', 'fix', 'repair', 'not working' or a caller's repair answer already establishes repair. Do not ask installation versus repair again. A clearly stated ceiling-fan repair goes straight to the electrical safety check, then the saved repair pricing once; ask what is wrong with the fan only if that detail is missing.
