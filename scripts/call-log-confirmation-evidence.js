@@ -22,7 +22,7 @@ function projectEntries(entries, call) {
       const projected = conversation(value.artifact?.messages);
       const tools = Array.isArray(value.toolCallList) ? value.toolCallList.filter(t =>
         typeof t?.id === 'string' && t.id.length <= 200
-        && /^send_call_summaries_auto_\d{4}_[a-f0-9]{8}_v\d+$/i.test(t.name || t.function?.name || ''))
+        && /^(?:manage_testone_request|send_call_summaries_auto_\d{4}_[a-f0-9]{8}_v\d+)$/i.test(t.name || t.function?.name || ''))
         .slice(0, 4).map(t => ({ id: t.id, name: t.name || t.function.name })) : [];
       if (tools.length) {
         const snapshot = { source: 'retained_log_tool_calls_envelope',
