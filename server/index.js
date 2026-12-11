@@ -9372,6 +9372,17 @@ async function releaseTrialCallReservation(callId) {
   }, { maxWait: 300, timeout: 1800 });
 }
 
+function buildVerifiedTestoneSavedResponse(config) {
+  if (!require('./testoneIntakeRecovery').enabledGate(config)) return null;
+  // Use only the existing owned snapshot and its explicit saved duration;
+  // never turn a paid call into a trial reservation or invent a duration.
+  const maxDurationSeconds = config.assistantSnapshot?.maxDurationSeconds;
+  if (!Number.isSafeInteger(maxDurationSeconds) || maxDurationSeconds <= 0) return null;
+  return { assistant: configureTestoneIntakeRecovery(configureTestonePermissionHistory(
+    sanitizeTransientAssistant(config.assistantSnapshot, {maxDurationSeconds,
+      serverUrl: TRIAL_USAGE_GATE_WEBHOOK_URL, serverSecret: getVapiWebhookSecret()}), config), config) };
+}
+
 async function handleTrialAssistantRequest(message, guard) {
   if (!TRIAL_USAGE_LIMIT_ENABLED) {
     return { error: "This phone assistant is not available right now. Please try again later." };
@@ -9392,7 +9403,7 @@ async function handleTrialAssistantRequest(message, guard) {
 
   if (guard) { guard.businessId = config.businessId; guard.businessName = signup.businessName; guard.check(); }
   const lifecycle = getTrialLifecycle(signup);
-  if (lifecycle.state === "paid") return { assistantId: config.assistantId };
+  if (lifecycle.state === "paid") return buildVerifiedTestoneSavedResponse(config) || { assistantId: config.assistantId };
   const callId = String(call.id || call.callId || "").trim();
   if (!callId) return { error: "This phone assistant is temporarily unavailable. Please try again later." };
   let decision;
@@ -9425,7 +9436,11 @@ async function handleTrialAssistantRequest(message, guard) {
     if (fallback) return fallback;
     return { error: "The team is unavailable right now. Please try again shortly." };
   }
-  if (decision.action === "allow-saved") return { assistantId: config.assistantId };
+  if (decision.action === "allow-saved") {
+    const adapted = buildVerifiedTestoneSavedResponse(config);
+    if (adapted) { adapted.assistant.maxDurationSeconds = decision.allowanceSeconds; return adapted; }
+    return { assistantId: config.assistantId };
+  }
   if (!config.assistantSnapshot) {
     await releaseTrialCallReservation(callId);
     return { error: "This phone assistant is temporarily unavailable. Please try again later." };

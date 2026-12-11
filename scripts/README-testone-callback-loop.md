@@ -15,6 +15,15 @@ contract between model, tool schema and speech history. Rule count alone does
 not explain these concrete failures. Two tools expose different field sets;
 ordinary number suitability is not a writable recipient or SMS authorization.
 
+The recorded call contains the v5 callback rule and lacks the v6 inline marker.
+The saved-assistant/full-allowance path previously bypassed that adapter. Known
+Testone snapshots now receive the adapter on full-allowance trial calls and paid
+calls as well, when the owned snapshot has an explicit valid duration. Trial
+reservation and blocking still run first; paid calls do not acquire trial leases.
+Other businesses, unknown layouts and snapshots without a proven duration retain
+their saved-assistant response. The protected snapshot supplies the voice, tools,
+prices and duration; this performs no provider read or stored-assistant update.
+
 The known Testone v5 inline snapshot now receives one replacement callback
 contract in the existing natural-intake adapter. It specifies empty-field
 updates for number suitability, correction of schema mistakes without demanding

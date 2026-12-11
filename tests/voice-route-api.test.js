@@ -147,3 +147,16 @@ test('a stalled gate lookup returns safely inside Vapi deadline without late aut
   assert.ok(body.error);assert.ok(Date.now()-started<7000);assert.equal(transactions,0);
   releaseGate();await new Promise(resolve=>setImmediate(resolve));assert.equal(transactions,0);
 });
+
+for(const paid of [false,true])test('verified Testone saved route receives callback repair with unchanged duration and lifecycle: paid='+paid,async()=>{
+ const {TARGET}=require('../server/testoneTextConsent');
+ const original=`You are a synthetic electrician.\n## Business context\n- Signup repair visit fee: 100 dollars\n- Signup repair hourly rate: 10 dollars\n## Voice and flow\nold\n## Safety and priority gate before pricing\nPreserve safety.\n## Pricing: owner's individual choices\nMYAIPA_PRICING_CHOICES: {"includeVisitFee":true,"includeHourlyRate":true,"includeAssessment":true,"includePartsExtra":true,"installationFreeEstimate":true}\nTESTONE OBJECTIVE INTAKE PILOT v1`;
+ const content=['v2','v3','v4','v5'].reduce((p,v)=>require('../scripts/testone-conversation-'+v).buildPrompt(p),original);
+ const record={...signup,...{businessId:TARGET.businessId,vapiAssistantId:TARGET.assistantId,vapiPhoneNumberId:TARGET.phoneNumberId},signupAttemptId:'synthetic-testone-route',subscriptionStatus:paid?'active':'trialing'};
+ __test.upsertSignupDashboardRecord(record);
+ const snapshot={maxDurationSeconds:300,voice:{provider:'vapi',voiceId:'existing-fixture'},model:{messages:[{role:'system',content}],tools:[]}};
+ const targetGate={...gate,...TARGET,signupAttemptId:record.signupAttemptId,assistantSnapshot:snapshot};
+ rows.clear();rows.set('trial-voice-gate:phone-id:'+TARGET.phoneNumberId,clone(targetGate));rows.set(keys[1],clone(targetGate));
+ const response=await fetch(`${base}/api/webhooks/voice`,{method:'POST',headers:{'content-type':'application/json','x-vapi-secret':'synthetic-voice-route-secret'},body:JSON.stringify({message:{type:'assistant-request',call:{id:'synthetic-testone-saved-'+paid,phoneNumberId:TARGET.phoneNumberId,customer:{number:'+15555550102'}}}})});
+ assert.equal(response.status,200);const body=await response.json();assert.ok(body.assistant,JSON.stringify(body));assert.match(body.assistant.model.messages[0].content,/TESTONE CALLBACK RECORD CONTRACT V7/);assert.deepEqual(body.assistant.voice,snapshot.voice);assert.equal(body.assistant.maxDurationSeconds,300);assert.equal(transactions,paid?0:1);
+});
