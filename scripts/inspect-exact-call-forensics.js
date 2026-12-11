@@ -17,7 +17,7 @@ function intakeEvents(rows) {
   for(const [sourceIndex,r] of rows.slice(0,1000).entries()) for(const t of r.toolCalls || []) {
     if((t.function?.name || t.name)!=='manage_testone_request')continue;
     ids.add(t.id);let a=t.function?.arguments ?? t.parameters;try{if(typeof a==='string')a=JSON.parse(a);}catch{a={};}
-    out.push({sourceIndex,id:t.id,action:a?.action,expectedRevision:a?.expectedRevision,argumentKeys:Object.keys(a||{}),fieldKeys:Object.keys(a?.fields||{})});
+    out.push({sourceIndex,id:t.id,action:a?.action,expectedRevision:a?.expectedRevision,argumentKeys:Object.keys(a||{}),fieldKeys:Object.keys(a?.fields||{}),timingValues:Object.fromEntries(['bestCallbackTime','preferredStartDate'].filter(k=>typeof a?.fields?.[k]==='string').map(k=>[k,a.fields[k].slice(0,1600)]))});
   }
   for(const [sourceIndex,r] of rows.slice(0,1000).entries()) {
     const id=r.toolCallId || r.tool_call_id;
