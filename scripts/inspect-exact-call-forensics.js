@@ -12,6 +12,21 @@ const { diagnose } = require('./call-media-diagnostics');
 const { speechTimingEvidence } = require('./call-speech-timing-evidence');
 const SERVICE = 'srv-d92503a8qa3s73crdpog', WORKSPACE = 'tea-d9247q1o3t8c73avjscg';
 const hash = v => crypto.createHash('sha256').update(v).digest('hex');
+function intakeEvents(rows) {
+  const out=[], ids=new Set();
+  for(const [sourceIndex,r] of rows.slice(0,1000).entries()) for(const t of r.toolCalls || []) {
+    if((t.function?.name || t.name)!=='manage_testone_request')continue;
+    ids.add(t.id);let a=t.function?.arguments ?? t.parameters;try{if(typeof a==='string')a=JSON.parse(a);}catch{a={};}
+    out.push({sourceIndex,id:t.id,action:a?.action,expectedRevision:a?.expectedRevision,argumentKeys:Object.keys(a||{}),fieldKeys:Object.keys(a?.fields||{})});
+  }
+  for(const [sourceIndex,r] of rows.slice(0,1000).entries()) {
+    const id=r.toolCallId || r.tool_call_id;
+    if(!ids.has(id)||!['tool','tool_call_result'].includes(r.role))continue;
+    let v=r.result ?? r.message ?? r.content;try{if(typeof v==='string')v=JSON.parse(v);}catch{v={};}
+    out.push({sourceIndex,id,result:Object.fromEntries(['ok','errorCode','revision','callbackNumberConfirmed','missingFields','nextField','ready','timing','nextQuestion','instruction'].filter(k=>v?.[k]!==undefined).map(k=>[k,v[k]]))});
+  }
+  return out.sort((a,b)=>a.sourceIndex-b.sourceIndex);
+}
 async function operate({ env = process.env, fetchImpl = fetch, now = Date.now(), logLookup, logFetchImpl } = {}) {
   const query = parseQuery({ callRef: env.CALL_REF, businessRef: env.BUSINESS_REF });
   sealEvidence({}, env.INSPECTION_PUBLIC_KEY);
@@ -119,7 +134,7 @@ async function operate({ env = process.env, fetchImpl = fetch, now = Date.now(),
   return sealEvidence({ schemaVersion: 1, readOnly: true, ...query, callId: call.id,
     businessId: signup.businessId, businessName: String(signup.businessName || '').slice(0,200),
     savedBusinessName: String(saved[0].business?.name || '').slice(0,200), assistantId: call.assistantId,
-    recording, mediaDiagnostics, observedAt: new Date(now).toISOString(), savedSummary, conversation: live, intakeToolEvents: (call.artifact?.messages || call.messages || []).filter(r => ['tool','tool_call_result'].includes(r.role) || r.toolCalls?.some(t => (t.function?.name || t.name) === 'manage_testone_request')).slice(0,200).map(r => ({role:r.role, name:r.name, toolCallId:r.toolCallId || r.tool_call_id, toolCalls:(r.toolCalls || []).filter(t => (t.function?.name || t.name) === 'manage_testone_request'), message:r.message || r.content, result:r.result})), systemInstructions:(call.artifact?.messages || call.messages || []).filter(r => r.role === 'system').map(r => String(r.message || r.content || '').slice(0,60000)), retainedLogEvidence, speechTiming:speechTimingEvidence(call), receipts,
+    recording, mediaDiagnostics, observedAt: new Date(now).toISOString(), savedSummary, conversation: live, intakeToolEvents: intakeEvents(call.artifact?.messages || call.messages || []), retainedLogEvidence, speechTiming:speechTimingEvidence(call), receipts,
     artifactShape:{callKeys:Object.keys(call).filter(k=>/^[A-Za-z]{1,80}$/.test(k)),artifactKeys:Object.keys(call.artifact||{}).filter(k=>/^[A-Za-z]{1,80}$/.test(k)),recordingKeys:Object.keys(call.artifact?.recording||{}).filter(k=>/^[A-Za-z]{1,80}$/.test(k))},
     transcript: typeof (call.artifact?.transcript || call.transcript) === 'string'
       ? (call.artifact?.transcript || call.transcript).slice(0,60000) : '',
