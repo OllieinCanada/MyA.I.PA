@@ -81,7 +81,9 @@ function mergeNotificationToolSummaries(existing, next) {
 }
 
 function mergeToolSummaries(existing, next) {
-  const merged=mergeNotificationToolSummaries(existing,next);
+  // Preserve the persistence layer's existing sparse-event guard, including
+  // legacy summaries without tool IDs. Report enrichment is independent.
+  const merged=next && !next.count && existing?.count ? existing : mergeNotificationToolSummaries(existing,next);
   const intakeReport=require('./postCallIntakeReport').mergeIntakeReports(existing?.intakeReport,next?.intakeReport);
   return intakeReport ? {...merged,intakeReport} : merged;
 }

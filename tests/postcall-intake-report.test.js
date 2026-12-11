@@ -27,6 +27,11 @@ test('partial late events preserve evidence and per-call alert marker while new 
  const late=build(call([request('three',{city:'New example'},{expectedRevision:1}),response('three',{ok:true,revision:2,fields:{city:'New example'}})]));
  assert.equal(project(merge(combined.intakeReport,late)).fields.find(f=>f.key==='city').value,'New example');
 });
+test('sparse report enrichment cannot erase legacy notification acceptance evidence',()=>{
+ const old={count:1,results:[{name:'send_call_summaries_example',ok:true,owner:{sent:true,messageIdSet:true}}]};
+ const next={count:0,results:[{name:'send_call_summaries_example',ok:false}],intakeReport:fixture()};
+ const merged=mergeToolSummaries(old,next);assert.deepEqual(merged.results,old.results);assert.equal(merged.intakeReport.events.length,2);
+});
 test('expiry removes all values while preserving statuses, errors, revision and event times',()=>{
  const r={...fixture(),expiresAt:'2030-01-01T13:00:00Z'};
  const p=project(r,{now:Date.parse('2030-01-01T14:00:00Z')});assert.equal(p.valuesExpired,true);assert.equal(p.fields.find(f=>f.key==='city').state,'confirmed');assert.equal(p.fields.find(f=>f.key==='bestCallbackTime').state,'save_unconfirmed');assert.ok(!JSON.stringify(p).includes('Sampletown'));
