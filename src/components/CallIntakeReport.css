@@ -1,0 +1,8 @@
+.call-intake-report { margin: 1.25rem 0; padding: 1rem; border: 1px solid #cbd5e1; border-radius: .75rem; background: #fff; color: #0f172a; }
+.call-intake-report p, .call-intake-report small { color: #334155; }
+.call-intake-report-scroll { overflow-x: auto; }
+.call-intake-report table { width: 100%; border-collapse: collapse; font-size: .875rem; text-align: left; }
+.call-intake-report caption { text-align: left; font-weight: 600; padding-bottom: .6rem; }
+.call-intake-report th, .call-intake-report td { padding: .7rem; vertical-align: top; border-bottom: 1px solid #e2e8f0; overflow-wrap: anywhere; min-width: 7rem; }
+.call-intake-report tr[data-state="save_unconfirmed"] { background: #fffbeb; }
+.call-intake-report td strong { font-weight: 600; }

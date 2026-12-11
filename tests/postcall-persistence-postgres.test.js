@@ -70,6 +70,28 @@ test('isolated PostgreSQL terminal-call save and no-send webhook drill', {skip:!
       await assert.rejects(save(prisma,changed),{code:'CALL_RECORD_IDENTITY_CONFLICT'});
       assert.equal((await prisma.call.findFirst({where:{externalId:s.identity.externalId}})).callerId,s.caller.id);
     });
+    await t.test('post-call report alert marker and durable outbox commit once across concurrent events; expiry removes values',async()=>{
+      const {buildIntakeReport,queueReportAlert,redactExpiredReports}=require('../server/postCallIntakeReport');
+      const s=await seed(),report=buildIntakeReport({artifact:{messages:[
+        {role:'tool_calls',toolCalls:[{id:'synthetic-tool',function:{name:'manage_testone_request',arguments:JSON.stringify({action:'update',expectedRevision:0,fields:{city:'Synthetic city'}})}}]},
+        {role:'tool_call_result',toolCallId:'synthetic-tool',result:{ok:true,revision:1,fields:{city:'Synthetic city'}}}
+      ]}},{expiresAt:'2000-01-01T00:00:00Z',now:Date.parse('1999-01-01T00:00:00Z')});
+      const row=await save(prisma,s,{...s.data,toolCallSummary:{intakeReport:report}});
+      const args={prisma,callId:row.id,businessId:s.business.id,configured:true,adminUrl:'https://example.invalid/#/admin?tab=calls'};
+      const results=await Promise.allSettled([queueReportAlert(args),queueReportAlert(args)]);
+      assert.ok(results.some(r=>r.status==='fulfilled'));
+      assert.equal(await prisma.telegramOutboxMessage.count(),1);
+      const queued=await prisma.telegramOutboxMessage.findFirst();assert.ok(!queued.text.includes('Synthetic city'));
+      await prisma.telegramOutboxMessage.deleteMany({where:{id:queued.id}});
+      await queueReportAlert(args);assert.equal(await prisma.telegramOutboxMessage.count(),0,'permanent Call marker outlives receipt pruning');
+      const merged=await save(prisma,s,{...s.data,toolCallSummary:{count:0,intakeReport:buildIntakeReport({})}});
+      assert.equal(merged.toolCallSummary.intakeReport.telegram.state,'queued');
+      // A sparse sync already strips an expired report; restore only this owned
+      // synthetic row to exercise the real JSON expiry query and CAS cleanup.
+      await prisma.call.update({where:{id:row.id},data:{toolCallSummary:{intakeReport:report}}});
+      assert.equal(await redactExpiredReports({prisma}),1);
+      assert.ok(!JSON.stringify((await prisma.call.findUnique({where:{id:row.id}})).toolCallSummary).includes('Synthetic city'));
+    });
     // Exercise the real authenticated HTTP ingestion branches, not just a helper.
     const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
     directory=fs.mkdtempSync(path.join(os.tmpdir(),'myaipa-postcall-drill-'));

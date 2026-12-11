@@ -35,6 +35,7 @@ function createFixture({ count = 1, policy = {}, unoptimizedControl = false, wri
     return { state: 'no_confirmed_request', requestSaved: false, leadSaved: false };
   };
   const context = {
+    postCallIntakeReport: require('../../server/postCallIntakeReport'),
     Date, path, dataDir: 'not-used',
     callSyncWorkload: { ...workload, pace: async () => { counts.pauses++; await workload.pace(); } },
     prisma: {}, isCallSyncRoutingRefusal, attestCallSyncExclusion, summarizeCallSyncReporting,

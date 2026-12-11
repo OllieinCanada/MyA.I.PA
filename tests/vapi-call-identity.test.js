@@ -51,6 +51,8 @@ function fixture(overrides = {}, cost = 0.2) {
       return { resolveCallRecord };
     },
     prisma,
+    postCallIntakeReport: require('../server/postCallIntakeReport'),
+    getSensitiveArtifactExpiry:()=>null,CALL_TRANSCRIPT_RETENTION_DAYS:0,
     notificationEvidence,
     resolveBusinessIdForVapiCall: async () => 7,
     getVapiNestedString: () => '',

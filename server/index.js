@@ -393,6 +393,7 @@ const { resolveVapiWebhookSecret } = require("./vapiWebhookAuth");
 const { mapCallStatus, runAssistantRequest, shouldReportCallSetupFailure, withCallSetupFailureHook } = require("./voiceCallReliability");
 const { reserveCall } = require("./trialCallReservation");
 const { parseToolResult, notificationEvidence, enrichNotificationEvidence } = require('./callNotificationEvidence');
+const postCallIntakeReport = require('./postCallIntakeReport');
 const { publishTrialSnapshot } = require('./trialSnapshotPublication');
 const {
   buildVoiceSignupPayload,
@@ -3623,7 +3624,11 @@ async function upsertVapiCall(fullCall, store, { skipUnchanged = false } = {}) {
     structuredOutputs: getVapiNestedValue(fullCall, "artifact.structuredOutputs") || undefined,
     artifactMessages: artifactMessages.length ? artifactMessages : undefined,
     artifactMetrics: getVapiArtifactMetrics(fullCall) || undefined,
-    toolCallSummary: { ...toolCalls, results: toolResults },
+    toolCallSummary: { ...toolCalls, results: toolResults,
+      intakeReport: postCallIntakeReport.buildIntakeReport(fullCall, {
+        expiresAt: getSensitiveArtifactExpiry(CALL_TRANSCRIPT_RETENTION_DAYS, artifactBasis),
+      }),
+    },
     recordingConsentType: recordingConsent.type || undefined,
     recordingConsentGrantedAt: recordingConsent.grantedAt || undefined,
     transcriptExpiresAt: transcript ? getSensitiveArtifactExpiry(CALL_TRANSCRIPT_RETENTION_DAYS, artifactBasis) : undefined,
@@ -3706,6 +3711,10 @@ async function ingestVapiEndOfCallReport(message) {
   }
   writeVapiCallSyncStore(store, [result.vapiCallId]);
   if (result.usageChanged) await reconcileTrialUsageAfterCall(result);
+  // Only live terminal webhooks alert; historical sync enriches the report without messaging.
+  if (message.type === "end-of-call-report") await postCallIntakeReport.queueReportAlert({prisma,callId:result.localCallId,businessId:result.businessId,
+    configured:USE_DATABASE_OPERATIONAL_STATE && Boolean(TELEGRAM_BOT_TOKEN && TELEGRAM_CHAT_ID),
+    adminUrl:`${FRONTEND_APP_URL}/#/admin?tab=calls`});
   return result;
 }
 
@@ -9577,6 +9586,7 @@ function sanitizeCustomerCall(call) {
       metrics: sanitizeCustomerStructuredData(call.artifactMetrics || {}),
     },
     notifications,
+    intakeReport: postCallIntakeReport.projectIntakeReport(call.toolCallSummary?.intakeReport),
     notificationEvidence: call.notificationEvidence || notificationEvidence(call.toolCallSummary),
     timeline: buildCustomerCallTimeline(call, notifications),
     caller: {
@@ -11716,6 +11726,9 @@ function sanitizeAdminCall(call) {
   const recordingUrl = typeof call.recordingUrl === "string" ? call.recordingUrl : null;
   return {
     ...call,
+    toolCallSummary: call.toolCallSummary ? {...call.toolCallSummary,
+      ...(call.toolCallSummary.intakeReport ? {intakeReport: postCallIntakeReport.stripValues(call.toolCallSummary.intakeReport)} : {})} : call.toolCallSummary,
+    intakeReport: postCallIntakeReport.projectIntakeReport(call.toolCallSummary?.intakeReport),
     notificationEvidence: call.notificationEvidence || notificationEvidence(call.toolCallSummary),
     transcript: EXPOSE_CALL_TRANSCRIPTS_IN_ADMIN ? transcript : null,
     transcriptAvailable: Boolean(transcript),
@@ -11737,6 +11750,7 @@ function sanitizeAdminLead(lead) {
 async function cleanupSensitiveCallData() {
   const jobs = [];
   const now = Date.now();
+  jobs.push(postCallIntakeReport.redactExpiredReports({prisma,now}).then(count=>({key:'intakeReportValues',count})));
   jobs.push(require('./smsNotificationDrafts').redactExpiredNotificationDrafts({ prisma, now })
     .then(count => ({ key: 'notificationDrafts', count })));
 
