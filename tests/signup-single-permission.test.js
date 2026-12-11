@@ -25,7 +25,7 @@ function fixture({waitMs=100,answer='Yes. You may.',fragment=QUESTION_PREFIX.tri
   env:{SMS_AUTOMATIC_NOTIFICATION_ENABLED:'true',SMS_NOTIFICATION_DISPATCH_ENABLED:'true',SMS_AUTOMATIC_NOTIFICATION_BUSINESS_IDS:'[]',TWILIO_ACCOUNT_SID:'AC'+'0'.repeat(32),TWILIO_AUTH_TOKEN:'INERT'},
   suppressionChecker:async()=>false,
   captureRequest:async input=>{await input.assertFresh();const fields=requestFields(input.args,input.context,input.call);captured.push(fields);return{state:'saved',requestSaved:true,leadSaved:true};},
-  fetchImpl:async(url,request)=>{assert.match(url,/^https:\/\/api.twilio.com\//);posts.push(Object.fromEntries(new URLSearchParams(request.body)));return{ok:true,status:201,json:async()=>({sid:'SM'+String(posts.length).padStart(32,'0'),status:'queued'})};}};
+  fetchImpl:async(url,request)=>{assert.equal(url,'https://api.twilio.com/2010-04-01/Accounts/AC'+'0'.repeat(32)+'/Messages.json');posts.push(Object.fromEntries(new URLSearchParams(request.body)));return{ok:true,status:201,json:async()=>({sid:'SM'+String(posts.length).padStart(32,'0'),status:'queued'})};}};
  return{now,call,context,args,message,update,history,db,posts,captured,options,observe:event=>history.observe({authenticated:true,message:event||update})};
 }
 test('one complete question and Yes, you may admit both recipients once with actual job details',async()=>{
