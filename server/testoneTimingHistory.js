@@ -26,6 +26,7 @@ function createTimingHistory({waitMs=5000,now=Date.now}={}){
    if(c.timestamp<message.timestamp)return;
    if(c.finalUserHash){if(c.timestamp<finalAt)return;if(finalUserHash&&finalUserHash!==c.finalUserHash){finish(null);return;}finalAt=c.timestamp;finalUserHash=c.finalUserHash;if(candidate&&hash(candidate.projection.at(-1).text)===finalUserHash){finish(candidate.rows);return;}}
    if(!c.projection)return;
+   if(hash(c.projection)===prefix)return;
    if(c.projection.length!==original.length+1||hash(c.projection.slice(0,-1))!==prefix||c.projection.at(-1).role!=='user'){finish(null);return;}
    const answer=c.projection.at(-1),question=original.at(-1);
    if(![question.time,question.endTime,answer.time,answer.endTime].every(Number.isFinite)||question.time>=question.endTime||question.endTime>answer.time||answer.time>=answer.endTime||answer.endTime>c.timestamp){finish(null);return;}

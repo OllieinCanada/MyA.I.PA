@@ -18,3 +18,5 @@ test('bounded call slots and per-call waiters refuse excess work and release aft
 test('later final withdrawal cannot be replaced with an older affirmative event',async()=>{
  const f=fixture(2),p=f.h.wait({authenticated:true,message:f.message});f.h.observe({authenticated:true,message:{...f.final,transcript:'Do not call.',timestamp:f.now+3}});f.h.observe({authenticated:true,message:f.final});f.h.observe({authenticated:true,message:f.update});assert.equal(await p,f.message);
 });
+
+test('unchanged history while the final transcript is pending does not prematurely cancel the wait',async()=>{const f=fixture(),p=f.h.wait({authenticated:true,message:f.message});f.h.observe({authenticated:true,message:{...f.update,artifact:f.message.artifact}});f.h.observe({authenticated:true,message:f.update});f.h.observe({authenticated:true,message:f.final});assert.equal((await p).artifact.messages.length,2);});
