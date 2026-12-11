@@ -58,3 +58,47 @@ test('v5 cannot mark empty or model-defaulted timing as answered and keeps defau
  for(const value of ['', '   ', 'Not provided','not provided'])assert.equal((await f.run('update',1,{preferredStartDate:value})).errorCode,'notification_record_timing_answer_unproven');
  assert.equal((await f.run('prepare',1)).prepared,false);assert.equal((await f.run('update',1,{preferredStartDate:'Next week'})).ok,true);
 });
+
+for(const text of ['Course.','Of course.','Use this number.','You can use this number.'])test('ordinary callback suitability accepts '+text+' without granting text permission',async()=>{
+ const f=timingFixture();f.message.artifact.messages[1].message=text;f.message.artifact.messages.splice(2);
+ let x=await f.run('update',0,{...fields,pricingDiscussed:false});assert.equal(x.callbackNumberConfirmed,true);assert.equal(x.nextField,'preferredStartDate');
+ answer(f,'preferredStartDate','Next week.');x=await f.run('update',1,{preferredStartDate:'Next week'});
+ answer(f,'bestCallbackTime','Sometime around five thirty.');x=await f.run('update',2,{bestCallbackTime:'Around five thirty'});assert.equal(x.ready,true);
+ assert.equal((await f.run('prepare',3)).prepared,true);
+ const result=await require('../server/automaticCallNotifications').executeAutomaticCallNotifications({...f.options,toolCall:{id:'no-permission',name:'send_call_summaries_auto_0100_deadbeef_v2',parameters:{}},suppressionChecker:async()=>false,fetchImpl:async()=>{throw Error('must not send');}});
+ assert.equal(result.complete,false);assert.equal(result.actionAttempted,false);
+});
+for(const text of ['Of course, but use another number.','Not this number.','Use this number?','Course, but do not call.'])test('callback suitability does not erase a correction or uncertainty: '+text,()=>{
+ const f=fixture();f.message.artifact.messages.splice(2);f.message.artifact.messages[1].message=text;assert.equal(r.numberConfirmed(f.message),false);
+});
+test('actual unsupported callback field names get schema recovery without asking for another number',async()=>{
+ const f=fixture();for(const field of ['callbackNumber','rawPhoneNumber']){const x=await f.run('update',0,{[field]:'+19055550102'});assert.equal(x.errorCode,'notification_record_arguments_invalid');assert.match(x.instruction,/fields \{\}/);assert.match(x.instruction,/do not ask the caller for another number/);assert.equal(f.gate.rows.size,0);}
+ assert.equal((await f.run('update',0,{})).callbackNumberConfirmed,true);
+});
+test('a number-error preamble before a work question never marks callback timing asked',async()=>{
+ const f=timingFixture();await f.run('update',0,fields);
+ f.message.artifact.messages.push({role:'bot',message:"There was an issue confirming the callback number. When would you prefer the work to start?"},{role:'user',message:'Next week.'});
+ const x=await f.run('update',1,{preferredStartDate:'Next week'});assert.equal(x.timing.bestCallbackTime,'not_asked');assert.equal(x.nextQuestion,r.TIMING_QUESTIONS.bestCallbackTime);
+});
+test('unproven timing preserves earlier facts and returns specific bounded recovery',async()=>{
+ const f=timingFixture();await f.run('update',0,fields);answer(f,'preferredStartDate','Next week.');await f.run('update',1,{preferredStartDate:'Next week'});
+ const x=await f.run('update',2,{bestCallbackTime:'Around five thirty'});assert.equal(x.errorCode,'notification_record_timing_answer_unproven');assert.match(x.instruction,/at most once|question once/);assert.match(x.instruction,/pause rather than loop/);
+ const row=await f.run('inspect',2);assert.equal(row.fields.preferredStartDate,'Next week');assert.equal(row.fields.bestCallbackTime,undefined);
+});
+test('pricing readiness is an assistant bookkeeping instruction, never a caller field question',async()=>{
+ const f=fixture();const {pricingDiscussed,...without}=fields;const x=await f.run('update',0,without);assert.equal(x.nextField,'pricingDiscussed');assert.match(x.instruction,/not a caller question/);
+});
+test('callback prompt replaces the old ordinary-number paragraph with an explicit tool contract',()=>{
+ const source=`You are a synthetic electrician.\n## Business context\n- Signup repair visit fee: 100 dollars\n- Signup repair hourly rate: 10 dollars\n## Voice and flow\nold\n## Safety and priority gate before pricing\nPreserve safety.\n## Pricing: owner's individual choices\nMYAIPA_PRICING_CHOICES: {"includeVisitFee":true,"includeHourlyRate":true,"includeAssessment":true,"includePartsExtra":true,"installationFreeEstimate":true}\nTESTONE OBJECTIVE INTAKE PILOT v1`;
+ const v5=['v2','v3','v4','v5'].reduce((p,v)=>require('../scripts/testone-conversation-'+v).buildPrompt(p),source);
+ const p=require('../server/testoneIntakeRecovery').buildPrompt(v5);assert.match(p,/TESTONE CALLBACK RECORD CONTRACT V7/);assert.doesNotMatch(p,/The server returns callbackNumberConfirmed, missingFields and nextField/);assert.match(p,/callbackNumber and rawPhoneNumber are not schema fields/);
+});
+test('real intake execution saves a late finalized callback answer once, outside the database lock',async()=>{
+ const f=timingFixture();await f.run('update',0,fields);answer(f,'preferredStartDate','Next week.');await f.run('update',1,{preferredStartDate:'Next week'});
+ const now=Date.now();const q={role:'bot',message:r.TIMING_QUESTIONS.bestCallbackTime,time:now-2000,endTime:now-1500};f.message.timestamp=now;f.message.artifact.messages.push(q);
+ const pending=f.run('update',2,{bestCallbackTime:'Around five thirty'});await new Promise(resolve=>setImmediate(resolve));
+ const rows=[...f.message.artifact.messages,{role:'user',message:'Sometime around five thirty.',time:now-1000,endTime:now-500}];const h=require('../server/testoneTimingHistory').timingHistory;
+ h.observe({authenticated:true,message:{type:'conversation-update',timestamp:now+1,call:f.message.call,artifact:{messages:rows}}});
+ h.observe({authenticated:true,message:{type:'transcript',role:'user',transcriptType:'final',transcript:'Sometime around five thirty.',timestamp:now+2,call:f.message.call}});
+ const x=await pending;assert.equal(x.ok,true);assert.equal(x.fields.bestCallbackTime,'Around five thirty');assert.equal(x.fields.preferredStartDate,'Next week');assert.equal(x.timing.bestCallbackTime,'answered');assert.equal(x.actionAttempted,false);
+});

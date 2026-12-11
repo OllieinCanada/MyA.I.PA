@@ -14256,6 +14256,7 @@ app.post(
     const vapiMessage = payload.message && typeof payload.message === "object" ? payload.message : null;
     const vapiMessageType = String(vapiMessage?.type || "").toLowerCase();
     testonePermissionHistory.observe({authenticated:req.vapiWebhookAuthenticated===true,message:vapiMessage});
+    require('./testoneTimingHistory').timingHistory.observe({authenticated:req.vapiWebhookAuthenticated===true,message:vapiMessage});
     signupPermissionHistory.observe({authenticated:req.vapiWebhookAuthenticated===true,message:vapiMessage});
     // Informational events contain no action request. Acknowledge them before
     // legacy business lookup; otherwise every speech update becomes a 422.
