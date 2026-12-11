@@ -178,7 +178,11 @@ function createPermissionHistory({combined=false,now=Date.now,waitMs=combined?50
     row.endTime=snapshot.rows[p.q].endTime;
     return {message:{...message,artifact:{...message.artifact,messages:rows}},reconciled:true,assertCurrent};
   }
-  return {observe,wait};
+  // Cheap, read-only preflight keeps ordinary consent refusals ahead of route
+  // lookups. Only the narrow final-clause race can justify a held invocation.
+  const canWait=({authenticated,message})=>authenticated===true&&combined&&stamp(message?.timestamp,now())
+    &&Boolean(identity(message?.call,combined)&&plan(message,combined));
+  return {observe,wait,canWait};
 }
 const permissionHistory=createPermissionHistory();
 const signupPermissionHistory=createPermissionHistory({combined:true});

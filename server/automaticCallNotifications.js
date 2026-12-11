@@ -95,7 +95,7 @@ async function executeAutomaticCallNotificationsInternal({ prisma, authenticated
       && /should i save this request for review\?/i.test(row.content)
       ? { ...row, content: row.content + ' [Draft review does not authorize sending.]' } : row);
     let normalized=normalize(),proof=assessConfirmationHistory(normalized),assertSpokenHistory=()=>{};
-    if(!proof.allowed){
+    if(!proof.allowed&&(explicitTexts||signupHistory.canWait?.({authenticated,message}))){
       const historyContext=pilotContext||validateContext(await readContext(call),call);
       const completed=await (explicitTexts?permissionHistory:signupHistory).wait({authenticated,message,context:historyContext,signal});
       if(completed.reconciled){message=completed.message;conversation=confirmationMessages(message);normalized=normalize();proof=assessConfirmationHistory(normalized);assertSpokenHistory=completed.assertCurrent;}
