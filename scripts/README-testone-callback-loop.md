@@ -17,12 +17,15 @@ ordinary number suitability is not a writable recipient or SMS authorization.
 
 The recorded call contains the v5 callback rule and lacks the v6 inline marker.
 The saved-assistant/full-allowance path previously bypassed that adapter. Known
-Testone snapshots now receive the adapter on full-allowance trial calls and paid
-calls as well, when the owned snapshot has an explicit valid duration. Trial
-reservation and blocking still run first; paid calls do not acquire trial leases.
-Other businesses, unknown layouts and snapshots without a proven duration retain
-their saved-assistant response. The protected snapshot supplies the voice, tools,
-prices and duration; this performs no provider read or stored-assistant update.
+Testone snapshots now supply the known prompt/history adapter through Vapi's
+per-call assistantOverrides on full-allowance trial and paid calls. The saved
+assistant ID stays intact, as do voice, call duration and webhook server settings.
+Trial reservation and blocking still run first; paid calls acquire no trial lease.
+Other businesses and unknown layouts retain their saved-assistant response.
+The model/provider and known system prompt come from the owned snapshot; tools
+are not replaced. No provider read or stored-assistant update occurs.
+Vapi's documented inbound override and merge contract is at
+https://docs.vapi.ai/assistants/assistant-overrides .
 
 The known Testone v5 inline snapshot now receives one replacement callback
 contract in the existing natural-intake adapter. It specifies empty-field

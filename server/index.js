@@ -9374,13 +9374,16 @@ async function releaseTrialCallReservation(callId) {
 
 function buildVerifiedTestoneSavedResponse(config) {
   if (!require('./testoneIntakeRecovery').enabledGate(config)) return null;
-  // Use only the existing owned snapshot and its explicit saved duration;
-  // never turn a paid call into a trial reservation or invent a duration.
-  const maxDurationSeconds = config.assistantSnapshot?.maxDurationSeconds;
-  if (!Number.isSafeInteger(maxDurationSeconds) || maxDurationSeconds <= 0) return null;
-  return { assistant: configureTestoneIntakeRecovery(configureTestonePermissionHistory(
-    sanitizeTransientAssistant(config.assistantSnapshot, {maxDurationSeconds,
-      serverUrl: TRIAL_USAGE_GATE_WEBHOOK_URL, serverSecret: getVapiWebhookSecret()}), config), config) };
+  const model = config.assistantSnapshot?.model;
+  if (!model?.provider || !model?.model) return null;
+  const adapted = configureTestoneIntakeRecovery(configureTestonePermissionHistory(config.assistantSnapshot, config), config);
+  // Vapi's documented assistant-request overrides retain the saved assistant ID,
+  // voice, duration and server settings. Change only the known prompt/history contract.
+  return {assistantId: config.assistantId, assistantOverrides: {
+    model: {provider: model.provider, model: model.model, messages: adapted.model.messages.filter(m => m.role === 'system')},
+    modelOutputInMessagesEnabled: false,
+    serverMessages: [...new Set([...(adapted.serverMessages || []), 'tool-calls', 'end-of-call-report'])],
+  }};
 }
 
 async function handleTrialAssistantRequest(message, guard) {
@@ -9438,7 +9441,7 @@ async function handleTrialAssistantRequest(message, guard) {
   }
   if (decision.action === "allow-saved") {
     const adapted = buildVerifiedTestoneSavedResponse(config);
-    if (adapted) { adapted.assistant.maxDurationSeconds = decision.allowanceSeconds; return adapted; }
+    if (adapted) return adapted;
     return { assistantId: config.assistantId };
   }
   if (!config.assistantSnapshot) {
