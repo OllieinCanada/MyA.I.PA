@@ -30,7 +30,7 @@ function createTimingHistory({waitMs=5000,now=Date.now}={}){
    if(c.projection.length!==original.length+1||hash(c.projection.slice(0,-1))!==prefix||c.projection.at(-1).role!=='user'){finish(null);return;}
    const answer=c.projection.at(-1),question=original.at(-1);
    if(![question.time,question.endTime,answer.time,answer.endTime].every(Number.isFinite)||question.time>=question.endTime||question.endTime>answer.time||answer.time>=answer.endTime||answer.endTime>c.timestamp){finish(null);return;}
-   candidate=c;if(finalUserHash===hash(answer.text))finish(c.rows);
+   candidate={projection:c.projection,rows:c.projection.map(r=>({role:r.role,message:r.text,time:r.time,endTime:r.endTime}))};if(finalUserHash===hash(answer.text))finish(candidate.rows);
   };listeners.add(listener);timer=setTimeout(()=>finish(null),waitMs);});
   return rows?{...message,artifact:{...message.artifact,messages:rows}}:message;
  }
