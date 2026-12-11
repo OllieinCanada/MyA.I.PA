@@ -5,7 +5,7 @@ export default function CallIntakeReport({report}) {
   if(!report)return null;
   return <section className="call-intake-report" aria-label="Automatic call report">
     <h3>What was saved</h3>
-    <p>Generated {time(report.generatedAt)}. {report.coverage}</p>
+    <p>Generated {time(report.generatedAt)}. {report.updatedAt&&report.updatedAt!==report.generatedAt?`Updated ${time(report.updatedAt)}. `:''}{report.coverage}</p>
     {report.valuesExpired?<p>Field values have expired under the call retention policy.</p>:report.valuesProtected?<p>Field values are protected in this view.</p>:null}
     <div className="call-intake-report-scroll"><table>
       <caption>Intake fields and the evidence for each save</caption>

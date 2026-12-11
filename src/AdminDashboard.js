@@ -3613,6 +3613,7 @@ export default function AdminDashboard() {
                         <tr key={call.id}>
                           <td>
                             <strong>{dt(call.startedAt)}</strong>
+                            <small>Call #{call.id}</small>
                             <small>{callDurationText(call.durationSec)} · {call.caller?.phone || "Unknown caller"}</small>
                             <span className={callStatusBadgeClass(call.status)}>{friendlyCallStatus(call.status)}</span>
                           </td>
@@ -3653,7 +3654,7 @@ export default function AdminDashboard() {
                   {selectedCall ? (
                     <div className="admin-call-detail-body">
                       <strong>{selectedCall.business?.name || `Business ${selectedCall.businessId}`}</strong>
-                      <span>{dt(selectedCall.startedAt)} · {callDurationText(selectedCall.durationSec)}</span>
+                      <span>Call #{selectedCall.id} · {dt(selectedCall.startedAt)} · {callDurationText(selectedCall.durationSec)}</span>
                       <p>{selectedCall.aiSummary || "No call summary yet. Choose Check for New Calls after the call has ended."}</p>
                       <CallOutcomeTimeline call={selectedCall}/>
                       <div className="admin-call-detail-meta">
