@@ -14,7 +14,7 @@ function stamp(row,start){
  return {at:ms===null?null:new Date(ms).toISOString(),secondsFromStart:seconds};
 }
 function buildIntakeReport(call,{expiresAt=null,now=Date.now()}={}){
- const rows=Array.isArray(call.artifact?.messages)?call.artifact.messages:Array.isArray(call.messages)?call.messages:[];
+ const rows=[call.artifact?.messages,call.messages].find(rows=>Array.isArray(rows)&&rows.length)||[];
  const requests=new Map(),responses=new Map();let truncated=rows.length>1000;
  for(const row of rows.slice(0,1000)){
   if(!row||typeof row!=='object'||Array.isArray(row))continue;

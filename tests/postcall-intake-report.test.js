@@ -13,6 +13,10 @@ test('separates acknowledged writes, failed requested values and unknown fields;
  assert.equal(timing.state,'save_unconfirmed');assert.equal(timing.value,'5:30');assert.equal(timing.errorCode,'notification_record_timing_answer_unproven');assert.equal(r.fields.find(f=>f.key==='callbackNumber').state,'unknown');
  assert.match(r.timing,/not database commit/);
 });
+test('empty artifact arrays do not hide a populated provider message envelope',()=>{
+ const messages=[request('x',{city:'Example'}),response('x',{ok:true,revision:1,fields:{city:'Example'}})];
+ const r=build({startedAt:start,artifact:{messages:[]},messages});assert.equal(project(r).fields.find(f=>f.key==='city').state,'confirmed');
+});
 test('inspect is observation, not write; unmatched responses and spoken assurances are not saves',()=>{
  const r=project(build(call([request('inspect',{}, {action:'inspect'}),response('inspect',{ok:true,revision:2,fields:{city:'Example'}}),response('orphan',{ok:true,revision:99,fields:{name:'Never export'}}),{role:'bot',message:'I saved your name.'}])));
  assert.equal(r.fields.find(f=>f.key==='city').timeKind,'Record observed');assert.equal(r.fields.find(f=>f.key==='name').state,'unknown');
