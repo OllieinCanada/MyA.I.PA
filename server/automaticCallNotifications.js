@@ -5,7 +5,7 @@ const { assessConfirmationHistory } = require('./callConfirmation');
 const { normalizeCombinedConfirmation } = require('./combinedCallConfirmation');
 const {MODE:TESTONE_MODE,TARGET:TESTONE_TARGET,isTargetCall,normalizeTextConsent,missingIntake}=require('./testoneTextConsent');
 const requestRecord=require('./testoneRequestRecord');
-const {permissionHistory:defaultPermissionHistory}=require('./testonePermissionHistory');
+const {permissionHistory:defaultPermissionHistory,signupPermissionHistory:defaultSignupHistory}=require('./testonePermissionHistory');
 const { callbackCorrectionConflict } = require('./automaticCallbackConfirmation');
 const { executeCompositeNotifications, getVapiCompositeToolDefinition } = require('./compositeCallNotifications');
 const { withDispatchLock, claimNotificationDispatch, completeNotificationDispatch, dispatchContext } = require('./smsNotificationDispatch');
@@ -66,7 +66,7 @@ function validateArguments(input) {
 }
 async function executeAutomaticCallNotificationsInternal({ prisma, authenticated, message, toolCall, readContext,
   suppressionChecker, env = process.env, fetchImpl = global.fetch, captureRequest = captureConfirmedRequest, observeConfirmation,
-  permissionHistory=defaultPermissionHistory, signal }) {
+  permissionHistory=defaultPermissionHistory, signupHistory=defaultSignupHistory, signal }) {
   let actionAttempted = false;
   let requestCapture = { state: 'not_saved', requestSaved: false, leadSaved: false };
   try {
@@ -95,8 +95,9 @@ async function executeAutomaticCallNotificationsInternal({ prisma, authenticated
       && /should i save this request for review\?/i.test(row.content)
       ? { ...row, content: row.content + ' [Draft review does not authorize sending.]' } : row);
     let normalized=normalize(),proof=assessConfirmationHistory(normalized),assertSpokenHistory=()=>{};
-    if(!proof.allowed&&explicitTexts){
-      const completed=await permissionHistory.wait({authenticated,message,context:pilotContext,signal});
+    if(!proof.allowed&&(explicitTexts||signupHistory.canWait?.({authenticated,message}))){
+      const historyContext=pilotContext||validateContext(await readContext(call),call);
+      const completed=await (explicitTexts?permissionHistory:signupHistory).wait({authenticated,message,context:historyContext,signal});
       if(completed.reconciled){message=completed.message;conversation=confirmationMessages(message);normalized=normalize();proof=assessConfirmationHistory(normalized);assertSpokenHistory=completed.assertCurrent;}
     }
     observeConfirmation(normalized,proof,explicitTexts,pilotContext?.businessId === TESTONE_TARGET.businessId);
@@ -236,6 +237,9 @@ function automaticSummaryToolDefinition(name, {combined = true} = {}) {
   if (!SUMMARY_TOOL.test(name || '')) throw fail('notification_tool_name_invalid');
   return { type: 'function', function: { name,
     description: combined ? 'After one short recap and a combined question that explicitly requests texts to the team and this caller’s full number, submit owner and caller confirmation once only after fresh clear approval. A refusal or correction requires clarification and fresh approval. Do not retry uncertain outcomes; do not claim delivery from provider acceptance.' : 'After reading back the request and the caller clearly approves sending it now, submit owner and caller confirmation once. A refusal or correction requires clarification and fresh approval. Do not retry uncertain outcomes; do not claim delivery from provider acceptance.',
-    parameters: getVapiCompositeToolDefinition().function.parameters } };
+    parameters: { ...getVapiCompositeToolDefinition().function.parameters,
+      required: [...getVapiCompositeToolDefinition().function.parameters.required, 'jobDetails'],
+      properties: { ...getVapiCompositeToolDefinition().function.parameters.properties,
+        jobDetails: {type:'string',description:'Required actual caller work description, preserved from intake and the recap; never just installation, repair or another request type. For a general message, use its actual content.'} } } } };
 }
 module.exports = { executeAutomaticCallNotifications, confirmationMessages, SUMMARY_TOOL, automaticSummaryToolDefinition };

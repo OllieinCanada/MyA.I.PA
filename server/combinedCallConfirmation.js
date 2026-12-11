@@ -1,14 +1,15 @@
 'use strict';
 // Only the authenticated call's caller number can supply the confirmation target.
 // This recognizes explicit current SMS permission; it never selects recipients.
-const QUESTION_PREFIX = 'Is that right, and may I text the team and send your confirmation to ';
+const QUESTION_PREFIX = 'May I text the team and send your confirmation to ';
 const { assessConfirmationHistory } = require('./callConfirmation');
 const WORD_DIGITS = {zero:'0',oh:'0',one:'1',two:'2',three:'3',four:'4',five:'5',six:'6',seven:'7',eight:'8',nine:'9'};
-function spokenDigits(text) {
+function spokenDigits(text,{minDigits=8}={}) {
+  if(minDigits!==0&&minDigits!==8)return '';
   const value = String(text || '').toLowerCase().trim().replace(/^plus\s+/, '')
     .replace(/\b(zero|oh|one|two|three|four|five|six|seven|eight|nine)\b/g, word => WORD_DIGITS[word])
     .replace(/[+\s(),.\-]/g, '');
-  return /^\d{8,15}$/.test(value) ? value : '';
+  return new RegExp('^\\d{'+minDigits+',15}$').test(value) ? value : '';
 }
 function matchesCombinedQuestion(text, callerNumber) {
   if (!/^\+[1-9]\d{7,14}$/.test(callerNumber || '')) return false;

@@ -101,7 +101,8 @@ async function main(){
         assert.equal(assistant.metadata.myaipaSignupNotifications,'new_signup_confirmed_texts_v1');
         assert.equal(assistant.model.tools.filter(t=>/^send_call_summaries_auto_/.test(t.function?.name||'')).length,1);
         const prompt=assistant.model.messages.find(m=>m.role==='system').content;
-        assert.match(prompt,/Is that right, and may I text the team and send your confirmation to \[the full caller number\]\?/);
+        assert.ok(prompt.includes('"May I text the team and send your confirmation to [the full caller number]?"'));
+        assert.doesNotMatch(prompt,/Is that right, and may I|Would you like a text confirmation at/);
         assert.match(prompt,/\{\{customer\.number\}\}/);
         assert.doesNotMatch(prompt,/SEPARATE RECAP AND PERMISSION/);
         assert.doesNotMatch(assistant.model.messages.find(m=>m.role==='system').content,/Should I save this request for review/);
