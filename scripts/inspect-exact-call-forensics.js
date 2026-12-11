@@ -128,13 +128,13 @@ async function operate({ env = process.env, fetchImpl = fetch, now = Date.now(),
       toLast4: String(m.to || '').replace(/\D/g,'').slice(-4) })), candidateLimitExceeded: found.messages.length > 20 };
   } catch { /* A failed read or missing routing cannot become proof of no text. */ }
   // Only inspect the provider artifact after exact call and signup ownership are established.
-  const recording = await recordingEvidence(call);
-  const mediaDiagnostics = await diagnose(call, {env:selected,fetchImpl});
+  const recording = env.CALLBACK_SCHEMA_ONLY==='true'?{status:'not_requested'}:await recordingEvidence(call);
+  const mediaDiagnostics = env.CALLBACK_SCHEMA_ONLY==='true'?{status:'not_requested'}:await diagnose(call, {env:selected,fetchImpl});
   const retainedLogEvidence = await callLogConfirmationEvidence(call, { fetchImpl: logFetchImpl, lookup: logLookup });
   return sealEvidence({ schemaVersion: 1, readOnly: true, ...query, callId: call.id,
     businessId: signup.businessId, businessName: String(signup.businessName || '').slice(0,200),
     savedBusinessName: String(saved[0].business?.name || '').slice(0,200), assistantId: call.assistantId,
-    recording, mediaDiagnostics, observedAt: new Date(now).toISOString(), savedSummary, conversation: live, intakeToolEvents: intakeEvents(call.artifact?.messages || call.messages || []), retainedLogEvidence, speechTiming:speechTimingEvidence(call), receipts,
+    recording, mediaDiagnostics, observedAt: new Date(now).toISOString(), savedSummary, conversation: live, promptContract: (() => {const text=(call.artifact?.messages || call.messages || []).filter(r=>r.role==='system').map(r=>String(r.message || r.content || '')).join('\n');return {systemPresent:Boolean(text),originalCallbackRulePresent:text.includes("- The server returns callbackNumberConfirmed, missingFields and nextField. Ask only the next missing fact. Reuse facts supplied early. If callbackNumberConfirmed is true, never ask the number question again. If it is missing, ask exactly 'Can the team call you back on this number?' as a separate short turn and wait. Save other fields only if changed; an update with empty fields can refresh the record after an answer to that number question. A clear yes to this ordinary question is sufficient even if its last words were interrupted; do not replay the question or its trailing words."),v5Present:text.includes('TESTONE TIMING QUESTIONS V5'),v6Present:text.includes('TESTONE NATURAL LOCATION AND FIXTURE RECOVERY V6')};})(), intakeToolEvents: intakeEvents(call.artifact?.messages || call.messages || []), retainedLogEvidence, speechTiming:speechTimingEvidence(call), receipts,
     artifactShape:{callKeys:Object.keys(call).filter(k=>/^[A-Za-z]{1,80}$/.test(k)),artifactKeys:Object.keys(call.artifact||{}).filter(k=>/^[A-Za-z]{1,80}$/.test(k)),recordingKeys:Object.keys(call.artifact?.recording||{}).filter(k=>/^[A-Za-z]{1,80}$/.test(k))},
     transcript: typeof (call.artifact?.transcript || call.transcript) === 'string'
       ? (call.artifact?.transcript || call.transcript).slice(0,60000) : '',

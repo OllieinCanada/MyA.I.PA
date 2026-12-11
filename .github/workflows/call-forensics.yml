@@ -34,6 +34,7 @@ jobs:
       - name: Read exact call and encrypt evidence
         env:
           RENDER_DIAGNOSTICS_API_KEY: ${{ secrets.RENDER_DIAGNOSTICS_API_KEY }}
+          CALLBACK_SCHEMA_ONLY: "true"
           CALL_REF: ${{ inputs.call_ref }}
           BUSINESS_REF: ${{ inputs.business_ref }}
           INSPECTION_PUBLIC_KEY: ${{ inputs.inspection_public_key }}
