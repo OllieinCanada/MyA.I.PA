@@ -257,9 +257,9 @@
     "server/testonePermissionHistory.js": "03e6863e2d678bbb7a47396b1aaf2c3e3864cc50002c8a69134b8f4e0291673b",
     "server/testoneIntakeRecovery.js": "fc8e315b41c1eed1ebaf485e10a9c867f108ef4471b0191adc0cdfde41c299b4",
     "server/postCallIntakeReport.js": "9091b788ec400e3ed9c5eed5ac28c42aa06aad62b7867fb11cfcab6dd9b7e2f6",
-    "server/callConversationAudit.js": "0fccb22d1bbbe0c154c9db0a261464bc5f4b7794d7c5b4ae4f1cc13cf2d08bce",
+    "server/callConversationAudit.js": "ffa13d6193ac198db2f94dfa81052f7870f97a8d4be49bf5963ba8df4c5cc57f",
     "server/vapiToolCalls.js": "0be8d79855af5f6b7c8bc568a673e278557df8804a8b16761c57bf28e5549852",
-    "server/callAuditPdf.js": "f64cbd29d54d27b1a1ae23a6dcb09684ae4a32a89e51b97b95b1539fd503cc57",
+    "server/callAuditPdf.js": "bd171cd3778d0ef1bcbb3bdf077cb3b0294d9428b121c0b4ae8fd1129b42df0c",
     "server/callAuditTelegram.js": "0fc55383015d77b4ee6e5fe108333e349087521e5d5c910c54978bd8c6f9098c",
     "server/telegramOutbox.js": "27b04bcf445fedff1426fa0659f17a981d59e8824d46ce43831dfac10bf5122a",
     "server/telegramOutboxRepository.js": "e8c6634cd69c35e8a8b84bb36092caf1d793bee5ecae7c5c94000b49b4bdeb5e",
@@ -423,8 +423,11 @@
   "controlledAssistantResponseContractContinuation": {
     "baseRelease": "1c10fc822fad2aba006f46d8886aa86d48d535b3",
     "previousRuntimeSha256": {
-      "server/controlledConversationPolicy.js": "5b540009ce82bbb7df1281aa1d0cc26a7396edebab6e54cfb5a0ee030e4fc031"
+      "server/controlledConversationPolicy.js": "5b540009ce82bbb7df1281aa1d0cc26a7396edebab6e54cfb5a0ee030e4fc031",
+      "server/callConversationAudit.js": "0fccb22d1bbbe0c154c9db0a261464bc5f4b7794d7c5b4ae4f1cc13cf2d08bce",
+      "server/callAuditPdf.js": "f64cbd29d54d27b1a1ae23a6dcb09684ae4a32a89e51b97b95b1539fd503cc57"
     },
-    "scope": "Candidate removal of the unsupported endCallFunctionEnabled per-call override, including inherited legacy overrides. Native endCall and one blocking goodbye remain. Candidate source hashes require fresh exact-head sealed SQL/HTTP/full CI and review; they are not provider acceptance, call recovery, delivery or release approval. Call306 proves assistant-request failure and Say fallback; original provider rejection detail is unavailable."
+    "scope": "Candidate removal of the unsupported endCallFunctionEnabled per-call override, including inherited legacy overrides. Native endCall and one blocking goodbye remain. Candidate source hashes require fresh exact-head sealed SQL/HTTP/full CI and review; they are not provider acceptance, call recovery, delivery or release approval. Call306 proves assistant-request failure and Say fallback; original provider rejection detail is unavailable.",
+    "reportingScope": "Retain valid dotted ending codes and label documented assistant-request failures in the one-page report. Preserve earlier setup failure metadata across later carrier completion. Do not reconstruct missing transcripts, rewrite expired values, replay or resend."
   }
 }

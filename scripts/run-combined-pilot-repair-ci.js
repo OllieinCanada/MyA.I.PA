@@ -29,7 +29,8 @@ const TESTS={entry:['tests/bounded-mapping-control.integration.cjs','tests/bound
     'tests/testone-permission-history.test.js','tests/testone-permission-dispatch.test.js','tests/testone-timing-history.test.js','tests/testone-intake-recovery.test.js',
     'tests/call-notification-evidence.test.js','tests/runtime-incident-store.test.js',
     'tests/controlled-call-runtime.test.js','tests/controlled-voice-routes.test.js',
-    'tests/controlled-response-contract.test.js','tests/controlled-voice-verification.test.js']};
+    'tests/controlled-response-contract.test.js','tests/controlled-voice-verification.test.js',
+    'tests/call-setup-report.test.js']};
 const SOURCES=[...new Set([...Object.keys(provenance.runtimeSha256),...Object.values(TESTS).flat(),
   'server/leadHandoffs.js','server/vapiSms.js','server/vapiInventoryCoverage.js','scripts/recovery-notification-state.js',
   'scripts/prepare-call-sync-simulation-evidence.js','scripts/testone-conversation-pilot.js','scripts/testone-conversation-v2.js','scripts/testone-conversation-v4.js','scripts/testone-conversation-v5.js','scripts/run-testone-phrase-regressions.js','tests/fixtures/testone-call-phrases.json',

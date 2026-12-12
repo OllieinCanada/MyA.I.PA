@@ -41,3 +41,9 @@ phone's six-second Say fallback. The unsupported field was introduced by PR326,
 but the original provider rejection detail is unavailable. This repair removes
 that concrete contract defect; a post-deployment real call is still required to
 establish that it resolves the observed setup failure.
+
+The audit also retains valid dotted provider ending codes and reports known
+assistant-request failures as setup failures in its one-page PDF. A later generic
+carrier-completion update cannot erase an earlier observed setup failure. Missing
+speech remains explicitly unavailable; no transcript is reconstructed. These are
+passive reporting changes and never replay a call, text or Telegram attachment.

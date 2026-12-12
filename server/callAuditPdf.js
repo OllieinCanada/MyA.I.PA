@@ -2,6 +2,7 @@
 // A bounded, single-page brief. The separate record retains the full evidence.
 const {scrub}=require('./callConversationAudit');
 const LABELS={
+ ASSISTANT_SETUP_FAILED:['The AI receptionist could not connect','The provider reported an assistant setup failure. A spoken fallback message does not prove an AI conversation started.','Check the assistant response and provider rejection detail. Do not assume missing caller words or replay old texts.'],
  BACKEND_RESULT_UNAVAILABLE:['A captured step has no matching reply','The input was retained, but its backend response was not. Success, failure and retry permission remain unverified.','Read the captured step and any handler error; do not resend from a missing reply.'],
  DATABASE_OBSERVATION_UNAVAILABLE:['Saved values were not independently checked','Tool inputs were retained, but no separate scoped database snapshot was available. A reply alone does not prove a save.','Compare the submitted values with a fresh authorized database observation.'],
  SPOKEN_EXCHANGE_UNAVAILABLE:['Speaker-by-speaker transcript is unavailable','No structured spoken turns were supplied. Any plain transcript remains in the full record.','Inspect the retained transcript and provider event coverage before judging the conversation.'],
@@ -57,6 +58,7 @@ function text(value,limit=180){
   .replace(/[^\x20-\x7e]/g,' ').replace(/\s+/g,' ').trim().slice(0,limit);
 }
 function issueEvidence(file,flag){
+ if(flag.code==='ASSISTANT_SETUP_FAILED')return 'Provider setup reason: '+text(file.callEnding?.setupFailureReason||file.call?.endedReason||'unavailable',140);
  if(file.valuesExpired)return 'The caller words and saved values have expired.';
  if(flag.code==='TEXT_DELIVERY_FAILED')return ['owner','customer'].filter(leg=>file.notifications?.[leg]?.state==='failed').map(leg=>`${leg==='owner'?'Owner':'Caller'} text: failed; error ${text(file.notifications[leg].errorCode||'unknown',35)}; receipt ${text(file.notifications[leg].receiptAt||'time unknown',30)}`).join('. ');
  if(flag.code==='BACKEND_INPUT_NOT_CAPTURED')return 'Application input: not retained. Transcript: '+((file.providerEvents||[]).some(e=>e.kind==='speech')?'available.':'unavailable.');
@@ -98,7 +100,7 @@ function transcriptEvidence(file,flag){
 function brief(file){
  const all=[...(file.findings||[])],byCode=new Map();
  if(['owner','customer'].some(leg=>file.notifications?.[leg]?.state==='failed')&&!all.some(f=>f.code==='TEXT_DELIVERY_FAILED'))all.push({code:'TEXT_DELIVERY_FAILED',status:'fail',evidence:[]});
- const priority=code=>({TEXT_DELIVERY_FAILED:0,START_PREFERENCE_INFERRED:1,RECAP_CITY_NOT_MATCHED:2,REPEATED_QUESTION_AFTER_REPLY:3,WAITING_NARRATION:4})[code]??5;
+ const priority=code=>({ASSISTANT_SETUP_FAILED:0,TEXT_DELIVERY_FAILED:0,START_PREFERENCE_INFERRED:1,RECAP_CITY_NOT_MATCHED:2,REPEATED_QUESTION_AFTER_REPLY:3,WAITING_NARRATION:4})[code]??5;
  for(const f of all.filter(f=>f.status!=='pass').sort((a,b)=>(order[a.status]??2)-(order[b.status]??2)||priority(a.code)-priority(b.code)))if(!byCode.has(f.code))byCode.set(f.code,f);
  const unique=[...byCode.values()];
  const selected=unique.filter(f=>(f.code!=='TOOL_REJECTED'||!unique.some(x=>x.code==='UNSUPPORTED_INTAKE_FIELD'&&x.evidence?.some(id=>f.evidence?.includes(id))))

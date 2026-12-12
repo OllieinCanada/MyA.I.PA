@@ -19,6 +19,17 @@ const object=x=>x&&typeof x==='object'&&!Array.isArray(x)?x:{};
 const keyFor=id=>'call-audit:v1:'+hash(id);
 const binding=call=>hash([call.id,call.assistantId,call.phoneNumberId,call.customer?.number]);
 const code=x=>typeof x==='string'&&/^[a-zA-Z0-9_:-]{1,180}$/.test(x)?x:'';
+const endingCode=x=>typeof x==='string'&&/^[a-zA-Z0-9_.:-]{1,180}$/.test(x)?x:'';
+const setupFailed=x=>/^(?:assistant-request-(?:failed|returned-(?:error|unspeakable-error|invalid-assistant|no-assistant))|call\.ending\.hook-executed-(?:say|transfer))$/.test(x||'');
+function endingEvidence(previous,reason,reportedSetupFailure){
+ const current=endingCode(reason)||endingCode(previous?.reason),failure=setupFailed(reportedSetupFailure)?reportedSetupFailure:setupFailed(current)?current:endingCode(previous?.setupFailureReason);
+ return {reason:current||null,setupFailureReason:setupFailed(failure)?failure:null};
+}
+function setupFinding(audit){
+ const reason=audit.callEnding?.setupFailureReason;
+ return setupFailed(reason)?{code:'ASSISTANT_SETUP_FAILED',objective:'evidence_coverage',status:'fail',
+  why:'The provider reported an assistant-request failure or its fallback handler. A spoken fallback does not establish that an AI conversation started. The original rejection detail and any missing transcript remain unproven.',evidence:[]}:null;
+}
 const intakeName=name=>['manage_testone_request','manage_controlled_request'].includes(name);
 const parse=x=>{if(typeof x!=='string')return x;try{return JSON.parse(x);}catch{return x;}};
 function scrub(value,state={clipped:false,redacted:0},depth=0){
@@ -153,6 +164,7 @@ function questionKeys(text){
 }
 function findings(audit,notifications){
  const out=[],add=(code,objective,status,why,evidence)=>out.push({code,objective,status,why,evidence});
+ const setup=setupFinding(audit);if(setup)out.push(setup);
  const speech=audit.providerEvents.filter(e=>e.kind==='speech'),turns=[];
  for(const e of speech){const previous=turns.at(-1);if(previous?.role==='assistant'&&e.role==='assistant'){previous.text+=' '+e.text;previous.ids.push(e.id);}else turns.push({...e,ids:[e.id]});}
  for(const [i,turn]of turns.entries())if(turn.role==='assistant'){
@@ -261,6 +273,7 @@ function buildAudit(call,{journal=null,businessId,expiresAt=null,now=Date.now()}
  const permissionObservation=assessConfirmationHistory(normalized);
  const audit=bounded({version:VERSION,objectiveVersion:'call-intake-quality-v1',objectives:OBJECTIVES,generatedAt:new Date(now).toISOString(),expiresAt,
   route:{assistantId:code(call.assistantId),phoneNumberId:code(call.phoneNumberId),providerCallId:code(call.id)},
+  callEnding:endingEvidence(null,call.endedReason),
   permissionObservation:{...permissionObservation,source:'Final provider transcript analysis; this is not send authorization or proof of what the backend saw earlier.'},
   containsValues:true,providerEvents:eventsFrom(rowsFor(call),call.startedAt,state),
   providerEnvelopesDiffer:Array.isArray(call.artifact?.messages)&&Array.isArray(call.messages)&&!equal(call.artifact.messages,call.messages),
@@ -277,6 +290,7 @@ function mergeAudits(old,next){
  const merge=(a,b)=>[...new Map([...(a||[]),...(b||[])].map(e=>[e.id||e.hash,e])).values()];
  const choseNext=next.providerEvents?.length>=old.providerEvents?.length;
  const result={...old,...next,generatedAt:old.generatedAt,providerEvents:[...(choseNext?next.providerEvents:old.providerEvents)],
+  callEnding:endingEvidence(old.callEnding,next.callEnding?.reason,next.callEnding?.setupFailureReason),
   captures:merge(old.captures,next.captures).slice(-MAX_STEPS),frames:merge(old.frames,next.frames),plainTranscript:next.plainTranscript||old.plainTranscript,
   truncated:old.truncated||next.truncated,coverage:{...next.coverage,backendInputs:old.captures?.length||next.captures?.length?'captured':'unavailable'}};
  if(!choseNext)result.permissionObservation=old.permissionObservation;
@@ -297,7 +311,9 @@ function exportAudit(call,{now=Date.now()}={}){
  if(!audit)return null;
  const expired=audit.valuesExpired||call.toolCallSummary.intakeReport.valuesExpired||[audit.expiresAt,call.toolCallSummary.intakeReport.expiresAt,call.transcriptExpiresAt].some(x=>x&&Date.parse(x)<=now);
  audit=expired?stripAudit(audit):audit;
+ audit={...audit,callEnding:endingEvidence(audit.callEnding,call.endedReason)};
  const notifications=call.notificationEvidence||null,flags=expired?[...(audit.findings||[])]:findings(audit,notifications),state={clipped:false,redacted:0};
+ if(expired&&!flags.some(f=>f.code==='ASSISTANT_SETUP_FAILED')){const setup=setupFinding(audit);if(setup)flags.push(setup);}
  const leadInScope=!call.lead||call.lead.businessId===call.businessId;
  if(!leadInScope)flags.push({code:'CANONICAL_LEAD_SCOPE_UNPROVEN',objective:'save_evidence',status:'unknown',why:'The linked lead did not prove the same business as this call and is excluded from the export.',evidence:[]});
  const followingSpeech=index=>{if(index<0)return[];const next=audit.providerEvents.slice(index+1),stop=next.findIndex(e=>e.role==='user');return next.slice(0,stop<0?next.length:stop).filter(e=>e.role==='assistant').map(e=>({evidence:e.id,text:e.text,at:e.at}));};
@@ -320,7 +336,7 @@ function exportAudit(call,{now=Date.now()}={}){
   wordTestCases.push({evidence:e.id,callerInput:audit.providerEvents.slice(0,index).findLast(x=>x.role==='user')?.text||null,callerInputSource:'Unmatched provider result; original request and backend input are unavailable.',tool:e.name||'unknown',arguments:null,result:e.result,saved:null,savedChanges:[],followingAssistantSpeech:followingSpeech(index),checks:flags.filter(f=>f.evidence.includes(e.id))});
  }}
  return{...audit,findings:flags,assessment:summary({...audit,findings:flags}),
-  call:{id:call.id,businessId:call.businessId,provider:call.externalProvider||'vapi',providerCallId:call.externalId||audit.route?.providerCallId||null,startedAt:call.startedAt,endedAt:call.endedAt,status:call.status,endedReason:code(call.endedReason)},notifications,
+  call:{id:call.id,businessId:call.businessId,provider:call.externalProvider||'vapi',providerCallId:call.externalId||audit.route?.providerCallId||null,startedAt:call.startedAt,endedAt:call.endedAt,status:call.status,endedReason:endingCode(call.endedReason)},notifications,
   audioEvidence:{recordingReferencePresent:Boolean(call.recordingUrl),playbackVerified:false,note:'Use the protected call recording view for consent and retention checks. This file contains transcript and tool evidence.'},
   savedRecords:expired?{state:'values_expired'}:{source:'Current canonical Call/Caller/Lead database read',observedAt:new Date(now).toISOString(),
    caller:scrub(call.caller,state),lead:leadInScope?scrub(call.lead,state):null,callVariables:scrub({structuredData:call.structuredData,structuredOutputs:call.structuredOutputs,aiSummary:call.aiSummary,outcome:call.outcome},state)},
