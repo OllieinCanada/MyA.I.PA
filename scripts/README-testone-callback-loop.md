@@ -68,8 +68,12 @@ That change introduced the private intake tool. Its `missingFields` included
 number suitability was computed from the conversation and the trusted incoming
 number. The prompt mentioned an empty update, but the generic reply said to ask
 the next missing item without separating writable fields from server checks.
-The observed model requests used `callbackNumber` and then `rawPhoneNumber` as
-write fields; both correctly failed validation. This establishes the conflicting
+The send tool visible to the same assistant inherited `callbackNumber` and
+`rawPhoneNumber` from the composite notification schema. Those names were valid
+there but not in the newly added intake tool. The observed model requests used
+`callbackNumber` and then `rawPhoneNumber` as intake write fields; both correctly
+failed validation. This is a cross-tool contract mismatch, not a database
+storing a phone number in the wrong column. This establishes the conflicting
 contract and the requests it produced, not the model's hidden reasoning.
 
 [PR #316](https://github.com/OllieinCanada/MyA.I.PA/pull/316), commit
@@ -96,4 +100,6 @@ proposed update, not a write or SMS authorization. Once a callback question has
 been asked, `nextQuestion` is null; the assistant must use the completed answer,
 not ask the same question again. The bounded final-history wait now handles
 ordinary callback-number answers as well as timing answers, outside the database
-transaction. Replay of the same operation does not advance the saved revision.
+transaction. Replay of the same operation does not advance the saved revision. Stale and
+replayed updates do not receive a new write proposal from their old history; an
+explicit fresh inspect is required to construct the next revision-bound update.
