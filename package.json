@@ -345,6 +345,8 @@
     "verify:saved-call": "node scripts/verify-saved-call-record.js",
     "test:sms-approvals": "node --test tests/sms-notification-drafts.test.js tests/sms-ordering-audit.test.js tests/confirmation-no-send-integration.test.js",
     "test:sms-approvals:ui": "react-scripts test --env=jsdom --watchAll=false --runInBand --runTestsByPath src/NotificationDraftsPanel.test.js",
+    "test:controlled-spoken-turn": "node --test tests/controlled-spoken-turn-pilot.test.js",
+    "rehearse:controlled-spoken-turn": "node scripts/controlled-spoken-turn-rehearsal.js",
     "test:testone-phrases": "node scripts/run-testone-phrase-regressions.js",
     "test:call-audit": "node --test tests/call-conversation-audit.test.js tests/call-audit-download.test.js tests/call-audit-cli.test.js tests/postcall-intake-report.test.js tests/postcall-report-ingestion.test.js tests/automatic-call-notifications-api.test.js tests/vapi-tool-admission-api.test.js tests/call-audit-pdf.test.js tests/operational-state-repositories.test.js tests/telegram-outbox.test.js tests/call-audit-verification.test.js tests/call-record-verification.test.js tests/call-record-verification-runner.test.js",
     "audit:call": "node scripts/evaluate-call-audit.js"
