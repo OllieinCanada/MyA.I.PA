@@ -10,9 +10,10 @@ function fixture(){
   {role:'user',message:"My ceiling fan isn't working.",time:now-11000,endTime:now-10000}];
  const message={type:'tool-calls',timestamp:now,call,artifact:{messages:rows},toolCallList:[]};
  let rev=0,seq=0;
- async function run(fields,{action='update',reply,contextOverride=context,auth=true}={}){
+ async function run(fields,{action='update',reply,resultTransform,contextOverride=context,auth=true}={}){
   const tool={id:'audit-op-'+(++seq),name:record.TOOL,parameters:{action,expectedRevision:rev,fields}};message.toolCallList=[tool];message.timestamp=Date.now();
-  const result=reply||await record.execute({prisma:gate.db,authenticated:true,message,toolCall:tool,readContext:async()=>structuredClone(context),env:{SMS_AUTOMATIC_NOTIFICATION_ENABLED:'true',SMS_NOTIFICATION_DISPATCH_ENABLED:'true'}});
+  let result=reply||await record.execute({prisma:gate.db,authenticated:true,message,toolCall:tool,readContext:async()=>structuredClone(context),env:{SMS_AUTOMATIC_NOTIFICATION_ENABLED:'true',SMS_NOTIFICATION_DISPATCH_ENABLED:'true'}});
+  if(resultTransform)result=resultTransform(result);
   if(result.ok)rev=result.revision;
   const captured=await audit.captureExchange({prisma:gate.db,authenticated:auth,message,results:[{toolCallId:tool.id,result:JSON.stringify(result)}],businessId:57,context:contextOverride});
   return{result,captured,tool};
@@ -39,7 +40,7 @@ test('persistent timing and clarification state survive in the file alongside re
  const c=(await f.build()).audit.captures.at(-1);assert.equal(c.database.controlState.timing.preferredStartDate,'answered');assert.equal(c.database.controlState.intakeRecoveryMode,true);assert.ok(c.database.controlState.verifiedJob);
 });
 test('a known clear callback assent returning false is flagged even though saving other fields succeeded',async()=>{
- const f=fixture();f.rows.pop();const x=await f.run({name:'Synthetic Caller'});assert.equal(x.result.callbackNumberConfirmed,false,'The old baseline reproduces the rejected wording');
+ const f=fixture();f.rows.pop();const x=await f.run({name:'Synthetic Caller'},{resultTransform:result=>({...result,callbackNumberConfirmed:false})});assert.equal(x.result.callbackNumberConfirmed,false,'The injected bad acknowledgement tests the auditor independently of the parser fix');
  const a=(await f.build()).audit;assert.ok(a.findings.some(c=>c.code==='CLEAR_CALLBACK_ASSENT_UNRECOGNIZED'&&c.status==='fail'));assert.ok(a.findings.some(c=>c.code==='INTAKE_INCOMPLETE_AT_END'));
 });
 test('unsupported field rejection preserves the exact attempted alias and explains the schema failure',async()=>{
