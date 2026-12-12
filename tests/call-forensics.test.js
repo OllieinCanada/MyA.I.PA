@@ -74,6 +74,8 @@ function fixture(options = {}) {
       if(u.pathname.endsWith('/Events.json')) data={events:[],next_page_uri:null};
       else if(u.pathname.endsWith('/Notifications.json'))data={notifications:[],next_page_uri:null};
       else data={sid:'CA'+'d'.repeat(32),account_sid:'AC'+'c'.repeat(32),from:'+15555550101',to:'+15555550102',status:'completed',direction:'inbound',duration:'0'};
+    } else if (options.carrier && u.origin === 'https://api.twilio.com' && u.pathname.endsWith('/Calls.json')) {
+      assert.equal(u.searchParams.get('ParentCallSid'),'CA'+'d'.repeat(32));data={calls:[],next_page_uri:null};
     } else throw Error('Unexpected read ' + url);
     return { ok: true, headers: { get: () => 'admin_session=SECRET_COOKIE; HttpOnly' }, json: async () => data };
   };

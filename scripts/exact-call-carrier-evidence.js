@@ -24,7 +24,7 @@ function eventProjection(row) {
     bodyOmitted: true, parametersOmitted: true };
 }
 async function inspectCarrier({ savedSid, providerSid, providerAliasSid, providerAccountSid, caller, called, env = process.env, fetchImpl = fetch }) {
-  const unavailable = reason => ({ status: 'unavailable', reason, call: null, events: { status: 'unavailable', rows: [], truncated: false }, notifications: { status: 'unavailable', rows: [], truncated: false } });
+  const unavailable = reason => ({ status: 'unavailable', reason, call: null, events: { status: 'unavailable', rows: [], truncated: false }, notifications: { status: 'unavailable', rows: [], truncated: false }, relatedCalls: { status: 'unavailable', rows: [], truncated: false } });
   if (!CALL.test(savedSid || '') || !CALL.test(providerSid || '')) return unavailable('carrier_identity_missing');
   if (savedSid !== providerSid || providerAliasSid != null && providerAliasSid !== providerSid
     || providerAccountSid != null && providerAccountSid !== env.TWILIO_ACCOUNT_SID) return unavailable('carrier_identity_mismatch');
@@ -32,13 +32,15 @@ async function inspectCarrier({ savedSid, providerSid, providerAliasSid, provide
   const username = env.TWILIO_API_KEY_SID || env.TWILIO_ACCOUNT_SID;
   const password = env.TWILIO_API_KEY_SID ? env.TWILIO_API_KEY_SECRET : env.TWILIO_AUTH_TOKEN;
   if (!password) return unavailable('carrier_auth_unavailable');
-  const base = 'https://api.twilio.com/2010-04-01/Accounts/' + env.TWILIO_ACCOUNT_SID + '/Calls/' + savedSid;
-  async function get(suffix) {
-    const r = await fetchImpl(base + suffix, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(5000),
+  const accountBase = 'https://api.twilio.com/2010-04-01/Accounts/' + env.TWILIO_ACCOUNT_SID;
+  const base = accountBase + '/Calls/' + savedSid;
+  async function request(url) {
+    const r = await fetchImpl(url, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(5000),
       headers: { authorization: 'Basic ' + Buffer.from(username + ':' + password).toString('base64'), accept: 'application/json' } });
     if (!r.ok) throw Error('CARRIER_READ_UNAVAILABLE');
     return r.json();
   }
+  const get = suffix => request(base + suffix);
   let raw;
   try { raw = await get('.json'); } catch { return unavailable('carrier_read_unavailable'); }
   if (raw?.sid !== savedSid || raw.account_sid !== env.TWILIO_ACCOUNT_SID || raw.from !== caller || raw.to !== called) return unavailable('carrier_scope_mismatch');
@@ -47,9 +49,11 @@ async function inspectCarrier({ savedSid, providerSid, providerAliasSid, provide
       direction: ['inbound','outbound-api','outbound-dial'].includes(raw.direction) ? raw.direction : 'unknown',
       createdAt: date(raw.date_created), startedAt: date(raw.start_time), endedAt: date(raw.end_time),
       durationSeconds: integer(raw.duration, 86400), errorCode: integer(raw.error_code, 999999),
+      parentCallSid: CALL.test(raw.parent_call_sid || '') ? raw.parent_call_sid : null,
       endInitiator: 'unproven' },
     events: { status: 'unavailable', rows: [], truncated: false },
-    notifications: { status: 'unavailable', rows: [], truncated: false } };
+    notifications: { status: 'unavailable', rows: [], truncated: false },
+    relatedCalls: { status: 'unavailable', rows: [], truncated: false } };
   for (const [kind, suffix] of [['events','/Events.json?PageSize=100'],['notifications','/Notifications.json?PageSize=100']]) {
     try {
       const page = await get(suffix), rows = page?.[kind];
@@ -62,6 +66,15 @@ async function inspectCarrier({ savedSid, providerSid, providerAliasSid, provide
           createdAt: date(row.date_created), rawDetailsOmitted: true }) };
     } catch { /* An unavailable detail is not proof of no errors or a successful conversation. */ }
   }
+  try {
+    const page = await request(accountBase + '/Calls.json?ParentCallSid=' + savedSid + '&PageSize=100'), rows = page?.calls;
+    if (!Array.isArray(rows) || rows.length > 100 || new Set(rows.map(row => row?.sid)).size !== rows.length
+      || rows.some(row => !CALL.test(row?.sid || '') || row.sid === savedSid || row.account_sid !== env.TWILIO_ACCOUNT_SID || row.parent_call_sid !== savedSid)) throw Error('RELATED_CALL_SCOPE_UNPROVEN');
+    result.relatedCalls = { status: 'read', truncated: Boolean(page.next_page_uri), rows: rows.map(row => ({
+      sid: row.sid, status: code(row.status), direction: code(row.direction), startedAt: date(row.start_time), endedAt: date(row.end_time),
+      durationSeconds: integer(row.duration, 86400), destinationLast4: PHONE.test(row.to || '') ? row.to.slice(-4) : null,
+      parentIdentityVerified: true })) };
+  } catch { /* Only proven direct children belong to this read; no recursive or arbitrary lookup. */ }
   return result;
 }
 module.exports = { inspectCarrier, providerState, eventProjection, code };
