@@ -17,6 +17,29 @@ const LABELS={
  APPROVAL_WITHOUT_SEND_REQUEST:['Permission had no matching send request','The transcript looks approved, but no matching send request was observed.','Check the original tool history and dispatch result.']
 };
 const order={fail:0,review:1,unknown:2,pass:3};
+function uncertainty(file){
+ const confidence='Speech confidence: not recorded in this audit; no score is assumed.';
+ const rule='Expected: ask one missing fact; pause at the configured clarification limit.';
+ if(file.valuesExpired)return[confidence,'Unclear: retained caller evidence has expired.','Handling: unavailable after expiry.','Rule check: unknown; expired evidence cannot prove correct handling.',rule];
+ const flags=(file.findings||[]).filter(f=>f.status!=='pass');
+ const has=code=>flags.some(f=>f.code===code);
+ const latest=(file.captures||[]).filter(c=>c.database).sort((a,b)=>b.database.revision-a.database.revision)[0]?.database;
+ const recovery=latest?.controlState?.intakeRecovery;
+ const valid=Boolean(recovery&&typeof recovery==='object'&&!Array.isArray(recovery)&&Object.values(recovery).every(v=>v&&typeof v==='object'&&Number.isSafeInteger(v.attempts)&&v.attempts>=0&&v.attempts<=100&&typeof v.paused==='boolean'));
+ const counters=valid?Object.values(recovery):[];
+ const attempts=counters.reduce((n,v)=>n+v.attempts,0),paused=counters.some(v=>v.paused===true);
+ const unclear=has('ANSWER_ABSENT_FROM_TOOL_HISTORY')?'Unclear: the completed answer was absent from the received tool history.'
+  :has('KNOWN_WORK_ASKED_AGAIN')?'Unclear: known work was treated as needing another work question.'
+  :has('INTAKE_INCOMPLETE_AT_END')?'Unclear: the request still had missing answers at call end.'
+  :'Unclear: no specific uncertainty was established by the recorded rules.';
+ const handling=latest?.controlState?.intakeRecoveryMode===true&&valid
+  ?`Handling: ${attempts} recorded clarification step(s); ${paused?'pause recorded':'no pause recorded'}.`
+  :'Handling: clarification counters and pause state were not recorded.';
+ const check=flags.some(f=>['MULTIPLE_QUESTIONS','REPEATED_QUESTION_AFTER_REPLY','KNOWN_WORK_ASKED_AGAIN'].includes(f.code))
+  ?'Rule check: needs review; extra or repeated questions were flagged.'
+  :'Rule check: unknown; a complete clarification sequence was not verified.';
+ return[confidence,unclear,handling,check,rule];
+}
 function text(value,limit=180){
  return String(scrub(String(value??''))).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[‘’]/g,"'").replace(/[“”]/g,'"').replace(/[–—]/g,'-')
   .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi,'[email hidden]').replace(/\+\d{10,15}\b|\b(?:1[- .]?)?(?:\(\d{3}\)|\d{3})[- .]\d{3}[- .]\d{4}\b|\b1?\d{10}\b/g,'[number hidden]')
@@ -47,7 +70,7 @@ function brief(file){
  if(['owner','customer'].some(leg=>file.notifications?.[leg]?.state==='failed')&&!all.some(f=>f.code==='TEXT_DELIVERY_FAILED'))all.push({code:'TEXT_DELIVERY_FAILED',status:'fail',evidence:[]});
  for(const f of all.filter(f=>f.status!=='pass').sort((a,b)=>(order[a.status]??2)-(order[b.status]??2)||Number(b.code==='TEXT_DELIVERY_FAILED')-Number(a.code==='TEXT_DELIVERY_FAILED')))if(!byCode.has(f.code))byCode.set(f.code,f);
  const unique=[...byCode.values()];
- const selected=unique.filter(f=>f.code!=='TOOL_REJECTED'||!unique.some(x=>x.code==='UNSUPPORTED_INTAKE_FIELD'&&x.evidence?.some(id=>f.evidence?.includes(id)))).slice(0,3);
+ const selected=unique.filter(f=>f.code!=='TOOL_REJECTED'||!unique.some(x=>x.code==='UNSUPPORTED_INTAKE_FIELD'&&x.evidence?.some(id=>f.evidence?.includes(id)))).slice(0,2);
  const failed=unique.filter(f=>f.status==='fail').length,review=unique.filter(f=>f.status==='review').length,unknown=unique.filter(f=>f.status==='unknown').length;
  const worked=[];
  if(all.some(f=>f.code==='SAVE_DATABASE_VERIFIED'&&f.status==='pass'))worked.push('Saved values matched a separate database read at the same revision.');
@@ -64,7 +87,7 @@ function brief(file){
   worked:worked.slice(0,3),issues:selected.map(f=>{const known=LABELS[f.code];return{code:f.code,status:f.status,title:known?.[0]||'Some call evidence needs checking',why:known?.[1]||text(f.why,170),next:known?.[2]||'Open call details and compare the original exchange with the saved record.',evidence:issueEvidence(file,f)};}),
   saved:file.valuesExpired?'The saved words and values have expired.':`Observed revision ${latest?.revision??'unknown'}: ${saved}`,
   texts:`Owner text: ${delivery('owner')}. Caller text: ${delivery('customer')}.`,
-  remaining:Math.max(0,unique.length-selected.length),expired:Boolean(file.valuesExpired),
+  uncertainty:uncertainty(file),remaining:Math.max(0,unique.length-selected.length),expired:Boolean(file.valuesExpired),
   reference:`Call #${Number.isSafeInteger(file.call?.id)?file.call.id:'unknown'} | Business ${Number.isSafeInteger(file.call?.businessId)?file.call.businessId:'unknown'} | ${text(file.call?.endedAt||file.generatedAt||'time unavailable',32)}`,
   generated:text(file.generatedAt||'unknown',32),synthetic:Boolean(file.demonstration)};
 }
@@ -98,7 +121,9 @@ function renderPdf(file){
   line(text(issue.code,76),46,y-1,8.5,false,'0.35 0.39 0.45');y-=24;
  }
  if(!b.issues.length)wrap('No rule-based problems were found in the available record.',46,y,{max:2});
- if(b.remaining)line(`${b.remaining} other flag(s) are in the full audit file.`,46,239,9);
+ if(b.remaining)line(`${b.remaining} other flag(s) are in the full audit file.`,46,345,9);
+ heading('UNCERTAINTY AND HOW IT WAS HANDLED',323);
+ y=301;for(const item of b.uncertainty)y=wrap(item,46,y,{size:10,max:1});
  heading('SAVED VALUES AND TEXTS',219);
  wrap(b.saved,46,197,{size:10,max:3});wrap(b.texts,46,151,{size:10,max:2});
  heading('WHAT TO CHECK NEXT',108);

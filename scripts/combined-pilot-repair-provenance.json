@@ -259,7 +259,7 @@
     "server/postCallIntakeReport.js": "40b6d1801fd9cac08e6d2ff4f1ecd1f88b437b018bd53fc8803525b8b5be5ec3",
     "server/callConversationAudit.js": "5169ff13a73f1932c3dcced91fc7c419724fd52d4a53e0f38fbd296906c921e6",
     "server/vapiToolCalls.js": "0be8d79855af5f6b7c8bc568a673e278557df8804a8b16761c57bf28e5549852",
-    "server/callAuditPdf.js": "0a41ecb8b981f1f53c38039730de48b86d12a0624de475e27dca48c4be045c48",
+    "server/callAuditPdf.js": "eb6eab0f7dc86cf27679f89b5e183d762a0274337a69b36cbaa01cc850066d32",
     "server/callAuditTelegram.js": "4cf3d499d5ad802a0980241adb6bcfb1c6508b8f428fbb82744ed0d20cd511ac",
     "server/telegramOutbox.js": "985c7bb68bd0a4d01445df89afedc1ef67b1e3e9944224264302fcde837aff5e",
     "server/telegramOutboxRepository.js": "e8c6634cd69c35e8a8b84bb36092caf1d793bee5ecae7c5c94000b49b4bdeb5e",
