@@ -3,6 +3,7 @@ import {getApiBaseUrl,normalizeApiBase} from '../config/apiBase';
 import './CallIntakeReport.css';
 const time=value=>value?new Date(value).toLocaleString():'Time unavailable';
 const API_BASE=normalizeApiBase(getApiBaseUrl(process.env.REACT_APP_API_BASE_URL));
+const attachmentState=marker=>({accepted:'accepted by Telegram',pending:'queued',attempting:'send outcome pending',unconfirmed:'outcome unconfirmed'})[marker?.deliveryState]||'not requested';
 export default function CallIntakeReport({report,downloadPaths,callId}) {
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
   async function download(format){
@@ -42,5 +43,6 @@ export default function CallIntakeReport({report,downloadPaths,callId}) {
     {report.truncated?<p>This report reached its evidence limit. Some tool events are not included.</p>:null}
     <p>{report.timing} Text acceptance and delivery appear in the checkpoints below.</p>
     <small>Telegram alert: {report.telegram?.state==='queued'?'queued for delivery':report.telegram?.state==='not_configured'?'not configured':'not queued'}. A queued alert is not proof of Telegram delivery.</small>
+    <p><small>1-page PDF: {attachmentState(report.telegram?.pdf)}. Full transcript/record: {attachmentState(report.telegram?.record)}. File acceptance does not prove someone opened it.</small></p>
   </section>;
 }

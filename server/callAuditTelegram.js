@@ -4,41 +4,52 @@ const audit=require('./callConversationAudit');
 const {renderPdf}=require('./callAuditPdf');
 const {enrichNotificationEvidence}=require('./callNotificationEvidence');
 const HEADER='CALL ISSUE PDF',FORMAT='call-audit-pdf:v1';
+const RECORD_HEADER='CALL FULL RECORD',RECORD_FORMAT='call-audit-record:v1';
 const hash=value=>crypto.createHash('sha256').update(value).digest('hex');
 const dedupeKey=(businessId,callId,receiptHash='')=>`postcall-intake-pdf:v1:${businessId}:${callId}${receiptHash?':receipt:'+receiptHash:''}`;
-const withMarker=(summary,marker,receiptHash)=>({...summary,intakeReport:{...summary.intakeReport,telegram:{...summary.intakeReport.telegram,
- ...(receiptHash?{pdfReceipts:{...summary.intakeReport.telegram.pdfReceipts,[receiptHash]:marker}}:{pdf:marker})}}});
+const recordDedupeKey=(businessId,callId,receiptHash='')=>`postcall-intake-record:v1:${businessId}:${callId}${receiptHash?':receipt:'+receiptHash:''}`;
+const withMarker=(summary,marker,receiptHash,kind='pdf')=>({...summary,intakeReport:{...summary.intakeReport,telegram:{...summary.intakeReport.telegram,
+ ...(receiptHash?{[kind+'Receipts']:{...summary.intakeReport.telegram[kind+'Receipts'],[receiptHash]:marker}}:{[kind]:marker})}}});
 const failure=(code,retry=false)=>({failure:{success:false,retry,code,status:null,retryAfter:0}});
-// Only a server-created Call marker and exact outbox binding can authorize a PDF.
+// Only a server-created Call marker and exact outbox binding authorize an attachment.
 // The caption's IDs are lookup hints, never sufficient authorization by themselves.
 async function prepareDocument(prisma,item,{claimToken,now=Date.now()}={}){
- if(!String(item.text||'').startsWith(HEADER+'\n'))return null;
+ const kind=String(item.text||'').startsWith(HEADER+'\n')?'pdf':String(item.text||'').startsWith(RECORD_HEADER+'\n')?'record':null;
+ if(!kind)return null;
  const businessId=Number(item.text.match(/^Business ID: (\d+)$/m)?.[1]),id=Number(item.text.match(/^Call: #(\d+)$/m)?.[1]);
  if(!Number.isSafeInteger(businessId)||businessId<1||!Number.isSafeInteger(id)||id<1||!claimToken)return failure('call_pdf_scope_refused');
  const receiptHash=item.text.match(/^Receipt key: ([a-f0-9]{64})$/m)?.[1]||'';
- const call=await prisma.call.findFirst({where:{id,businessId,externalProvider:'vapi'}}),summary=call?.toolCallSummary,
-  marker=receiptHash?summary?.intakeReport?.telegram?.pdfReceipts?.[receiptHash]:summary?.intakeReport?.telegram?.pdf;
- if(!call||marker?.format!==FORMAT||marker.outboxId!==item.id||marker.businessId!==businessId||item.dedupeHash!==hash(dedupeKey(businessId,id,receiptHash)))return failure('call_pdf_scope_refused');
+ const call=await prisma.call.findFirst({where:{id,businessId,externalProvider:'vapi'},include:{caller:true,lead:true}}),summary=call?.toolCallSummary,
+  marker=receiptHash?summary?.intakeReport?.telegram?.[kind+'Receipts']?.[receiptHash]:summary?.intakeReport?.telegram?.[kind];
+ if(!call||marker?.format!==(kind==='pdf'?FORMAT:RECORD_FORMAT)||marker.outboxId!==item.id||marker.businessId!==businessId
+  ||item.dedupeHash!==hash((kind==='pdf'?dedupeKey:recordDedupeKey)(businessId,id,receiptHash)))return failure('call_pdf_scope_refused');
  if(receiptHash&&!(summary.results||[]).some(r=>/^send_call_summaries_/i.test(r.name||'')&&['owner','customer'].some(leg=>typeof r[leg]?.messageId==='string'&&hash(r[leg].messageId)===receiptHash)))return failure('call_pdf_scope_refused');
  if(marker.deliveryState!=='pending')return failure('call_pdf_outcome_unconfirmed');
  const enriched=(await enrichNotificationEvidence(prisma,[call]))[0],record=audit.exportAudit(enriched,{now});
  if(!record)return failure('call_pdf_record_unavailable');
- const buffer=renderPdf(record),nextMarker={...marker,deliveryState:'attempting',attemptToken:claimToken,attemptedAt:new Date(now).toISOString(),
-  pageCount:1,byteCount:buffer.length,contentSha256:crypto.createHash('sha256').update(buffer).digest('hex')};
- const next=withMarker(summary,nextMarker,receiptHash);
+ const buffer=kind==='pdf'?renderPdf(record):Buffer.from(audit.markdown(record),'utf8');
+ if(buffer.length>(kind==='pdf'?256*1024:4*1024*1024))return failure('call_record_size_limit');
+ const nextMarker={...marker,deliveryState:'attempting',attemptToken:claimToken,attemptedAt:new Date(now).toISOString(),
+  ...(kind==='pdf'?{pageCount:1}:{}),byteCount:buffer.length,contentSha256:crypto.createHash('sha256').update(buffer).digest('hex')};
+ const next=withMarker(summary,nextMarker,receiptHash,kind);
  const changed=await prisma.call.updateMany({where:{id,businessId,toolCallSummary:{equals:summary}},data:{toolCallSummary:next}});
  if(changed.count!==1)return failure('call_pdf_record_changed',true);
- return{document:{buffer,filename:`call-${id}-issue.pdf`},
+ return{document:{buffer,filename:kind==='pdf'?`call-${id}-issue.pdf`:`call-${id}-record.txt`,...(kind==='record'?{mimeType:'text/plain'}:{})},
   async complete(delivery){
    // A lost network/commit acknowledgement must not create another attachment.
    // A definite provider refusal can return to pending under the existing backoff.
-   const current=await prisma.call.findFirst({where:{id,businessId,externalProvider:'vapi'}}),s=current?.toolCallSummary,
-    m=receiptHash?s?.intakeReport?.telegram?.pdfReceipts?.[receiptHash]:s?.intakeReport?.telegram?.pdf;
-   if(m?.attemptToken!==claimToken||m.outboxId!==item.id)return;
-   const finished={...m,deliveryState:delivery.success?'accepted':delivery.retry?'pending':'unconfirmed',
-    ...(delivery.success?{providerMessageId:delivery.providerMessageId,documentAcknowledged:delivery.documentAcknowledged===true,acceptedAt:new Date(now).toISOString()}:{lastFailure:delivery.code})};
-   delete finished.attemptToken;
-   await prisma.call.updateMany({where:{id,businessId,toolCallSummary:{equals:s}},data:{toolCallSummary:withMarker(s,finished,receiptHash)}});
+   // The other attachment can update this same Call JSON. Retry only receipt
+   // persistence after a known lost CAS; never repeat the network request.
+   for(let attempt=0;attempt<5;attempt++){
+    const current=await prisma.call.findFirst({where:{id,businessId,externalProvider:'vapi'}}),s=current?.toolCallSummary,
+     m=receiptHash?s?.intakeReport?.telegram?.[kind+'Receipts']?.[receiptHash]:s?.intakeReport?.telegram?.[kind];
+    if(m?.attemptToken!==claimToken||m.outboxId!==item.id)return;
+    const finished={...m,deliveryState:delivery.success?'accepted':delivery.retry?'pending':'unconfirmed',
+     ...(delivery.success?{providerMessageId:delivery.providerMessageId,documentAcknowledged:delivery.documentAcknowledged===true,acceptedAt:new Date(now).toISOString()}:{lastFailure:delivery.code})};
+    delete finished.attemptToken;
+    const saved=await prisma.call.updateMany({where:{id,businessId,toolCallSummary:{equals:s}},data:{toolCallSummary:withMarker(s,finished,receiptHash,kind)}});
+    if(saved.count===1)return;
+   }
   }};
 }
-module.exports={HEADER,FORMAT,dedupeKey,prepareDocument,receiptHash:hash};
+module.exports={HEADER,FORMAT,RECORD_HEADER,RECORD_FORMAT,dedupeKey,recordDedupeKey,prepareDocument,receiptHash:hash};

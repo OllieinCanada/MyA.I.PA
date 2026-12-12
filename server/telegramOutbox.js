@@ -301,7 +301,10 @@ function failureKind({ response, body, error }) {
 
 async function postTelegramItem(item, { token, chatId, fetchImpl }) {
   const document=item.document;
-  if(document&&(!Buffer.isBuffer(document.buffer)||document.buffer.length>256*1024||!document.buffer.subarray(0,8).toString().startsWith('%PDF-1.')||!/^call-\d+-issue\.pdf$/.test(document.filename)))
+  const recordDocument=document?.mimeType==='text/plain';
+  if(document&&(!Buffer.isBuffer(document.buffer)||(recordDocument
+    ?document.buffer.length>4*1024*1024||!/^call-\d+-record\.txt$/.test(document.filename)||!document.buffer.subarray(0,13).toString().startsWith('# Call audit\n')
+    :document.buffer.length>256*1024||!document.buffer.subarray(0,8).toString().startsWith('%PDF-1.')||!/^call-\d+-issue\.pdf$/.test(document.filename))))
     return {success:false,retry:false,code:'call_pdf_invalid',status:null,retryAfter:0};
   const body = {
     chat_id: chatId,
@@ -321,7 +324,7 @@ async function postTelegramItem(item, { token, chatId, fetchImpl }) {
     let request;
     if(document){
       const form=new FormData();form.append('chat_id',String(chatId));form.append('caption',String(body.text).slice(0,950));
-      form.append('document',new Blob([document.buffer],{type:'application/pdf'}),document.filename);
+      form.append('document',new Blob([document.buffer],{type:recordDocument?'text/plain':'application/pdf'}),document.filename);
       if(body.reply_markup)form.append('reply_markup',JSON.stringify(body.reply_markup));
       request={method:'POST',body:form,signal:AbortSignal.timeout(7_000)};
     }else request=noticeRequest(body.text,{chatId,replyMarkup:body.reply_markup});
