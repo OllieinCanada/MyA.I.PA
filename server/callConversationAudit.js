@@ -94,7 +94,9 @@ async function captureExchange({prisma,authenticated,message,results,businessId,
    const row=(await tx.runtimeStore.findUnique({where:{key:record.keyFor(call)}}))?.data;
    if(row?.scope===hash([context,call.id,call.customer?.number])&&row.expiresAt>now)
     database={source:'RuntimeStore Testone intake read',observedAt:new Date().toISOString(),revision:row.revision,
-     fields:scrub(row.fields,state),prepared:scrub(row.prepared,state),fixture:scrub(row.fixtureFlow||null,state)};
+     fields:scrub(row.fields,state),prepared:scrub(row.prepared,state),fixture:scrub(row.fixtureFlow||null,state),
+     controlState:scrub({version:row.version,expiresAt:row.expiresAt,timingMode:row.timingMode===true,timing:row.timing||null,
+      intakeRecoveryMode:row.intakeRecoveryMode===true,intakeRecovery:row.intakeRecovery||null,verifiedJob:row.verifiedJob||null},state)};
   }
   const captures=[...(old?.captures||[])],allFrames=new Map((old?.frames||[]).map(f=>[f.id,f]));for(const f of [...frames,...alternate])allFrames.set(f.id,f);
   for(const raw of tools){

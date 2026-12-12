@@ -32,6 +32,12 @@ test('records original user/tool input, actual result and a separately read scop
  assert.equal(file.wordTestCases[0].savedChanges[0].beforeKnown,false);assert.equal(file.savedRecords.lead.summary,'Saved lead summary');
  assert.match(report.renderAuditMarkdown(file),/Original backend exchanges and saved variables/);
 });
+test('persistent timing and clarification state survive in the file alongside returned next-question guidance',async()=>{
+ const f=fixture();f.context.timingQuestionsMode=true;f.context.intakeRecoveryMode=true;await f.run(fields);
+ assert.equal(f.journal().captures[0].database.controlState.timing.preferredStartDate,'not_asked');
+ f.rows.push({role:'bot',message:record.TIMING_QUESTIONS.preferredStartDate},{role:'user',message:'Next week.'});await f.run({preferredStartDate:'Next week.'});
+ const c=(await f.build()).audit.captures.at(-1);assert.equal(c.database.controlState.timing.preferredStartDate,'answered');assert.equal(c.database.controlState.intakeRecoveryMode,true);assert.ok(c.database.controlState.verifiedJob);
+});
 test('unsupported field rejection preserves the exact attempted alias and explains the schema failure',async()=>{
  const f=fixture();await f.run({callbackNumber:'+19055550102'});const file=await f.build();
  assert.equal(file.audit.captures[0].arguments.fields.callbackNumber,'+19055550102');assert.equal(file.audit.captures[0].result.errorCode,'notification_record_arguments_invalid');
