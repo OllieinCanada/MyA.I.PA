@@ -64,3 +64,22 @@ provider-side log into independent proof of backend receipt. Controller rejectio
 log the code and a hashed call reference without raw identifiers or answers.
 These diagnostics do not relax admission, authorize a resend, or establish the
 precise cause until the actual call-linked error is observed.
+
+The decision tracker stores the controller's current step, selected next step,
+fixed rule code, changed field names, input/value hashes and rule/app versions
+in the same transaction as each accepted state revision. The audit then takes
+a separate scoped read. A tracker row requires matching revisions, input hash,
+value hash and callback state; an older transcript never supplies a guessed
+reason. The one-page PDF highlights a pause/stop and related progress in simple
+words. The companion full record keeps every retained step, source identifiers,
+observed times, hashes and versions. These records describe explicit backend
+rules, not private model thoughts or independently reviewed audio.
+
+Generate a local example with no real calls or texts:
+
+```sh
+node scripts/replay-controlled-voice.js --scenario=decision-tracker --out=/tmp/decision-report
+```
+
+The example includes one unclear city answer followed by Welland and the
+callback assent “Yes, you may.” It is visibly labeled as an example.

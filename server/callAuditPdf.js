@@ -2,6 +2,7 @@
 // A bounded, single-page brief. The separate record retains the full evidence.
 const {scrub}=require('./callConversationAudit');
 const LABELS={
+ DECISION_TRACKING_UNVERIFIED:['Some step records could not be checked','A recorded rule or a matching saved-value check is missing. We have not guessed why the system moved or stayed.','Open the full record and compare the decision with its saved revision and values.'],
  CONTROLLED_REPLY_FAILED:['The AI stopped after your answer','The call connected, but the provider could not get the next AI reply. This call did not finish successfully.','Inspect the controller error before another test. Saved answers and text delivery must be checked separately.'],
  CONTROLLED_FAILURE_DETAIL_UNAVAILABLE:['The exact cause still needs checking','The ending code tells us which part failed, but no matching backend error was saved in this audit.','Read the call-linked provider error and backend diagnostic before choosing a repair.'],
  ASSISTANT_SETUP_FAILED:['The AI receptionist could not connect','The provider reported an assistant setup failure. A spoken fallback message does not prove an AI conversation started.','Check the assistant response and provider rejection detail. Do not assume missing caller words or replay old texts.'],
@@ -60,6 +61,7 @@ function text(value,limit=180){
   .replace(/[^\x20-\x7e]/g,' ').replace(/\s+/g,' ').trim().slice(0,limit);
 }
 function issueEvidence(file,flag){
+ if(flag.code==='DECISION_TRACKING_UNVERIFIED')return 'A step record is missing or did not match its saved-value check.';
  if(flag.code==='CONTROLLED_REPLY_FAILED')return 'Provider ending: '+text(file.callEnding?.replyFailureReason||file.call?.endedReason||'unavailable',140);
  if(flag.code==='CONTROLLED_FAILURE_DETAIL_UNAVAILABLE')return 'No matched backend failure response was retained in this audit.';
  if(flag.code==='ASSISTANT_SETUP_FAILED')return 'Provider setup reason: '+text(file.callEnding?.setupFailureReason||file.call?.endedReason||'unavailable',140);
@@ -102,16 +104,17 @@ function transcriptEvidence(file,flag){
  });
 }
 function brief(file){
+ const trackerModule=require('./callDecisionTracker'),tracker=trackerModule.project(file);
  const all=[...(file.findings||[])],byCode=new Map();
  if(['owner','customer'].some(leg=>file.notifications?.[leg]?.state==='failed')&&!all.some(f=>f.code==='TEXT_DELIVERY_FAILED'))all.push({code:'TEXT_DELIVERY_FAILED',status:'fail',evidence:[]});
  const priority=code=>({CONTROLLED_REPLY_FAILED:0,ASSISTANT_SETUP_FAILED:0,TEXT_DELIVERY_FAILED:0,START_PREFERENCE_INFERRED:1,RECAP_CITY_NOT_MATCHED:2,REPEATED_QUESTION_AFTER_REPLY:3,WAITING_NARRATION:4})[code]??5;
  for(const f of all.filter(f=>f.status!=='pass').sort((a,b)=>(order[a.status]??2)-(order[b.status]??2)||priority(a.code)-priority(b.code)))if(!byCode.has(f.code))byCode.set(f.code,f);
  const unique=[...byCode.values()];
  const selected=unique.filter(f=>(f.code!=='TOOL_REJECTED'||!unique.some(x=>x.code==='UNSUPPORTED_INTAKE_FIELD'&&x.evidence?.some(id=>f.evidence?.includes(id))))
-  &&(f.code!=='INTAKE_INCOMPLETE_AT_END'||!unique.some(x=>x.code==='CONTROLLED_INTAKE_PAUSED'&&x.evidence?.some(id=>f.evidence?.includes(id))))).slice(0,2);
+  &&(f.code!=='INTAKE_INCOMPLETE_AT_END'||!unique.some(x=>x.code==='CONTROLLED_INTAKE_PAUSED'&&x.evidence?.some(id=>f.evidence?.includes(id))))).slice(0,tracker.steps.length?1:2);
  const failed=unique.filter(f=>f.status==='fail').length,review=unique.filter(f=>f.status==='review').length,unknown=unique.filter(f=>f.status==='unknown').length;
  const worked=[];
- if(all.some(f=>f.code==='SAVE_DATABASE_VERIFIED'&&f.status==='pass'))worked.push('Saved values matched a separate database read at the same revision.');
+ if(all.some(f=>f.code==='SAVE_DATABASE_VERIFIED'&&f.status==='pass'))worked.push(tracker.steps.length?'Saved answers matched a separate check of the stored record.':'Saved values matched a separate database read at the same revision.');
  if(all.some(f=>f.code==='KNOWN_FIXTURE_INTENT_SAVED'&&f.status==='pass'))worked.push('The ceiling-fan repair or installation matched the saved job type.');
  if(all.some(f=>f.code==='RECAP_CITY_MATCHED'&&f.status==='pass'))worked.push('Caller location, spoken recap and submitted city agree in the transcript.');
  for(const [leg,label]of [['owner','Owner'],['customer','Caller']])if(file.notifications?.[leg]?.state==='delivered')worked.push(`${label} text: a carrier receipt confirms delivery.`);
@@ -124,7 +127,7 @@ function brief(file){
  const labels={requestType:'Job type',jobDetails:'Work',city:'City',preferredStartDate:'Work start',bestCallbackTime:'Callback'};
  const format=fields=>keys.filter(k=>Object.hasOwn(fields||{},k)).slice(0,5).map(k=>`${labels[k]||k}: ${text(fields[k],65)}`).join('; ');
  const submitted=(file.providerEvents||[]).findLast(e=>e.kind==='tool_request'&&/^send_call_summaries_/i.test(e.name))?.arguments;
- const saved=latest?`Database observed (revision ${latest.revision}): ${format(latest.fields)}`
+ const saved=latest?(tracker.steps.length?'Saved details checked: ':`Database observed (revision ${latest.revision}): `)+format(latest.fields)
   :submitted?`Submitted values; database read-back unavailable: ${format(submitted)}`:'Saved-value evidence is unavailable; no successful save is assumed.';
  const controlledStop=(file.captures||[]).findLast(c=>c.source==='controlled_runtime'&&c.name==='manage_controlled_request');
  const noSubmission=controlledStop?.database?.controlState?.phase==='closed'&&!controlledStop.database.prepared
@@ -134,10 +137,11 @@ function brief(file){
   summary:failed?`${failed} confirmed problem${failed===1?'':'s'}. ${review} item${review===1?'':'s'} need review; ${unknown} lack evidence.`:unique.length?'We cannot give this call an all-clear yet. The items below need checking.':'No recorded rule found a problem. This does not prove every spoken detail was correct.',
   worked:worked.slice(0,3),issues:selected.map(f=>{const known=LABELS[f.code];return{code:f.code,status:f.status,title:known?.[0]||'Some call evidence needs checking',why:known?.[1]||text(f.why,170),next:known?.[2]||'Open call details and compare the original exchange with the saved record.',evidence:issueEvidence(file,f),transcript:transcriptEvidence(file,f)};}),
   saved:file.valuesExpired?'The saved words and values have expired.':saved,
-  coverage:file.valuesExpired?'Transcript and value retention expired.':`Transcript: ${speech.length?speech.length+' turns retained':'not supplied'}. Original backend: ${(file.captures||[]).length} exchange(s). Audio: not reviewed.`,
+  coverage:file.valuesExpired?'Transcript and value retention expired.':tracker.steps.length?`${tracker.steps.length} steps tracked; ${speech.length} speaking turns kept. The recording was not listened to.`:`Transcript: ${speech.length?speech.length+' turns retained':'not supplied'}. Original backend: ${(file.captures||[]).length} exchange(s). Audio: not reviewed.`,
   texts:`Owner text: ${delivery('owner')}. Caller text: ${delivery('customer')}.`,
   uncertainty:uncertainty(file),remaining:Math.max(0,unique.length-selected.length),expired:Boolean(file.valuesExpired),
   reference:`Call #${Number.isSafeInteger(file.call?.id)?file.call.id:'unknown'} | Business ${Number.isSafeInteger(file.call?.businessId)?file.call.businessId:'unknown'} | ${text(file.call?.endedAt||file.generatedAt||'time unavailable',32)}`,
+  tracker,trackerHighlights:trackerModule.highlights(tracker),
   generated:text(file.generatedAt||'unknown',32),synthetic:Boolean(file.demonstration)};
 }
 // Standard PDF fonts need no process, browser, network, filesystem or dependency.
@@ -157,7 +161,7 @@ function renderPdf(file){
  function heading(value,y){line(value,46,y,12,true);ops.push(`0.8 0.84 0.89 RG 0.6 w 46 ${y-7} m 566 ${y-7} l S`);}
  ops.push('0.96 0.97 0.99 rg 0 0 612 792 re f');
  line('MY AI PA | '+b.title,46,749,18,true,b.title==='CALL PROBLEM'?'0.65 0.12 0.15':'0.12 0.25 0.4');
- line(b.reference,46,727,9);if(b.synthetic)line('SYNTHETIC EXAMPLE - NO REAL CALL OR MESSAGE',46,710,9,true);
+ line(b.reference,46,727,9);if(b.synthetic)line('EXAMPLE ONLY - NO REAL CALL OR TEXT WAS SENT',46,710,9,true);
  wrap(b.summary,46,687,{size:11,max:2});
  heading('WHAT WORKED - AND WHY',642);
  let y=619;for(const item of b.worked)y=wrap('- '+item,46,y,{max:1})-3;
@@ -172,13 +176,26 @@ function renderPdf(file){
   y-=18;
  }
  if(!b.issues.length)wrap('No rule-based problems were found in the available record.',46,y,{max:2});
+ if(b.trackerHighlights.length){
+  heading('STEP TRACKER - NOW: '+b.tracker.currentStep.toUpperCase(),435);
+  let stepY=413;
+  for(const step of b.trackerHighlights){
+   const excerpt=(value,n)=>{const s=text(value,2000);return s.length>n?s.slice(0,n-3)+'...':s;};
+   line((step.outcome==='advanced'?'MOVED: ':step.outcome==='stayed'?'STAYED: ':'STOPPED: ')+step.from+' -> '+step.to,46,stepY,10.5,true);
+   stepY=wrap('Heard: "'+excerpt(step.input,28)+'" | Saved: '+excerpt(step.savedSummary,30),46,stepY-16,{size:10.5,max:1});
+   stepY=wrap('Why: '+step.why,46,stepY,{size:10.5,max:1})-8;
+  }
+  if(!b.remaining)line(`${b.trackerHighlights.length} of ${b.tracker.steps.length} steps shown; the full record has all retained steps.`,46,308,9);
+ }
  if(b.remaining)line(`${b.remaining} other flag(s) are in the full audit file.`,46,308,9);
  heading('SAVED OR SUBMITTED - KEEP THE DIFFERENCE CLEAR',288);
  wrap(b.saved,46,266,{size:10,max:3});wrap(b.texts,46,220,{size:10,max:2});
- heading('EVIDENCE AND UNCERTAINTY',178);
+ heading(b.tracker.steps.length?'WHAT WE KNOW AND WHAT IS MISSING':'EVIDENCE AND UNCERTAINTY',178);
  wrap(b.coverage,46,157,{size:10,max:1});
  wrap(b.uncertainty[0],46,143,{size:10,max:1});
- wrap(b.uncertainty[2],46,129,{size:10,max:1});
+ const versions=b.tracker.versions;
+ wrap(b.tracker.steps.length?'Rules: '+versions.controllerRules.join(', ')+' | App: '+(versions.backendReleases.map(s=>s.slice(0,8)).join(', ')||'not recorded')+' | Agent rules: '+(versions.agentPlaybooks.join(', ')||'not recorded')
+  :b.tracker.status==='expired'?'Step tracker: its saved words and values have expired.':'Step tracker: not recorded for this call; no decisions were guessed.',46,129,{size:9.5,max:1});
  heading('WHAT TO CHECK NEXT',103);
  wrap(b.issues[0]?.next||'Keep the full record for word testing. Compare future calls with this one.',46,82,{size:10,max:2});
  line('Full transcript + tool/state evidence: companion record TXT or this call in Calls.',46,48,8.5);

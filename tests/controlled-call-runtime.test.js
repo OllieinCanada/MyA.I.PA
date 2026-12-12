@@ -76,6 +76,9 @@ test('recording objection and a reported hazard close without notification or ro
 test('correction replaces only that field, recaps again and invalidates the earlier permission', async () => {
   const f = fixture(); for (const text of installation) await f.input(text);
   const corrected = await f.input('Actually, city is Thorold');
+  assert.equal(corrected.row.audit.at(-1).decision.rule,'caller_correction_saved');
+  assert.equal(corrected.row.audit.at(-1).decision.outcome,'stayed');
+  assert.deepEqual(corrected.row.audit.at(-1).decision.changedFields,['city']);
   assert.match(corrected.text, /in Thorold/); assert.match(corrected.text, /May I text/); assert.equal(f.posts.length, 0);
   assert.equal(corrected.row.fields.bestCallbackTime, 'After lunch.');
   assert.equal((await f.input('Yes.')).receipt.complete, true);
