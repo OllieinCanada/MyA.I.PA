@@ -82,7 +82,7 @@ test('a number-error preamble before a work question never marks callback timing
 });
 test('unproven timing preserves earlier facts and returns specific bounded recovery',async()=>{
  const f=timingFixture();await f.run('update',0,fields);answer(f,'preferredStartDate','Next week.');await f.run('update',1,{preferredStartDate:'Next week'});
- const x=await f.run('update',2,{bestCallbackTime:'Around five thirty'});assert.equal(x.errorCode,'notification_record_timing_answer_unproven');assert.match(x.instruction,/at most once|question once/);assert.match(x.instruction,/pause rather than loop/);
+ const x=await f.run('update',2,{bestCallbackTime:'Around five thirty'});assert.equal(x.errorCode,'notification_record_timing_answer_unproven');assert.match(x.instruction,/Do not repeat a question with a completed answer/);assert.match(x.instruction,/pause rather than loop/);
  const row=await f.run('inspect',2);assert.equal(row.fields.preferredStartDate,'Next week');assert.equal(row.fields.bestCallbackTime,undefined);
 });
 test('pricing readiness is an assistant bookkeeping instruction, never a caller field question',async()=>{
@@ -101,4 +101,45 @@ test('real intake execution saves a late finalized callback answer once, outside
  h.observe({authenticated:true,message:{type:'conversation-update',timestamp:now+1,call:f.message.call,artifact:{messages:rows}}});
  h.observe({authenticated:true,message:{type:'transcript',role:'user',transcriptType:'final',transcript:'Sometime around five thirty.',timestamp:now+2,call:f.message.call}});
  const x=await pending;assert.equal(x.ok,true);assert.equal(x.fields.bestCallbackTime,'Around five thirty');assert.equal(x.fields.preferredStartDate,'Next week');assert.equal(x.timing.bestCallbackTime,'answered');assert.equal(x.actionAttempted,false);
+});
+
+test('callback readiness returns a valid empty update instead of turning its status name into a writable field',async()=>{
+ const f=timingFixture();f.message.artifact.messages=[{role:'user',message:'Please install garage wiring.'}];
+ let x=await f.run('update',0,fields);assert.equal(x.nextField,'callbackNumber');
+ assert.deepEqual(x.nextUpdate,{action:'update',expectedRevision:1,fields:{}});assert.equal(x.nextQuestion,'Can the team call you back on this number?');
+ assert.equal(Object.hasOwn(r.toolDefinition().function.parameters.properties.fields.properties,x.nextField),false);
+ f.message.artifact.messages.push({role:'bot',message:x.nextQuestion});
+ x=await f.run('inspect',1);assert.equal(x.nextQuestion,null);assert.match(x.instruction,/do not repeat the number question/);
+ f.message.artifact.messages.push({role:'user',message:'Of course.'});
+ const a=x.nextUpdate;x=await f.run(a.action,a.expectedRevision,a.fields);
+ assert.equal(x.ok,true);assert.equal(x.callbackNumberConfirmed,true);assert.equal(x.nextField,'preferredStartDate');assert.equal(x.nextUpdate,undefined);
+});
+test('a late ordinary callback answer saves once without asking the number question again or granting SMS permission',async()=>{
+ const f=timingFixture();f.message.artifact.messages=[{role:'user',message:'Please install garage wiring.'}];await f.run('update',0,fields);
+ const now=Date.now(),question={role:'bot',message:'Can the team call you back on this number?',time:now-2000,endTime:now-1500};f.message.timestamp=now;f.message.artifact.messages.push(question);
+ const pending=f.run('update',1,{},'late-number-answer');await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(f.gate.rows.get(r.keyFor(f.message.call)).data.revision,1,'No database write while the answer is pending');
+ const rows=[...f.message.artifact.messages,{role:'user',message:'Of course.',time:now-1000,endTime:now-500}],h=require('../server/testoneTimingHistory').timingHistory;
+ h.observe({authenticated:true,message:{type:'conversation-update',timestamp:now+1,call:f.message.call,artifact:{messages:rows}}});
+ h.observe({authenticated:true,message:{type:'transcript',role:'user',transcriptType:'final',transcript:'Of course.',timestamp:now+2,call:f.message.call}});
+ const result=await pending;assert.equal(result.ok,true);assert.equal(result.callbackNumberConfirmed,true);assert.equal(result.revision,2);assert.ok(!result.missingFields.includes('callbackNumber'));assert.equal(result.actionAttempted,false);
+ f.message.artifact.messages=rows;
+ const replay=await f.run('update',1,{},'late-number-answer');assert.equal(replay.revision,2);assert.equal(replay.callbackNumberConfirmed,true);assert.equal(rows.filter(row=>row.message===question.message).length,1);
+ assert.equal((await f.run('inspect',2)).fields.jobDetails,fields.jobDetails);
+ const send=await require('../server/automaticCallNotifications').executeAutomaticCallNotifications({...f.options,toolCall:{id:'no-text-permission',name:'send_call_summaries_auto_0100_deadbeef_v2',parameters:{}},suppressionChecker:async()=>false,fetchImpl:async()=>{throw Error('must not send');}});
+ assert.equal(send.actionAttempted,false);assert.equal(send.complete,false);
+});
+
+test('inspect returns an exact caller-worded timing update and saves it without repeating the callback question',async()=>{
+ const f=timingFixture();await f.run('update',0,fields);answer(f,'preferredStartDate','Next week.');await f.run('update',1,{preferredStartDate:'Next week'});
+ answer(f,'bestCallbackTime','Sometime around 5 30.');let result=await f.run('inspect',2);
+ assert.equal(result.nextField,'bestCallbackTime');assert.equal(result.nextQuestion,null);
+ assert.deepEqual(result.nextUpdate,{action:'update',expectedRevision:2,fields:{bestCallbackTime:'Sometime around 5 30.'}});
+ const a=result.nextUpdate;result=await f.run(a.action,a.expectedRevision,a.fields);
+ assert.equal(result.ok,true);assert.equal(result.fields.bestCallbackTime,'Sometime around 5 30.');assert.equal(result.fields.preferredStartDate,'Next week');assert.equal(result.timing.bestCallbackTime,'answered');assert.equal(result.nextQuestion,null);assert.equal(result.nextUpdate,undefined);assert.equal(result.ready,true);
+ assert.equal(f.message.artifact.messages.filter(row=>row.message===r.TIMING_QUESTIONS.bestCallbackTime).length,1);assert.equal(result.actionAttempted,false);
+});
+test('typed timing recovery cannot invent a preference from an unrelated answer or unfinished turn',async()=>{
+ for(const utterance of ['Yes.','Wait.']){const f=timingFixture();await f.run('update',0,fields);answer(f,'preferredStartDate','Next week.');await f.run('update',1,{preferredStartDate:'Next week'});answer(f,'bestCallbackTime',utterance);assert.equal((await f.run('inspect',2)).nextUpdate,undefined);}
+ const f=timingFixture();await f.run('update',0,fields);answer(f,'preferredStartDate','Next week.');await f.run('update',1,{preferredStartDate:'Next week'});f.message.artifact.messages.push({role:'bot',message:'Is there anything else to add?'},{role:'user',message:'Sometime around 5 30.'});assert.equal((await f.run('inspect',2)).nextUpdate,undefined);
 });

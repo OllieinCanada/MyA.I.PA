@@ -57,3 +57,43 @@ final history, negative identity/history cases, bounded resources, and denial of
 sending without separate explicit text permission. Exact-head SQL/browser/CI
 and review remain necessary. This source change does not republish a stored
 assistant, replay a historical call or send a test message.
+
+## Origin of the invalid-field failure
+
+The specific status/input mismatch first appears in
+[PR #314](https://github.com/OllieinCanada/MyA.I.PA/pull/314), commit
+`303873e8d74d7e0f18130e5810fbe13c9d205921` (December 6, 2026).
+That change introduced the private intake tool. Its `missingFields` included
+`callbackNumber`, while its writable schema deliberately excluded that name:
+number suitability was computed from the conversation and the trusted incoming
+number. The prompt mentioned an empty update, but the generic reply said to ask
+the next missing item without separating writable fields from server checks.
+The observed model requests used `callbackNumber` and then `rawPhoneNumber` as
+write fields; both correctly failed validation. This establishes the conflicting
+contract and the requests it produced, not the model's hidden reasoning.
+
+[PR #316](https://github.com/OllieinCanada/MyA.I.PA/pull/316), commit
+`65e67233ce726a79d97acc07a92b579b16191430`, introduced the v5 timing-state
+validator that returned the observed `notification_record_timing_answer_unproven`.
+The original v4 module also rejected absent callback speech evidence, using
+`notification_record_callback_preference_unproven`; therefore this is not proof
+that transcription races first began in v5. The v4 README already documents
+repeated callback questions before v4. Do not attribute every earlier loop to
+PR #314 or claim the first-ever occurrence is known.
+
+Original record modules from both commits were exercised with synthetic bound
+calls and isolated test dependencies. Both exposed a non-writable
+`callbackNumber` missing item, rejected an attempted write to it, and failed to
+recognize ordinary "Of course." Number-field rejection is intentional; accepting
+model-supplied phone-number aliases would change recipient authority and is not
+the repair.
+
+The repaired reply keeps legacy status labels for compatibility and supplies an
+exact `nextUpdate` envelope instead. For callback suitability it contains empty
+fields and the current revision. For a completed timing answer it contains the
+caller's wording, checked by the same timing validator used on save. This is a
+proposed update, not a write or SMS authorization. Once a callback question has
+been asked, `nextQuestion` is null; the assistant must use the completed answer,
+not ask the same question again. The bounded final-history wait now handles
+ordinary callback-number answers as well as timing answers, outside the database
+transaction. Replay of the same operation does not advance the saved revision.

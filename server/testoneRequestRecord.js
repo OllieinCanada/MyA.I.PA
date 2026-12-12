@@ -27,8 +27,10 @@ const affirmative="(?:yes|yeah|yep|yup|sure|correct|that(?:['’]s| is) (?:corre
 const YES=new RegExp("^\\s*(?:(?:uh+|um+)[\\s,.!]+)*"+affirmative+"(?:[\\s,.;:!]+(?:and[\\s,.;:!]+)?(?:"+affirmative+"|please|thanks|thank you))*[\\s,.!]*$",'i');
 const recapApproval=text=>YES.test(text)||/^(?:yes|yeah|yep|sure)[\s,.!]+that works[.!\s]*$/i.test(text);
 const sendApproval=text=>acceptsConfirmation(text,'Should I send this request to the team now?');
+const CALLBACK_QUESTION='Can the team call you back on this number?';
+const numberQuestion=text=>/can the team call you back on this number[?.]?$/i.test(String(text).trim());
 function numberConfirmed(message){const h=history(message);let confirmed=false;
- for(let i=0;i<h.length;i++)if(h[i].role==='assistant'&&/can the team call you back on this number[?.]?$/i.test(h[i].content.trim())){
+ for(let i=0;i<h.length;i++)if(h[i].role==='assistant'&&numberQuestion(h[i].content)){
  const next=h[i+1];if(next?.role==='user')confirmed=YES.test(next.content.trim())||/^(?:(?:of )?course|(?:yes[, ]+)?(?:you can |please )?use (?:this|the same) number)[.!\s]*$/i.test(next.content.trim());
  }return confirmed;
 }
@@ -68,8 +70,19 @@ function missing(fields,number,timing){let list=missingIntake(fields);if(!fields
  else for(const k of ['jobDetails','streetAddress','city'])if(!fields[k]?.trim())list.push(k);
  if(typeof fields.pricingDiscussed!=='boolean')list.push('pricingDiscussed');if(!number)list.push('callbackNumber');if(timing)for(const key of Object.keys(TIMING_QUESTIONS))if(!['answered','declined','not_applicable'].includes(timing[key]))list.push(key);return [...new Set(list)];}
 function pendingFor(row,message){const pending=missing(row.fields,numberConfirmed(message),timingProgress(row,message));if(row.intakeRecoveryMode&&intakeRecovery.scopeFor(row,history(message))!=='clear'&&!pending.includes('jobDetails'))pending.unshift('jobDetails');return pending;}
-function reply(row,message,recoveryQuestion){const number=numberConfirmed(message),timing=timingProgress(row,message),pending=pendingFor(row,message),recovery=intakeRecovery.status(row,history(message),pending),bounded=recovery&&(recovery.field==='city'||recovery.jobScope!=='clear');return{ok:true,actionAttempted:false,revision:row.revision,fields:row.fields,...(timing?{timing,nextQuestion:timing[pending[0]]==='not_asked'?TIMING_QUESTIONS[pending[0]]||null:null}:{}),...(recovery?{intakeRecovery:recovery}:{}),...(bounded?{nextQuestion:recoveryQuestion??null}:{}),callbackNumberConfirmed:number,missingFields:pending,nextField:pending[0]||null,ready:!pending.length,prepared:!!row.prepared,...(row.prepared?{submissionArguments:row.prepared.args}:{}),
- instruction:bounded?intakeRecovery.instruction(recovery):timing&&pending.length&&timing[pending[0]]==='asked'?'This timing question was already asked. Save the answer if supplied; otherwise let the caller finish or clarify once. Do not repeat the question.':pending[0]==='pricingDiscussed'?'pricingDiscussed is assistant bookkeeping, not a caller question. Save false after a free installation quote. For repairs, follow the saved safety/pricing policy and save true only after those rates were actually explained. Preserve all collected caller answers.':pending.length?'Ask only the next missing item. Preserve collected answers; do not restart completed questions.':'Intake facts are present. Prepare before recap and notification permission. Optional timing stays Not provided unless the caller supplies a separate preference.'};}
+function provenNextUpdate(row,message,pending){
+ const key=pending[0];
+ if(key==='callbackNumber')return{action:'update',expectedRevision:row.revision,fields:{}};
+ if(!row.timingMode||!Object.hasOwn(TIMING_QUESTIONS,key||''))return null;
+ const last=history(message).at(-1);if(last?.role!=='user'||!last.content.trim()||last.content.length>1600)return null;
+ // Reuse the actual save validator. This is a proposed update, never a write,
+ // authorization, guessed preference or replacement for the incoming number.
+ try{const candidate=updateTiming(row,{[key]:last.content.trim()},message);
+  return{action:'update',expectedRevision:row.revision,fields:{[key]:candidate.fields[key]}};
+ }catch{return null;}
+}
+function reply(row,message,recoveryQuestion){const number=numberConfirmed(message),timing=timingProgress(row,message),pending=pendingFor(row,message),recovery=intakeRecovery.status(row,history(message),pending),bounded=recovery&&(recovery.field==='city'||recovery.jobScope!=='clear'),nextUpdate=provenNextUpdate(row,message,pending);return{ok:true,actionAttempted:false,revision:row.revision,fields:row.fields,...(timing?{timing,nextQuestion:timing[pending[0]]==='not_asked'?TIMING_QUESTIONS[pending[0]]||null:null}:{}),...(recovery?{intakeRecovery:recovery}:{}),...(bounded?{nextQuestion:recoveryQuestion??null}:{}),callbackNumberConfirmed:number,...(pending[0]==='callbackNumber'?{nextQuestion:history(message).some(r=>r.role==='assistant'&&numberQuestion(r.content))?null:CALLBACK_QUESTION}:{}),...(nextUpdate?{nextUpdate}:{}),missingFields:pending,nextField:pending[0]||null,ready:!pending.length,prepared:!!row.prepared,...(row.prepared?{submissionArguments:row.prepared.args}:{}),
+ instruction:bounded?intakeRecovery.instruction(recovery):pending[0]==='callbackNumber'?'callbackNumber is a server-derived check, not a writable field. Use nextUpdate exactly to evaluate the completed caller answer. Ask nextQuestion only when non-null. If already asked, wait for the completed answer; do not repeat the number question or request another number to repair a tool error. An unclear answer permits one brief clarification, then pause. This does not grant text permission.':timing&&pending.length&&timing[pending[0]]==='asked'?'This timing question was already asked. Use nextUpdate exactly when returned to save the completed caller answer; otherwise let the caller finish or clarify an incomplete answer once. Do not repeat the question.':pending[0]==='pricingDiscussed'?'pricingDiscussed is assistant bookkeeping, not a caller question. Save false after a free installation quote. For repairs, follow the saved safety/pricing policy and save true only after those rates were actually explained. Preserve all collected caller answers.':pending.length?'Ask only the next missing item. Preserve collected answers; do not restart completed questions.':'Intake facts are present. Prepare before recap and notification permission. Optional timing stays Not provided unless the caller supplies a separate preference.'};}
 function scope(context,call){return hash([context,call.id,call.customer?.number]);}
 function assertAccess({authenticated,message,context,env,toolCall}){
  if(authenticated!==true||!enabled(context,message?.call)||context.eligible!==true||context.assistantId!==message.call.assistantId||context.phoneNumberId!==message.call.phoneNumberId||!/^\+[1-9]\d{7,14}$/.test(message.call.customer?.number||'')||env.SMS_AUTOMATIC_NOTIFICATION_ENABLED!=='true'||env.SMS_NOTIFICATION_DISPATCH_ENABLED!=='true')throw fail('notification_record_scope_refused');
@@ -86,12 +99,14 @@ async function execute({prisma,authenticated,message,toolCall,readContext,env=pr
  const h=history(message),at=h.findLastIndex(r=>r.role==='user'),utterance=h[at]?.content||'',question=h.slice(0,at).findLast(r=>r.role==='assistant')?.content||'';
  if(!/\b(call me|callback|call back)\b/i.test(utterance)&&!/(when|what time|good time|prefer).*(call|callback)|call.*(when|what time)/i.test(question))throw fail('notification_record_callback_preference_unproven');
  }
- // Await only a missing final answer after a recognized timing question. Never
- // hold a database transaction while speech finalizes; all authority/revision
- // checks below still run against the original tool invocation.
- if(context.timingQuestionsMode&&Object.keys(TIMING_QUESTIONS).some(k=>Object.hasOwn(patch,k))){
+ // Await only a missing final answer to an already completed callback or
+ // timing question. Never hold a database transaction while speech finalizes.
+ // The same original identity, revision and send guards still run afterward.
+ if(a.action==='update'){
   const h=history(message),last=h.at(-1);
-  if(last?.role==='assistant'&&Object.keys(TIMING_QUESTIONS).some(k=>Object.hasOwn(patch,k)&&timingQuestion(k,last.content)))
+  const callbackRefresh=!Object.keys(patch).length&&numberQuestion(last?.content);
+  const timingAnswer=context.timingQuestionsMode&&Object.keys(TIMING_QUESTIONS).some(k=>Object.hasOwn(patch,k)&&timingQuestion(k,last?.content));
+  if(last?.role==='assistant'&&(callbackRefresh||timingAnswer))
    message=await require('./testoneTimingHistory').timingHistory.wait({authenticated,message});
  }
  return await locked(prisma,message.call,async tx=>{
@@ -116,7 +131,7 @@ async function execute({prisma,authenticated,message,toolCall,readContext,env=pr
  if(saved)await tx.runtimeStore.update({where:{key},data:{data:row}});else await tx.runtimeStore.create({data:{key,data:row}});
  return{...reply(row,message,recoveryQuestion),...(row.prepared?{submissionArguments:row.prepared.args}:{}),...(row.prepared?{instruction:'Recap only these prepared fields, describing times as preferences. Ask Is that right? Resolve corrections through update and prepare again. Then ask the existing explicit two-text permission question once. Clear approval permits one send.'}:{} )};
  });
- }catch(e){const guidance={notification_record_arguments_invalid:'Use only declared intake fields. callbackNumber, rawPhoneNumber and callbackNumberConfirmed are not writable fields. For a callback-number answer use update with fields {} and the current revision; do not ask the caller for another number to repair a schema error. Inspect once if state is unclear; if still unsuccessful, pause without claiming a follow-up.',notification_record_timing_answer_unproven:'The supplied timing lacks matching spoken question/answer evidence in this request. Preserve saved fields; do not blame the phone number, promise a callback, or claim the preference was saved. Inspect once after speech history settles. If still unresolved, ask the applicable timing question once; if it still fails, pause rather than loop.'};return{ok:false,actionAttempted:false,...(guidance[e.code]?{instruction:guidance[e.code]}:{}),...(Object.hasOwn(TIMING_QUESTIONS,e.field||'')?{field:e.field}:{}),errorCode:/^notification_/.test(e.code||'')?e.code:'notification_record_unavailable'};}
+ }catch(e){const guidance={notification_record_arguments_invalid:'Use only declared intake fields. callbackNumber, rawPhoneNumber and callbackNumberConfirmed are not writable fields. For a callback-number answer use update with fields {} and the current revision; do not ask the caller for another number to repair a schema error. Inspect once if state is unclear; if still unsuccessful, pause without claiming a follow-up.',notification_record_timing_answer_unproven:'The supplied timing lacks matching spoken question/answer evidence in this request. Preserve saved fields; do not blame the phone number, promise a callback, or claim the preference was saved. Inspect once after speech history settles and use nextUpdate exactly when returned. Do not repeat a question with a completed answer. Let an unfinished caller answer finish; if it still cannot be verified, pause rather than loop.'};return{ok:false,actionAttempted:false,...(guidance[e.code]?{instruction:guidance[e.code]}:{}),...(Object.hasOwn(TIMING_QUESTIONS,e.field||'')?{field:e.field}:{}),errorCode:/^notification_/.test(e.code||'')?e.code:'notification_record_unavailable'};}
 }
 async function preparedArguments({prisma,message,context,provided}){
  const row=(await prisma.runtimeStore.findUnique({where:{key:keyFor(message.call)}}))?.data;
