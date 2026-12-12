@@ -11,3 +11,23 @@ test('automatic report shows saved, uncertain and unknown evidence without actio
  expect(container.querySelectorAll('tbody tr').length).toBe(3);expect(container.textContent).toContain('Confirmed by backend');expect(container.textContent).toContain('Save unconfirmed');expect(container.textContent).toContain('Unknown');expect(container.textContent).toContain('notification_record_arguments_invalid');expect(container.textContent).toContain('not proof of Telegram delivery');expect(container.querySelector('script')).toBeNull();expect(container.querySelectorAll('button,a,input').length).toBe(0);
  }finally{act(()=>root.unmount());}
 });
+test('audit downloads use the authenticated attachment route and do not fetch automatically',async()=>{
+ global.IS_REACT_ACT_ENVIRONMENT=true;const container=document.createElement('div'),root=createRoot(container),originalFetch=global.fetch,originalCreate=URL.createObjectURL,originalRevoke=URL.revokeObjectURL;
+ const click=jest.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{});
+ global.fetch=jest.fn(async()=>({ok:true,blob:async()=>new Blob(['synthetic audit'])}));URL.createObjectURL=jest.fn(()=> 'blob:synthetic-audit');URL.revokeObjectURL=jest.fn();
+ const report={fields:[],events:[],telegram:{state:'queued'},audit:{status:'needs_attention',spokenEvents:3,backendExchanges:1,findings:[{code:'UNSUPPORTED_INTAKE_FIELD',status:'fail',why:'The attempted field is unsupported.'}]}};
+ try{
+  act(()=>root.render(<CallOutcomeTimeline call={{id:11,intakeReport:report,auditPaths:{json:'/api/admin/calls/11/audit?format=json',markdown:'/api/admin/calls/11/audit?format=markdown'}}}/>));
+  expect(global.fetch).not.toHaveBeenCalled();expect(container.textContent).toContain('needs attention');expect(container.textContent).toContain('UNSUPPORTED_INTAKE_FIELD');
+  await act(async()=>container.querySelectorAll('button')[1].click());expect(global.fetch).toHaveBeenCalledWith(expect.stringContaining('/api/admin/calls/11/audit?format=json'),{credentials:'include',cache:'no-store'});expect(click).toHaveBeenCalledTimes(1);
+  await new Promise(resolve=>setTimeout(resolve,5));expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:synthetic-audit');
+ }finally{act(()=>root.unmount());global.fetch=originalFetch;URL.createObjectURL=originalCreate;URL.revokeObjectURL=originalRevoke;click.mockRestore();}
+});
+test('a refused download shows a useful error and creates no local file',async()=>{
+ global.IS_REACT_ACT_ENVIRONMENT=true;const container=document.createElement('div'),root=createRoot(container),originalFetch=global.fetch;
+ global.fetch=jest.fn(async()=>({ok:false,status:401}));
+ try{
+  act(()=>root.render(<CallOutcomeTimeline call={{id:11,intakeReport:{fields:[],events:[],audit:{findings:[]}},auditPaths:{json:'/api/admin/calls/11/audit?format=json'}}}/>));
+  await act(async()=>container.querySelectorAll('button')[1].click());expect(container.querySelector('[role="alert"]').textContent).toContain('Sign in again');
+ }finally{act(()=>root.unmount());global.fetch=originalFetch;}
+});

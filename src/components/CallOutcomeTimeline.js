@@ -3,7 +3,7 @@ import {buildCallOutcomeTimeline} from '../features/calls/callOutcomeTimeline';
 import './CallOutcomeTimeline.css';
 import CallIntakeReport from './CallIntakeReport';
 export default function CallOutcomeTimeline({call}) {
-  return <><CallIntakeReport report={call?.intakeReport}/><section className="call-outcome-evidence" aria-label="Call outcome evidence">
+  return <><CallIntakeReport report={call?.intakeReport} downloadPaths={call?.auditPaths} callId={call?.id}/><section className="call-outcome-evidence" aria-label="Call outcome evidence">
     <h3>What actually completed</h3>
     <p>Evidence checkpoints—not assumed event times. A finished call does not prove a text was delivered.</p>
     <ol>{buildCallOutcomeTimeline(call).map(row=><li key={row.id} data-state={row.state}>

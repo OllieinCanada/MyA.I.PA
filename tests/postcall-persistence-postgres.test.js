@@ -92,6 +92,27 @@ test('isolated PostgreSQL terminal-call save and no-send webhook drill', {skip:!
       assert.equal(await redactExpiredReports({prisma}),1);
       assert.ok(!JSON.stringify((await prisma.call.findUnique({where:{id:row.id}})).toolCallSummary).includes('Synthetic city'));
     });
+    await t.test('real audit journal preserves concurrent original inputs and independently reads the scoped intake row',async()=>{
+      const audit=require('../server/callConversationAudit'),record=require('../server/testoneRequestRecord');
+      const {TARGET,MODE}=require('../server/testoneTextConsent'),context={...TARGET,businessName:'Synthetic audit electrical',from:'+19055550100',owner:'+19055550101',eligible:true,textPermissionMode:MODE,requestRecordMode:true};
+      const call={id:'synthetic-audit-'+crypto.randomUUID(),...TARGET,customer:{number:'+19055550102'}};
+      const original={call,timestamp:Date.now(),artifact:{messages:[{role:'user',message:"My ceiling fan isn't working."}]},toolCallList:[]};
+      const fields={name:'Synthetic audit caller',requestType:'repair',jobDetails:"My ceiling fan isn't working.",city:'Synthetic audit city',streetAddress:'1 Synthetic Road',pricingDiscussed:false};
+      async function invoke(id,action,expectedRevision,patch){
+        const tool={id,name:record.TOOL,parameters:{action,expectedRevision,fields:patch}},message={...original,timestamp:Date.now(),toolCallList:[tool]};
+        const result=await record.execute({prisma,authenticated:true,message,toolCall:tool,readContext:async()=>context,env:{SMS_AUTOMATIC_NOTIFICATION_ENABLED:'true',SMS_NOTIFICATION_DISPATCH_ENABLED:'true'}});
+        assert.equal(result.ok,true,JSON.stringify(result));
+        return audit.captureExchange({prisma,authenticated:true,message,results:[{toolCallId:id,result:JSON.stringify(result)}],businessId:57,context});
+      }
+      assert.equal((await invoke('audit-initial','update',0,fields)).state,'captured');
+      const concurrent=await Promise.all([invoke('audit-inspect-a','inspect',1,{}),invoke('audit-inspect-b','inspect',1,{})]);assert.ok(concurrent.every(x=>x.state==='captured'));
+      const journal=(await prisma.runtimeStore.findUnique({where:{key:audit.keyFor(call.id)}})).data;assert.equal(journal.captures.length,3);assert.equal(journal.captures[0].database.fields.city,'Synthetic audit city');
+      assert.equal(journal.captures[0].database.revision,1);assert.equal(journal.captures[0].result.revision,1);
+      const refused=await audit.captureExchange({prisma,authenticated:true,message:{...original,toolCallList:[]},results:[],businessId:99});assert.equal(refused.state,'scope_refused');
+      const built=await require('../server/postCallIntakeReport').buildReport(call,{prisma,businessId:57});assert.equal(built.audit.captures.length,3);assert.ok(built.audit.findings.some(f=>f.code==='SAVE_DATABASE_VERIFIED'));
+      await prisma.runtimeStore.update({where:{key:audit.keyFor(call.id)},data:{data:{...journal,expiresAt:0}}});assert.equal(await audit.cleanupJournals({prisma}),1);assert.equal(await prisma.runtimeStore.findUnique({where:{key:audit.keyFor(call.id)}}),null);
+      await prisma.runtimeStore.delete({where:{key:record.keyFor(call)}});
+    });
     // Exercise the real authenticated HTTP ingestion branches, not just a helper.
     const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
     directory=fs.mkdtempSync(path.join(os.tmpdir(),'myaipa-postcall-drill-'));

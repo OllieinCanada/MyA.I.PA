@@ -6,3 +6,8 @@
 .call-intake-report th, .call-intake-report td { padding: .7rem; vertical-align: top; border-bottom: 1px solid #e2e8f0; overflow-wrap: anywhere; min-width: 7rem; }
 .call-intake-report tr[data-state="save_unconfirmed"] { background: #fffbeb; }
 .call-intake-report td strong { font-weight: 600; }
+.call-audit-summary { padding: .8rem; margin-bottom: 1rem; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: .5rem; }
+.call-audit-summary ul { padding-left: 1.25rem; overflow-wrap: anywhere; }
+.call-audit-downloads { display: flex; flex-wrap: wrap; gap: .6rem; }
+.call-audit-downloads button { padding: .65rem .85rem; border: 1px solid #475569; border-radius: .4rem; background: #fff; color: #0f172a; cursor: pointer; font-weight: 600; }
+.call-audit-downloads button:disabled { opacity: .6; cursor: wait; }

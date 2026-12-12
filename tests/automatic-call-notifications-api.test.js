@@ -78,12 +78,14 @@ test('actual HTTP capture failure permits zero SMS and preserves existing call',
 });
 test('actual route default-disabled, bad auth, refusal, missing artifact and malformed arguments have no sends',async()=>{
  process.env.SMS_AUTOMATIC_NOTIFICATION_ENABLED='false';assert.equal((await request()).result.errorCode,'automatic_notification_disabled');
- process.env.SMS_AUTOMATIC_NOTIFICATION_ENABLED='true';assert.equal((await request({auth:false})).status,401);
+ const beforeUnauthorized=JSON.stringify([...gate.rows]);
+ process.env.SMS_AUTOMATIC_NOTIFICATION_ENABLED='true';assert.equal((await request({auth:false})).status,401);assert.equal(JSON.stringify([...gate.rows]),beforeUnauthorized);
  for(const options of [{answer:'No'},{artifact:false},{parameters:'{broken'}])assert.equal((await request(options)).result.ok,false);
- assert.equal(posts.length,0);assert.equal(gate.rows.size,2);
+ assert.equal(posts.length,0);assert.equal([...gate.rows.keys()].filter(k=>!k.startsWith('call-audit:v1:')).length,2,'Only the two existing route gates may remain outside passive audit evidence');
+ assert.equal([...gate.rows.keys()].filter(k=>k.startsWith('call-audit:v1:')).length,1);
 });
 test('expired trial is not bypassed and no subscription write or charge occurs',async()=>{
- signup.subscriptionStatus='paused';saveSignup();assert.equal((await request()).result.ok,false);assert.equal(posts.length,0);assert.equal(gate.rows.size,2);
+ signup.subscriptionStatus='paused';saveSignup();assert.equal((await request()).result.ok,false);assert.equal(posts.length,0);assert.equal([...gate.rows.keys()].filter(k=>!k.startsWith('call-audit:v1:')).length,2,'A passive refusal audit cannot create dispatch/subscription state');
 });
 test('conflicting tenant route refuses before any send',async()=>{mode='conflict';assert.equal((await request()).result.ok,false);assert.equal(posts.length,0);});
 test('concurrent HTTP invocations share one admission per recipient',async()=>{
