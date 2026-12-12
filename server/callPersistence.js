@@ -162,8 +162,7 @@ function mergeCallData(existing, next) {
       || (typeof value === 'object' && !Array.isArray(value) && !Object.keys(value).length)) merged[key] = existing[key];
   }
   // Empty provider event summaries must not wipe a more informative tool log.
-  if (next.toolCallSummary && !next.toolCallSummary.count && existing.toolCallSummary?.count) merged.toolCallSummary = existing.toolCallSummary;
-  else if (next.toolCallSummary) merged.toolCallSummary = mergeToolSummaries(existing.toolCallSummary, next.toolCallSummary);
+  if (next.toolCallSummary) merged.toolCallSummary = mergeToolSummaries(existing.toolCallSummary, next.toolCallSummary);
   return merged;
 }
 

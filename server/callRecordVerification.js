@@ -34,7 +34,7 @@ function projectRecord(row) {
     endedReason: ENDINGS.has(row.endedReason) ? row.endedReason : 'unknown',
     callerLinked: positiveId(row.callerId) };
 }
-async function inspectCallRecord({ prisma, query, releaseCommit = 'unknown', now = new Date() }) {
+async function inspectCallRecord({ prisma, query, releaseCommit = 'unknown', now = new Date(), includeAudit = false }) {
   const input = parseQuery(query);
   return prisma.$transaction(async tx => {
     await tx.$executeRawUnsafe('SET TRANSACTION READ ONLY');
@@ -49,7 +49,7 @@ async function inspectCallRecord({ prisma, query, releaseCommit = 'unknown', now
       && UUID.test(row.externalId) && callReference(row.externalId) === input.callRef);
     const checks = { providerRecord: rows.length === 1 ? 'verified' : rows.length === 0 ? 'not_found' : 'conflict',
       businessOwnership: 'unknown', carrierIdentity: 'unknown', savedCompletion: 'unknown' };
-    let record = null;
+    let record = null,auditVerification;
     if (rows.length === 1) {
       const row = rows[0];
       const providerCount = await tx.call.count({ where: { externalProvider: 'vapi', externalId: row.externalId } });
@@ -69,19 +69,20 @@ async function inspectCallRecord({ prisma, query, releaseCommit = 'unknown', now
           && normal && record.callerLinked && positiveId(row.id)) {
           checks.savedCompletion = 'verified';
         } else if (['FAILED', 'MISSED', 'ABANDONED'].includes(record.status)) checks.savedCompletion = 'not_completed';
+        if(includeAudit&&checks.providerRecord==='verified')auditVerification=await require('./callAuditVerification').inspect(tx,row);
       }
     }
     return { schemaVersion: 1, readOnly: true, evidence: 'saved_call_record',
       releaseCommit: /^[a-f0-9]{40}$/.test(releaseCommit) ? releaseCommit : 'unknown',
       callRef: input.callRef, search: { windowHours: 24, maxCandidates: MAX_CANDIDATES, truncated: candidates.length > MAX_CANDIDATES },
       savedRecordVerified: Object.values(checks).every(value => value === 'verified'),
-      checks, record, liveProviderVerified: false };
+      checks, record, liveProviderVerified: false,...(auditVerification?{auditVerification}:{}) };
   }, { maxWait: 500, timeout: 2500, isolationLevel: 'RepeatableRead' });
 }
 function verificationHandler({ prisma, getRelease = () => 'unknown' }) {
   return async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    try { return res.json(await inspectCallRecord({ prisma, query: req.query, releaseCommit: getRelease() })); }
+    try { return res.json(await inspectCallRecord({ prisma, query: req.query, releaseCommit: getRelease(),includeAudit:req.headers?.['x-call-audit-verification']==='1' })); }
     catch (error) {
       return res.status(error instanceof InputError ? 400 : 503).json({ ok: false, readOnly: true,
         verification: 'unknown', error: error instanceof InputError ? 'invalid_call_verification_query' : 'saved_call_state_unavailable' });

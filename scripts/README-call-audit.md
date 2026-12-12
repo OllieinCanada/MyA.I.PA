@@ -1,0 +1,120 @@
+# Automatic call audit and word-testing records
+
+Every saved end-of-call report includes a conversation audit. Call details show
+its findings and provide authenticated JSON, Markdown and one-page PDF downloads.
+The configured Telegram channel gets the report-ready alert. When evidence shows
+a failure, a review item or missing evidence, it also gets a downloadable **one-page
+PDF**. The PDF uses simple language: what worked and why, the three most useful
+problems, the relevant caller words/tool fields, saved values, text outcomes and
+the next diagnostic check. It distinguishes a confirmed problem from a review
+item or an unknown outcome. Full records remain in the protected JSON/Markdown.
+The attachment deliberately includes only a small diagnostic excerpt; email and
+phone numbers and credentials are hidden. Other transcript details may still be
+private, so send only to the existing configured owner operations chat.
+Historical sync enriches evidence without sending another alert or replaying a
+tool. No external model or provider is called to score a report.
+
+The JSON contains provider speech and tool events, exact original backend tool
+requests/results when captured, their received timestamps, input-history frame
+references, returned revisions and separately read scoped intake snapshots.
+Original provider `time` and `endTime` values survive alongside derived times.
+Different `artifact.messages` and `messages` envelopes are retained separately.
+System prompt contents, transport credentials and private model reasoning are
+excluded; available prompt hashes, tool schema and backend release identify the
+contract. A transcript remains provider evidence, not independent audio proof.
+
+The file also reads the current canonical Call, Caller and Lead fields and
+current messaging receipts. That snapshot has its own observation time. It must
+not be mistaken for a historical database commit time or values at the exact
+moment speech occurred. The report separates requested fields, acknowledged
+fields, observed database values and changes between observations.
+
+`wordTestCases` connects a caller input with tool arguments/result, following
+assistant transcript, saved changes and objective checks. Provider-only history
+can supply cases for old calls, but it is explicitly labelled as final-artifact
+evidence rather than the original backend request. Missing original envelopes,
+database observations, responses or delivered receipts remain unknown.
+
+The versioned objectives are one question per turn, reuse of known answers,
+correct field names and timing separation, ceiling-fan fixture/work preservation,
+evidenced saves, fresh permission and honest delivery claims. Confirmed schema or
+same-revision database discrepancies are failures. Question repetition, extra
+fixture questions and unproven classifications are review flags: corrections,
+safety priorities, transcript segmentation or missing evidence may justify them.
+The exact tool error and its evidence references explain a rejection; the report
+does not invent the model's hidden reason or decide that every rejection is bad.
+
+## Offline word review
+
+Run the focused suite with `npm run test:call-audit`. To reassess a downloaded JSON
+file and extract reusable cases, run:
+
+```sh
+npm run audit:call -- --input call-11-audit.json --output assessment.json --cases-output word-cases.json
+```
+
+Add `--pdf-output call-11-issue.pdf` to generate the same one-page brief offline.
+The PDF is a fixed single Letter page with bounded 10-point-or-larger body text.
+Long records show a count of additional flags and point to the full audit. It
+uses standard embedded PDF text commands, with no browser, extra dependency,
+JavaScript, external links, model request or network call to render it.
+
+## Telegram PDF delivery
+
+Live end-of-call ingestion queues the normal alert and conditional PDF atomically
+with permanent Call markers. It starts a background drain of only those new
+outbox IDs, without waiting for the minute timer or delaying the saved call on a
+Telegram network request. The existing scheduled outbox remains the recovery
+path. A later authenticated failed/undelivered text receipt can queue one updated
+PDF for that message, even if the initial PDF was already sent. Receipt alerts
+require a matching saved notification SID and a prior live call-report marker;
+historical calls do not become enrolled by old receipt replay. There are at most
+two late-receipt PDFs per call, and receipt replay cannot duplicate them.
+
+Delivery uses Telegram `sendDocument` with PDF bytes, not an unauthenticated file
+URL. It re-reads the business-scoped Call and current messaging receipts. The Call
+marker binds business, outbox ID and dedupe hash, and is fenced before transmission.
+Acceptance requires a message ID, document file ID and the expected chat ID.
+Explicit provider refusals can retry under normal backoff. A timeout, lost reply,
+ambiguous response or interrupted transmission stays unconfirmed and is not
+automatically repeated. A queued file is not proof it reached Telegram; a Telegram
+acceptance is not proof the owner opened it. It remains downloadable in call details.
+
+The existing protected exact-call verification GET can additionally report an
+anonymous audit projection when `x-call-audit-verification: 1` is supplied. The
+existing manual `verify-saved-call.yml` uses this to inspect live saved receipt
+states and the PDF acknowledgement without retrieving provider/admin credentials
+or opening database network access. It returns only bounded booleans, counts and
+enums after exact canonical-call and business-reference checks, in the same
+read-only transaction. No caller words, values, raw provider IDs, hashes, private
+records or credentials are printed. PDF transmission records its one-page byte
+count/hash and whether Telegram acknowledged a document; the anonymous projection
+does not reveal the hash. A PDF acknowledgement is not proof the owner opened it.
+
+The command reads local files only. It does not replay a call, invoke an intake
+tool, contact an AI model or send notifications. Outputs are private files. Real
+call exports contain private caller information and belong outside source
+control; use synthetic cases in committed regressions.
+
+## Capture, access and retention
+
+Capture follows execution outside existing intake/dispatch locks and uses the
+already verified route context where available. It has a separate advisory lock,
+300 ms transaction-wait bound and 1.5 second transaction timeout. It never changes
+the tool response or retry authority. Wire-format refusals stay ahead of tenant
+routing; if no capture scope was proven, later reports flag the missing input.
+Unexpected handler failures retain an unknown outcome rather than fake success.
+
+The per-call journal holds at most 320 exchanges and 1 MiB, expires after 24 hours,
+and is copied into the Call report at ingestion. Event/string/depth limits and
+credential redaction are explicit; a reached limit flags incomplete coverage.
+The archived report follows existing transcript retention. Values are hidden
+immediately at expiry and removed by bounded cleanup; late data cannot restore
+expired values. Admin downloads require the normal admin session, customer
+downloads require a visible call and a tenant-bound database read, and attachment
+responses use private/no-store caching. Normal call lists expose assessment
+metadata rather than the raw conversation or tool payloads.
+
+This collection code does not merge/deploy its PR, publish an assistant, initiate
+a live call/message or repair a conversation automatically. Speech behavior and
+carrier delivery remain separate verification steps.

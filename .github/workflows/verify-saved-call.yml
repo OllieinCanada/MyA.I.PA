@@ -23,7 +23,7 @@ jobs:
         with:
           node-version: "24.22.3"
       - name: Verify read-only query and privacy safeguards
-        run: node --test tests/call-record-verification.test.js tests/call-record-verification-runner.test.js
+        run: node --test tests/call-record-verification.test.js tests/call-record-verification-runner.test.js tests/call-audit-verification.test.js
       - name: Inspect one exact saved call
         env:
           CALL_REF: ${{ inputs.call_ref }}

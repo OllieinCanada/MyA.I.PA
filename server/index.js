@@ -393,6 +393,7 @@ const { resolveVapiWebhookSecret } = require("./vapiWebhookAuth");
 const { mapCallStatus, runAssistantRequest, shouldReportCallSetupFailure, withCallSetupFailureHook } = require("./voiceCallReliability");
 const { reserveCall } = require("./trialCallReservation");
 const { parseToolResult, notificationEvidence, enrichNotificationEvidence } = require('./callNotificationEvidence');
+const postCallIntakeReport = require('./postCallIntakeReport');
 const { publishTrialSnapshot } = require('./trialSnapshotPublication');
 const {
   buildVoiceSignupPayload,
@@ -3623,7 +3624,12 @@ async function upsertVapiCall(fullCall, store, { skipUnchanged = false } = {}) {
     structuredOutputs: getVapiNestedValue(fullCall, "artifact.structuredOutputs") || undefined,
     artifactMessages: artifactMessages.length ? artifactMessages : undefined,
     artifactMetrics: getVapiArtifactMetrics(fullCall) || undefined,
-    toolCallSummary: { ...toolCalls, results: toolResults },
+    toolCallSummary: { ...toolCalls, results: toolResults,
+      intakeReport: await postCallIntakeReport.buildReport({...fullCall,transcript:transcript||undefined}, {
+        prisma,businessId,
+        expiresAt: getSensitiveArtifactExpiry(CALL_TRANSCRIPT_RETENTION_DAYS, artifactBasis),
+      }),
+    },
     recordingConsentType: recordingConsent.type || undefined,
     recordingConsentGrantedAt: recordingConsent.grantedAt || undefined,
     transcriptExpiresAt: transcript ? getSensitiveArtifactExpiry(CALL_TRANSCRIPT_RETENTION_DAYS, artifactBasis) : undefined,
@@ -3706,6 +3712,13 @@ async function ingestVapiEndOfCallReport(message) {
   }
   writeVapiCallSyncStore(store, [result.vapiCallId]);
   if (result.usageChanged) await reconcileTrialUsageAfterCall(result);
+  // Only live terminal webhooks alert; historical sync enriches the report without messaging.
+  if (message.type === "end-of-call-report") {
+    const alert=await postCallIntakeReport.queueReportAlert({prisma,callId:result.localCallId,businessId:result.businessId,
+      configured:USE_DATABASE_OPERATIONAL_STATE && Boolean(TELEGRAM_BOT_TOKEN && TELEGRAM_CHAT_ID),adminUrl:`${FRONTEND_APP_URL}/#/admin?tab=calls`});
+    void postCallIntakeReport.deliverQueuedReports({prisma,alert,token:TELEGRAM_BOT_TOKEN,chatId:TELEGRAM_CHAT_ID})
+      .catch(()=>console.error('[call-report] Telegram delivery remains in the durable outbox.'));
+  }
   return result;
 }
 
@@ -9597,6 +9610,8 @@ function sanitizeCustomerCall(call) {
       metrics: sanitizeCustomerStructuredData(call.artifactMetrics || {}),
     },
     notifications,
+    intakeReport: postCallIntakeReport.projectIntakeReport(call.toolCallSummary?.intakeReport,{notifications:call.notificationEvidence||notificationEvidence(call.toolCallSummary)}),
+    auditPaths: call.toolCallSummary?.intakeReport?.audit ? {json:`/api/customer/dashboard/calls/${call.id}/audit?format=json`,markdown:`/api/customer/dashboard/calls/${call.id}/audit?format=markdown`,pdf:`/api/customer/dashboard/calls/${call.id}/audit?format=pdf`} : null,
     notificationEvidence: call.notificationEvidence || notificationEvidence(call.toolCallSummary),
     timeline: buildCustomerCallTimeline(call, notifications),
     caller: {
@@ -11736,6 +11751,10 @@ function sanitizeAdminCall(call) {
   const recordingUrl = typeof call.recordingUrl === "string" ? call.recordingUrl : null;
   return {
     ...call,
+    toolCallSummary: call.toolCallSummary ? {...call.toolCallSummary,
+      ...(call.toolCallSummary.intakeReport ? {intakeReport: postCallIntakeReport.stripValues(call.toolCallSummary.intakeReport)} : {})} : call.toolCallSummary,
+    intakeReport: postCallIntakeReport.projectIntakeReport(call.toolCallSummary?.intakeReport,{notifications:call.notificationEvidence||notificationEvidence(call.toolCallSummary)}),
+    auditPaths: call.toolCallSummary?.intakeReport?.audit ? {json:`/api/admin/calls/${call.id}/audit?format=json`,markdown:`/api/admin/calls/${call.id}/audit?format=markdown`,pdf:`/api/admin/calls/${call.id}/audit?format=pdf`} : null,
     notificationEvidence: call.notificationEvidence || notificationEvidence(call.toolCallSummary),
     transcript: EXPOSE_CALL_TRANSCRIPTS_IN_ADMIN ? transcript : null,
     transcriptAvailable: Boolean(transcript),
@@ -11757,6 +11776,7 @@ function sanitizeAdminLead(lead) {
 async function cleanupSensitiveCallData() {
   const jobs = [];
   const now = Date.now();
+  jobs.push(postCallIntakeReport.redactExpiredReports({prisma,now}).then(count=>({key:'intakeReportValues',count})));
   jobs.push(require('./smsNotificationDrafts').redactExpiredNotificationDrafts({ prisma, now })
     .then(count => ({ key: 'notificationDrafts', count })));
 
@@ -13762,6 +13782,11 @@ async function processSavedTwilioMessageStatus(body) {
     if (preparedIncident) {
       safelyNotifyRuntimeFailure(preparedIncident.error, preparedIncident.context);
     }
+    if(['failed','undelivered'].includes(String(messageStatus||'').toLowerCase())&&USE_DATABASE_OPERATIONAL_STATE&&TELEGRAM_BOT_TOKEN&&TELEGRAM_CHAT_ID){
+      const reports=await postCallIntakeReport.queueReceiptFailureReports({prisma,receipt:body,configured:true,adminUrl:`${FRONTEND_APP_URL}/#/admin?tab=calls`});
+      for(const alert of reports)void postCallIntakeReport.deliverQueuedReports({prisma,alert,token:TELEGRAM_BOT_TOKEN,chatId:TELEGRAM_CHAT_ID})
+        .catch(()=>console.error('[call-report] Telegram delivery remains in the durable outbox.'));
+    }
 }
 
 async function processTwilioStatusInbox() {
@@ -14345,12 +14370,16 @@ app.post(
       return res.json({ ok: true, eventType: vapiMessageType, terminal: false });
     }
     if (vapiMessageType === "tool-calls") {
+      const auditReceivedAt=Date.now();
+      let auditContext=null,auditFailure=null;
+      const readAuditContext=async call=>{auditContext=await createAutomaticNotificationContextReader({prisma,readGate:readTrialGateConfiguration,listSignups:listSignupDashboardRecords,resolveBusinessId:resolveBusinessIdForVapiCall})(call);return auditContext;};
       const calls = Array.isArray(vapiMessage.toolCallList) ? vapiMessage.toolCallList : [];
       const signupToolRequestedThisBatch = calls.some((rawToolCall) => {
         const candidate = normalizeVapiToolCall(rawToolCall);
         return isVapiVoiceSignupTool(String(candidate.name || "").toLowerCase());
       });
       const results = [];
+      try {
       for (const rawToolCall of calls) {
         const toolCall = normalizeVapiToolCall(rawToolCall);
         const toolName = String(toolCall.name || "").toLowerCase();
@@ -14371,7 +14400,7 @@ app.post(
           results.push({ name: toolCall.name, toolCallId: toolCall.id, result: JSON.stringify({ ok: true, ...result }) });
         } else if (toolName === testoneRequestRecord.TOOL) {
           const result = await testoneRequestRecord.execute({prisma,authenticated:req.vapiWebhookAuthenticated===true,message:vapiMessage,toolCall,
-            readContext:createAutomaticNotificationContextReader({prisma,readGate:readTrialGateConfiguration,listSignups:listSignupDashboardRecords,resolveBusinessId:resolveBusinessIdForVapiCall}),env:process.env});
+            readContext:readAuditContext,env:process.env});
           results.push({name:toolCall.name,toolCallId:toolCall.id,result:JSON.stringify(result)});
         } else if (AUTOMATIC_SUMMARY_TOOL.test(toolName)) {
           // Normal automatic-confirmation path. It is inert unless explicitly
@@ -14382,9 +14411,7 @@ app.post(
           let result;
           try { result = await executeAutomaticCallNotifications({ prisma,signal:waiting.signal,
             authenticated: req.vapiWebhookAuthenticated === true, message: vapiMessage, toolCall,
-            readContext: createAutomaticNotificationContextReader({ prisma,
-              readGate: readTrialGateConfiguration, listSignups: listSignupDashboardRecords,
-              resolveBusinessId: resolveBusinessIdForVapiCall }),
+            readContext: readAuditContext,
             suppressionChecker: phone => isSmsSuppressed(phone), env: process.env,
             onConfirmationCheck: record => console.info('[voice:confirmation-check]',JSON.stringify(record)) });
           } finally { res.removeListener('close',cancelWait); }
@@ -14532,6 +14559,20 @@ app.post(
         } else {
           results.push({ name: toolCall.name, toolCallId: toolCall.id, result: JSON.stringify({ ok: false, error: `Unsupported tool '${toolCall.name}'.` }) });
         }
+      }
+      }catch(error){auditFailure={code:/^[A-Za-z0-9_:-]{1,80}$/.test(error.code||'')?error.code:'TOOL_HANDLER_FAILED',outcome:'unknown'};throw error;}
+      finally {
+      // Passive evidence follows execution, outside intake/dispatch locks. An
+      // unavailable audit never changes a tool result or authorizes a retry.
+      try {
+        // Wire-format refusals must remain ahead of tenant routing. Such
+        // requests have no proven capture scope; end reports flag that gap.
+        if(auditContext||calls.some(raw=>validateVapiToolArguments(raw).ok)){
+        const businessId=auditContext?.businessId||await resolveBusinessIdForVapiCall(vapiMessage.call||{});
+        const audit=await postCallIntakeReport.captureExchange({prisma,authenticated:req.vapiWebhookAuthenticated===true,message:vapiMessage,results,businessId,context:auditContext,receivedAt:auditReceivedAt,failure:auditFailure});
+        if(audit.state!=='captured')console.warn('[call:audit]',JSON.stringify({state:audit.state,businessId}));
+        }
+      }catch{console.warn('[call:audit]',JSON.stringify({state:'unavailable'}));}
       }
       return res.json({ results });
     }
@@ -17089,6 +17130,20 @@ for (const provider of ["google", "microsoft"]) {
 }
 
 app.get(
+  "/api/customer/dashboard/calls/:callId/audit",
+  asyncRoute(async (req,res)=>{
+    const lookupHash=getCustomerDashboardSessionLookupHash(req);
+    if(!lookupHash)return res.status(401).json({error:'Your dashboard session has expired. Sign in again.'});
+    const dashboard=await getCustomerDashboardByLookupHash(lookupHash),callId=Number(req.params.callId);
+    if(!Number.isSafeInteger(callId)||!dashboard?.calls?.some(c=>c.id===callId))return res.status(404).json({error:'Call audit not found.'});
+    if(!Number.isSafeInteger(dashboard.businessId)||dashboard.businessId<1)return res.status(404).json({error:'Call audit not found.'});
+    const call=await prisma.call.findFirst({where:{id:callId,businessId:dashboard.businessId},include:{caller:true,lead:true}});
+    if(!call)return res.status(404).json({error:'Call audit not found.'});
+    return postCallIntakeReport.sendAuditDownload(req,res,(await enrichNotificationEvidence(prisma,[call]))[0]);
+  })
+);
+
+app.get(
   "/api/customer/dashboard/calls/:callId/recording",
   asyncRoute(async (req, res) => {
     const lookupHash = getCustomerDashboardSessionLookupHash(req);
@@ -17961,6 +18016,17 @@ app.get(
       limit: req.query.limit || 100,
     });
     res.json({ ok: true, calls: calls.map(sanitizeAdminCall) });
+  })
+);
+
+app.get(
+  "/api/admin/calls/:id/audit",
+  requireAdmin,
+  asyncRoute(async(req,res)=>{
+    const id=Number(req.params.id);if(!Number.isSafeInteger(id)||id<1)return res.status(404).json({error:'Call audit not found.'});
+    const call=await prisma.call.findUnique({where:{id},include:{caller:true,lead:true}});
+    if(!call)return res.status(404).json({error:'Call audit not found.'});
+    return postCallIntakeReport.sendAuditDownload(req,res,(await enrichNotificationEvidence(prisma,[call]))[0]);
   })
 );
 

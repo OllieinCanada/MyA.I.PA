@@ -87,7 +87,7 @@
   "sha256": {
     "scripts/run-composite-recovery-ci.js": "9a3c2069cb268c25d8add52cbf4884d076cca9a7f4e8db55b9d4ee3d60d4c4ae",
     "scripts/composite-recovery-fixture.js": "46085044ab3ef3df77401c0c7f954691206ea52d5d71893a5f7ed1f02cd1d4e7",
-    "server/index.js": "e8d68f17d4d8763f8806fe40f9d6195283ae725a541202f25205ea2035b82599",
+    "server/index.js": "7d142b5236d9cff8b02e853c8958211cd3ef6dbfe55a013475adf8b410b80d52",
     "server/provisioningRequestTrace.js": "4b417465c2ea5898a9b868b95921e0b07f54cd7de593fc72c39d13e7685b3c4a",
     "server/signupFailureDiagnosis.js": "1894fb8efeeccbeb999923d4430944466dd21e23105a358af8e8007b2d1c7f75",
     "server/signupExecutionEvidence.js": "dc367c0a76623b15cfcca94f609a38445be3e15b23ee65efe58483778b18a25f",
@@ -144,7 +144,7 @@
     "server/signupPurchaseEvidence.js": "be1d01063d570fb6bd4c80bc9076db2650b724f49d1a6c35c48800d932f82b7f",
     "server/confirmedCallRequest.js": "d83c474b57d5bd9a56e3988bbf9c46fde15abdcd1b5d15fa4c696c18962ad928",
     "server/agentTools.js": "a670231ccd6b00e2fb4acf4063398076f8e0e0180561d2c7971d1226ffe61bb0",
-    "server/callNotificationEvidence.js": "4ff305acbd764603885234b997d698637d3100aa8b615644688d573412a62e7d",
+    "server/callNotificationEvidence.js": "46cf7c754098c568679433b99d5c0ea9b397bf6f6711282dd897e410e4f3f757",
     "server/notificationOutcomes.js": "f076cbf603264e58aa076f72fa797f6b8b9e760919ea1ce37f2598a03fd08eff",
     "server/twilioStatusInbox.js": "7b3506be697af1993886a87da42d48873148f87d8cbf01dedfc7e88cb251a1d4",
     "server/smsSuppression.js": "a32968a7ab0a0513b061d47f04fde340bd8890ce115f975204ae2c240fd30ab7",
@@ -167,7 +167,17 @@
     "server/testoneRequestRecord.js": "ddc6fab36e0a09b342acf206e26dbe355a866e81f9672ac479f698ff6eede7e7",
     "server/testonePermissionHistory.js": "ed2608d7953310c9b711490a16af77f267c2003bfd761a4f4300513f40a2457d",
     "server/testoneIntakeRecovery.js": "fc8e315b41c1eed1ebaf485e10a9c867f108ef4471b0191adc0cdfde41c299b4",
-    "server/testoneTimingHistory.js": "eff9edbfe87edbbd66e66b3f4ee85d58b5e2d93b0ec064810cab90232fbd95d0"
+    "server/postCallIntakeReport.js": "40b6d1801fd9cac08e6d2ff4f1ecd1f88b437b018bd53fc8803525b8b5be5ec3",
+    "server/callConversationAudit.js": "5169ff13a73f1932c3dcced91fc7c419724fd52d4a53e0f38fbd296906c921e6",
+    "server/vapiToolCalls.js": "0be8d79855af5f6b7c8bc568a673e278557df8804a8b16761c57bf28e5549852",
+    "server/callAuditPdf.js": "0a41ecb8b981f1f53c38039730de48b86d12a0624de475e27dca48c4be045c48",
+    "server/callAuditTelegram.js": "4cf3d499d5ad802a0980241adb6bcfb1c6508b8f428fbb82744ed0d20cd511ac",
+    "server/telegramOutbox.js": "985c7bb68bd0a4d01445df89afedc1ef67b1e3e9944224264302fcde837aff5e",
+    "server/telegramOutboxRepository.js": "e8c6634cd69c35e8a8b84bb36092caf1d793bee5ecae7c5c94000b49b4bdeb5e",
+    "server/testoneTimingHistory.js": "eff9edbfe87edbbd66e66b3f4ee85d58b5e2d93b0ec064810cab90232fbd95d0",
+    "server/callAuditVerification.js": "c9962a90c88cf5cdd0dc459894faa969d4e53b9fabb1ed3234f13f9639ff0416",
+    "server/callRecordVerification.js": "d25d2a3e9cefbf88e705882dd3c852aa499f35c05dc180c63b7f44bf0d58ff10",
+    "scripts/verify-saved-call-record.js": "ad7bcfec67d03450ba82ad24c333cd199e3e202b5c535f84dc8246805ccebfb8"
   },
   "signupReceiptHardeningContinuation": {
     "baseRelease": "ab5d61a7d7403205a93eb34e146cd74e49635fbe",

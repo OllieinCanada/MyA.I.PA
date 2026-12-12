@@ -1,0 +1,100 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const audit=require('../server/callConversationAudit'),pdf=require('../server/callAuditPdf'),reports=require('../server/postCallIntakeReport');
+const {processTelegramOutboxDb}=require('../server/telegramOutboxRepository');
+const {receiptKey}=require('../server/twilioStatusInbox');
+function fixture({clean=false}={}){
+ const now=Date.now(),provider={id:'synthetic-pdf-call',assistantId:'synthetic-assistant',phoneNumberId:'synthetic-phone',customer:{number:'+19055550102'},startedAt:new Date(now-60000).toISOString(),
+  artifact:{messages:[{role:'user',message:'My ceiling fan is not working.'}]}};
+ const journal={version:1,businessId:7,binding:audit.binding(provider),expiresAt:now+3600000,frames:audit.eventsFrom(provider.artifact.messages),captures:[{
+  id:'synthetic-save',name:clean?'synthetic_read':'manage_testone_request',toolCallId:'synthetic-tool',arguments:{action:'update',fields:clean?{}:{rawPhoneNumber:'not a valid intake field'}},
+  intakeSchema:require('../server/testoneRequestRecord').toolDefinition().function.parameters,result:clean?{ok:true}:{ok:false,errorCode:'notification_record_arguments_invalid'},inputHistory:[],database:null}]};
+ let call={id:11,businessId:7,externalProvider:'vapi',externalId:provider.id,endedAt:new Date(now).toISOString(),
+  toolCallSummary:{intakeReport:{version:1,events:[],containsValues:true,audit:audit.buildAudit(provider,{businessId:7,journal})}}};
+ const rows=new Map(),receipts=new Map();let conflict=false;
+ const clone=structuredClone;
+ const match=(row,where)=>row.id===where.id&&(!where.businessId||row.businessId===where.businessId)&&(!where.status||typeof where.status!=='string'||row.status===where.status)&&(!where.claimToken||row.claimToken===where.claimToken)
+  &&(!where.OR||where.OR.some(w=>w.status?.in?w.status.in.includes(row.status)&&row.nextAttemptAt<=w.nextAttemptAt.lte:row.status==='PROCESSING'&&row.leaseExpiresAt<=w.leaseExpiresAt.lte));
+ const db={call:{findFirst:async({where})=>call.id===where.id&&call.businessId===where.businessId?clone(call):null,findMany:async()=>[clone(call)],
+  updateMany:async({where,data})=>{if(conflict||call.id!==where.id||call.businessId!==where.businessId||JSON.stringify(call.toolCallSummary)!==JSON.stringify(where.toolCallSummary.equals))return{count:0};call={...call,...clone(data)};return{count:1};}},
+  runtimeStore:{findMany:async({where})=>[...receipts.values()].filter(r=>where.key.in.includes(r.key))},
+  telegramOutboxMessage:{findUnique:async({where})=>clone([...rows.values()].find(r=>where.id?r.id===where.id:r.dedupeHash===where.dedupeHash)||null),
+   count:async({where})=>[...rows.values()].filter(r=>where.status.in.includes(r.status)).length,
+   create:async({data})=>{const row={attempts:0,status:'PENDING',createdAt:new Date(now),...clone(data)};rows.set(row.id,row);return clone(row);},
+   findMany:async({where={},skip=0,take=100}={})=>[...rows.values()].filter(r=>(!where.id?.in||where.id.in.includes(r.id))&&(!where.OR||match(r,{id:r.id,OR:where.OR}))&&(!where.status||r.status===where.status)).slice(skip,skip+take).map(row=>clone(row)),
+   updateMany:async({where,data})=>{const row=rows.get(where.id);if(!row||!match(row,where))return{count:0};rows.set(row.id,{...row,...clone(data)});return{count:1};},
+   deleteMany:async({where})=>{let count=0;for(const id of where.id.in)if(rows.delete(id))count++;return{count};}},
+  $transaction:async fn=>{const before=clone(call),saved=clone(rows);try{return await fn(db);}catch(e){call=before;rows.clear();for(const [k,v]of saved)rows.set(k,v);throw e;}}};
+ return{db,now,rows,receipts,get call(){return call;},conflict:()=>{conflict=true;},args:()=>({prisma:db,callId:11,businessId:7,configured:true,adminUrl:'https://example.test/#/admin?tab=calls'})};
+}
+const accepted=async(_url,request)=>({ok:true,status:200,json:async()=>({ok:true,result:{message_id:92,chat:{id:'synthetic-chat'},...(request.body.has('document')?{document:{file_id:'synthetic-file'}}:{})}})});
+const options=f=>({token:'synthetic-token',chatId:'synthetic-chat',now:f.now+1000});
+test('a problem queues a metadata alert and one PDF; replay and receipt pruning cannot duplicate either',async()=>{
+ const f=fixture(),first=await reports.queueReportAlert(f.args());assert.equal(f.rows.size,2);assert.equal(first.pendingIds.length,2);assert.equal(f.call.toolCallSummary.intakeReport.telegram.pdf.deliveryState,'pending');
+ f.rows.clear();await reports.queueReportAlert(f.args());assert.equal(f.rows.size,0);
+ const clean=fixture({clean:true});await reports.queueReportAlert(clean.args());assert.equal(clean.rows.size,1);assert.equal(clean.call.toolCallSummary.intakeReport.telegram.pdf,undefined);
+});
+test('outbox claims serialize concurrent sends; the attachment is an actual PDF accepted for the configured chat',async()=>{
+ const f=fixture();await reports.queueReportAlert(f.args());const sends=[];
+ const fetchImpl=async(url,request)=>{sends.push(url);if(url.endsWith('/sendDocument')){
+  const blob=request.body.get('document');assert.equal(blob.type,'application/pdf');assert.equal(blob.name,'call-11-issue.pdf');assert.match(Buffer.from(await blob.arrayBuffer()).toString(),/^%PDF-1.4/);
+  assert.equal(request.body.get('chat_id'),'synthetic-chat');assert.ok(request.signal);assert.equal(request.headers,undefined);
+ }return accepted(url,request);};
+ await Promise.all([processTelegramOutboxDb(f.db,{...options(f),fetchImpl}),processTelegramOutboxDb(f.db,{...options(f),fetchImpl})]);
+ assert.equal(sends.filter(s=>s.endsWith('/sendDocument')).length,1);assert.equal(sends.length,2);
+ const marker=f.call.toolCallSummary.intakeReport.telegram.pdf;assert.equal(marker.deliveryState,'accepted');assert.equal(marker.providerMessageId,92);
+});
+test('lost replies and reclaimed interrupted document attempts never resend a possibly accepted PDF',async()=>{
+ for(const interrupted of [false,true]){
+  const f=fixture();await reports.queueReportAlert(f.args());const marker=f.call.toolCallSummary.intakeReport.telegram.pdf;
+  if(interrupted){marker.deliveryState='attempting';const row=f.rows.get(marker.outboxId);row.status='PROCESSING';row.leaseExpiresAt=new Date(f.now-1);}
+  let sends=0;const fetchImpl=async(url,request)=>{if(url.endsWith('/sendDocument')){sends++;throw Object.assign(Error('synthetic timeout'),{name:'TimeoutError'});}return accepted(url,request);};
+  await processTelegramOutboxDb(f.db,{...options(f),fetchImpl});await processTelegramOutboxDb(f.db,{...options(f),now:f.now+3600000,fetchImpl});
+  await reports.queueReportAlert(f.args());assert.equal(sends,interrupted?0:1);assert.equal(f.rows.get(marker.outboxId).status,'FAILED');
+ }
+});
+test('a definite rate-limit refusal can retry, but a missing document or mismatched chat reply is unconfirmed',async()=>{
+ const f=fixture();await reports.queueReportAlert(f.args());let rejected=true,documents=0;
+ const fetchImpl=async(url,request)=>{if(url.endsWith('/sendDocument')){documents++;if(rejected)return{ok:false,status:429,json:async()=>({ok:false,parameters:{retry_after:120}})};}return accepted(url,request);};
+ await processTelegramOutboxDb(f.db,{...options(f),fetchImpl});assert.equal(f.call.toolCallSummary.intakeReport.telegram.pdf.deliveryState,'pending');rejected=false;
+ await processTelegramOutboxDb(f.db,{...options(f),now:f.now+122000,fetchImpl});assert.equal(documents,2);assert.equal(f.call.toolCallSummary.intakeReport.telegram.pdf.deliveryState,'accepted');
+ for(const result of [{message_id:2,chat:{id:'another-chat'},document:{file_id:'other'}},{message_id:2,chat:{id:'synthetic-chat'}}]){
+  const a=fixture();await reports.queueReportAlert(a.args());await processTelegramOutboxDb(a.db,{...options(a),fetchImpl:async(url,request)=>url.endsWith('/sendDocument')?{ok:true,status:200,json:async()=>({ok:true,result})}:accepted(url,request)});
+  assert.equal(a.call.toolCallSummary.intakeReport.telegram.pdf.deliveryState,'unconfirmed');
+ }
+});
+test('wrong scope and a failed queue transaction cannot expose a PDF or leave a queued marker',async()=>{
+ const f=fixture();f.conflict();await assert.rejects(reports.queueReportAlert(f.args()));assert.equal(f.rows.size,0);assert.equal(f.call.toolCallSummary.intakeReport.telegram,undefined);
+ const a=fixture();await reports.queueReportAlert(a.args());a.call.toolCallSummary.intakeReport.telegram.pdf.businessId=8;let docs=0;
+ await processTelegramOutboxDb(a.db,{...options(a),fetchImpl:async(url,request)=>{if(url.endsWith('/sendDocument'))docs++;return accepted(url,request);}});assert.equal(docs,0);
+});
+test('a later failed carrier receipt attaches one PDF to a live report that was previously clear',async()=>{
+ const f=fixture({clean:true});await reports.queueReportAlert(f.args());const sid='SM'+'a'.repeat(32),receipt={MessageSid:sid,MessageStatus:'failed',ErrorCode:'30003'};
+ f.call.toolCallSummary.results=[{name:'send_call_summaries_synthetic',ok:true,owner:{sent:true,attempted:true,messageIdSet:true,messageId:sid}}];
+ const key=receiptKey(receipt);f.receipts.set(key,{key,data:{receipt,receivedAt:f.now}});
+ const alerts=await reports.queueReceiptFailureReports({...f.args(),receipt});assert.equal(alerts.length,1);const markers=f.call.toolCallSummary.intakeReport.telegram.pdfReceipts;assert.equal(Object.keys(markers).length,1);assert.equal(f.rows.size,2);
+ let sent=0;await processTelegramOutboxDb(f.db,{...options(f),fetchImpl:async(url,request)=>{if(url.endsWith('/sendDocument')){sent++;assert.match(Buffer.from(await request.body.get('document').arrayBuffer()).toString(),/error 30003/);}return accepted(url,request);}});assert.equal(sent,1);assert.equal(Object.values(f.call.toolCallSummary.intakeReport.telegram.pdfReceipts)[0].deliveryState,'accepted');
+ await reports.queueReceiptFailureReports({...f.args(),receipt});assert.equal(f.rows.size,2);
+ const historical=fixture({clean:true});assert.deepEqual(await reports.queueReceiptFailureReports({...historical.args(),receipt}),[]);
+});
+test('a failed receipt can produce an updated one-page file even when the initial issue PDF was already sent',async()=>{
+ const f=fixture();await reports.queueReportAlert(f.args());await processTelegramOutboxDb(f.db,{...options(f),fetchImpl:accepted});
+ const sid='SM'+'b'.repeat(32),receipt={MessageSid:sid,MessageStatus:'undelivered',ErrorCode:'30005'},key=receiptKey(receipt);
+ f.call.toolCallSummary.results=[{name:'send_call_summaries_synthetic',ok:true,customer:{sent:true,messageIdSet:true,messageId:sid}}];f.receipts.set(key,{key,data:{receipt,receivedAt:f.now}});
+ const [alert]=await reports.queueReceiptFailureReports({...f.args(),receipt});assert.equal(alert.pendingIds.length,1);assert.equal(f.rows.size,3);
+ const enriched=(await require('../server/callNotificationEvidence').enrichNotificationEvidence(f.db,[f.call]))[0],record=audit.exportAudit(enriched);
+ assert.equal(pdf.brief(record).issues[0].code,'TEXT_DELIVERY_FAILED');assert.match(pdf.brief(record).issues[0].evidence,/Caller text: failed; error 30005/);
+ await reports.queueReceiptFailureReports({...f.args(),receipt});assert.equal(f.rows.size,3);
+});
+test('the short brief keeps strongest findings, useful input/state evidence, privacy and explicit uncertainty',()=>{
+ const f=fixture(),record=audit.exportAudit(f.call),b=pdf.brief(record);assert.equal(b.title,'CALL PROBLEM');assert.equal(b.issues[0].code,'UNSUPPORTED_INTAKE_FIELD');assert.match(b.issues[0].evidence,/rawPhoneNumber/);
+ const file={...record,findings:[{code:'UNSUPPORTED_INTAKE_FIELD',status:'fail',evidence:[],why:'strong'},{code:'UNSUPPORTED_INTAKE_FIELD',status:'review',evidence:[],why:'weaker'}]};assert.equal(pdf.brief(file).issues[0].status,'fail');
+ file.findings=[{code:'UNKNOWN_RULE',status:'unknown',why:'Evidence is missing',evidence:['x']}];file.wordTestCases=[{evidence:'x',callerInput:'Private caller secret sk-'+'x'.repeat(30)+' user@example.test +19055550102'}];
+ const body=pdf.renderPdf(file).toString();assert.ok(!body.includes('sk-'+'x'.repeat(30)));assert.ok(!body.includes('user@example.test'));assert.ok(!body.includes('+19055550102'));assert.match(body,/Owner text: unknown/);
+ file.valuesExpired=true;assert.ok(!pdf.renderPdf(file).toString().includes('Private caller secret'));
+});
+test('all permitted input sizes stay on a single valid page with a bounded body and no executable PDF content',()=>{
+ const f=fixture(),file=audit.exportAudit(f.call);file.findings=Array.from({length:320},(_,i)=>({code:'FLAG_'+i,status:i%2?'review':'fail',why:'a '.repeat(10000),evidence:[]}));
+ const buffer=pdf.renderPdf(file),s=buffer.toString();assert.ok(buffer.length<20000);assert.equal((s.match(/\/Type \/Page\b/g)||[]).length,1);assert.match(s,/\/Count 1/);assert.ok(!/\/JavaScript|\/OpenAction|\/Launch|\/URI/.test(s));
+ const offset=Number(s.match(/startxref\n(\d+)/)[1]);assert.equal(buffer.subarray(offset,offset+4).toString(),'xref');
+});

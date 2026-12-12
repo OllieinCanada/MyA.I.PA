@@ -34,7 +34,8 @@ function safeReport(data, ref) {
     || Math.abs(record.durationSec - (Date.parse(record.endedAt) - Date.parse(record.startedAt)) / 1000) > 2)) throw Error('Inconsistent verification response.');
   return { schemaVersion: 1, readOnly: true, evidence: 'saved_call_record', callRef: ref,
     releaseCommit: typeof data.releaseCommit === 'string' && /^[a-f0-9]{40}$/.test(data.releaseCommit) ? data.releaseCommit : 'unknown',
-    savedRecordVerified: verified, checks, record, liveProviderVerified: false };
+    savedRecordVerified: verified, checks, record, liveProviderVerified: false,
+    ...(data.auditVerification?{auditVerification:require('../server/callAuditVerification').safeProjection(data.auditVerification)}:{}) };
 }
 async function run({ env = process.env, fetchImpl = fetch } = {}) {
   let input;
@@ -45,7 +46,7 @@ async function run({ env = process.env, fetchImpl = fetch } = {}) {
   url.searchParams.set('callRef', input.callRef); url.searchParams.set('businessRef', input.businessRef);
   let response;
   try { response = await fetchImpl(url, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(10000),
-    headers: { authorization: `Bearer ${env.MONITOR_API_KEY}`, accept: 'application/json' } }); }
+    headers: { authorization: `Bearer ${env.MONITOR_API_KEY}`, accept: 'application/json','x-call-audit-verification':'1' } }); }
   catch (_) { throw new VerificationError('network_unavailable', 'The verification request could not complete.'); }
   if (!response.ok) {
     const category = [401, 403].includes(response.status) ? 'authentication_unavailable'
@@ -60,7 +61,7 @@ function publicSummary(report) {
     [key, values.includes(report?.checks?.[key]) ? report.checks[key] : 'unknown']));
   return { schemaVersion: 1, readOnly: true, evidence: 'saved_call_record',
     savedRecordVerified: report?.savedRecordVerified === true && Object.values(checks).every(value => value === 'verified'),
-    checks, liveProviderVerified: false };
+    checks, liveProviderVerified: false,...(report?.auditVerification?{auditVerification:require('../server/callAuditVerification').safeProjection(report.auditVerification)}:{}) };
 }
 if (require.main === module) run().then(report => { console.log(JSON.stringify(publicSummary(report), null, 2)); if (!report.savedRecordVerified) process.exitCode = 2; })
   .catch(error => { console.error(JSON.stringify(failureReport(error))); process.exitCode = 1; });

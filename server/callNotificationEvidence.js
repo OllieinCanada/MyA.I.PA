@@ -60,7 +60,7 @@ function latestNotificationResult(summary) {
   return (summary?.results || []).filter(r => /^send_call_summaries_/i.test(r.name || '')).at(-1) || null;
 }
 
-function mergeToolSummaries(existing, next) {
+function mergeNotificationToolSummaries(existing, next) {
   if (!existing) return next;
   if (!next?.count && !next?.results?.length) return existing;
   if (!existing.toolCallIds?.length) return next;
@@ -78,6 +78,14 @@ function mergeToolSummaries(existing, next) {
   return { ...existing, ...next, toolCallIds, count: toolCallIds.length,
     countIsExact: existing.countIsExact === true && next.countIsExact === true,
     toolNames: [...new Set([...(existing.toolNames || []), ...(next.toolNames || [])])], results: [...results.values()] };
+}
+
+function mergeToolSummaries(existing, next) {
+  // Preserve the persistence layer's existing sparse-event guard, including
+  // legacy summaries without tool IDs. Report enrichment is independent.
+  const merged=next && !next.count && existing?.count ? existing : mergeNotificationToolSummaries(existing,next);
+  const intakeReport=require('./postCallIntakeReport').mergeIntakeReports(existing?.intakeReport,next?.intakeReport);
+  return intakeReport ? {...merged,intakeReport} : merged;
 }
 
 function recipientEvidence(result, receipt, receiptsAvailable) {

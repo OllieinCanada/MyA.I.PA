@@ -70,6 +70,82 @@ test('isolated PostgreSQL terminal-call save and no-send webhook drill', {skip:!
       await assert.rejects(save(prisma,changed),{code:'CALL_RECORD_IDENTITY_CONFLICT'});
       assert.equal((await prisma.call.findFirst({where:{externalId:s.identity.externalId}})).callerId,s.caller.id);
     });
+    await t.test('post-call report alert marker and durable outbox commit once across concurrent events; expiry removes values',async()=>{
+      const {buildIntakeReport,queueReportAlert,redactExpiredReports}=require('../server/postCallIntakeReport');
+      const s=await seed(),report=buildIntakeReport({artifact:{messages:[
+        {role:'tool_calls',toolCalls:[{id:'synthetic-tool',function:{name:'manage_testone_request',arguments:JSON.stringify({action:'update',expectedRevision:0,fields:{city:'Synthetic city'}})}}]},
+        {role:'tool_call_result',toolCallId:'synthetic-tool',result:{ok:true,revision:1,fields:{city:'Synthetic city'}}}
+      ]}},{expiresAt:'2000-01-01T00:00:00Z',now:Date.parse('1999-01-01T00:00:00Z')});
+      const row=await save(prisma,s,{...s.data,toolCallSummary:{intakeReport:report}});
+      const args={prisma,callId:row.id,businessId:s.business.id,configured:true,adminUrl:'https://example.invalid/#/admin?tab=calls'};
+      const results=await Promise.allSettled([queueReportAlert(args),queueReportAlert(args)]);
+      assert.ok(results.some(r=>r.status==='fulfilled'));
+      assert.equal(await prisma.telegramOutboxMessage.count(),1);
+      const queued=await prisma.telegramOutboxMessage.findFirst();assert.ok(!queued.text.includes('Synthetic city'));
+      await prisma.telegramOutboxMessage.deleteMany({where:{id:queued.id}});
+      await queueReportAlert(args);assert.equal(await prisma.telegramOutboxMessage.count(),0,'permanent Call marker outlives receipt pruning');
+      const merged=await save(prisma,s,{...s.data,toolCallSummary:{count:0,intakeReport:buildIntakeReport({})}});
+      assert.equal(merged.toolCallSummary.intakeReport.telegram.state,'queued');
+      // A sparse sync already strips an expired report; restore only this owned
+      // synthetic row to exercise the real JSON expiry query and CAS cleanup.
+      await prisma.call.update({where:{id:row.id},data:{toolCallSummary:{intakeReport:report}}});
+      assert.equal(await redactExpiredReports({prisma}),1);
+      assert.ok(!JSON.stringify((await prisma.call.findUnique({where:{id:row.id}})).toolCallSummary).includes('Synthetic city'));
+    });
+    await t.test('real audit journal preserves concurrent original inputs and independently reads the scoped intake row',async()=>{
+      const audit=require('../server/callConversationAudit'),record=require('../server/testoneRequestRecord');
+      const {TARGET,MODE}=require('../server/testoneTextConsent'),context={...TARGET,businessName:'Synthetic audit electrical',from:'+19055550100',owner:'+19055550101',eligible:true,textPermissionMode:MODE,requestRecordMode:true};
+      const call={id:'synthetic-audit-'+crypto.randomUUID(),...TARGET,customer:{number:'+19055550102'}};
+      const original={call,timestamp:Date.now(),artifact:{messages:[{role:'user',message:"My ceiling fan isn't working."}]},toolCallList:[]};
+      const fields={name:'Synthetic audit caller',requestType:'repair',jobDetails:"My ceiling fan isn't working.",city:'Synthetic audit city',streetAddress:'1 Synthetic Road',pricingDiscussed:false};
+      async function invoke(id,action,expectedRevision,patch){
+        const tool={id,name:record.TOOL,parameters:{action,expectedRevision,fields:patch}},message={...original,timestamp:Date.now(),toolCallList:[tool]};
+        const result=await record.execute({prisma,authenticated:true,message,toolCall:tool,readContext:async()=>context,env:{SMS_AUTOMATIC_NOTIFICATION_ENABLED:'true',SMS_NOTIFICATION_DISPATCH_ENABLED:'true'}});
+        assert.equal(result.ok,true,JSON.stringify(result));
+        return audit.captureExchange({prisma,authenticated:true,message,results:[{toolCallId:id,result:JSON.stringify(result)}],businessId:57,context});
+      }
+      assert.equal((await invoke('audit-initial','update',0,fields)).state,'captured');
+      const concurrent=await Promise.all([invoke('audit-inspect-a','inspect',1,{}),invoke('audit-inspect-b','inspect',1,{})]);assert.ok(concurrent.every(x=>x.state==='captured'));
+      const journal=(await prisma.runtimeStore.findUnique({where:{key:audit.keyFor(call.id)}})).data;assert.equal(journal.captures.length,3);assert.equal(journal.captures[0].database.fields.city,'Synthetic audit city');
+      assert.equal(journal.captures[0].database.revision,1);assert.equal(journal.captures[0].result.revision,1);
+      const refused=await audit.captureExchange({prisma,authenticated:true,message:{...original,toolCallList:[]},results:[],businessId:99});assert.equal(refused.state,'scope_refused');
+      const built=await require('../server/postCallIntakeReport').buildReport(call,{prisma,businessId:57});assert.equal(built.audit.captures.length,3);assert.ok(built.audit.findings.some(f=>f.code==='SAVE_DATABASE_VERIFIED'));
+      await prisma.runtimeStore.update({where:{key:audit.keyFor(call.id)},data:{data:{...journal,expiresAt:0}}});assert.equal(await audit.cleanupJournals({prisma}),1);assert.equal(await prisma.runtimeStore.findUnique({where:{key:audit.keyFor(call.id)}}),null);
+      await prisma.runtimeStore.delete({where:{key:record.keyFor(call)}});
+    });
+    await t.test('real issue-PDF queue and Call fences survive concurrent drain and receipt pruning without provider traffic',async()=>{
+      const report=require('../server/postCallIntakeReport'),audit=require('../server/callConversationAudit'),{processTelegramOutboxDb}=require('../server/telegramOutboxRepository');
+      const s=await seed(),record=audit.buildAudit({id:s.identity.externalId,artifact:{messages:[{role:'bot',message:'Which city? What time?'}]}},{businessId:s.business.id});
+      const row=await save(prisma,s,{...s.data,toolCallSummary:{intakeReport:{version:1,events:[],containsValues:true,audit:record}}});
+      const args={prisma,callId:row.id,businessId:s.business.id,configured:true,adminUrl:'https://example.invalid/#/admin?tab=calls'};
+      const queued=await Promise.allSettled([report.queueReportAlert(args),report.queueReportAlert(args)]);assert.ok(queued.some(r=>r.status==='fulfilled'));
+      const saved=await prisma.call.findUnique({where:{id:row.id}}),id=saved.toolCallSummary.intakeReport.telegram.pdf.outboxId;
+      assert.equal(await prisma.telegramOutboxMessage.count({where:{id}}),1);let documents=0;
+      const fetchImpl=async(url,request)=>{assert.ok(url.endsWith('/sendDocument'));documents++;const blob=request.body.get('document');assert.equal(blob.type,'application/pdf');assert.match(Buffer.from(await blob.arrayBuffer()).toString(),/^%PDF-1.4/);
+        return{ok:true,status:200,json:async()=>({ok:true,result:{message_id:123,chat:{id:'synthetic-chat'},document:{file_id:'synthetic-document'}}})};};
+      await Promise.all([0,1].map(()=>processTelegramOutboxDb(prisma,{token:'synthetic-token',chatId:'synthetic-chat',itemIds:[id],fetchImpl})));
+      assert.equal(documents,1);assert.equal((await prisma.telegramOutboxMessage.findUnique({where:{id}})).status,'DELIVERED');
+      assert.equal((await prisma.call.findUnique({where:{id:row.id}})).toolCallSummary.intakeReport.telegram.pdf.deliveryState,'accepted');
+      const verify=require('../server/callRecordVerification');
+      const proof=await verify.inspectCallRecord({prisma,query:verify.makeReferences(s.identity.externalId,s.business.id),includeAudit:true});
+      assert.equal(proof.savedRecordVerified,true);assert.equal(proof.auditVerification.pdfState,'accepted');assert.equal(proof.auditVerification.pdfFileAcknowledged,true);assert.equal(proof.auditVerification.pdfOnePage,true);assert.ok(proof.auditVerification.pdfByteCount>0);
+      await prisma.telegramOutboxMessage.delete({where:{id}});await report.queueReportAlert(args);assert.equal(await prisma.telegramOutboxMessage.count({where:{id}}),0);
+      // Exercise PostgreSQL JSON containment and receipt joins, not a fixture
+      // that merely returns a matching Call for every query.
+      const sid='SM'+'d'.repeat(32),receipt={MessageSid:sid,MessageStatus:'failed',ErrorCode:'30003'},key=require('../server/twilioStatusInbox').receiptKey(receipt);
+      const latest=await prisma.call.findUnique({where:{id:row.id}});
+      await prisma.call.update({where:{id:row.id},data:{toolCallSummary:{...latest.toolCallSummary,results:[{name:'send_call_summaries_synthetic',ok:true,owner:{sent:true,messageIdSet:true,messageId:sid}}]}}});
+      await prisma.runtimeStore.create({data:{key,data:{receipt,receivedAt:Date.now()}}});
+      const updates=await report.queueReceiptFailureReports({...args,receipt});assert.equal(updates.length,1);assert.equal(updates[0].pendingIds.length,1);
+      const updateId=updates[0].pendingIds[0];let updatedDocuments=0;
+      await processTelegramOutboxDb(prisma,{token:'synthetic-token',chatId:'synthetic-chat',itemIds:[updateId],fetchImpl:async(url,request)=>{
+        updatedDocuments++;assert.match(Buffer.from(await request.body.get('document').arrayBuffer()).toString(),/error 30003/);return fetchImpl(url,request);
+      }});assert.equal(updatedDocuments,1);
+      const receiptProof=await verify.inspectCallRecord({prisma,query:verify.makeReferences(s.identity.externalId,s.business.id),includeAudit:true});assert.equal(receiptProof.auditVerification.ownerText,'failed');assert.equal(receiptProof.auditVerification.pdfFileAcknowledged,true);
+      await prisma.telegramOutboxMessage.delete({where:{id:updateId}});
+      await report.queueReceiptFailureReports({...args,receipt});assert.equal(await prisma.telegramOutboxMessage.count({where:{id:updateId}}),0);
+      assert.deepEqual(await report.queueReceiptFailureReports({...args,receipt:{...receipt,MessageSid:'SM'+'e'.repeat(32)}}),[]);
+    });
     // Exercise the real authenticated HTTP ingestion branches, not just a helper.
     const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
     directory=fs.mkdtempSync(path.join(os.tmpdir(),'myaipa-postcall-drill-'));

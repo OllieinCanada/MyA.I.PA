@@ -1,6 +1,7 @@
 const crypto = require("crypto");
 
 const { redactIncidentText } = require("./incidentAlerts");
+const {prepareDocument}=require('./callAuditTelegram');
 const {
   MAX_OUTBOX_ITEMS,
   normalizeInlineKeyboard,
@@ -83,6 +84,7 @@ async function processTelegramOutboxDb(prismaClient, {
   fetchImpl = fetch,
   now = Date.now(),
   maxBatch = 10,
+  itemIds,
 } = {}) {
   const safeToken = String(token || "").trim();
   const safeChatId = String(chatId || "").trim();
@@ -90,6 +92,7 @@ async function processTelegramOutboxDb(prismaClient, {
   const timestamp = Number(now || Date.now());
   const due = await prismaClient.telegramOutboxMessage.findMany({
     where: {
+      ...(Array.isArray(itemIds)?{id:{in:itemIds.filter(id=>/^[a-f0-9]{24}$/.test(id))}}:{}),
       OR: [
         { status: { in: ["PENDING", "RETRY"] }, nextAttemptAt: { lte: new Date(timestamp) } },
         { status: "PROCESSING", leaseExpiresAt: { lte: new Date(timestamp) } },
@@ -112,7 +115,10 @@ async function processTelegramOutboxDb(prismaClient, {
       data: { status: "PROCESSING", claimToken, leaseExpiresAt: new Date(timestamp + 60_000) },
     });
     if (claimed.count !== 1) continue;
-    const delivery = await postTelegramItem(publicItem(candidate), { token: safeToken, chatId: safeChatId, fetchImpl });
+    let prepared;
+    try{prepared=await prepareDocument(prismaClient,candidate,{claimToken,now:timestamp});}
+    catch{prepared={failure:{success:false,retry:true,code:'call_pdf_prepare_unavailable',status:null,retryAfter:0}};}
+    const delivery = prepared?.failure||await postTelegramItem({...publicItem(candidate),...(prepared?.document?{document:prepared.document}:{})}, { token: safeToken, chatId: safeChatId, fetchImpl });
     result.processed += 1;
     if (delivery.success) {
       await prismaClient.telegramOutboxMessage.updateMany({
@@ -121,6 +127,7 @@ async function processTelegramOutboxDb(prismaClient, {
       });
       result.sent += 1;
       result.sentItemIds.push(candidate.id);
+      if(prepared?.complete)try{await prepared.complete(delivery);}catch{/* Preserve accepted receipt and the no-repeat fence. */}
       continue;
     }
     const attempts = candidate.attempts + 1;
@@ -139,6 +146,7 @@ async function processTelegramOutboxDb(prismaClient, {
     });
     if (delivery.retry) result.retried += 1;
     else result.permanentFailures += 1;
+    if(prepared?.complete)try{await prepared.complete(delivery);}catch{/* An unresolved attempt remains fenced against duplicate PDF sends. */}
   }
   result.remaining = await prismaClient.telegramOutboxMessage.count({ where: { status: { in: ["PENDING", "RETRY", "PROCESSING"] } } });
   const oldDelivered = await prismaClient.telegramOutboxMessage.findMany({ where: { status: "DELIVERED" }, orderBy: { deliveredAt: "desc" }, skip: 500, select: { id: true } });
