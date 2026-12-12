@@ -38,6 +38,10 @@ test('persistent timing and clarification state survive in the file alongside re
  f.rows.push({role:'bot',message:record.TIMING_QUESTIONS.preferredStartDate},{role:'user',message:'Next week.'});await f.run({preferredStartDate:'Next week.'});
  const c=(await f.build()).audit.captures.at(-1);assert.equal(c.database.controlState.timing.preferredStartDate,'answered');assert.equal(c.database.controlState.intakeRecoveryMode,true);assert.ok(c.database.controlState.verifiedJob);
 });
+test('a known clear callback assent returning false is flagged even though saving other fields succeeded',async()=>{
+ const f=fixture();f.rows.pop();const x=await f.run({name:'Synthetic Caller'});assert.equal(x.result.callbackNumberConfirmed,false,'The old baseline reproduces the rejected wording');
+ const a=(await f.build()).audit;assert.ok(a.findings.some(c=>c.code==='CLEAR_CALLBACK_ASSENT_UNRECOGNIZED'&&c.status==='fail'));assert.ok(a.findings.some(c=>c.code==='INTAKE_INCOMPLETE_AT_END'));
+});
 test('unsupported field rejection preserves the exact attempted alias and explains the schema failure',async()=>{
  const f=fixture();await f.run({callbackNumber:'+19055550102'});const file=await f.build();
  assert.equal(file.audit.captures[0].arguments.fields.callbackNumber,'+19055550102');assert.equal(file.audit.captures[0].result.errorCode,'notification_record_arguments_invalid');

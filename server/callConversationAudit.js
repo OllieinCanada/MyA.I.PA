@@ -150,6 +150,12 @@ function findings(audit,notifications){
   if(c.inputEnvelopesDiffer)add('INPUT_ENVELOPES_DISAGREE','evidence_coverage','review','The webhook supplied different artifact.messages and messages arrays. Both available histories are retained; they must not be treated as interchangeable proof.',[c.id]);
   if(r.ok===false||r.complete===false||r.errorCode)add('TOOL_REJECTED','correct_variables','review',REASONS[error]||'The backend reported a refusal or failure. Inspect the exact response; its internal reasoning is not available.',[c.id]);
   if(c.name==='manage_testone_request'){
+   const spoken=input.filter(e=>e.kind==='speech'),answer=spoken.at(-1),question=spoken.at(-2);
+   const assent=answer?.text?.trim().toLowerCase().replace(/[’]/g,"'").replace(/[,.!?;]/g,' ').replace(/\s+/g,' ').trim();
+   if(r.ok===true&&r.callbackNumberConfirmed===false&&answer?.role==='user'&&question?.role==='assistant'
+    &&/can the team call you back on this number[?.]?\s*$/i.test(question.text)
+    &&['yes','yeah','yep','yes you may','yes of course','of course','course','you may','use this number','you can use this number','yes please'].includes(assent))
+    add('CLEAR_CALLBACK_ASSENT_UNRECOGNIZED','correct_variables','fail','A complete ordinary callback-number question received a known clear assent, but the backend still reported callbackNumberConfirmed false. This concerns callback suitability only and never grants SMS permission.',[c.id,answer.id,question.id]);
    const declared=c.intakeSchema?Object.keys(c.intakeSchema.properties.fields.properties):allowed;
    const unknown=Object.keys(object(args.fields)).filter(k=>!declared.includes(k));
    if(unknown.length)add('UNSUPPORTED_INTAKE_FIELD','correct_variables','fail','The request used a field outside the declared intake schema. Phone suitability is server-derived; callbackNumber/rawPhoneNumber are not intake write fields.',[c.id]);
@@ -171,6 +177,9 @@ function findings(audit,notifications){
     add('BARE_FIXTURE_WITH_UNPROVEN_WORK','fixture_intent','review','The caller supplied a fixture without work type, but a type was saved. No earlier explicit work wording was found by this bounded rule; inspect context before accepting the classification.',[c.id,lastUser.id]);
   }
  }
+ const lastIntake=audit.captures.findLast(c=>c.name==='manage_testone_request');
+ if(lastIntake?.result?.ok===true&&lastIntake.result.ready===false&&lastIntake.result.missingFields?.length)
+  add('INTAKE_INCOMPLETE_AT_END','preserve_answers','review','The last observed intake record still had unresolved facts or checks. A successful write is not a completed request; this may reflect caller choice, safety priority or an unfinished call rather than lost data.',[lastIntake.id]);
  if(!audit.providerEvents.some(e=>e.kind==='speech'))add('SPOKEN_EXCHANGE_UNAVAILABLE','evidence_coverage','unknown','No structured spoken exchange was supplied. A plain transcript, if present, is retained separately.',[]);
  const requested=new Set(audit.providerEvents.filter(e=>e.kind==='tool_request').map(e=>e.toolCallId));
  const captured=new Set(audit.captures.map(c=>c.toolCallId));
