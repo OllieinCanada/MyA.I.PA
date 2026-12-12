@@ -17,3 +17,11 @@ npm run audit:call -- --input /private/saved-audit.json --output /private/assess
 The evaluator generates a new PDF from the retained evidence; it does not download the original Telegram bytes or resend any message. Inspect `savedAuditStatus` first. A missing or expired transcript must be described as missing or expired, not as a successful conversation. The existing `callConversationAudit.markdown` export produces the separate readable full record.
 
 This workflow does not change database networking, account permissions, provider routing or notification state. No new call, SMS or Telegram send is part of retrieval. No backend deployment is needed for this script-only change.
+
+## Carrier-side failures and delayed reports
+
+The encrypted inspector also preserves the current provider ending reason and the saved application's ending reason as separate metadata, including valid dotted codes. `updatedAt` is an observation/update time, not a call-end timestamp. A later provider reason does not prove what an earlier setup event reported, and a saved `FAILED` state is not repaired by this read.
+
+Carrier reads require the saved and provider Call SIDs to agree, any provider account ID to match the configured account, and the returned call's account, caller and called number to match the proven scope. Only then does the inspector read that exact call's Twilio Events and Notifications subresources. It returns status, duration, timestamps, numeric error/HTTP codes, request host and bounded TwiML tag names. It omits URL paths/queries, request parameters, raw XML/text, credentials and arbitrary provider messages. Pagination and clipped tag lists are explicit; unavailable reads remain unknown. These records alone do not prove who initiated a hangup.
+
+References: [Twilio Call resource](https://www.twilio.com/docs/voice/api/call-resource), [Twilio Events subresource](https://www.twilio.com/docs/voice/api/call-event-resource), and [Vapi end-of-call reporting](https://docs.vapi.ai/server-url/end-of-call-report). Vapi documents that a Twilio-side completion report can arrive up to ten minutes after the call ends. An empty provider transcript is separate from whether a report was received and saved.
