@@ -57,6 +57,7 @@ function eventsFrom(rows,start,state={clipped:false,redacted:0}){
  for(const [index,row]of rows.slice(0,MAX_EVENTS).entries()){
   if(!row||typeof row!=='object')continue;
   const time={...at(row,start),providerTime:Number.isFinite(row.time)?row.time:null,providerEndTime:Number.isFinite(row.endTime)?row.endTime:null},role=row.role==='bot'?'assistant':row.role;
+  if(Array.isArray(row.toolCalls)&&row.toolCalls.length>50)state.clipped=true;
   if(['assistant','user'].includes(role)&&typeof(row.message??row.content)==='string')events.push({kind:'speech',role,roleInSource:row.role,text:scrub(row.message??row.content,state),
    ...(row.message!=null&&row.content!=null&&row.message!==row.content?{alternateText:scrub(row.content,state)}:{}),index,...time});
   if(Array.isArray(row.toolCalls))for(const t of row.toolCalls.slice(0,50)){
@@ -83,11 +84,12 @@ async function captureExchange({prisma,authenticated,message,results,businessId,
   ||!Number.isSafeInteger(message.timestamp)||now-message.timestamp>60000||message.timestamp-now>5000)return{state:'not_captured'};
  if(!prisma?.$transaction||!prisma.runtimeStore)return{state:'unavailable'};
  const state={clipped:false,redacted:0},frames=eventsFrom(rowsFor(message),call.startedAt,state),tools=Array.isArray(message.toolCallList)?message.toolCallList.slice(0,50):[];
+ if(Array.isArray(message.toolCallList)&&message.toolCallList.length>50)state.clipped=true;
  const different=Array.isArray(message.artifact?.messages)&&Array.isArray(message.messages)&&!equal(message.artifact.messages,message.messages),alternate=different?eventsFrom(message.messages,call.startedAt,state):[];
  try{return await prisma.$transaction(async tx=>{
   const key=keyFor(call.id);await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))::text`;
   const old=(await tx.runtimeStore.findUnique({where:{key}}))?.data;
-  if(old&&(old.businessId!==businessId||old.binding!==binding(call)||old.expiresAt<=now))return{state:'scope_refused'};
+  if(old&&(old.businessId!==businessId||old.binding!==binding(call)||!Number.isFinite(old.expiresAt)||old.expiresAt<=now))return{state:'scope_refused'};
   let database=null;
   const record=require('./testoneRequestRecord'),{isTargetCall}=require('./testoneTextConsent');
   if(context&&record.enabled(context,call)&&context.businessId===businessId&&isTargetCall(call)){
@@ -109,7 +111,7 @@ async function captureExchange({prisma,authenticated,message,results,businessId,
     result:response?scrub(parse(response.result),state):null,handlerFailure:response?null:scrub(failure||null,state),database};
    entry.backendRelease=/^[a-f0-9]{40}$/.test(process.env.RENDER_GIT_COMMIT||'')?process.env.RENDER_GIT_COMMIT:null;
    entry.intakeSchema=name==='manage_testone_request'?record.toolDefinition().function.parameters:null;
-   entry.id='exchange-'+hash([toolCallId,name,message.timestamp,entry.arguments,entry.result,entry.inputHistory]).slice(0,24);
+   entry.id='exchange-'+hash([toolCallId,name,message.timestamp,entry.rawToolCall,entry.result,entry.inputHistory]).slice(0,24);
    if(!captures.some(c=>c.id===entry.id))captures.push(entry);
   }
   const data=bounded({version:VERSION,businessId,binding:binding(call),expiresAt:old?.expiresAt||now+JOURNAL_TTL,
@@ -194,7 +196,7 @@ function findings(audit,notifications){
 }
 function buildAudit(call,{journal=null,businessId,expiresAt=null,now=Date.now()}={}){
  const state={clipped:false,redacted:0},valid=journal?.version===VERSION&&journal.businessId===businessId&&journal.binding===binding(call)&&journal.expiresAt>now;
- const system=rowsFor(call).filter(r=>r?.role==='system').map(r=>({hash:hash(r.message??r.content??''),source:'provider artifact system message'}));
+ const system=rowsFor(call).slice(0,MAX_EVENTS).filter(r=>r?.role==='system').map(r=>({hash:hash(r.message??r.content??''),source:'provider artifact system message'}));
  const {assessConfirmationHistory}=require('./callConfirmation'),{isTargetCall,normalizeTextConsent}=require('./testoneTextConsent');
  const spoken=rowsFor(call).filter(r=>['user','assistant','bot'].includes(r?.role)&&typeof(r.message??r.content)==='string').map(r=>({role:r.role==='bot'?'assistant':r.role,content:r.message??r.content}));
  const normalized=isTargetCall(call)?normalizeTextConsent(spoken,call.customer?.number):require('./combinedCallConfirmation').normalizeCombinedConfirmation(spoken,call.customer?.number);
@@ -220,7 +222,7 @@ function mergeAudits(old,next){
   captures:merge(old.captures,next.captures).slice(-MAX_STEPS),frames:merge(old.frames,next.frames),plainTranscript:next.plainTranscript||old.plainTranscript,
   truncated:old.truncated||next.truncated,coverage:{...next.coverage,backendInputs:old.captures?.length||next.captures?.length?'captured':'unavailable'}};
  if(!choseNext)result.permissionObservation=old.permissionObservation;
- result.policyReferences=merge(old.policyReferences,next.policyReferences);
+ result.policyReferences=merge(old.policyReferences,next.policyReferences);if(result.policyReferences.length>MAX_EVENTS){result.truncated=true;result.policyReferences=result.policyReferences.slice(-MAX_EVENTS);}
  result.providerEnvelopesDiffer=old.providerEnvelopesDiffer||next.providerEnvelopesDiffer;
  result.alternateProviderEvents=[...(next.alternateProviderEvents?.length>=old.alternateProviderEvents?.length?next.alternateProviderEvents:old.alternateProviderEvents||[])];
  bounded(result);

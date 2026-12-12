@@ -257,7 +257,7 @@
     "server/testonePermissionHistory.js": "1e72f4bd7dbef84c6d0006f64f618569291ad9b9b63b8ea4e72a47471a35c603",
     "server/testoneIntakeRecovery.js": "4e63f574e60b028e8265aecf617d21c96521ac89dccabf3c6a7e2f5763007f94",
     "server/postCallIntakeReport.js": "6dd6f462a69402087f5170a61fccd7a1de97d9f0688f6d439221a933350455dc",
-    "server/callConversationAudit.js": "f5034522483edf6937a9bb90195d1876c4b55197800ed22abfd2640445634f68",
+    "server/callConversationAudit.js": "ab7bf8cdf45a431fb8176bd4952181976c8f1809f5f8e119da80cf38ebd7f418",
     "server/vapiToolCalls.js": "0be8d79855af5f6b7c8bc568a673e278557df8804a8b16761c57bf28e5549852"
   },
   "scope": "Actual combined runtime, not reconstructed historical code. Synthetic CI only. No release, activation or production correction authorized.",

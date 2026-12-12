@@ -133,6 +133,10 @@ test('limits are explicit and incomplete recordings never become a clean bill of
  const empty=audit.buildAudit({transcript:'A plain transcript only.'},{businessId:57});assert.equal(audit.summary(empty).status,'evidence_incomplete');
  assert.equal(audit.eventsFrom([{role:'user',message:'Words',time:42}])[0].at,null);
 });
+test('oversized nested tool batches are explicitly flagged instead of silently dropping requests',()=>{
+ const toolCalls=Array.from({length:51},(_,i)=>({id:'synthetic-limit-'+i,function:{name:'synthetic_tool',arguments:'{}'}}));
+ const a=audit.buildAudit({artifact:{messages:[{role:'tool_calls',toolCalls}]}},{businessId:7});assert.equal(a.providerEvents.length,50);assert.equal(a.truncated,true);assert.ok(a.findings.some(x=>x.code==='EVIDENCE_LIMIT_REACHED'));
+});
 test('malformed speech or a corrupt journal cannot prevent normal call-report persistence',async()=>{
  const f=fixture();f.rows.push({role:'bot',message:{unexpected:'not spoken text'}});assert.ok((await f.build()).audit);
  await f.run(fields);const j=f.journal();f.gate.rows.get(audit.keyFor(f.call.id)).data={...j,captures:null};
