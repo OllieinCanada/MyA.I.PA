@@ -20,6 +20,7 @@ function buildPrompt(source) {
   return source.replace('For an actual error give one truthful, specific explanation; do not repeat waiting phrases.', 'Follow the returned recovery instruction. Correct tool-argument mistakes silently. If unresolved after the allowed recovery, give one truthful specific limitation without promising a callback or restarting collection.').replace(OLD_CALLBACK, CALLBACK).replace(OLD_LOCATION, '- ' + LOCATION).replace(OLD_RECORD, LOCATION)
     .replace('## Selected pricing — one explanation', `${MARKER}
 ## Understand the electrical work before pricing
+- For a completed ceiling-fan statement, silently update the intake record before speaking. When the result contains fixtureAction, use its acknowledgement verbatim once, or its one question verbatim if work is unknown. These are mutually exclusive. Then follow its advance step. Never reclassify already saved fixture/work details, add a fixture explanation or repeat the acknowledgement on inspect/replay. Existing safety and pricing checks still apply. Examples: "My ceiling fan isn't working." -> "Got it—a ceiling fan repair."; "I need a ceiling fan installed." -> "Got it—a ceiling fan installation."; "Ceiling fan." -> "What would you like done to the ceiling fan?".
 - Reuse a clear request type: 'fixed', 'fix', 'repair', 'not working' or a caller's repair answer already establishes repair. Do not ask installation versus repair again. A clearly stated ceiling-fan repair goes straight to the electrical safety check, then the saved repair pricing once; ask what is wrong with the fan only if that detail is missing.
 - Keep the object of the work. Never turn 'ceiling fan' into ceiling, drywall, plaster or patching. If transcription retains only 'ceiling fixed', or produces 'ceiling pan' or an uncertain 'batch', clarify once: 'Do you mean a ceiling fan or light fitting, or the ceiling itself?' Do this before routine pricing. Never fill in 'fan' or 'patch' by guessing. A vague yes to a multi-choice question does not identify the object.
 - If the caller explicitly wants drywall, plaster or ceiling patching without electrical work, explain that this assistant handles residential electrical requests. Do not quote electrical repair rates or submit it as an electrical repair. Offer a general message for the team if the caller wants one; it still needs the existing recap and explicit permission before any texts.
@@ -29,6 +30,47 @@ function buildPrompt(source) {
 - For normal missing information ask the ordinary question first. A successful city answer completes city collection; do not require spelling of every city. If the caller supplies street and city together, save both and do not ask for the city again. Resolve corrections to only the changed field.
 ## Prepare, recap, permission, submit`);
 }
+const FAN_QUESTION='What would you like done to the ceiling fan?';
+const FAN_ACK=Object.freeze({repair:'Got it—a ceiling fan repair.',installation:'Got it—a ceiling fan installation.',maintenance:'Got it—ceiling fan maintenance.',service:'Got it—a ceiling fan service.'});
+function fixtureTurn(row,previous,history){
+ const last=history.at(-1);if(last?.role!=='user')return{row};
+ const count=history.filter(r=>r.role==='user').length,prior=previous.fixtureFlow;
+ if(prior&&count<prior.userCount)return{row};
+ const text=last.content.trim(),normal=text.toLowerCase().replace(/[’]/g,"'").replace(/[.!?]+$/,'').trim();
+ let intent=null,symptom=null,bare=/^(?:(?:a|my|the) )?ceiling fan$/.test(normal);
+ if(/^(?:my|the) ceiling fan (?:isn't|is not) working$/.test(normal)){intent='repair';symptom='not working';}
+ else if(/^i need (?:a|my|the) ceiling fan installed$/.test(normal))intent='installation';
+ else if(/^i need maintenance on (?:my|the) ceiling fan$/.test(normal))intent='maintenance';
+ else if(/^i need (?:my|the) ceiling fan serviced$/.test(normal))intent='service';
+ else if(prior?.awaitingWork&&count>prior.userCount){
+  const answer=normal.replace(/^(?:i need|i want|it needs) /,'');
+  const answers={repair:'repair',installation:'installation',maintenance:'maintenance',service:'service',"it isn't working":'repair','it is not working':'repair'};intent=Object.hasOwn(answers,answer)?answers[answer]:null;
+  if(/not working|isn't working/.test(answer))symptom='not working';
+ }
+ if(!intent&&!bare){
+  if(prior&&row.fields.jobDetails!==previous.fields.jobDetails&&!/ceiling fan/i.test(row.fields.jobDetails||'')){const {fixtureFlow,...rest}=row;return{row:rest};}
+  if(prior?.awaitingWork&&count>prior.userCount&&Object.hasOwn(FAN_ACK,row.fields.requestType||'')&&row.fields.jobDetails!=='Ceiling fan')return{row:{...row,fixtureFlow:{...prior,intent:row.fields.requestType,jobDuty:row.fields.requestType,awaitingWork:false,userCount:count}}};
+  return{row};
+ }
+ const hash=crypto.createHash('sha256').update(text).digest('hex');
+ if(prior&&count===prior.userCount&&hash!==prior.answerHash)return{row};
+ const fresh=!prior||count>prior.userCount;
+ const fields={...row.fields};
+ if(bare&&Object.hasOwn(FAN_ACK,previous.fields.requestType||'')&&previous.fields.jobDetails){
+  intent=previous.fields.requestType;
+  fields.jobDetails=/ceiling fan/i.test(previous.fields.jobDetails)?previous.fields.jobDetails:'Ceiling fan: '+previous.fields.jobDetails;
+ }else fields.jobDetails=bare?'Ceiling fan':/ceiling fan/i.test(text)?text:'Ceiling fan: '+text;
+ if(intent)fields.requestType=intent;else delete fields.requestType;
+ const flow={fixture:'ceiling fan',intent,symptom,jobDuty:intent,awaitingWork:!intent,userCount:count,answerHash:hash};
+ const updated={...row,fields,fixtureFlow:flow};
+ const emit=fresh&&(!prior||prior.intent!==intent||prior.symptom!==symptom);
+ return{row:updated,...(emit?{action:{fixture:'ceiling fan',intent,symptom,jobDuty:intent,
+  acknowledgement:intent?FAN_ACK[intent]:null,question:intent?null:FAN_QUESTION,
+  advance:intent?'next_missing_step':'clarify_work'}}:{})};
+}
+function fixtureInstruction(action){return action.acknowledgement
+ ?'Say the acknowledgement exactly once as one short sentence, then continue with the existing safety/pricing checks and next missing intake step. The fixture and work type are already saved. Do not ask installation versus repair again or ask what is wrong when the symptom was supplied. Do not add a fixture explanation or extra confirmation.'
+ :'Ask the returned question exactly once. Only the fixture is known; do not guess a work type, symptom or job duty. Save the next completed answer and advance without repeating this question.';}
 function enabledGate(gate) {
   if (gate?.businessId !== TARGET.businessId || !isTargetCall(gate) || snapshotMode(gate) !== MODE) return false;
   const messages = gate.assistantSnapshot?.model?.messages;
@@ -96,4 +138,4 @@ function instruction(state) {
   if (state.paused) return 'Required work or city remains unclear. Pause and explain that the request cannot yet be submitted. Do not repeat the question, guess a value, prepare, or send texts. The caller may choose to provide a clear correction or leave a general message.';
   return 'Use nextQuestion only when non-null. This clarification is bounded and retained in the record. Do not restart or repeat an issued question, including when earlier assistant transcript text is missing. Save a clear answer; otherwise wait for the caller or use the returned next clarification. A postal code alone is not a city.';
 }
-module.exports = {MARKER, buildPrompt, enabledGate, configureAssistant, jobScope, scopeFor, rememberJob, status, advance, instruction, CITY_QUESTIONS, FIXTURE_QUESTION};
+module.exports = {fixtureTurn,fixtureInstruction,FAN_QUESTION,FAN_ACK,MARKER, buildPrompt, enabledGate, configureAssistant, jobScope, scopeFor, rememberJob, status, advance, instruction, CITY_QUESTIONS, FIXTURE_QUESTION};

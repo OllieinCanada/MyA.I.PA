@@ -152,3 +152,46 @@ test('clear fan request and normal city answer still prepare and dispatch exactl
   const sent = await send(options); assert.equal(sent.complete, true, JSON.stringify(sent)); assert.equal(posts, 2);
   await send({...options, toolCall: {...options.toolCall, id: 'duplicate-send'}}); assert.equal(posts, 2);
 });
+
+test('exact ceiling-fan repair wording saves the fixture, intent and symptom and advances without reclassification',async()=>{
+ const f=fixture();f.say("My ceiling fan isn't working.");const x=await f.run('update',{requestType:'installation',jobDetails:'Ceiling patch'});
+ assert.equal(x.fields.requestType,'repair');assert.equal(x.fields.jobDetails,"My ceiling fan isn't working.");assert.deepEqual(x.fixtureAction,{fixture:'ceiling fan',intent:'repair',symptom:'not working',jobDuty:'repair',acknowledgement:'Got it—a ceiling fan repair.',question:null,advance:'next_missing_step'});assert.equal(x.nextQuestion,null);assert.ok(!x.missingFields.includes('requestType'));assert.ok(!x.missingFields.includes('jobDetails'));
+ const inspect=await f.run('inspect');assert.equal(inspect.fixtureAction,undefined);assert.equal(inspect.fixture.name,'ceiling fan');assert.equal(inspect.fields.requestType,'repair');
+});
+test('exact ceiling-fan installation wording saves and advances with its one sentence',async()=>{
+ const f=fixture();f.say('I need a ceiling fan installed.');const x=await f.run('update',{});
+ assert.equal(x.fields.requestType,'installation');assert.equal(x.fields.jobDetails,'I need a ceiling fan installed.');assert.equal(x.fixtureAction.acknowledgement,'Got it—a ceiling fan installation.');assert.equal(x.fixtureAction.question,null);assert.equal(x.fixtureAction.advance,'next_missing_step');
+});
+test('a fixture alone asks exactly one work question, refuses invented intent and accepts the next work answer',async()=>{
+ const f=fixture();f.say('Ceiling fan.');const x=await f.run('update',{requestType:'repair',jobDetails:'Fan motor is broken'},'fan-only');
+ assert.equal(x.fields.requestType,undefined);assert.equal(x.fields.jobDetails,'Ceiling fan');assert.equal(x.fixtureAction.acknowledgement,null);assert.equal(x.nextQuestion,'What would you like done to the ceiling fan?');assert.equal(x.ready,false);
+ const blocked=await f.run('prepare');assert.equal(blocked.ok,false);assert.equal(blocked.nextQuestion,null);
+ const replay=await record.execute({...f.options,toolCall:{name:record.TOOL,id:'fan-only',parameters:{action:'update',expectedRevision:0,fields:{requestType:'repair',jobDetails:'Fan motor is broken'}}}});assert.equal(replay.fixtureAction,undefined);assert.equal(replay.nextQuestion,null);assert.match(replay.instruction,/already asked/);
+ const repeated=await f.run('update',{});assert.equal(repeated.fixtureAction,undefined);assert.equal(repeated.nextQuestion,null);
+ f.say('Installation.');const saved=await f.run('update',{});assert.equal(saved.fields.requestType,'installation');assert.equal(saved.fixtureAction.acknowledgement,'Got it—a ceiling fan installation.');assert.equal(saved.nextQuestion,null);
+});
+for(const [text,intent]of [['I need maintenance on my ceiling fan.','maintenance'],['I need my ceiling fan serviced.','service']])test('explicit fan work retains '+intent,async()=>{
+ const f=fixture();f.say(text);const x=await f.run('update',{});assert.equal(x.fields.requestType,intent);assert.equal(x.fixtureAction.intent,intent);assert.equal(x.fixtureAction.question,null);
+});
+for(const text of ["My ceiling fan isn't working, and there are sparks.","My ceiling isn't working.","I do not need a ceiling fan installed."])test('exact fan controller does not guess from negation, hazards or different wording: '+text,()=>{
+ const row={fields:{},intakeRecoveryMode:true};assert.equal(recovery.fixtureTurn(row,row,[{role:'user',content:text}]).action,undefined);
+});
+
+test('a subsequent ordinary work description can complete bare-fan intake without a repeated fixture question',async()=>{
+ const f=fixture();f.say('Ceiling fan.');await f.run('update',{});f.say('Lubricate and balance it.');const x=await f.run('update',{requestType:'maintenance',jobDetails:'Ceiling fan: lubricate and balance it'});assert.equal(x.fixture.intent,'maintenance');assert.equal(x.fields.requestType,'maintenance');assert.doesNotMatch(x.instruction,/work question was already asked/);
+});
+test('a caller correction to a different fixture removes the old fan-specific metadata',async()=>{
+ const f=fixture();f.say("My ceiling fan isn't working.");await f.run('update',{});f.say('Actually, it is the porch light.');const x=await f.run('update',{jobDetails:'Porch light repair'});assert.equal(x.fixture,undefined);assert.equal(x.fields.jobDetails,'Porch light repair');
+});
+test('an unknown or prototype-named work answer does not become an invented job type',()=>{
+ const prior={fields:{jobDetails:'Ceiling fan'},fixtureFlow:{awaitingWork:true,userCount:1}};
+ const x=recovery.fixtureTurn(prior,prior,[{role:'user',content:'Ceiling fan.'},{role:'user',content:'__proto__'}]);assert.equal(x.action,undefined);assert.equal(x.row.fields.requestType,undefined);
+});
+
+test('repeated clear fan statements and concurrent saves issue the acknowledgement once',async()=>{
+ const f=fixture();f.say("My ceiling fan isn't working.");const outcomes=await Promise.all([f.run('update',{},'first-fan'),f.run('update',{},'second-fan')]);assert.equal(outcomes.filter(x=>x.fixtureAction).length,1);assert.equal(outcomes.filter(x=>x.ok).length,1);
+ f.say("My ceiling fan isn't working.");const repeated=await f.run('update',{});assert.equal(repeated.fixtureAction,undefined);assert.equal(repeated.fields.requestType,'repair');
+});
+test('failed persistence cannot return a successful fan acknowledgement',async()=>{
+ const f=fixture();f.say('I need a ceiling fan installed.');f.gate.db.runtimeStore.create=async()=>{throw Error('synthetic persistence failure');};const x=await f.run('update',{});assert.equal(x.ok,false);assert.equal(x.fixtureAction,undefined);assert.equal(x.actionAttempted,false);
+});
