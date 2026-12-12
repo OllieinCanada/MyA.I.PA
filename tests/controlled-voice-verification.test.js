@@ -10,6 +10,22 @@ const fixture = () => ({ health: { ok: true, releaseCommit: 'new-head' }, expect
 test('read-only evidence can prove one post-deployment inbound call and its canonical record',()=>{
   const result=assess(fixture());assert.equal(result.verified,true);assert.equal(result.callsSubmitted,0);
 });
+test('server-selected calls need the exact phone and unique persisted business binding',()=>{
+  const input=fixture();delete input.call.assistantId;
+  const result=assess(input);assert.equal(result.verified,true);
+  assert.equal(result.assistantIdentityBasis,'exact_phone_and_persisted_call');
+  for(const mutate of [
+    x=>{x.phoneId='another-phone';},
+    x=>{x.savedCalls=[];},
+    x=>{x.savedCalls.push({...x.savedCalls[0]});},
+    x=>{x.savedCalls[0].businessId=99;},
+    x=>{delete x.signup.vapiAssistantId;},
+    x=>{x.call.assistantId='';},
+    x=>{x.savedCalls[0].externalId='other-call';},
+  ]){
+    const changed=structuredClone(input);mutate(changed);assert.equal(assess(changed).verified,false);
+  }
+});
 test('a successful old call or outbound assistant shortcut cannot prove the repaired inbound route',()=>{
   for(const change of [{createdAt:'2026-10-26T15:00:00Z'},{type:'outboundPhoneCall'}]){
     const input=fixture();Object.assign(input.call,change);assert.equal(assess(input).verified,false);
@@ -43,4 +59,30 @@ test('notification verification cannot pass on queued SMS, wrong recipients or d
   result.customer.toLast4='9999';assert.equal(assess(input).verified,false);result.customer.toLast4='0102';
   input.savedCalls[0].toolCallSummary.results.push({...result,customer:{...result.customer,messageId:'SM'+'3'.repeat(32)}});
   assert.equal(assess(input).verified,false);
+});
+
+test('PDF verification needs separate call-bound acknowledgements, one page and a full record',()=>{
+  const input=fixture();input.requireReport=true;
+  const marker=(format,id)=>({format,businessId:37,deliveryState:'accepted',documentAcknowledged:true,
+    providerMessageId:id,byteCount:4100,contentSha256:'a'.repeat(64)});
+  input.savedCalls[0].intakeReport={telegram:{pdf:{...marker('call-audit-pdf:v1',2027),pageCount:1},record:marker('call-audit-record:v1',2028)}};
+  assert.equal(assess(input).verified,true);
+  assert.match(assess(input).reportScope,/Human download or reading is not proven/);
+  for(const mutate of [
+    x=>{delete x.savedCalls[0].intakeReport;},
+    x=>{x.savedCalls[0].intakeReport.telegram.pdf.pageCount=2;},
+    x=>{x.savedCalls[0].intakeReport.telegram.pdf.deliveryState='pending';},
+    x=>{x.savedCalls[0].intakeReport.telegram.pdf.documentAcknowledged=false;},
+    x=>{x.savedCalls[0].intakeReport.telegram.pdf.businessId=99;},
+    x=>{x.savedCalls[0].intakeReport.telegram.pdf.contentSha256='';},
+    x=>{delete x.savedCalls[0].intakeReport.telegram.record;},
+    x=>{x.savedCalls[0].intakeReport.telegram.record.providerMessageId=2027;},
+    x=>{x.savedCalls[0].intakeReport.telegram.record.documentAcknowledged=false;},
+    x=>{x.savedCalls[0].intakeReport.telegram.record.byteCount=0;},
+  ]){
+    const changed=structuredClone(input);mutate(changed);assert.equal(assess(changed).verified,false);
+  }
+});
+test('report flag validation happens before any authentication or network access',async()=>{
+  await assert.rejects(run({argv:['--require-report=maybe'],env:{},fetchImpl:()=>{throw Error('network forbidden');}}),/require-report/);
 });

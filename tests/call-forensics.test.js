@@ -49,7 +49,11 @@ function fixture(options = {}) {
       status: 'FAILED', transcriptAvailable: options.savedAudit === true,
       ...(options.carrier ? {twilioCallSid:'CA'+'d'.repeat(32),endedReason:'call.start.error-example',durationSec:0} : {}),
       ...(options.savedAudit ? { auditPaths: { json: options.wrongAuditPath ? 'https://foreign.invalid/audit' : '/api/admin/calls/31/audit?format=json' },
-        intakeReport: { telegram: { pdf: { deliveryState: 'accepted', providerMessageId: 123, documentAcknowledged: true, byteCount: 4102, pageCount: 1, credential: 'SECRET_MARKER' } } } } : {}),
+        intakeReport: { telegram: {
+          pdf: { format:'call-audit-pdf:v1', businessId:7, deliveryState: 'accepted', providerMessageId: 123, documentAcknowledged: true, byteCount: 4102, pageCount: 1, contentSha256:'a'.repeat(64), credential: 'SECRET_MARKER' },
+          record: { format:'call-audit-record:v1', businessId:7, deliveryState: options.recordPending ? 'pending' : 'accepted', providerMessageId: options.recordPending ? null : 124,
+            documentAcknowledged: !options.recordPending, byteCount: 8100, contentSha256:'b'.repeat(64), credential:'SECRET_RECORD_MARKER' },
+        } } } : {}),
       business: { name: 'Synthetic Electric' }, toolCallSummary: { results: [success] }, caller: { phone: 'SECRET_IGNORED_PHONE' } }] };
     else if (u.pathname === '/api/admin/calls/31/audit') data = {
       version: 1, objectiveVersion: 'call-intake-quality-v1', valuesExpired: options.expired === true,
@@ -131,10 +135,23 @@ test('server-selected call without assistant ID exports exact saved audit and Te
   assert.equal(p.savedRecord.status, 'FAILED');
   assert.equal(p.savedRecord.pdf.providerMessageId, 123);
   assert.equal(p.savedRecord.pdf.byteCount, 4102);
+  assert.equal(p.savedRecord.pdf.contentSha256, 'a'.repeat(64));
+  assert.equal(p.savedRecord.fullRecord.providerMessageId, 124);
+  assert.equal(p.savedRecord.fullRecord.documentAcknowledged, true);
+  assert.equal(p.savedRecord.fullRecord.format, 'call-audit-record:v1');
+  assert.equal(p.savedRecord.fullRecord.businessId, 7);
   assert.equal(JSON.stringify(p).includes('SECRET'), false);
   assert.ok(f.requests.some(r => r.url.endsWith('/api/admin/calls/31/audit?format=json')));
   assert.equal(p.messagesSent, 0);
   assert.equal(p.providerWrites, 0);
+});
+test('encrypted report evidence keeps pending full-record delivery separate from accepted PDF', async () => {
+  const p = decrypt(await operate(fixture({dynamic:true,noProviderHistory:true,savedAudit:true,recordPending:true})));
+  assert.equal(p.savedRecord.pdf.deliveryState, 'accepted');
+  assert.equal(p.savedRecord.fullRecord.deliveryState, 'pending');
+  assert.equal(p.savedRecord.fullRecord.documentAcknowledged, false);
+  assert.equal(p.savedRecord.fullRecord.providerMessageId, null);
+  assert.equal(JSON.stringify(p).includes('SECRET'), false);
 });
 test('missing assistant ID never substitutes for exact phone, unique signup and saved business ownership', async () => {
   for (const options of [{ wrongPhone: true }, { wrongBusiness: true }, { duplicateSignup: true }, { wrongSavedBusiness: true }]) {

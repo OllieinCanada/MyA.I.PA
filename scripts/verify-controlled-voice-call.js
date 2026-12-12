@@ -2,19 +2,25 @@
 const { loadProjectEnv } = require('./_helpers');
 const { totpCode } = require('../server/adminSecurity');
 
-function assess({ health, expectedRelease, after, call, phoneId, signup, savedCalls, requireNotifications = false }) {
+function assess({ health, expectedRelease, after, call, phoneId, signup, savedCalls, requireNotifications = false, requireReport = false }) {
   const saved = savedCalls.filter(row => row.externalProvider === 'vapi' && row.externalId === call.id);
+  const exactPhone = Boolean(phoneId) && call.phoneNumberId === phoneId && signup.vapiPhoneNumberId === phoneId;
+  const correctBusiness = saved.length === 1 && Number(saved[0].businessId) === Number(signup.businessId);
+  // Server-selected calls can omit assistantId. Missing IDs alone are never
+  // identity proof: require the exact signup phone and one scoped saved call.
+  const serverSelected = call.assistantId == null && Boolean(call.id) && exactPhone && correctBusiness;
+  const exactAssistant = Boolean(signup.vapiAssistantId) && (call.assistantId === signup.vapiAssistantId || serverSelected);
   const checks = {
     repairedRelease: health.ok === true && health.releaseCommit === expectedRelease,
     afterDeployment: Number.isFinite(Date.parse(after)) && Date.parse(call.createdAt) >= Date.parse(after),
     inbound: call.type === 'inboundPhoneCall',
-    exactPhone: call.phoneNumberId === phoneId && signup.vapiPhoneNumberId === phoneId,
-    exactAssistant: Boolean(signup.vapiAssistantId) && call.assistantId === signup.vapiAssistantId,
+    exactPhone,
+    exactAssistant,
     conversationStarted: Boolean(call.startedAt),
     positiveConversationDuration: Date.parse(call.endedAt) > Date.parse(call.startedAt),
     normalEnding: /^(?:customer-ended-call|assistant-ended-call)$/.test(call.endedReason || ''),
     oneCanonicalRecord: saved.length === 1,
-    correctBusiness: saved.length === 1 && Number(saved[0].businessId) === Number(signup.businessId),
+    correctBusiness,
     truthfulCompletedRecord: saved.length === 1 && saved[0].status === 'COMPLETED'
       && saved[0].endedReason === call.endedReason && Number(saved[0].durationSec) > 0,
   };
@@ -40,14 +46,31 @@ function assess({ health, expectedRelease, after, call, phoneId, signup, savedCa
       }),
     });
   }
+  if (requireReport) {
+    const row = saved.length === 1 ? saved[0] : {}, telegram = row.intakeReport?.telegram;
+    const pdf = telegram?.pdf, record = telegram?.record;
+    const acknowledged = (marker, format, maxBytes) => marker?.format === format
+      && Number(marker.businessId) === Number(signup.businessId) && marker.deliveryState === 'accepted'
+      && marker.documentAcknowledged === true && Number.isSafeInteger(marker.providerMessageId) && marker.providerMessageId > 0
+      && Number.isSafeInteger(marker.byteCount) && marker.byteCount > 0 && marker.byteCount <= maxBytes
+      && /^[a-f0-9]{64}$/.test(marker.contentSha256 || '');
+    Object.assign(checks, {
+      onePagePdfAcknowledged: acknowledged(pdf, 'call-audit-pdf:v1', 256 * 1024) && pdf.pageCount === 1,
+      fullRecordAcknowledged: acknowledged(record, 'call-audit-record:v1', 4 * 1024 * 1024),
+      distinctAttachments: Number.isSafeInteger(pdf?.providerMessageId) && Number.isSafeInteger(record?.providerMessageId)
+        && pdf.providerMessageId !== record.providerMessageId,
+    });
+  }
   return { verified: Object.values(checks).every(Boolean), callsSubmitted: 0, checks,
+    assistantIdentityBasis: exactAssistant ? serverSelected ? 'exact_phone_and_persisted_call' : 'saved_assistant_and_phone' : 'unproven',
+    ...(requireReport ? {reportScope: 'Call-bound one-page PDF and full-record document acknowledged by Telegram Bot API. Human download or reading is not proven.'} : {}),
     scope: requireNotifications
       ? 'Inbound answering, canonical call record, exact SMS recipients, one recorded provider message per role and saved carrier delivery evidence. Human audio/intake accuracy, physical handset receipt and complete signup/CRM/fallback testing remain separate.'
       : 'Inbound answering and canonical call persistence only; not a complete signup, intake, SMS or fallback outage test.' };
 }
 
 async function run({ argv = process.argv.slice(2), env = loadProjectEnv(), fetchImpl = fetch } = {}) {
-  const allowed = new Set(['call-id', 'phone-id', 'business-id', 'release', 'after', 'require-notifications']);
+  const allowed = new Set(['call-id', 'phone-id', 'business-id', 'release', 'after', 'require-notifications', 'require-report']);
   const opt = {};
   for (const arg of argv) {
     const match = /^--([^=]+)=(.+)$/.exec(arg);
@@ -55,6 +78,7 @@ async function run({ argv = process.argv.slice(2), env = loadProjectEnv(), fetch
     opt[match[1]] = match[2];
   }
   if (opt['require-notifications'] != null && !['true','false'].includes(opt['require-notifications'])) throw Error('Use --require-notifications=true or false.');
+  if (opt['require-report'] != null && !['true','false'].includes(opt['require-report'])) throw Error('Use --require-report=true or false.');
   for (const key of ['call-id', 'phone-id']) if (!/^[a-f0-9-]{36}$/i.test(opt[key] || '')) throw Error(`An exact --${key} is required.`);
   if (!/^[a-f0-9]{40}$/.test(opt.release || '') || !/^[1-9]\d*$/.test(opt['business-id'] || '')
     || !Number.isFinite(Date.parse(opt.after))) throw Error('An exact release, business ID and post-deployment UTC --after timestamp are required.');
@@ -80,7 +104,8 @@ async function run({ argv = process.argv.slice(2), env = loadProjectEnv(), fetch
   if (matches.length !== 1) throw Error('Exactly one current signup must own this phone and business.');
   const rows = await request(`${api}/api/admin/calls?businessId=${opt['business-id']}`, { cookie });
   return assess({ health, expectedRelease: opt.release, after: opt.after, call,
-    phoneId: opt['phone-id'], signup: matches[0], savedCalls: rows.calls || [], requireNotifications: opt['require-notifications'] === 'true' });
+    phoneId: opt['phone-id'], signup: matches[0], savedCalls: rows.calls || [], requireNotifications: opt['require-notifications'] === 'true',
+    requireReport: opt['require-report'] === 'true' });
 }
 
 if (require.main === module) run().then(result => { console.log(JSON.stringify(result, null, 2)); if (!result.verified) process.exitCode = 2; })

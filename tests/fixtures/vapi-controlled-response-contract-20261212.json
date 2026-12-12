@@ -1,0 +1,1075 @@
+{
+  "source": "https://api.vapi.ai/api-json",
+  "retrievedOn": "2026-12-12",
+  "sourceSha256": "bfe1fb0c885c37bf39ec3e36b914721b77d5a96ae06ef6f3221fec55f0ecb6b6",
+  "scope": "Provider-published top-level fields, primitive constraints, enum values and native endCall shape for controlled assistant-request responses. Referenced provider variants are not fully validated by these tests.",
+  "schemas": {
+    "AssistantOverrides": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/AnthropicModel"
+            },
+            {
+              "$ref": "#/components/schemas/AnthropicBedrockModel"
+            },
+            {
+              "$ref": "#/components/schemas/AnyscaleModel"
+            },
+            {
+              "$ref": "#/components/schemas/CerebrasModel"
+            },
+            {
+              "$ref": "#/components/schemas/CustomLLMModel"
+            },
+            {
+              "$ref": "#/components/schemas/DeepInfraModel"
+            },
+            {
+              "$ref": "#/components/schemas/DeepSeekModel"
+            },
+            {
+              "$ref": "#/components/schemas/GoogleModel"
+            },
+            {
+              "$ref": "#/components/schemas/GroqModel"
+            },
+            {
+              "$ref": "#/components/schemas/InflectionAIModel"
+            },
+            {
+              "$ref": "#/components/schemas/MinimaxLLMModel"
+            },
+            {
+              "$ref": "#/components/schemas/OpenAIModel"
+            },
+            {
+              "$ref": "#/components/schemas/OpenRouterModel"
+            },
+            {
+              "$ref": "#/components/schemas/PerplexityAIModel"
+            },
+            {
+              "$ref": "#/components/schemas/PhonicModel"
+            },
+            {
+              "$ref": "#/components/schemas/RimeAIModel"
+            },
+            {
+              "$ref": "#/components/schemas/TogetherAIModel"
+            },
+            {
+              "$ref": "#/components/schemas/XaiModel"
+            },
+            {
+              "$ref": "#/components/schemas/VapiModel"
+            }
+          ]
+        },
+        "voice": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/AssemblyAIVoice"
+            },
+            {
+              "$ref": "#/components/schemas/AzureVoice"
+            },
+            {
+              "$ref": "#/components/schemas/CartesiaVoice"
+            },
+            {
+              "$ref": "#/components/schemas/CustomVoice"
+            },
+            {
+              "$ref": "#/components/schemas/DeepgramVoice"
+            },
+            {
+              "$ref": "#/components/schemas/ElevenLabsVoice"
+            },
+            {
+              "$ref": "#/components/schemas/HumeVoice"
+            },
+            {
+              "$ref": "#/components/schemas/LMNTVoice"
+            },
+            {
+              "$ref": "#/components/schemas/NeuphonicVoice"
+            },
+            {
+              "$ref": "#/components/schemas/OpenAIVoice"
+            },
+            {
+              "$ref": "#/components/schemas/PlayHTVoice"
+            },
+            {
+              "$ref": "#/components/schemas/WellSaidVoice"
+            },
+            {
+              "$ref": "#/components/schemas/RimeAIVoice"
+            },
+            {
+              "$ref": "#/components/schemas/SmallestAIVoice"
+            },
+            {
+              "$ref": "#/components/schemas/VapiVoice"
+            },
+            {
+              "$ref": "#/components/schemas/SesameVoice"
+            },
+            {
+              "$ref": "#/components/schemas/InworldVoice"
+            },
+            {
+              "$ref": "#/components/schemas/MinimaxVoice"
+            },
+            {
+              "$ref": "#/components/schemas/XaiVoice"
+            },
+            {
+              "$ref": "#/components/schemas/MicrosoftVoice"
+            }
+          ]
+        },
+        "firstMessage": {
+          "type": "string"
+        },
+        "firstMessageInterruptionsEnabled": {
+          "type": "boolean"
+        },
+        "firstMessageMode": {
+          "type": "string",
+          "enum": [
+            "assistant-speaks-first",
+            "assistant-speaks-first-with-model-generated-message",
+            "assistant-waits-for-user"
+          ]
+        },
+        "voicemailDetection": {
+          "oneOf": [
+            {
+              "type": "string",
+              "enum": [
+                "off"
+              ]
+            },
+            {
+              "$ref": "#/components/schemas/GoogleVoicemailDetectionPlan"
+            },
+            {
+              "$ref": "#/components/schemas/OpenAIVoicemailDetectionPlan"
+            },
+            {
+              "$ref": "#/components/schemas/TwilioVoicemailDetectionPlan"
+            },
+            {
+              "$ref": "#/components/schemas/VapiVoicemailDetectionPlan"
+            }
+          ]
+        },
+        "clientMessages": {
+          "type": "array",
+          "enum": [
+            "conversation-update",
+            "assistant.speechStarted",
+            "function-call",
+            "function-call-result",
+            "hang",
+            "language-changed",
+            "metadata",
+            "model-output",
+            "speech-update",
+            "status-update",
+            "transcript",
+            "tool-calls",
+            "tool-calls-result",
+            "tool.completed",
+            "transfer-update",
+            "user-interrupted",
+            "voice-input",
+            "workflow.node.started",
+            "assistant.started",
+            "guardrail-event"
+          ],
+          "items": {
+            "type": "string",
+            "enum": [
+              "conversation-update",
+              "assistant.speechStarted",
+              "function-call",
+              "function-call-result",
+              "hang",
+              "language-changed",
+              "metadata",
+              "model-output",
+              "speech-update",
+              "status-update",
+              "transcript",
+              "tool-calls",
+              "tool-calls-result",
+              "tool.completed",
+              "transfer-update",
+              "user-interrupted",
+              "voice-input",
+              "workflow.node.started",
+              "assistant.started",
+              "guardrail-event"
+            ]
+          }
+        },
+        "serverMessages": {
+          "type": "array",
+          "enum": [
+            "assistant.started",
+            "assistant.speechStarted",
+            "conversation-update",
+            "end-of-call-report",
+            "function-call",
+            "hang",
+            "language-changed",
+            "language-change-detected",
+            "model-output",
+            "phone-call-control",
+            "provider.failed",
+            "speech-update",
+            "status-update",
+            "transcript",
+            "transcript[transcriptType=\"final\"]",
+            "tool-calls",
+            "transfer-destination-request",
+            "handoff-destination-request",
+            "transfer-update",
+            "user-interrupted",
+            "voice-input",
+            "chat.created",
+            "chat.deleted",
+            "session.created",
+            "session.updated",
+            "session.deleted",
+            "call.deleted",
+            "call.delete.failed",
+            "call.artifact.upload"
+          ],
+          "items": {
+            "type": "string",
+            "enum": [
+              "assistant.started",
+              "assistant.speechStarted",
+              "conversation-update",
+              "end-of-call-report",
+              "function-call",
+              "hang",
+              "language-changed",
+              "language-change-detected",
+              "model-output",
+              "phone-call-control",
+              "provider.failed",
+              "speech-update",
+              "status-update",
+              "transcript",
+              "transcript[transcriptType=\"final\"]",
+              "tool-calls",
+              "transfer-destination-request",
+              "handoff-destination-request",
+              "transfer-update",
+              "user-interrupted",
+              "voice-input",
+              "chat.created",
+              "chat.deleted",
+              "session.created",
+              "session.updated",
+              "session.deleted",
+              "call.deleted",
+              "call.delete.failed",
+              "call.artifact.upload"
+            ]
+          }
+        },
+        "maxDurationSeconds": {
+          "type": "number",
+          "minimum": 10,
+          "maximum": 43200
+        },
+        "backgroundSound": {
+          "oneOf": [
+            {
+              "type": "string",
+              "enum": [
+                "off",
+                "office",
+                "white-noise",
+                "city",
+                "crowd",
+                "farm"
+              ]
+            },
+            {
+              "type": "string",
+              "format": "uri"
+            }
+          ]
+        },
+        "modelOutputInMessagesEnabled": {
+          "type": "boolean"
+        },
+        "transportConfigurations": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TransportConfigurationTwilio"
+              }
+            ]
+          }
+        },
+        "observabilityPlan": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/LangfuseObservabilityPlan"
+            }
+          ],
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/LangfuseObservabilityPlan"
+            }
+          ]
+        },
+        "credentials": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CreateAnthropicCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateAnthropicBedrockCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateAnyscaleCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateAssemblyAICredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateAzureCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateAzureOpenAICredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateByoSipTrunkCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateCartesiaCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateCerebrasCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateCloudflareCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateCustomLLMCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateDeepgramCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateDeepInfraCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateDeepSeekCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateElevenLabsCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateGcpCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateGladiaCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateGoHighLevelCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateGoogleVertexCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateGoogleCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateGroqCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateHumeCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateInflectionAICredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateLangfuseCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateLmntCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateMakeCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateMistralCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateNeuphonicCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateOpenAICredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateOpenRouterCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreatePerplexityAICredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreatePlayHTCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateRimeAICredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateRunpodCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateS3CredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateS3CompatibleCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateSmallestAICredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateSpeechmaticsCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateSonioxCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateReson8CredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateSupabaseCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateTavusCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateTogetherAICredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateTwilioCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateVonageCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateWebhookCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateCustomCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateXAiCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateMicrosoftCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateGoogleCalendarOAuth2ClientCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateGoogleCalendarOAuth2AuthorizationCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateGoogleSheetsOAuth2AuthorizationCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateSlackOAuth2AuthorizationCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateGoHighLevelMCPCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateInworldCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateMinimaxCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateWellSaidCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateEmailCredentialDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateSlackWebhookCredentialDTO"
+              }
+            ]
+          }
+        },
+        "hooks": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CallHookCallEnding"
+              },
+              {
+                "$ref": "#/components/schemas/CallHookAssistantSpeechInterrupted"
+              },
+              {
+                "$ref": "#/components/schemas/CallHookCustomerSpeechInterrupted"
+              },
+              {
+                "$ref": "#/components/schemas/CallHookCustomerSpeechTimeout"
+              },
+              {
+                "$ref": "#/components/schemas/SessionCreatedHook"
+              }
+            ]
+          }
+        },
+        "transcriber": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/AssemblyAITranscriber"
+            },
+            {
+              "$ref": "#/components/schemas/AzureSpeechTranscriber"
+            },
+            {
+              "$ref": "#/components/schemas/CustomTranscriber"
+            },
+            {
+              "$ref": "#/components/schemas/DeepgramTranscriber"
+            },
+            {
+              "$ref": "#/components/schemas/ElevenLabsTranscriber"
+            },
+            {
+              "$ref": "#/components/schemas/GladiaTranscriber"
+            },
+            {
+              "$ref": "#/components/schemas/GoogleTranscriber"
+            },
+            {
+              "$ref": "#/components/schemas/SpeechmaticsTranscriber"
+            },
+            {
+              "$ref": "#/components/schemas/TalkscriberTranscriber"
+            },
+            {
+              "$ref": "#/components/schemas/OpenAITranscriber"
+            },
+            {
+              "$ref": "#/components/schemas/CartesiaTranscriber"
+            },
+            {
+              "$ref": "#/components/schemas/SonioxTranscriber"
+            },
+            {
+              "$ref": "#/components/schemas/XaiTranscriber"
+            },
+            {
+              "$ref": "#/components/schemas/Reson8Transcriber"
+            },
+            {
+              "$ref": "#/components/schemas/VapiTranscriber"
+            }
+          ]
+        },
+        "tools:append": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CreateApiRequestToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateBashToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateCodeToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateComputerToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateDtmfToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateEndCallToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateFunctionToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateGoHighLevelCalendarAvailabilityToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateGoHighLevelCalendarEventCreateToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateGoHighLevelContactCreateToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateGoHighLevelContactGetToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateGoogleCalendarCheckAvailabilityToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateGoogleCalendarCreateEventToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateGoogleSheetsRowAppendToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateHandoffToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateMcpToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateQueryToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateSlackSendMessageToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateSmsToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateTextEditorToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateTransferCallToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateSipRequestToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateVoicemailToolDTO"
+              }
+            ]
+          }
+        },
+        "variableValues": {
+          "type": "object"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "voicemailMessage": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "endCallMessage": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "endCallPhrases": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 140,
+            "minLength": 2
+          }
+        },
+        "compliancePlan": {
+          "$ref": "#/components/schemas/CompliancePlan"
+        },
+        "metadata": {
+          "type": "object"
+        },
+        "backgroundSpeechDenoisingPlan": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/BackgroundSpeechDenoisingPlan"
+            }
+          ]
+        },
+        "analysisPlan": {
+          "deprecated": true,
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/AnalysisPlan"
+            }
+          ]
+        },
+        "artifactPlan": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/ArtifactPlan"
+            }
+          ]
+        },
+        "startSpeakingPlan": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/StartSpeakingPlan"
+            }
+          ]
+        },
+        "stopSpeakingPlan": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/StopSpeakingPlan"
+            }
+          ]
+        },
+        "monitorPlan": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/MonitorPlan"
+            }
+          ]
+        },
+        "credentialIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "server": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/Server"
+            }
+          ]
+        },
+        "keypadInputPlan": {
+          "$ref": "#/components/schemas/KeypadInputPlan"
+        }
+      }
+    },
+    "CustomLLMModel": {
+      "type": "object",
+      "properties": {
+        "messages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/OpenAIMessage"
+          }
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CreateApiRequestToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateBashToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateCodeToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateComputerToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateDtmfToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateEndCallToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateFunctionToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateGoHighLevelCalendarAvailabilityToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateGoHighLevelCalendarEventCreateToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateGoHighLevelContactCreateToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateGoHighLevelContactGetToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateGoogleCalendarCheckAvailabilityToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateGoogleCalendarCreateEventToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateGoogleSheetsRowAppendToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateHandoffToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateMcpToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateQueryToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateSlackSendMessageToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateSmsToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateTextEditorToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateTransferCallToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateSipRequestToolDTO"
+              },
+              {
+                "$ref": "#/components/schemas/CreateVoicemailToolDTO"
+              }
+            ]
+          }
+        },
+        "toolIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "toolRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ToolRef"
+          }
+        },
+        "knowledgeBase": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/CreateCustomKnowledgeBaseDTO"
+            }
+          ]
+        },
+        "provider": {
+          "type": "string",
+          "enum": [
+            "custom-llm"
+          ]
+        },
+        "defaultsOmitEnabled": {
+          "type": "boolean"
+        },
+        "extraBody": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "metadataSendMode": {
+          "type": "string",
+          "enum": [
+            "off",
+            "variable",
+            "destructured"
+          ]
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "url": {
+          "type": "string"
+        },
+        "wordLevelConfidenceEnabled": {
+          "type": "boolean"
+        },
+        "timeoutSeconds": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 300
+        },
+        "model": {
+          "type": "string"
+        },
+        "temperature": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "maxTokens": {
+          "type": "number",
+          "minimum": 50,
+          "maximum": 10000
+        },
+        "emotionRecognitionEnabled": {
+          "type": "boolean"
+        },
+        "numFastTurns": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "provider",
+        "url",
+        "model"
+      ]
+    },
+    "CreateEndCallToolDTO": {
+      "type": "object",
+      "properties": {
+        "messages": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ToolMessageStart"
+              },
+              {
+                "$ref": "#/components/schemas/ToolMessageComplete"
+              },
+              {
+                "$ref": "#/components/schemas/ToolMessageFailed"
+              },
+              {
+                "$ref": "#/components/schemas/ToolMessageDelayed"
+              }
+            ]
+          }
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "endCall"
+          ]
+        },
+        "rejectionPlan": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/ToolRejectionPlan"
+            }
+          ]
+        }
+      },
+      "required": [
+        "type"
+      ]
+    },
+    "ToolMessageStart": {
+      "type": "object",
+      "properties": {
+        "contents": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TextContent"
+              }
+            ]
+          }
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "request-start"
+          ]
+        },
+        "blocking": {
+          "type": "boolean"
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "conditions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/Condition"
+          }
+        }
+      },
+      "required": [
+        "type"
+      ]
+    },
+    "ServerMessageResponseAssistantRequest": {
+      "type": "object",
+      "properties": {
+        "destination": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/TransferDestinationNumber"
+            },
+            {
+              "$ref": "#/components/schemas/TransferDestinationSip"
+            }
+          ]
+        },
+        "assistantId": {
+          "type": "string"
+        },
+        "assistant": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/TransientAssistantDTO"
+            }
+          ]
+        },
+        "assistantOverrides": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/AssistantOverrides"
+            }
+          ]
+        },
+        "squadId": {
+          "type": "string"
+        },
+        "squad": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/CreateSquadDTO"
+            }
+          ]
+        },
+        "squadOverrides": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/AssistantOverrides"
+            }
+          ]
+        },
+        "workflowId": {
+          "type": "string"
+        },
+        "workflow": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/CreateWorkflowDTO"
+            }
+          ]
+        },
+        "workflowOverrides": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/WorkflowOverrides"
+            }
+          ]
+        },
+        "error": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}
