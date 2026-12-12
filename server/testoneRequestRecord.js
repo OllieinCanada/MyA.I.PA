@@ -1,8 +1,8 @@
 'use strict';
 // Testone-only durable intake. This module has no provider/message client.
 const crypto=require('node:crypto');
-const {acceptsConfirmation}=require('./callConfirmation');
-const {TARGET,MODE,isTargetCall,missingIntake}=require('./testoneTextConsent');
+const {acceptsConfirmation,assessConfirmationHistory}=require('./callConfirmation');
+const {TARGET,MODE,QUESTIONS,isTargetCall,missingIntake,normalizeTextConsent}=require('./testoneTextConsent');
 const {requestFields}=require('./confirmedCallRequest');
 const intakeRecovery=require('./testoneIntakeRecovery');
 const TOOL='manage_testone_request',MARKER='TESTONE REQUEST RECORD V4';
@@ -29,9 +29,11 @@ const recapApproval=text=>YES.test(text)||/^(?:yes|yeah|yep|sure)[\s,.!]+that wo
 const sendApproval=text=>acceptsConfirmation(text,'Should I send this request to the team now?');
 const CALLBACK_QUESTION='Can the team call you back on this number?';
 const numberQuestion=text=>/can the team call you back on this number[?.]?$/i.test(String(text).trim());
+// Ordinary callback suitability only. Never reuse this grammar for SMS consent.
+const callbackAssent=text=>YES.test(text)||/^(?:(?:(?:yes|yeah|yep|sure)[\s,.!]+)?(?:(?:of )?course|you (?:can|may)|(?:you can |please )?use (?:this|the same) number))(?:[\s,.!]+(?:please|thanks|thank you))?[.!\s]*$/i.test(text);
 function numberConfirmed(message){const h=history(message);let confirmed=false;
  for(let i=0;i<h.length;i++)if(h[i].role==='assistant'&&numberQuestion(h[i].content)){
- const next=h[i+1];if(next?.role==='user')confirmed=YES.test(next.content.trim())||/^(?:(?:of )?course|(?:yes[, ]+)?(?:you can |please )?use (?:this|the same) number)[.!\s]*$/i.test(next.content.trim());
+ const next=h[i+1];if(next?.role==='user')confirmed=callbackAssent(next.content.trim());
  }return confirmed;
 }
 const TIMING_MARKER='TESTONE TIMING QUESTIONS V5';
@@ -81,8 +83,9 @@ function provenNextUpdate(row,message,pending){
   return{action:'update',expectedRevision:row.revision,fields:{[key]:candidate.fields[key]}};
  }catch{return null;}
 }
+const preparedInstruction=row=>row.intakeRecoveryMode?'Recap only these prepared fields, describing times as preferences. End that same turn with May I text the business these details and send you a confirmation? Ask this one question, then wait. Do not ask Is that right? or a separate caller-text question. Corrections require update and prepare again. Clear fresh approval permits one send for both texts.':'Recap only these prepared fields, describing times as preferences. Ask Is that right? Resolve corrections through update and prepare again. Then ask the existing explicit two-text permission question once. Clear approval permits one send.';
 function reply(row,message,recoveryQuestion,allowNextUpdate=true){const number=numberConfirmed(message),timing=timingProgress(row,message),pending=pendingFor(row,message),recovery=intakeRecovery.status(row,history(message),pending),bounded=recovery&&(recovery.field==='city'||recovery.jobScope!=='clear'),nextUpdate=allowNextUpdate?provenNextUpdate(row,message,pending):null;return{ok:true,actionAttempted:false,revision:row.revision,fields:row.fields,...(timing?{timing,nextQuestion:timing[pending[0]]==='not_asked'?TIMING_QUESTIONS[pending[0]]||null:null}:{}),...(recovery?{intakeRecovery:recovery}:{}),...(bounded?{nextQuestion:recoveryQuestion??null}:{}),callbackNumberConfirmed:number,...(pending[0]==='callbackNumber'?{nextQuestion:history(message).some(r=>r.role==='assistant'&&numberQuestion(r.content))?null:CALLBACK_QUESTION}:{}),...(nextUpdate?{nextUpdate,...(pending[0]!=='callbackNumber'?{nextQuestion:null}:{})}:{}),...(row.fixtureFlow?.awaitingWork?{nextQuestion:null}:{}),...(row.fixtureFlow?{fixture:{name:row.fixtureFlow.fixture,intent:row.fixtureFlow.intent,symptom:row.fixtureFlow.symptom,jobDuty:row.fixtureFlow.jobDuty}}:{}),missingFields:pending,nextField:pending[0]||null,ready:!pending.length,prepared:!!row.prepared,...(row.prepared?{submissionArguments:row.prepared.args}:{}),
- instruction:row.fixtureFlow?.awaitingWork?'The ceiling-fan work question was already asked. Wait for the completed work answer; do not repeat the question or guess a work type. Preserve other saved details.':bounded?intakeRecovery.instruction(recovery):pending[0]==='callbackNumber'?'callbackNumber is a server-derived check, not a writable field. Use nextUpdate exactly when returned to evaluate the completed caller answer. Ask nextQuestion only when non-null. If already asked, wait for the completed answer; do not repeat the number question or request another number to repair a tool error. An unclear answer permits one brief clarification, then pause. This does not grant text permission.':nextUpdate?'The completed caller preference is available. Use nextUpdate exactly to save it; preserve all other fields. Do not ask its timing question again. This does not grant text permission.':timing&&pending.length&&timing[pending[0]]==='asked'?'This timing question was already asked. Use nextUpdate exactly when returned to save the completed caller answer; otherwise let the caller finish or clarify an incomplete answer once. Do not repeat the question.':pending[0]==='pricingDiscussed'?'pricingDiscussed is assistant bookkeeping, not a caller question. Save false after a free installation quote. For repairs, follow the saved safety/pricing policy and save true only after those rates were actually explained. Preserve all collected caller answers.':pending.length?'Ask only the next missing item. Preserve collected answers; do not restart completed questions.':'Intake facts are present. Prepare before recap and notification permission. Optional timing stays Not provided unless the caller supplies a separate preference.'};}
+ instruction:row.prepared&&!pending.length?preparedInstruction(row):row.fixtureFlow?.awaitingWork?'The ceiling-fan work question was already asked. Wait for the completed work answer; do not repeat the question or guess a work type. Preserve other saved details.':bounded?intakeRecovery.instruction(recovery):pending[0]==='callbackNumber'?'callbackNumber is a server-derived check, not a writable field. Use nextUpdate exactly when returned to evaluate the completed caller answer. Ask nextQuestion only when non-null. If already asked, wait for the completed answer; do not repeat the number question or request another number to repair a tool error. An unclear answer permits one brief clarification, then pause. This does not grant text permission.':nextUpdate?'The completed caller preference is available. Use nextUpdate exactly to save it; preserve all other fields. Do not ask its timing question again. This does not grant text permission.':timing&&pending.length&&timing[pending[0]]==='asked'?'This timing question was already asked. Use nextUpdate exactly when returned to save the completed caller answer; otherwise let the caller finish or clarify an incomplete answer once. Do not repeat the question.':pending[0]==='pricingDiscussed'?'pricingDiscussed is assistant bookkeeping, not a caller question. Save false after a free installation quote. For repairs, follow the saved safety/pricing policy and save true only after those rates were actually explained. Preserve all collected caller answers.':pending.length?'Ask only the next missing item. Preserve collected answers; do not restart completed questions.':'Intake facts are present. Prepare before recap and notification permission. Optional timing stays Not provided unless the caller supplies a separate preference.'};}
 function scope(context,call){return hash([context,call.id,call.customer?.number]);}
 function assertAccess({authenticated,message,context,env,toolCall}){
  if(authenticated!==true||!enabled(context,message?.call)||context.eligible!==true||context.assistantId!==message.call.assistantId||context.phoneNumberId!==message.call.phoneNumberId||!/^\+[1-9]\d{7,14}$/.test(message.call.customer?.number||'')||env.SMS_AUTOMATIC_NOTIFICATION_ENABLED!=='true'||env.SMS_NOTIFICATION_DISPATCH_ENABLED!=='true')throw fail('notification_record_scope_refused');
@@ -130,7 +133,7 @@ async function execute({prisma,authenticated,message,toolCall,readContext,env=pr
  const fresh=await readContext(message.call);assertAccess({authenticated,message,context:fresh,env,toolCall});if(scope(fresh,message.call)!==row.scope)throw fail('notification_record_scope_changed');
  row={...row,revision:row.revision+1,operations:[...row.operations,{id:toolCall.id,hash:op}]};
  if(saved)await tx.runtimeStore.update({where:{key},data:{data:row}});else await tx.runtimeStore.create({data:{key,data:row}});
- return{...reply(row,message,recoveryQuestion),...(fixtureAction?{fixtureAction,nextQuestion:fixtureAction.question,instruction:intakeRecovery.fixtureInstruction(fixtureAction)}:{}),...(row.prepared?{submissionArguments:row.prepared.args}:{}),...(row.prepared?{instruction:'Recap only these prepared fields, describing times as preferences. Ask Is that right? Resolve corrections through update and prepare again. Then ask the existing explicit two-text permission question once. Clear approval permits one send.'}:{} )};
+ return{...reply(row,message,recoveryQuestion),...(fixtureAction?{fixtureAction,nextQuestion:fixtureAction.question,instruction:intakeRecovery.fixtureInstruction(fixtureAction)}:{}),...(row.prepared?{submissionArguments:row.prepared.args}:{}),...(row.prepared?{instruction:preparedInstruction(row)}:{} )};
  });
  }catch(e){const guidance={notification_record_arguments_invalid:'Use only declared intake fields. callbackNumber, rawPhoneNumber and callbackNumberConfirmed are not writable fields. For a callback-number answer use update with fields {} and the current revision; do not ask the caller for another number to repair a schema error. Inspect once if state is unclear; if still unsuccessful, pause without claiming a follow-up.',notification_record_timing_answer_unproven:'The supplied timing lacks matching spoken question/answer evidence in this request. Preserve saved fields; do not blame the phone number, promise a callback, or claim the preference was saved. Inspect once after speech history settles and use nextUpdate exactly when returned. Do not repeat a question with a completed answer. Let an unfinished caller answer finish; if it still cannot be verified, pause rather than loop.'};return{ok:false,actionAttempted:false,...(guidance[e.code]?{instruction:guidance[e.code]}:{}),...(Object.hasOwn(TIMING_QUESTIONS,e.field||'')?{field:e.field}:{}),errorCode:/^notification_/.test(e.code||'')?e.code:'notification_record_unavailable'};}
 }
@@ -141,9 +144,24 @@ async function preparedArguments({prisma,message,context,provided}){
  if(h.length<length||hash(h.slice(0,length))!==row.prepared.historyHash)throw fail('notification_record_history_changed');
  // Any new caller detail, correction, question, refusal or incomplete answer invalidates preparation.
  const suffix=h.slice(length);
+ // The verified recovery route now recaps and asks permission in one turn.
+ // Bind it to the prepared prefix, a nonempty declarative recap, the complete
+ // existing two-text question and its fresh answer. Legacy in-flight calls
+ // can still finish their already-issued separate recap/permission sequence.
+ const question=suffix.findLastIndex(r=>r.role==='assistant'&&QUESTIONS.some(q=>r.content.trim().toLowerCase().endsWith(q.toLowerCase())));
+ const spoken=question>=0?suffix[question].content.trim():'';
+ const clause=QUESTIONS.find(q=>spoken.toLowerCase().endsWith(q.toLowerCase()));
+ const recapText=clause?[...suffix.slice(0,question).filter(r=>r.role==='assistant').map(r=>r.content),spoken.slice(0,-clause.length)].join(' ').trim():'';
+ const source=history(message).slice(length).map(({role,content,time,end})=>({role,content,...(Number.isFinite(time)?{time}:{}),...(Number.isFinite(end)?{endTime:end}:{})}));
+ const single=row.intakeRecoveryMode&&recapText&&!recapText.includes('?')
+  &&!suffix.slice(0,question).some(r=>r.role==='user')
+  &&assessConfirmationHistory(normalizeTextConsent(suffix,message.call.customer.number,source)).allowed
+  &&suffix.slice(question+1).filter(r=>r.role==='user').every(r=>sendApproval(r.content.trim()));
  const recap=suffix.findIndex(r=>r.role==='assistant'&&/is that (right|correct)[?.]?$/i.test(r.content.trim()));
- if(recap<0||suffix[recap+1]?.role!=='user'||!recapApproval(suffix[recap+1].content.trim()))throw fail('notification_record_recap_required');
- if(suffix.some((r,i)=>r.role==='user'&&i!==recap+1&&!sendApproval(r.content.trim())))throw fail('notification_record_prepare_required');
+ if(!single){
+  if(recap<0||suffix[recap+1]?.role!=='user'||!recapApproval(suffix[recap+1].content.trim()))throw fail('notification_record_recap_required');
+  if(suffix.some((r,i)=>r.role==='user'&&i!==recap+1&&!sendApproval(r.content.trim())))throw fail('notification_record_prepare_required');
+ }
  for(const k of FIELDS)if(provided[k]!==undefined&&provided[k]!==row.prepared.args[k])throw fail('notification_record_fields_changed');
  return {args:{...row.prepared.args},revision:row.revision};
 }

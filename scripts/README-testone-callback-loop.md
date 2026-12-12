@@ -103,3 +103,43 @@ ordinary callback-number answers as well as timing answers, outside the database
 transaction. Replay of the same operation does not advance the saved revision. Stale and
 replayed updates do not receive a new write proposal from their old history; an
 explicit fresh inspect is required to construct the next revision-bound update.
+
+## Follow-up audit: one submission question and one saved source
+
+The December 12 follow-up audit reproduced three remaining defects: ordinary
+callback suitability rejected "Yes, you may", the custom Testone v5 path still
+required a separate recap answer before text permission, and an unrelated later
+tool update could reclassify already proven ceiling-fan work. The notification
+tool also still advertised phone aliases that were invalid in the intake tool.
+
+The verified recovery route now recaps prepared facts and ends that same turn
+with "May I text the business these details and send you a confirmation?"
+There is one submission question and one approval for both recipients. The
+prepared-history guard accepts this new sequence and retains the old separate
+sequence for already-running calls. A missing recap, incomplete question,
+correction, refusal, changed prepared prefix or conflicting copied field still
+blocks sending. Recovery replies and inspection of a prepared record use the
+same single-question instructions.
+
+For exact known Testone tool schemas, the transient notification tool accepts
+empty arguments only. The backend reads the frozen prepared record, preserving
+job description, location, work-start and callback preference instead of asking
+the model to reconstruct them. This removes both phone aliases from the visible
+submission schema. Unknown custom schemas remain unchanged. Both full-duration
+saved routes (trial and paid) receive the same verified prompt and tool overrides.
+No stored provider configuration is republished by this change.
+
+Ordinary callback assent accepts "Yes, you may", "Yes, of course" and "You may"
+without granting SMS permission. Saved fan work survives unrelated name/address/
+timing answers and older shortened histories; a repeated bare fixture retains
+its symptom. Explicit new work/corrections continue through the existing intake
+path. This is bounded protection for the fixture controller, not a general
+semantic proof for every caller phrase or every model-generated patch.
+
+The bounded permission-history wait also supports the known delayed final clause
+after a byte-bound recap. A changed recap or a final caller withdrawal cannot
+release that wait. Synthetic end-to-end tests run the real record and sender,
+validate the captured request, and admit exactly one stub message per recipient.
+These prove backend decisions and admission, not audible phrasing or carrier
+delivery. Speech still comes from the model: exact wording and one-question
+behavior require a post-release call check. No live call or SMS was made.

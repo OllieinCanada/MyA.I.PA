@@ -68,6 +68,7 @@ async function executeAutomaticCallNotificationsInternal({ prisma, authenticated
   suppressionChecker, env = process.env, fetchImpl = global.fetch, captureRequest = captureConfirmedRequest, observeConfirmation,
   permissionHistory=defaultPermissionHistory, signupHistory=defaultSignupHistory, signal }) {
   let actionAttempted = false;
+  let singleQuestion = false;
   let requestCapture = { state: 'not_saved', requestSaved: false, leadSaved: false };
   try {
     if (authenticated !== true) throw fail('notification_webhook_unauthorized');
@@ -88,6 +89,7 @@ async function executeAutomaticCallNotificationsInternal({ prisma, authenticated
     // Reading context is not a send/claim. Other businesses retain their path.
     const pilotContext = isTargetCall(call) ? validateContext(await readContext(call),call) : null;
     const explicitTexts = pilotContext?.businessId === TESTONE_TARGET.businessId && pilotContext?.textPermissionMode === TESTONE_MODE;
+    singleQuestion = explicitTexts && pilotContext.intakeRecoveryMode === true;
     // A yes to saving a draft is NOT a yes to send it. Keep the shared legacy
     // draft conversation guard intact; only this automatic path excludes it.
     const normalize = () => (explicitTexts ? normalizeTextConsent(conversation,call.customer?.number,message.artifact.messages)
@@ -195,7 +197,9 @@ async function executeAutomaticCallNotificationsInternal({ prisma, authenticated
     return { ok: false, complete: false, actionAttempted, requestCapture,
       ...(!actionAttempted && requestCapture.state==='not_saved' && /^notification_record_(?:prepare_required|recap_required|history_changed|fields_changed|revision_changed|expired)$/.test(e.code||'')
         ? e.code==='notification_record_recap_required'
-          ? {needsRecapConfirmation:true,nextAction:'reconfirm_prepared_recap_then_text_permission',message:'Nothing was submitted. The recap answer was not accepted. Inspect the prepared request and repeat only its recap, then ask Is that right? Wait for a clear recap answer. Only then ask the full two-text permission question and wait for approval. Asking text permission alone does not resolve this error. Do not restart completed intake.'}
+          ? singleQuestion
+            ? {needsRecapConfirmation:true,nextAction:'recap_prepared_facts_then_one_text_permission',message:'Nothing was submitted. Inspect the prepared request and follow its current instructions: recap those facts and end the same turn with the single complete two-text permission question. Wait for fresh clear approval. Do not ask Is that right? or a second text question. Do not restart completed intake.'}
+            : {needsRecapConfirmation:true,nextAction:'reconfirm_prepared_recap_then_text_permission',message:'Nothing was submitted. The recap answer was not accepted. Inspect the prepared request and repeat only its recap, then ask Is that right? Wait for a clear recap answer. Only then ask the full two-text permission question and wait for approval. Asking text permission alone does not resolve this error. Do not restart completed intake.'}
           : {needsIntakeDetails:true,nextAction:'inspect_prepare_recap_permission',message:'Nothing was submitted. Inspect the saved request; resolve only the reported gap, prepare it again, confirm the recap and obtain fresh explicit permission. Do not repeat completed intake.'}:{}),
       requiresInspection: actionAttempted || requestCapture.state === 'unconfirmed',
       errorCode: /^notification_|^automatic_notification_/.test(e.code || '') ? e.code : 'notification_authority_unavailable' };

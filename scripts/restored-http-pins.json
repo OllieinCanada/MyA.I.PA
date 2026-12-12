@@ -87,7 +87,7 @@
   "sha256": {
     "scripts/run-composite-recovery-ci.js": "9a3c2069cb268c25d8add52cbf4884d076cca9a7f4e8db55b9d4ee3d60d4c4ae",
     "scripts/composite-recovery-fixture.js": "46085044ab3ef3df77401c0c7f954691206ea52d5d71893a5f7ed1f02cd1d4e7",
-    "server/index.js": "1b3c745217433347406663f1f36f98a0b6d493ee63825f755aacce75826c99fa",
+    "server/index.js": "e8d68f17d4d8763f8806fe40f9d6195283ae725a541202f25205ea2035b82599",
     "server/provisioningRequestTrace.js": "4b417465c2ea5898a9b868b95921e0b07f54cd7de593fc72c39d13e7685b3c4a",
     "server/signupFailureDiagnosis.js": "1894fb8efeeccbeb999923d4430944466dd21e23105a358af8e8007b2d1c7f75",
     "server/signupExecutionEvidence.js": "dc367c0a76623b15cfcca94f609a38445be3e15b23ee65efe58483778b18a25f",
@@ -155,7 +155,7 @@
     "scripts/activate-confirmed-notifications.js": "8747cdd10ffdbc3d8152540d754227822f4b57f6fcf45e9d4b7e0fc6c7417f31",
     "server/newSignupAutomaticNotifications.js": "104e732743bb530494667a2e049c3ff5313531d97ac1cb06290e951dc1fe1470",
     "server/automaticConfirmationPrompt.js": "b029b98d593f30ba3ae6edae3f06c4c1b049f0aa88fe424a2ea65dfa92b7e2a9",
-    "server/automaticCallNotifications.js": "75b52b20f05b563728fc8db800e5fa213c2c6de8df9ebc5533ce600a6a5eb19e",
+    "server/automaticCallNotifications.js": "a0e0eaad10f049df994b05f595f0c7e81ced8f504a605b2fb1bed89e8e8eef04",
     "server/combinedCallConfirmation.js": "4c7dd0cec8f639e140ca12e268e83862708d670b4ad3664a6a6d9ed770c35d31",
     "server/signupAssistantVerification.js": "6157e5976cc8437ac16a566f4ac4975badeb426a6053ecfe5d749554437e81de",
     "server/automaticCallbackConfirmation.js": "bb60c714342b6cccbbc4168ab3d375a6cb59d95762589ced4080bfd7b7ae8efd",
@@ -164,9 +164,9 @@
     "server/callConfirmation.js": "898d34b4c47b03e89698d27670ddba60cc9574399a6ca6a3e01b32fb098c9d95",
     "server/automaticNotificationContext.js": "e931740fd72ab260738e82811446185e5658554aff75caf17f80661dad6db316",
     "server/testoneTextConsent.js": "92311804a430ed9b7e34aff47f1e5c626aa3b8761b67beb65e8bd30b03dd44af",
-    "server/testoneRequestRecord.js": "8074ba47e77bac88d2882095f0bedecbd62c6c6e19b44d549083e270bd26eaad",
-    "server/testonePermissionHistory.js": "1e72f4bd7dbef84c6d0006f64f618569291ad9b9b63b8ea4e72a47471a35c603",
-    "server/testoneIntakeRecovery.js": "08bcfb270b01ea4e4e216c51778d043baf52abe00d525d6484f1f02b34627948",
+    "server/testoneRequestRecord.js": "ddc6fab36e0a09b342acf206e26dbe355a866e81f9672ac479f698ff6eede7e7",
+    "server/testonePermissionHistory.js": "ed2608d7953310c9b711490a16af77f267c2003bfd761a4f4300513f40a2457d",
+    "server/testoneIntakeRecovery.js": "fc8e315b41c1eed1ebaf485e10a9c867f108ef4471b0191adc0cdfde41c299b4",
     "server/testoneTimingHistory.js": "eff9edbfe87edbbd66e66b3f4ee85d58b5e2d93b0ec064810cab90232fbd95d0"
   },
   "signupReceiptHardeningContinuation": {

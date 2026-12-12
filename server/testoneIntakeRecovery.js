@@ -6,6 +6,8 @@ const MARKER = 'TESTONE NATURAL LOCATION AND FIXTURE RECOVERY V6';
 const RECORD = 'TESTONE REQUEST RECORD V4', TIMING = 'TESTONE TIMING QUESTIONS V5';
 const OLD_LOCATION = "- Preserve the caller's address. Never guess a city from caller ID, a nearby town or a similar sound. If street or city is unclear, ask only for that part: 'Could you spell the city for me?' Read back the spelling in ordinary words and wait for confirmation. A correction or another uncertain sound is not resolution. If spelling is still unclear, ask for the postal code to help clarify, without inventing a lookup result. After these two clarification strategies, explain that the location is still unclear and offer to pause or use the business's usual contact route; never submit a guessed address. Do not keep repeating the same question. Read numbers as digits only when useful or requested.";
 const OLD_RECORD = "For a city/street use spelling, read back for confirmation, then postal-code clarification if needed; unresolved required location means pause, not a guessed submission.";
+const OLD_RECAP="- Successful preparation returns submissionArguments. Recap ONLY those prepared facts in normal language and ask 'Is that right?' Wait for a clear answer. If corrected, update only the changed facts, prepare again, and confirm the revised recap. No old prepared record survives a correction.";
+const OLD_PERMISSION="- After the prepared recap is confirmed, ask 'May I text the business these details and send you a confirmation?' as one complete standalone question. Stop and wait. If interrupted before completing this notification-permission question, finish a fresh short question using 'Can I text the business these details and send you a confirmation?' and get a new clear answer. This stricter rule applies to notification permission, not ordinary intake questions. Never reuse an earlier yes, treat no as yes, or ask the same permission again after clear approval.";
 const LOCATION = "Preserve the caller's street and city wording. Missing is different from unclear: after a street-only answer, ask 'Which city is that in?' normally. Never start by demanding spelling, infer a city from caller ID or a nearby town, or replace an unfamiliar city with a familiar one. Save a clearly supplied city and confirm the full location in the recap. If uncertain, read back the candidate city once for confirmation before treating it as a fact. Use spelling only after normal clarification failed, at most once; then offer postal-code clarification once. A postal code is a clue, not a verified city or permission to invent a lookup. If still unresolved, pause without submitting. Read numbers as digits only when useful or requested.";
 const OLD_CALLBACK = "- The server returns callbackNumberConfirmed, missingFields and nextField. Ask only the next missing fact. Reuse facts supplied early. If callbackNumberConfirmed is true, never ask the number question again. If it is missing, ask exactly 'Can the team call you back on this number?' as a separate short turn and wait. Save other fields only if changed; an update with empty fields can refresh the record after an answer to that number question. A clear yes to this ordinary question is sufficient even if its last words were interrupted; do not replay the question or its trailing words.";
 const CALLBACK = `TESTONE CALLBACK RECORD CONTRACT V7
@@ -16,8 +18,14 @@ function buildPrompt(source) {
   if (typeof source !== 'string' || !source.split('\n').includes(RECORD) || !source.split('\n').includes(TIMING)
     || source.split(OLD_CALLBACK).length !== 2 || source.includes(MARKER) || source.split(OLD_LOCATION).length !== 2 || source.split(OLD_RECORD).length !== 2
     || source.split('## Selected pricing — one explanation').length !== 2 || source.split('## Prepare, recap, permission, submit').length !== 2
+    || source.split(OLD_RECAP).length!==2 || source.split(OLD_PERMISSION).length!==2
     || !source.endsWith('## END MYAIPA AUTOMATIC CONFIRMATION')) return null;
   return source.replace('For an actual error give one truthful, specific explanation; do not repeat waiting phrases.', 'Follow the returned recovery instruction. Correct tool-argument mistakes silently. If unresolved after the allowed recovery, give one truthful specific limitation without promising a callback or restarting collection.').replace(OLD_CALLBACK, CALLBACK).replace(OLD_LOCATION, '- ' + LOCATION).replace(OLD_RECORD, LOCATION)
+    .replace(OLD_RECAP,"- Successful preparation returns submissionArguments. Recap ONLY those prepared facts in normal language. End that same turn with exactly 'May I text the business these details and send you a confirmation?' Ask this one question, then stop and wait. Do not ask 'Is that right?' or a separate caller-text question. One fresh clear approval permits both texts. If corrected, update only the changed facts, prepare again, and recap the revised facts with that same single permission question. No old prepared record survives a correction.")
+    .replace(OLD_PERMISSION,"- Finish the entire two-text question before waiting for the answer. An unfinished question, refusal, correction or incomplete answer is not approval. Let the caller finish; never reuse an earlier yes or ask again after a complete clear approval.")
+    .replace('using the prepared submissionArguments and workDetailsConfirmed true','with empty arguments {}. The server uses the frozen prepared submissionArguments and workDetailsConfirmed true')
+    .replace('prepare and confirm the revised recap, then obtain fresh two-text permission','prepare again, then recap the revised facts ending with the single two-text permission question')
+    .replace('prepare again and confirm the corrected recap before fresh notification permission','prepare again and recap the corrected facts ending with the single two-text permission question')
     .replace('## Selected pricing — one explanation', `${MARKER}
 ## Understand the electrical work before pricing
 - For a completed ceiling-fan statement, silently update the intake record before speaking. fixtureAction and fixture are read-only server outputs, never writable intake fields; for these statements an update with fields {} lets the server save the proven work. When the result contains fixtureAction, use its acknowledgement verbatim once, or its one question verbatim if work is unknown. These are mutually exclusive. Then follow its advance step. Never reclassify already saved fixture/work details, add a fixture explanation or repeat the acknowledgement on inspect/replay. Existing safety and pricing checks still apply. Examples: "My ceiling fan isn't working." -> "Got it—a ceiling fan repair."; "I need a ceiling fan installed." -> "Got it—a ceiling fan installation."; "Ceiling fan." -> "What would you like done to the ceiling fan?".
@@ -37,8 +45,17 @@ function fixtureTurn(row,previous,history){
  if(row.fields.safetyConcern==='reported_hazard'||previous.fields.safetyConcern==='reported_hazard')return{row};
  const last=history.at(-1);if(last?.role!=='user')return{row};
  const count=history.filter(r=>r.role==='user').length,prior=previous.fixtureFlow;
- if(prior&&count<prior.userCount)return{row};
+ const preserveJob=()=>{const fields={...row.fields};for(const key of ['requestType','jobDetails']){
+  if(Object.hasOwn(previous.fields,key))fields[key]=previous.fields[key];else delete fields[key];
+ }return{...row,fields};};
+ // An unrelated answer (name, address or timing) cannot reclassify a proven
+ // fixture job. Preserve its values even if a later model patch drifts.
+ const workAnswer=/\b(ceiling fan|porch light|light fitting|install(?:ation|ed)?|repair|fix(?:ed)?|maintenance|service[ds]?|replace[ds]?|broken|not working|isn['’]t working|balance|lubricate|message)\b|\b(?:actually|instead|correction|change)\b/i.test(last.content);
+ if(prior&&!workAnswer)row=preserveJob();
+ if(prior&&count<prior.userCount)return{row:preserveJob()};
  const text=last.content.trim(),normal=text.toLowerCase().replace(/[’]/g,"'").replace(/[.!?]+$/,'').trim();
+ const hash=crypto.createHash('sha256').update(text).digest('hex');
+ if(prior&&count===prior.userCount&&hash!==prior.answerHash)return{row:preserveJob()};
  let intent=null,symptom=null,bare=/^(?:(?:a|my|the) )?ceiling fan$/.test(normal);
  if(/^(?:my|the) ceiling fan (?:isn't|is not) working$/.test(normal)){intent='repair';symptom='not working';}
  else if(/^i need (?:a|my|the) ceiling fan installed$/.test(normal))intent='installation';
@@ -54,12 +71,11 @@ function fixtureTurn(row,previous,history){
   if(prior?.awaitingWork&&count>prior.userCount&&Object.hasOwn(FAN_ACK,row.fields.requestType||'')&&row.fields.jobDetails!=='Ceiling fan')return{row:{...row,fixtureFlow:{...prior,intent:row.fields.requestType,jobDuty:row.fields.requestType,awaitingWork:false,userCount:count}}};
   return{row};
  }
- const hash=crypto.createHash('sha256').update(text).digest('hex');
- if(prior&&count===prior.userCount&&hash!==prior.answerHash)return{row};
  const fresh=!prior||count>prior.userCount;
  const fields={...row.fields};
  if(bare&&Object.hasOwn(FAN_ACK,previous.fields.requestType||'')&&previous.fields.jobDetails){
   intent=previous.fields.requestType;
+  if(prior?.intent===intent)symptom=prior.symptom;
   fields.jobDetails=/ceiling fan/i.test(previous.fields.jobDetails)?previous.fields.jobDetails:'Ceiling fan: '+previous.fields.jobDetails;
  }else fields.jobDetails=bare?'Ceiling fan':/ceiling fan/i.test(text)?text:'Ceiling fan: '+text;
  if(intent)fields.requestType=intent;else delete fields.requestType;
@@ -85,7 +101,21 @@ function configureAssistant(assistant, gate) {
   if (systems?.length !== 1) return assistant;
   const content = buildPrompt(systems[0].content);
   if (!content) return assistant;
-  return {...assistant, model: {...assistant.model, messages: assistant.model.messages.map(m => m.role === 'system' ? {...m, content} : m)}};
+  const tools=recordSubmissionTools(assistant.model.tools);
+  if(tools===null)return assistant;
+  return {...assistant, model: {...assistant.model, ...(tools?{tools}:{}),messages: assistant.model.messages.map(m => m.role === 'system' ? {...m, content} : m)}};
+}
+function recordSubmissionTools(tools){
+ if(!Array.isArray(tools))return tools;
+ const {isDeepStrictEqual:same}=require('node:util');
+ const {SUMMARY_TOOL,automaticSummaryToolDefinition}=require('./automaticCallNotifications');
+ const legacy=require('./compositeCallNotifications').getVapiCompositeToolDefinition().function.parameters;
+ const empty={type:'object',properties:{},additionalProperties:false};
+ for(const t of tools)if(SUMMARY_TOOL.test(t.function?.name||'')&&!same(t.function.parameters,legacy)
+  &&!same(t.function.parameters,automaticSummaryToolDefinition(t.function.name).function.parameters)&&!same(t.function.parameters,empty))return null;
+ if(!tools.some(t=>SUMMARY_TOOL.test(t.function?.name||'')))return tools;
+ return tools.map(t=>SUMMARY_TOOL.test(t.function?.name||'')?{...t,function:{...t.function,parameters:empty,
+  description:'Submit the frozen prepared Testone request once with empty arguments {} after its recap and complete two-text permission question receive fresh clear approval. The server reads the saved fields; do not copy or reconstruct them. Never retry an uncertain or completed send.'}}:t);
 }
 function jobScope(fields, history) {
   if (fields.requestType === 'message' || !/\bceiling\b/i.test(fields.jobDetails || '')) return 'clear';

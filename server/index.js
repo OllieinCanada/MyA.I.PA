@@ -9377,10 +9377,12 @@ function buildVerifiedTestoneSavedResponse(config) {
   const model = config.assistantSnapshot?.model;
   if (!model?.provider || !model?.model) return null;
   const adapted = configureTestoneIntakeRecovery(configureTestonePermissionHistory(config.assistantSnapshot, config), config);
+  if (!adapted.model.messages.some(m => m.role === 'system' && m.content.includes(require('./testoneIntakeRecovery').MARKER))) return null;
   // Vapi's documented assistant-request overrides retain the saved assistant ID,
   // voice, duration and server settings. Change only the known prompt/history contract.
   return {assistantId: config.assistantId, assistantOverrides: {
-    model: {provider: model.provider, model: model.model, messages: adapted.model.messages.filter(m => m.role === 'system')},
+    model: {provider: model.provider, model: model.model, messages: adapted.model.messages.filter(m => m.role === 'system'),
+      ...(adapted.model.tools !== model.tools ? {tools: adapted.model.tools} : {})},
     modelOutputInMessagesEnabled: false,
     serverMessages: [...new Set([...(adapted.serverMessages || []), 'tool-calls', 'end-of-call-report'])],
   }};

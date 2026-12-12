@@ -25,7 +25,7 @@ function fixture({legacy = false} = {}) {
   return {gate, context, message, options, run, say: text => message.artifact.messages.push(u(text))};
 }
 const job = {name: 'Synthetic Caller', requestType: 'repair', jobDetails: 'Ceiling fan motor not working', streetAddress: '1 Test Street', pricingDiscussed: true, safetyConcern: 'none'};
-test('verified v5 inline repair changes only intake instructions and preserves prices, tools, voice and consent', () => {
+test('verified v5 inline repair preserves prices, voice and explicit consent while using one permission question', () => {
   const source = sourcePrompt(), assistant = {model: {messages: [{role: 'system', content: source}], tools: [{inert: true}]}, voice: {provider: 'existing'}, serverMessages: ['tool-calls']};
   const gate = {...TARGET, assistantSnapshot: structuredClone(assistant)}, before = JSON.stringify(assistant);
   const result = recovery.configureAssistant(assistant, gate), prompt = result.model.messages[0].content;
@@ -34,6 +34,10 @@ test('verified v5 inline repair changes only intake instructions and preserves p
   assert.equal(pricing(prompt), pricing(source)); assert.deepEqual(result.model.tools, assistant.model.tools); assert.deepEqual(result.voice, assistant.voice);
   assert.deepEqual(result.serverMessages, assistant.serverMessages); assert.equal(JSON.stringify(assistant), before);
   assert.ok(prompt.includes(QUESTIONS[0])); assert.ok(prompt.includes('No old prepared record survives a correction'));
+  assert.ok(prompt.includes('Ask this one question, then stop and wait'));
+  assert.ok(!prompt.includes("ask 'Is that right?' Wait for a clear answer"));
+  assert.ok(!prompt.includes('After the prepared recap is confirmed'));
+  assert.ok(prompt.includes('ONCE with empty arguments {}'));
   assert.ok(prompt.includes("A clearly stated ceiling-fan repair goes straight to the electrical safety check"));
   assert.ok(prompt.includes("fixtureAction and fixture are read-only server outputs"));assert.ok(prompt.includes("Missing is different from unclear")); assert.ok(!prompt.includes("For a city/street use spelling"));
 });
@@ -204,4 +208,87 @@ test('a recorded active hazard keeps priority over the exact fan acknowledgement
 
 test('an established general-message request is not converted into a repair interview by a fan statement',async()=>{
  const f=fixture();f.say('Please just take a message.');await f.run('update',{requestType:'message',message:'Please call me.'});f.say("My ceiling fan isn't working.");const x=await f.run('update',{});assert.equal(x.fields.requestType,'message');assert.equal(x.fixtureAction,undefined);
+});
+
+for(const text of ['Yes, you may.','Yes. You may.','Yes, of course.','You may.','You can.'])test('ordinary callback accepts '+text+' while sending still needs explicit text permission',async()=>{
+ const f=fixture();f.message.artifact.messages.at(-1).message=text;f.say('The fan needs repair.');const x=await f.run('update',{...job,city:'Fixture Town'});
+ assert.equal(x.callbackNumberConfirmed,true);assert.equal(x.nextField,'preferredStartDate');
+ const result=await require('../server/automaticCallNotifications').executeAutomaticCallNotifications({...f.options,toolCall:{id:'no-sms-permission',name:'send_call_summaries_auto_6636_1f3e13e8_v1',parameters:{}},suppressionChecker:async()=>false,fetchImpl:async()=>{throw Error('must not send');}});
+ assert.equal(result.complete,false);assert.equal(result.actionAttempted,false);
+});
+for(const text of ['Yes, but use another number.','You may, if I am home.','Yes, you may not.','Can you?','Yes, I have'])test('callback assent stays closed to corrections and uncertainty: '+text,()=>{
+ const f=fixture();f.message.artifact.messages.at(-1).message=text;assert.equal(record.numberConfirmed(f.message),false);
+});
+for(const bare of [false,true])test('a later unrelated caller answer cannot overwrite saved fan facts: bare='+bare,async()=>{
+ const f=fixture();f.say(bare?'Ceiling fan.':"My ceiling fan isn't working.");await f.run('update',{});
+ f.say('Fixture Caller.');const x=await f.run('update',{name:'Fixture Caller',requestType:'installation',jobDetails:'Ceiling fan installation'});
+ assert.equal(x.fields.name,'Fixture Caller');assert.equal(x.fields.requestType,bare?undefined:'repair');assert.equal(x.fields.jobDetails,bare?'Ceiling fan':"My ceiling fan isn't working.");assert.equal(x.fixture.intent,bare?null:'repair');
+});
+test('a stale shortened history cannot replace newer proven work',async()=>{
+ const f=fixture();f.say('Ceiling fan.');await f.run('update',{});const short=structuredClone(f.message.artifact.messages);
+ f.say('Installation.');await f.run('update',{});f.message.artifact.messages=short;
+ const x=await f.run('update',{requestType:'repair',jobDetails:'Ceiling fan repair'});assert.equal(x.fields.requestType,'installation');assert.equal(x.fixture.intent,'installation');
+});
+test('repeating the bare fixture retains its proven symptom without another acknowledgement',async()=>{
+ const f=fixture();f.say("My ceiling fan isn't working.");await f.run('update',{});f.say('Ceiling fan.');const x=await f.run('update',{});
+ assert.equal(x.fixture.symptom,'not working');assert.equal(x.fields.jobDetails,"My ceiling fan isn't working.");assert.equal(x.fixtureAction,undefined);
+});
+test('the verified send tool takes no copied fields; unknown custom schemas are not rewritten',()=>{
+ const source=sourcePrompt(),send=structuredClone(require('../server/compositeCallNotifications').getVapiCompositeToolDefinition());send.function.name='send_call_summaries_auto_6636_1f3e13e8_v1';
+ const assistant={model:{messages:[{role:'system',content:source}],tools:[send,record.quietToolDefinition()]}};
+ const gate={...TARGET,assistantSnapshot:structuredClone(assistant)},before=JSON.stringify(assistant);
+ const x=recovery.configureAssistant(assistant,gate);assert.equal(JSON.stringify(assistant),before);
+ assert.deepEqual(x.model.tools[0].function.parameters,{type:'object',properties:{},additionalProperties:false});assert.match(x.model.tools[0].function.description,/empty arguments/);
+ assert.deepEqual(x.model.tools[1],assistant.model.tools[1]);
+ assistant.model.tools[0].function.parameters.properties.customField={type:'string'};assert.equal(recovery.configureAssistant(assistant,gate),assistant);
+});
+async function preparedFan(){
+ const f=fixture();f.message.artifact.messages.at(-1).message='Yes, you may.';
+ f.say("My ceiling fan isn't working.");await f.run('update',{});
+ f.say('Fixture Caller, 1 Test Street, Welland.');await f.run('update',{name:'Fixture Caller',streetAddress:'1 Test Street',city:'Welland',pricingDiscussed:true,safetyConcern:'none'});
+ for(const [key,text]of [['preferredStartDate','Next week.'],['bestCallbackTime','After six.']]){f.message.artifact.messages.push(a(record.TIMING_QUESTIONS[key]),u(text));await f.run('update',{[key]:text});}
+ const prepared=await f.run('prepare');assert.equal(prepared.prepared,true);assert.match(prepared.instruction,/Ask this one question/);
+ const inspected=await f.run('inspect');assert.equal(inspected.instruction,prepared.instruction);
+ return f;
+}
+const recap='Ceiling fan repair: not working. 1 Test Street, Welland. Preferred work start next week; preferred callback after six. ';
+function sender(f,provided={}){const posts=[],captured=[];return{posts,captured,options:{...f.options,toolCall:{id:'single-question-send',name:'send_call_summaries_auto_6636_1f3e13e8_v1',parameters:provided},suppressionChecker:async()=>false,
+ captureRequest:async input=>{await input.assertFresh();captured.push({args:structuredClone(input.args),stored:require('../server/confirmedCallRequest').requestFields(input.args,input.context,input.call)});return{state:'saved',requestSaved:true,leadSaved:true};},
+ fetchImpl:async(url,request)=>{posts.push(Object.fromEntries(new URLSearchParams(request.body)));return{ok:true,status:201,json:async()=>({sid:'SM'+String(posts.length).padStart(32,'0'),status:'queued'})};}}};}
+test('complete fan intake through real record and sender uses one question, frozen fields and two idempotent texts',async()=>{
+ const f=await preparedFan();f.message.artifact.messages.push(a(recap+QUESTIONS[0]),u('Yes, you may.'));
+ const s=sender(f),send=require('../server/automaticCallNotifications').executeAutomaticCallNotifications;
+ const result=await send(s.options);assert.equal(result.complete,true,JSON.stringify(result));assert.equal(result.deliveryProven,false);
+ assert.deepEqual(s.posts.map(x=>x.To),[f.context.owner,f.message.call.customer.number]);assert.ok(s.posts.every(x=>x.Body.includes("My ceiling fan isn't working.")));
+ assert.match(s.captured[0].stored.summary,/Welland/);assert.equal(s.captured[0].args.city,'Welland');assert.equal(s.captured[0].args.bestCallbackTime,'After six.');assert.equal(s.captured[0].args.requestType,'repair');
+ await send({...s.options,toolCall:{...s.options.toolCall,id:'another-send'}});assert.equal(s.posts.length,2);
+});
+for(const kind of ['lowercase question','split recap','two yes segments'])test('one spoken permission remains valid across transcript formatting: '+kind,async()=>{
+ const f=await preparedFan();
+ if(kind==='split recap')f.message.artifact.messages.push(a(recap.trim()),a(QUESTIONS[0]),u('Yes, you may.'));
+ else f.message.artifact.messages.push(a(recap+(kind==='lowercase question'?QUESTIONS[0].toLowerCase():QUESTIONS[0])),u(kind==='two yes segments'?'Yes.':'Yes, you may.'));
+ if(kind==='two yes segments')f.message.artifact.messages.push(u('Yes.'));
+ const s=sender(f),result=await require('../server/automaticCallNotifications').executeAutomaticCallNotifications(s.options);
+ assert.equal(result.complete,true,JSON.stringify(result));assert.equal(s.posts.length,2);
+});
+for(const kind of ['no recap','cutoff','no','correction','two questions','stale preparation','wrong copied field'])test('single-question flow refuses '+kind+' before saving or sending',async()=>{
+ const f=await preparedFan();let question=recap+QUESTIONS[0],answer='Yes, you may.';
+ if(kind==='no recap')question=QUESTIONS[0];if(kind==='cutoff')question=recap+'May I text the business these details';
+ if(kind==='no')answer='No.';if(kind==='correction')answer='Yes, but change the city.';if(kind==='two questions')question=recap+'Is that right? '+QUESTIONS[0];
+ f.message.artifact.messages.push(a(question),u(answer));if(kind==='stale preparation')f.message.artifact.messages.push(u('Actually, the street is different.'));
+ const s=sender(f,kind==='wrong copied field'?{jobDetails:'Panel installation'}:{}),result=await require('../server/automaticCallNotifications').executeAutomaticCallNotifications(s.options);
+ assert.equal(result.complete,false,JSON.stringify(result));assert.equal(result.actionAttempted,false);assert.equal(s.posts.length,0);assert.equal(s.captured.length,0);
+ if(kind==='no recap'){assert.equal(result.nextAction,'recap_prepared_facts_then_one_text_permission');assert.match(result.message,/single complete two-text permission question/);}
+});
+for(const kind of ['complete','changed recap','withdrawal'])test('delayed single-question transcript stays bound to the prepared facts: '+kind,async()=>{
+ const f=await preparedFan(),now=Date.now();f.message.timestamp=now;f.message.type='tool-calls';
+ f.message.artifact.messages.push({...a(recap+QUESTIONS[0].slice(0,-' you a confirmation?'.length)),time:now-4000,endTime:now-2500},{...u('Yes, you may.'),time:now-2000,endTime:now-1500});
+ const history=require('../server/testonePermissionHistory').createPermissionHistory({waitMs:100}),s=sender(f);
+ const pending=require('../server/automaticCallNotifications').executeAutomaticCallNotifications({...s.options,permissionHistory:history});
+ await new Promise(resolve=>setImmediate(resolve));assert.equal(s.posts.length,0);
+ if(kind==='withdrawal')history.observe({authenticated:true,message:{type:'transcript',role:'user',transcriptType:'final',transcript:'No, do not send it.',call:f.message.call,timestamp:now+1}});
+ const update=structuredClone(f.message);update.type='conversation-update';update.timestamp=now+2;
+ update.artifact.messages.at(-2).message=(kind==='changed recap'?recap.replace('Welland','Different City'):recap)+QUESTIONS[0];update.artifact.messages.at(-2).endTime=now-2200;
+ history.observe({authenticated:true,message:update});const result=await pending;
+ assert.equal(result.complete,kind==='complete',JSON.stringify(result));assert.equal(s.posts.length,kind==='complete'?2:0);assert.equal(s.captured.length,kind==='complete'?1:0);
 });

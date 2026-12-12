@@ -148,15 +148,19 @@ test('a stalled gate lookup returns safely inside Vapi deadline without late aut
   releaseGate();await new Promise(resolve=>setImmediate(resolve));assert.equal(transactions,0);
 });
 
-for(const paid of [false,true])test('verified Testone saved route receives callback repair with unchanged duration and lifecycle: paid='+paid,async()=>{
+for(const withTools of [false,true])for(const paid of [false,true])test('verified Testone saved route receives callback repair with unchanged duration and lifecycle: paid='+paid+', tools='+withTools,async()=>{
  const {TARGET}=require('../server/testoneTextConsent');
  const original=`You are a synthetic electrician.\n## Business context\n- Signup repair visit fee: 100 dollars\n- Signup repair hourly rate: 10 dollars\n## Voice and flow\nold\n## Safety and priority gate before pricing\nPreserve safety.\n## Pricing: owner's individual choices\nMYAIPA_PRICING_CHOICES: {"includeVisitFee":true,"includeHourlyRate":true,"includeAssessment":true,"includePartsExtra":true,"installationFreeEstimate":true}\nTESTONE OBJECTIVE INTAKE PILOT v1`;
  const content=['v2','v3','v4','v5'].reduce((p,v)=>require('../scripts/testone-conversation-'+v).buildPrompt(p),original);
  const record={...signup,...{businessId:TARGET.businessId,vapiAssistantId:TARGET.assistantId,vapiPhoneNumberId:TARGET.phoneNumberId},signupAttemptId:'synthetic-testone-route',subscriptionStatus:paid?'active':'trialing'};
  __test.upsertSignupDashboardRecord(record);
- const snapshot={maxDurationSeconds:300,voice:{provider:'vapi',voiceId:'existing-fixture'},model:{provider:'openai',model:'gpt-4o',messages:[{role:'system',content}],tools:[]}};
+ const send=structuredClone(require('../server/compositeCallNotifications').getVapiCompositeToolDefinition());send.function.name='send_call_summaries_auto_6636_1f3e13e8_v1';
+ const snapshot={maxDurationSeconds:300,voice:{provider:'vapi',voiceId:'existing-fixture'},model:{provider:'openai',model:'gpt-4o',messages:[{role:'system',content}],tools:withTools?[send,require('../server/testoneRequestRecord').quietToolDefinition()]:[]}};
  const targetGate={...gate,...TARGET,signupAttemptId:record.signupAttemptId,assistantSnapshot:snapshot};
  rows.clear();rows.set('trial-voice-gate:phone-id:'+TARGET.phoneNumberId,clone(targetGate));rows.set(keys[1],clone(targetGate));
  const response=await fetch(`${base}/api/webhooks/voice`,{method:'POST',headers:{'content-type':'application/json','x-vapi-secret':'synthetic-voice-route-secret'},body:JSON.stringify({message:{type:'assistant-request',call:{id:'synthetic-testone-saved-'+paid,phoneNumberId:TARGET.phoneNumberId,customer:{number:'+15555550102'}}}})});
- assert.equal(response.status,200);const body=await response.json();assert.equal(body.assistantId,TARGET.assistantId);const overrides=body.assistantOverrides;assert.ok(overrides,JSON.stringify(body));assert.match(overrides.model.messages[0].content,/TESTONE CALLBACK RECORD CONTRACT V7/);assert.equal(overrides.voice,undefined);assert.equal(overrides.maxDurationSeconds,undefined);assert.equal(overrides.server,undefined);assert.equal(overrides.model.tools,undefined);assert.deepEqual(Object.keys(overrides).sort(),['model','modelOutputInMessagesEnabled','serverMessages']);assert.equal(overrides.modelOutputInMessagesEnabled,false);assert.equal(transactions,paid?0:1);
+ assert.equal(response.status,200);const body=await response.json();assert.equal(body.assistantId,TARGET.assistantId);const overrides=body.assistantOverrides;assert.ok(overrides,JSON.stringify(body));assert.match(overrides.model.messages[0].content,/TESTONE CALLBACK RECORD CONTRACT V7/);assert.equal(overrides.voice,undefined);assert.equal(overrides.maxDurationSeconds,undefined);assert.equal(overrides.server,undefined);
+ if(withTools){assert.deepEqual(overrides.model.tools[0].function.parameters,{type:'object',properties:{},additionalProperties:false});assert.deepEqual(overrides.model.tools[1],snapshot.model.tools[1]);}else assert.equal(overrides.model.tools,undefined);
+ assert.match(overrides.model.messages[0].content,/Ask this one question, then stop and wait/);assert.doesNotMatch(overrides.model.messages[0].content,/After the prepared recap is confirmed/);
+ assert.deepEqual(Object.keys(overrides).sort(),['model','modelOutputInMessagesEnabled','serverMessages']);assert.equal(overrides.modelOutputInMessagesEnabled,false);assert.equal(transactions,paid?0:1);
 });
