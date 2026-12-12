@@ -98,3 +98,24 @@ test('all permitted input sizes stay on a single valid page with a bounded body 
  const buffer=pdf.renderPdf(file),s=buffer.toString();assert.ok(buffer.length<20000);assert.equal((s.match(/\/Type \/Page\b/g)||[]).length,1);assert.match(s,/\/Count 1/);assert.ok(!/\/JavaScript|\/OpenAction|\/Launch|\/URI/.test(s));
  const offset=Number(s.match(/startxref\n(\d+)/)[1]);assert.equal(buffer.subarray(offset,offset+4).toString(),'xref');
 });
+test('uncertainty distinguishes recorded counters from speech confidence and a reviewed rule breach',()=>{
+ const file={findings:[{code:'MULTIPLE_QUESTIONS',status:'review',evidence:[]}],captures:[{database:{revision:2,controlState:{intakeRecoveryMode:true,intakeRecovery:{city:{attempts:1,paused:false}}}}},{database:{revision:3,controlState:{intakeRecoveryMode:true,intakeRecovery:{city:{attempts:2,paused:true}}}}}],speechConfidence:0.99};
+ const b=pdf.brief(file);assert.match(b.uncertainty[0],/not recorded/);assert.match(b.uncertainty[2],/2 recorded.*pause recorded/);assert.match(b.uncertainty[3],/needs review/);assert.ok(!b.uncertainty.join(' ').includes('0.99'));
+ assert.match(b.uncertainty[4],/configured clarification limit/);
+});
+test('missing or malformed clarification evidence stays unknown rather than inventing zero attempts or a pass',()=>{
+ for(const recovery of [undefined,null,[],{city:{attempts:'2',paused:true}},{city:{attempts:2}}]){
+  const b=pdf.brief({captures:[{database:{revision:1,controlState:{intakeRecoveryMode:true,intakeRecovery:recovery}}}]});
+  assert.match(b.uncertainty[2],/not recorded/);assert.match(b.uncertainty[3],/unknown/);assert.ok(!b.uncertainty.join(' ').includes('0 recorded'));
+ }
+ const b=pdf.brief({captures:[{database:{revision:1,controlState:{intakeRecoveryMode:true,intakeRecovery:{}}}}]});assert.match(b.uncertainty[2],/0 recorded/);assert.match(b.uncertainty[3],/unknown/);
+});
+test('expiry hides uncertainty counters and does not reveal caller values',()=>{
+ const b=pdf.brief({valuesExpired:true,captures:[{database:{revision:1,fields:{city:'PrivateCity'},controlState:{intakeRecoveryMode:true,intakeRecovery:{city:{attempts:2,paused:true}}}}}]});
+ assert.match(b.uncertainty[2],/unavailable after expiry/);assert.ok(!JSON.stringify(b).includes('PrivateCity'));assert.ok(!b.uncertainty.join(' ').includes('2 recorded'));
+});
+test('the one-page PDF reserves uncertainty space without covering the two strongest issues or saved values',()=>{
+ const file={findings:[{code:'TEXT_DELIVERY_FAILED',status:'fail',evidence:[]},{code:'MULTIPLE_QUESTIONS',status:'review',evidence:[]},{code:'OTHER',status:'unknown',why:'Missing evidence',evidence:[]}],captures:[],notifications:{owner:{state:'failed'}}};
+ const b=pdf.brief(file),body=pdf.renderPdf(file).toString();assert.equal(b.issues.length,2);assert.equal(b.issues[0].code,'TEXT_DELIVERY_FAILED');assert.equal(b.remaining,1);
+ assert.match(body,/UNCERTAINTY AND HOW IT WAS HANDLED/);assert.match(body,/Speech confidence: not recorded/);assert.equal((body.match(/\/Type \/Page\b/g)||[]).length,1);
+});
