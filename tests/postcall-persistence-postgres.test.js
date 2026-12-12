@@ -113,6 +113,21 @@ test('isolated PostgreSQL terminal-call save and no-send webhook drill', {skip:!
       await prisma.runtimeStore.update({where:{key:audit.keyFor(call.id)},data:{data:{...journal,expiresAt:0}}});assert.equal(await audit.cleanupJournals({prisma}),1);assert.equal(await prisma.runtimeStore.findUnique({where:{key:audit.keyFor(call.id)}}),null);
       await prisma.runtimeStore.delete({where:{key:record.keyFor(call)}});
     });
+    await t.test('real issue-PDF queue and Call fences survive concurrent drain and receipt pruning without provider traffic',async()=>{
+      const report=require('../server/postCallIntakeReport'),audit=require('../server/callConversationAudit'),{processTelegramOutboxDb}=require('../server/telegramOutboxRepository');
+      const s=await seed(),record=audit.buildAudit({id:s.identity.externalId,artifact:{messages:[{role:'bot',message:'Which city? What time?'}]}},{businessId:s.business.id});
+      const row=await save(prisma,s,{...s.data,toolCallSummary:{intakeReport:{version:1,events:[],containsValues:true,audit:record}}});
+      const args={prisma,callId:row.id,businessId:s.business.id,configured:true,adminUrl:'https://example.invalid/#/admin?tab=calls'};
+      const queued=await Promise.allSettled([report.queueReportAlert(args),report.queueReportAlert(args)]);assert.ok(queued.some(r=>r.status==='fulfilled'));
+      const saved=await prisma.call.findUnique({where:{id:row.id}}),id=saved.toolCallSummary.intakeReport.telegram.pdf.outboxId;
+      assert.equal(await prisma.telegramOutboxMessage.count({where:{id}}),1);let documents=0;
+      const fetchImpl=async(url,request)=>{assert.ok(url.endsWith('/sendDocument'));documents++;const blob=request.body.get('document');assert.equal(blob.type,'application/pdf');assert.match(Buffer.from(await blob.arrayBuffer()).toString(),/^%PDF-1.4/);
+        return{ok:true,status:200,json:async()=>({ok:true,result:{message_id:123,chat:{id:'synthetic-chat'},document:{file_id:'synthetic-document'}}})};};
+      await Promise.all([0,1].map(()=>processTelegramOutboxDb(prisma,{token:'synthetic-token',chatId:'synthetic-chat',itemIds:[id],fetchImpl})));
+      assert.equal(documents,1);assert.equal((await prisma.telegramOutboxMessage.findUnique({where:{id}})).status,'DELIVERED');
+      assert.equal((await prisma.call.findUnique({where:{id:row.id}})).toolCallSummary.intakeReport.telegram.pdf.deliveryState,'accepted');
+      await prisma.telegramOutboxMessage.delete({where:{id}});await report.queueReportAlert(args);assert.equal(await prisma.telegramOutboxMessage.count({where:{id}}),0);
+    });
     // Exercise the real authenticated HTTP ingestion branches, not just a helper.
     const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
     directory=fs.mkdtempSync(path.join(os.tmpdir(),'myaipa-postcall-drill-'));

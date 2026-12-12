@@ -58,8 +58,8 @@ test('Telegram contains metadata and a protected destination, never caller value
 });
 function database(){let row={id:1,businessId:7,externalProvider:'vapi',toolCallSummary:{intakeReport:fixture()}},queue=[];let fail=false,conflict=false;
  const db={call:{findFirst:async({where})=>where.businessId===row.businessId&&where.id===row.id?structuredClone(row):null,updateMany:async({where,data})=>{if(conflict)return {count:0};assert.deepEqual(where.toolCallSummary.equals,row.toolCallSummary);row={...row,...structuredClone(data)};return {count:1};},findMany:async()=>[structuredClone(row)]},
- telegramOutboxMessage:{findUnique:async()=>queue[0]||null,count:async()=>0,create:async({data})=>{if(fail)throw Error('Synthetic queue failure');queue.push(data);return data;}},
- $transaction:async fn=>{const before=structuredClone(row);try{return await fn(db);}catch(e){row=before;throw e;}}};
+ telegramOutboxMessage:{findUnique:async({where})=>queue.find(r=>r.dedupeHash===where.dedupeHash)||null,count:async()=>0,create:async({data})=>{if(fail)throw Error('Synthetic queue failure');queue.push(data);return data;}},
+ $transaction:async fn=>{const before=structuredClone(row),size=queue.length;try{return await fn(db);}catch(e){row=before;queue.length=size;throw e;}}};
  return {db,row:()=>row,queue,fail:()=>{fail=true;},conflict:()=>{conflict=true;}};
 }
 const alertArgs=f=>({prisma:f.db,callId:1,businessId:7,configured:true,adminUrl:'https://example.test/#/admin?tab=calls'});

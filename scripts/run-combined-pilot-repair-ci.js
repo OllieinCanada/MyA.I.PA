@@ -15,7 +15,7 @@ const TESTS={entry:['tests/bounded-mapping-control.integration.cjs','tests/bound
   reader:['tests/bounded-business-mapping-integration.test.js'],
   focused:[...REGRESSIONS,'tests/signup-association-repair.test.js','tests/bounded-mapping-composition.test.js',
     'tests/bounded-mapping-entry-composition.test.js','tests/expanded-release-composition.test.js','tests/combined-pilot-repair-ci.test.js',
-    'tests/postcall-intake-report.test.js','tests/postcall-report-ingestion.test.js','tests/call-sync-routing.test.js','tests/call-sync-health.test.js','tests/call-sync-workload.test.js','tests/postrelease-verification.test.js','tests/telegram-bot-api.test.js',
+    'tests/call-audit-pdf.test.js','tests/postcall-intake-report.test.js','tests/postcall-report-ingestion.test.js','tests/call-sync-routing.test.js','tests/call-sync-health.test.js','tests/call-sync-workload.test.js','tests/postrelease-verification.test.js','tests/telegram-bot-api.test.js',
     'tests/call-sync-reporting.test.js','tests/call-sync-accounting.test.js','tests/signup-assistant-failure-evidence.test.js',
     'tests/signup-prehandoff-failures.test.js','tests/signup-timing-simulation.test.js','tests/signup-prehandoff-target.test.js',
     'tests/signup-assistant-error.test.js','tests/signup-purchase-error.test.js','tests/signup-purchase-error-route.test.js',

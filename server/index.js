@@ -3713,9 +3713,12 @@ async function ingestVapiEndOfCallReport(message) {
   writeVapiCallSyncStore(store, [result.vapiCallId]);
   if (result.usageChanged) await reconcileTrialUsageAfterCall(result);
   // Only live terminal webhooks alert; historical sync enriches the report without messaging.
-  if (message.type === "end-of-call-report") await postCallIntakeReport.queueReportAlert({prisma,callId:result.localCallId,businessId:result.businessId,
-    configured:USE_DATABASE_OPERATIONAL_STATE && Boolean(TELEGRAM_BOT_TOKEN && TELEGRAM_CHAT_ID),
-    adminUrl:`${FRONTEND_APP_URL}/#/admin?tab=calls`});
+  if (message.type === "end-of-call-report") {
+    const alert=await postCallIntakeReport.queueReportAlert({prisma,callId:result.localCallId,businessId:result.businessId,
+      configured:USE_DATABASE_OPERATIONAL_STATE && Boolean(TELEGRAM_BOT_TOKEN && TELEGRAM_CHAT_ID),adminUrl:`${FRONTEND_APP_URL}/#/admin?tab=calls`});
+    void postCallIntakeReport.deliverQueuedReports({prisma,alert,token:TELEGRAM_BOT_TOKEN,chatId:TELEGRAM_CHAT_ID})
+      .catch(()=>console.error('[call-report] Telegram delivery remains in the durable outbox.'));
+  }
   return result;
 }
 
@@ -9588,7 +9591,7 @@ function sanitizeCustomerCall(call) {
     },
     notifications,
     intakeReport: postCallIntakeReport.projectIntakeReport(call.toolCallSummary?.intakeReport,{notifications:call.notificationEvidence||notificationEvidence(call.toolCallSummary)}),
-    auditPaths: call.toolCallSummary?.intakeReport?.audit ? {json:`/api/customer/dashboard/calls/${call.id}/audit?format=json`,markdown:`/api/customer/dashboard/calls/${call.id}/audit?format=markdown`} : null,
+    auditPaths: call.toolCallSummary?.intakeReport?.audit ? {json:`/api/customer/dashboard/calls/${call.id}/audit?format=json`,markdown:`/api/customer/dashboard/calls/${call.id}/audit?format=markdown`,pdf:`/api/customer/dashboard/calls/${call.id}/audit?format=pdf`} : null,
     notificationEvidence: call.notificationEvidence || notificationEvidence(call.toolCallSummary),
     timeline: buildCustomerCallTimeline(call, notifications),
     caller: {
@@ -11731,7 +11734,7 @@ function sanitizeAdminCall(call) {
     toolCallSummary: call.toolCallSummary ? {...call.toolCallSummary,
       ...(call.toolCallSummary.intakeReport ? {intakeReport: postCallIntakeReport.stripValues(call.toolCallSummary.intakeReport)} : {})} : call.toolCallSummary,
     intakeReport: postCallIntakeReport.projectIntakeReport(call.toolCallSummary?.intakeReport,{notifications:call.notificationEvidence||notificationEvidence(call.toolCallSummary)}),
-    auditPaths: call.toolCallSummary?.intakeReport?.audit ? {json:`/api/admin/calls/${call.id}/audit?format=json`,markdown:`/api/admin/calls/${call.id}/audit?format=markdown`} : null,
+    auditPaths: call.toolCallSummary?.intakeReport?.audit ? {json:`/api/admin/calls/${call.id}/audit?format=json`,markdown:`/api/admin/calls/${call.id}/audit?format=markdown`,pdf:`/api/admin/calls/${call.id}/audit?format=pdf`} : null,
     notificationEvidence: call.notificationEvidence || notificationEvidence(call.toolCallSummary),
     transcript: EXPOSE_CALL_TRANSCRIPTS_IN_ADMIN ? transcript : null,
     transcriptAvailable: Boolean(transcript),
@@ -13758,6 +13761,11 @@ async function processSavedTwilioMessageStatus(body) {
     }
     if (preparedIncident) {
       safelyNotifyRuntimeFailure(preparedIncident.error, preparedIncident.context);
+    }
+    if(['failed','undelivered'].includes(String(messageStatus||'').toLowerCase())&&USE_DATABASE_OPERATIONAL_STATE&&TELEGRAM_BOT_TOKEN&&TELEGRAM_CHAT_ID){
+      const reports=await postCallIntakeReport.queueReceiptFailureReports({prisma,receipt:body,configured:true,adminUrl:`${FRONTEND_APP_URL}/#/admin?tab=calls`});
+      for(const alert of reports)void postCallIntakeReport.deliverQueuedReports({prisma,alert,token:TELEGRAM_BOT_TOKEN,chatId:TELEGRAM_CHAT_ID})
+        .catch(()=>console.error('[call-report] Telegram delivery remains in the durable outbox.'));
     }
 }
 

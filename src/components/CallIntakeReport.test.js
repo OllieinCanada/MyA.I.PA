@@ -17,10 +17,12 @@ test('audit downloads use the authenticated attachment route and do not fetch au
  global.fetch=jest.fn(async()=>({ok:true,blob:async()=>new Blob(['synthetic audit'])}));URL.createObjectURL=jest.fn(()=> 'blob:synthetic-audit');URL.revokeObjectURL=jest.fn();
  const report={fields:[],events:[],telegram:{state:'queued'},audit:{status:'needs_attention',spokenEvents:3,backendExchanges:1,findings:[{code:'UNSUPPORTED_INTAKE_FIELD',status:'fail',why:'The attempted field is unsupported.'}]}};
  try{
-  act(()=>root.render(<CallOutcomeTimeline call={{id:11,intakeReport:report,auditPaths:{json:'/api/admin/calls/11/audit?format=json',markdown:'/api/admin/calls/11/audit?format=markdown'}}}/>));
+  act(()=>root.render(<CallOutcomeTimeline call={{id:11,intakeReport:report,auditPaths:{json:'/api/admin/calls/11/audit?format=json',markdown:'/api/admin/calls/11/audit?format=markdown',pdf:'/api/admin/calls/11/audit?format=pdf'}}}/>));
   expect(global.fetch).not.toHaveBeenCalled();expect(container.textContent).toContain('needs attention');expect(container.textContent).toContain('UNSUPPORTED_INTAKE_FIELD');
   await act(async()=>container.querySelectorAll('button')[1].click());expect(global.fetch).toHaveBeenCalledWith(expect.stringContaining('/api/admin/calls/11/audit?format=json'),{credentials:'include',cache:'no-store'});expect(click).toHaveBeenCalledTimes(1);
   await new Promise(resolve=>setTimeout(resolve,5));expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:synthetic-audit');
+  expect(container.querySelectorAll('button')[2].textContent).toBe('Download 1-page PDF');await act(async()=>container.querySelectorAll('button')[2].click());expect(global.fetch).toHaveBeenLastCalledWith(expect.stringContaining('/api/admin/calls/11/audit?format=pdf'),{credentials:'include',cache:'no-store'});expect(click).toHaveBeenCalledTimes(2);
+  await new Promise(resolve=>setTimeout(resolve,5));expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
  }finally{act(()=>root.unmount());global.fetch=originalFetch;URL.createObjectURL=originalCreate;URL.revokeObjectURL=originalRevoke;click.mockRestore();}
 });
 test('a refused download shows a useful error and creates no local file',async()=>{

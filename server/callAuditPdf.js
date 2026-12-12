@@ -1,0 +1,116 @@
+'use strict';
+// A bounded, single-page brief. Full evidence stays in the protected JSON file.
+const {scrub}=require('./callConversationAudit');
+const LABELS={
+ CLEAR_CALLBACK_ASSENT_UNRECOGNIZED:['The callback answer was missed','The caller said yes, but the callback answer stayed "not confirmed".','Check the callback-answer parser and the original input history.'],
+ UNSUPPORTED_INTAKE_FIELD:['The save used the wrong field','The tool used a field name that the saved-record rules do not allow.','Use the declared field name; inspect the saved revision before retrying.'],
+ ACK_DATABASE_MISMATCH:['The save reply and database disagree','The reply and a separate database read show different values at the same revision.','Compare the exact reply with the saved record.'],
+ MULTIPLE_QUESTIONS:['The assistant may have asked two questions','The transcript has more than one question before the caller answers. Audio needs checking.','Listen to this turn; check whether it was one or two spoken requests.'],
+ REPEATED_QUESTION_AFTER_REPLY:['A question may have been repeated','The same question appears again after a caller reply. A correction may explain it.','Check the reply, tool error and recording before changing the script.'],
+ KNOWN_WORK_ASKED_AGAIN:['Known ceiling-fan work was asked again','The caller already described a repair, but the next turn asked about that work again.','Check the saved fixture, work type and next missing step.'],
+ KNOWN_FIXTURE_INTENT_MISMATCH:['The saved job does not match the words','Clear repair or installation words do not match the saved job type.','Compare requestType and jobDetails with the caller quote.'],
+ ANSWER_ABSENT_FROM_TOOL_HISTORY:['The answer was missing from the tool input','The input ended before the caller answer arrived. A later transcript is separate evidence.','Compare tool-input time with the completed caller turn.'],
+ INTAKE_INCOMPLETE_AT_END:['The request was still missing answers','Some required answers were missing when the call ended. A hangup or safety stop may explain it.','Check missing fields and the end of the recording.'],
+ TOOL_REJECTED:['A tool step was refused','The backend refused this step. This can be a correct permission or input check.','Read the exact error and the original tool input in call details.'],
+ TEXT_DELIVERY_FAILED:['A text failed','The saved send result or carrier receipt reports failure. Acceptance alone is not delivery.','Check the receipt and error. Do not resend automatically.'],
+ TEXT_DELIVERY_UNVERIFIED:['Text delivery is not confirmed','The available receipt does not prove that this text arrived.','Check the current carrier receipt in call details.'],
+ APPROVAL_WITHOUT_SEND_REQUEST:['Permission had no matching send request','The transcript looks approved, but no matching send request was observed.','Check the original tool history and dispatch result.']
+};
+const order={fail:0,review:1,unknown:2,pass:3};
+function text(value,limit=180){
+ return String(scrub(String(value??''))).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[‘’]/g,"'").replace(/[“”]/g,'"').replace(/[–—]/g,'-')
+  .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi,'[email hidden]').replace(/\+\d{10,15}\b|\b(?:1[- .]?)?(?:\(\d{3}\)|\d{3})[- .]\d{3}[- .]\d{4}\b|\b1?\d{10}\b/g,'[number hidden]')
+  .replace(/[^\x20-\x7e]/g,' ').replace(/\s+/g,' ').trim().slice(0,limit);
+}
+function issueEvidence(file,flag){
+ if(file.valuesExpired)return 'The caller words and saved values have expired.';
+ if(flag.code==='TEXT_DELIVERY_FAILED')return ['owner','customer'].filter(leg=>file.notifications?.[leg]?.state==='failed').map(leg=>`${leg==='owner'?'Owner':'Caller'} text: failed; error ${text(file.notifications[leg].errorCode||'unknown',35)}; receipt ${text(file.notifications[leg].receiptAt||'time unknown',30)}`).join('. ');
+ const step=(file.wordTestCases||[]).find(s=>(flag.evidence||[]).includes(s.evidence));
+ const capture=(file.captures||[]).find(s=>(flag.evidence||[]).includes(s.id));
+ if(flag.code==='UNSUPPORTED_INTAKE_FIELD'){
+  const fields=step?.arguments?.fields||capture?.arguments?.fields||{},allowed=capture?.intakeSchema?.properties?.fields?.properties||{};
+  const keys=Object.keys(fields).filter(k=>!Object.hasOwn(allowed,k));
+  return 'Tool fields: '+text((keys.length?keys:Object.keys(fields)).join(', '),92);
+ }
+ const input=step?.callerInput||(file.frames||[]).find(s=>(flag.evidence||[]).includes(s.id)&&s.role==='user')?.text;
+ const result=step?.result||capture?.result;
+ if(flag.code==='INTAKE_INCOMPLETE_AT_END')return 'Still missing: '+text((result?.missingFields||[]).join(', ')||'see original intake result',145);
+ if(flag.code==='ANSWER_ABSENT_FROM_TOOL_HISTORY')return `Tool input received: ${text(capture?.receivedAt||'time unknown',30)}; the completed caller answer was absent.`;
+ if(flag.code==='TOOL_REJECTED')return `Tool error: ${text(result?.errorCode||result?.code||'unknown',85)}${input?'; caller: "'+text(input,50)+'"':''}`;
+ if(flag.code==='CLEAR_CALLBACK_ASSENT_UNRECOGNIZED')return `Caller: "${text(input||'quote unavailable',55)}"; callbackNumberConfirmed=${result?.callbackNumberConfirmed===false?'false':'unknown'}.`;
+ if(input)return `Caller: "${text(input,90)}"`;
+ const spoken=(file.providerEvents||[]).find(s=>(flag.evidence||[]).includes(s.id)&&s.kind==='speech');
+ return spoken?`${spoken.role==='user'?'Caller':'Assistant'}: "${text(spoken.text,140)}"`:'Evidence: '+text((flag.evidence||[]).join(', ')||'no matching original input',100);
+}
+function brief(file){
+ const all=[...(file.findings||[])],byCode=new Map();
+ if(['owner','customer'].some(leg=>file.notifications?.[leg]?.state==='failed')&&!all.some(f=>f.code==='TEXT_DELIVERY_FAILED'))all.push({code:'TEXT_DELIVERY_FAILED',status:'fail',evidence:[]});
+ for(const f of all.filter(f=>f.status!=='pass').sort((a,b)=>(order[a.status]??2)-(order[b.status]??2)||Number(b.code==='TEXT_DELIVERY_FAILED')-Number(a.code==='TEXT_DELIVERY_FAILED')))if(!byCode.has(f.code))byCode.set(f.code,f);
+ const unique=[...byCode.values()];
+ const selected=unique.filter(f=>f.code!=='TOOL_REJECTED'||!unique.some(x=>x.code==='UNSUPPORTED_INTAKE_FIELD'&&x.evidence?.some(id=>f.evidence?.includes(id)))).slice(0,3);
+ const failed=unique.filter(f=>f.status==='fail').length,review=unique.filter(f=>f.status==='review').length,unknown=unique.filter(f=>f.status==='unknown').length;
+ const worked=[];
+ if(all.some(f=>f.code==='SAVE_DATABASE_VERIFIED'&&f.status==='pass'))worked.push('Saved values matched a separate database read at the same revision.');
+ if(all.some(f=>f.code==='KNOWN_FIXTURE_INTENT_SAVED'&&f.status==='pass'))worked.push('The ceiling-fan repair or installation matched the saved job type.');
+ for(const [leg,label]of [['owner','Owner'],['customer','Caller']])if(file.notifications?.[leg]?.state==='delivered')worked.push(`${label} text: a carrier receipt confirms delivery.`);
+ if(!worked.length)worked.push('No successful step could be independently checked from this record.');
+ const latest=(file.captures||[]).filter(c=>c.database).sort((a,b)=>b.database.revision-a.database.revision)[0]?.database;
+ const timing=selected.some(f=>/TIMING|ANSWER_ABSENT/.test(f.code));
+ const keys=timing?['preferredStartDate','bestCallbackTime','jobDetails','requestType','city']:['requestType','jobDetails','city','preferredStartDate','bestCallbackTime'];
+ const saved=latest?keys.filter(k=>Object.hasOwn(latest.fields||{},k)).slice(0,3).map(k=>`${k}=${text(latest.fields[k],85)}`).join('; '):'No separate saved-value snapshot is available.';
+ const delivery=leg=>({delivered:'delivered (carrier receipt)',failed:file.notifications?.[leg]?.receiptStatus?'failed (carrier receipt)':'send failed (saved result)',accepted:'accepted; delivery not confirmed',pending:'pending',not_submitted:'not submitted',unconfirmed:'not confirmed',disabled:'disabled by policy',needs_number:'waiting for a confirmed number'})[file.notifications?.[leg]?.state]||'unknown';
+ return{title:failed?'CALL PROBLEM':unique.length?'CALL NEEDS CHECKING':'CALL CHECKS PASSED',
+  summary:failed?`${failed} confirmed problem${failed===1?'':'s'}. ${review} item${review===1?'':'s'} need review; ${unknown} lack evidence.`:unique.length?'We cannot give this call an all-clear yet. The items below need checking.':'No recorded rule found a problem. This does not prove every spoken detail was correct.',
+  worked:worked.slice(0,3),issues:selected.map(f=>{const known=LABELS[f.code];return{code:f.code,status:f.status,title:known?.[0]||'Some call evidence needs checking',why:known?.[1]||text(f.why,170),next:known?.[2]||'Open call details and compare the original exchange with the saved record.',evidence:issueEvidence(file,f)};}),
+  saved:file.valuesExpired?'The saved words and values have expired.':`Observed revision ${latest?.revision??'unknown'}: ${saved}`,
+  texts:`Owner text: ${delivery('owner')}. Caller text: ${delivery('customer')}.`,
+  remaining:Math.max(0,unique.length-selected.length),expired:Boolean(file.valuesExpired),
+  reference:`Call #${Number.isSafeInteger(file.call?.id)?file.call.id:'unknown'} | Business ${Number.isSafeInteger(file.call?.businessId)?file.call.businessId:'unknown'} | ${text(file.call?.endedAt||file.generatedAt||'time unavailable',32)}`,
+  generated:text(file.generatedAt||'unknown',32),synthetic:Boolean(file.demonstration)};
+}
+// Standard PDF fonts need no process, browser, network, filesystem or dependency.
+// Courier's fixed width makes wrapping exact. Never reduce below 10-point body.
+function renderPdf(file){
+ const b=brief(file),ops=[],escape=s=>text(s,1000).replace(/([\\()])/g,'\\$1');
+ function line(value,x,y,size=11,bold=false,color='0.12 0.16 0.23'){
+  if(y<34||y>765)throw Error('Single-page call brief exceeded its layout.');
+  ops.push(`${color} rg BT /${bold?'F2':'F1'} ${size} Tf 1 0 0 1 ${x} ${y} Tm (${escape(value)}) Tj ET`);
+ }
+ function wrap(value,x,y,{size=10.5,max=3,width=520,bold=false}={}){
+  const limit=Math.floor(width/(size*0.6)),words=text(value,2000).split(' '),rows=[];let row='';
+  for(let word of words){while(word.length>limit){if(row){rows.push(row);row='';}rows.push(word.slice(0,limit));word=word.slice(limit);}if((row?row.length+1:0)+word.length>limit){rows.push(row);row='';}row+=(row?' ':'')+word;}
+  if(row)rows.push(row);if(rows.length>max){rows.length=max;rows[max-1]=rows[max-1].slice(0,limit-3)+'...';}
+  for(const [i,r]of rows.entries())line(r,x,y-i*14,size,bold);return y-rows.length*14;
+ }
+ function heading(value,y){line(value,46,y,12,true);ops.push(`0.8 0.84 0.89 RG 0.6 w 46 ${y-7} m 566 ${y-7} l S`);}
+ ops.push('0.96 0.97 0.99 rg 0 0 612 792 re f');
+ line('MY AI PA | '+b.title,46,749,18,true,b.title==='CALL PROBLEM'?'0.65 0.12 0.15':'0.12 0.25 0.4');
+ line(b.reference,46,727,9);if(b.synthetic)line('SYNTHETIC EXAMPLE - NO REAL CALL OR MESSAGE',46,710,9,true);
+ wrap(b.summary,46,687,{size:11,max:2});
+ heading('WHAT WORKED - AND WHY',642);
+ let y=619;for(const item of b.worked)y=wrap('- '+item,46,y,{max:1})-3;
+ heading('WHAT WENT WRONG / NEEDS CHECKING',558);
+ y=535;
+ for(const issue of b.issues){
+  line((issue.status==='fail'?'PROBLEM: ':issue.status==='review'?'CHECK: ':'UNKNOWN: ')+text(issue.title,58),46,y,11,true);
+  y=wrap(issue.evidence,46,y-17,{size:10,max:2});
+  y=wrap('Why: '+issue.why,46,y-1,{size:10,max:2});
+  line(text(issue.code,76),46,y-1,8.5,false,'0.35 0.39 0.45');y-=24;
+ }
+ if(!b.issues.length)wrap('No rule-based problems were found in the available record.',46,y,{max:2});
+ if(b.remaining)line(`${b.remaining} other flag(s) are in the full audit file.`,46,239,9);
+ heading('SAVED VALUES AND TEXTS',219);
+ wrap(b.saved,46,197,{size:10,max:3});wrap(b.texts,46,151,{size:10,max:2});
+ heading('WHAT TO CHECK NEXT',108);
+ wrap(b.issues[0]?.next||'Keep the full record for word testing. Compare future calls with this one.',46,86,{size:10,max:2});
+ line('Full transcript, tool inputs and saved variables: open this call in Calls.',46,48,8.5);
+ line('1 page | Evidence only; no automatic fix or resend | Transcript is not audio proof.',46,35,8);
+ const stream=ops.join('\n'),objects=[
+ '<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+ '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>',
+ '<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>','<< /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold >>',`<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`];
+ let pdf='%PDF-1.4\n',offsets=[0];for(const [i,obj]of objects.entries()){offsets.push(Buffer.byteLength(pdf));pdf+=`${i+1} 0 obj\n${obj}\nendobj\n`;}
+ const xref=Buffer.byteLength(pdf);pdf+=`xref\n0 ${objects.length+1}\n0000000000 65535 f \n`+offsets.slice(1).map(n=>String(n).padStart(10,'0')+' 00000 n \n').join('');
+ pdf+=`trailer\n<< /Size ${objects.length+1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;return Buffer.from(pdf);
+}
+module.exports={brief,renderPdf};

@@ -2,6 +2,8 @@
 // Read-only evidence projection. Never authorizes intake writes or SMS replay.
 const {enqueueTelegramMessageDb}=require('./telegramOutboxRepository');
 const audit=require('./callConversationAudit');
+const pdf=require('./callAuditPdf');
+const pdfTelegram=require('./callAuditTelegram');
 const FIELDS=Object.freeze({name:'Name',requestType:'Request type',jobDetails:'Job description',streetAddress:'Street address',city:'City',message:'Message',preferredStartDate:'Preferred work start',bestCallbackTime:'Callback time',pricingDiscussed:'Pricing discussed',safetyConcern:'Safety concern',callbackNumber:'Callback number'});
 const LIMIT=160;
 const object=v=>v&&typeof v==='object'&&!Array.isArray(v)?v:{};
@@ -61,11 +63,11 @@ async function buildReport(call,options={}){
  return{...report,containsValues:report.containsValues||record.containsValues,audit:record};
 }
 function sendAuditDownload(req,res,call){
- const format=String(req.query.format||'json');if(!['json','markdown'].includes(format))return res.status(400).json({error:'Choose JSON or Markdown.'});
+ const format=String(req.query.format||'json');if(!['json','markdown','pdf'].includes(format))return res.status(400).json({error:'Choose JSON, Markdown or PDF.'});
  const record=audit.exportAudit(call);if(!record)return res.status(404).json({error:'The call audit is not available yet.'});
  res.setHeader('Cache-Control','private, no-store');res.setHeader('X-Content-Type-Options','nosniff');
- res.setHeader('Content-Disposition',`attachment; filename="call-${Number(call.id)}-audit.${format==='json'?'json':'md'}"`);
- res.type(format==='json'?'application/json':'text/markdown');return res.send(format==='json'?JSON.stringify(record,null,2):audit.markdown(record));
+ res.setHeader('Content-Disposition',`attachment; filename="call-${Number(call.id)}-audit.${format==='json'?'json':format==='pdf'?'pdf':'md'}"`);
+ res.type(format==='json'?'application/json':format==='pdf'?'application/pdf':'text/markdown');return res.send(format==='json'?JSON.stringify(record,null,2):format==='pdf'?pdf.renderPdf(record):audit.markdown(record));
 }
 function stripValues(report){return {...report,containsValues:false,valuesExpired:true,events:(report.events||[]).map(({requested,confirmed,...e})=>e),...(report.audit?{audit:audit.stripAudit(report.audit)}:{})};}
 function mergeIntakeReports(old,next,now=Date.now()){
@@ -115,20 +117,49 @@ function telegramNotice(call,adminUrl){
 }
 // The outbox enqueue and permanent per-call marker commit together. Replayed
 // terminal webhooks cannot resend even after old outbox receipts are pruned.
-async function queueReportAlert({prisma,callId,businessId,adminUrl,configured}){
+async function queueReportAlert({prisma,callId,businessId,adminUrl,configured,failureReceipt}){
  if(!configured)return {state:'not_configured'};
  return prisma.$transaction(async tx=>{
   const call=await tx.call.findFirst({where:{id:callId,businessId,externalProvider:'vapi'}});
   if(!call?.toolCallSummary?.intakeReport)return {state:'unavailable'};
-  if(call.toolCallSummary.intakeReport.telegram)return call.toolCallSummary.intakeReport.telegram;
+  const marker=call.toolCallSummary.intakeReport.telegram||{},pendingIds=[];
+  const receiptHash=failureReceipt?pdfTelegram.receiptHash(failureReceipt.MessageSid):'';
+  if(receiptHash&&(!['failed','undelivered'].includes(failureReceipt.MessageStatus)||
+   !(call.toolCallSummary.results||[]).some(r=>/^send_call_summaries_/i.test(r.name||'')&&['owner','customer'].some(leg=>r[leg]?.messageId===failureReceipt.MessageSid))))return {state:'scope_refused'};
+  if(marker.state&&(!receiptHash||marker.pdfReceipts?.[receiptHash]||Object.keys(marker.pdfReceipts||{}).length>=2))return marker;
+  const enriched=(await require('./callNotificationEvidence').enrichNotificationEvidence(tx,[call]))[0];
+  const record=audit.exportAudit(enriched),needsPdf=Boolean(record&&(receiptHash||record.findings.some(f=>['fail','review','unknown'].includes(f.status))));
+  if(receiptHash&&!needsPdf)return marker;
   const notice=telegramNotice(call,adminUrl);
-  const summary={...call.toolCallSummary,intakeReport:{...call.toolCallSummary.intakeReport,telegram:{state:'queued'}}};
+  if(!marker.state){const queued=await enqueueTelegramMessageDb(tx,notice);
+   if(!queued.queued&&!queued.duplicate)throw Object.assign(Error('Post-call Telegram report could not be queued.'),{code:'POSTCALL_REPORT_QUEUE_FULL'});
+   if(queued.queued)pendingIds.push(queued.id);
+  }
+  const telegram={...marker,state:'queued'};
+  if(needsPdf&&(receiptHash||!marker.pdf)){
+   const queued=await enqueueTelegramMessageDb(tx,{dedupeKey:pdfTelegram.dedupeKey(businessId,callId,receiptHash),
+    text:`${pdfTelegram.HEADER}\nBusiness ID: ${businessId}\nCall: #${callId}\n${receiptHash?'Receipt key: '+receiptHash+'\n':''}One-page call check: what worked, what needs fixing, and why.\nNext: Download the attached PDF; open Calls for the full evidence.`,adminUrl,buttonText:'Open call evidence'});
+   if(!queued.queued&&!queued.duplicate)throw Object.assign(Error('Post-call PDF could not be queued.'),{code:'POSTCALL_REPORT_QUEUE_FULL'});
+   const pdfMarker={format:pdfTelegram.FORMAT,outboxId:queued.id,businessId,deliveryState:'pending'};
+   if(receiptHash)telegram.pdfReceipts={...marker.pdfReceipts,[receiptHash]:pdfMarker};else telegram.pdf=pdfMarker;
+   if(queued.queued)pendingIds.push(queued.id);
+  }
+  const summary={...call.toolCallSummary,intakeReport:{...call.toolCallSummary.intakeReport,telegram}};
   const changed=await tx.call.updateMany({where:{id:callId,businessId,toolCallSummary:{equals:call.toolCallSummary}},data:{toolCallSummary:summary}});
   if(changed.count!==1)throw Object.assign(Error('Post-call report changed before alert could be queued.'),{code:'POSTCALL_REPORT_CONFLICT'});
-  const queued=await enqueueTelegramMessageDb(tx,notice);
-  if(!queued.queued&&!queued.duplicate)throw Object.assign(Error('Post-call Telegram report could not be queued.'),{code:'POSTCALL_REPORT_QUEUE_FULL'});
-  return {state:'queued'};
+  return {state:'queued',pendingIds};
  },{maxWait:1000,timeout:5000});
+}
+async function queueReceiptFailureReports({prisma,receipt,configured,adminUrl}){
+ if(!configured||!['failed','undelivered'].includes(String(receipt?.MessageStatus||'').toLowerCase())||!/^(?:SM|MM)[a-f0-9]{32}$/i.test(receipt?.MessageSid||''))return[];
+ const rows=await prisma.call.findMany({where:{externalProvider:'vapi',endedAt:{not:null},OR:['owner','customer'].map(leg=>({toolCallSummary:{path:['results'],array_contains:[{[leg]:{messageId:receipt.MessageSid}}]}}))},take:10});
+ const alerts=[];for(const call of rows)if(call.toolCallSummary?.intakeReport?.telegram)
+  alerts.push(await queueReportAlert({prisma,callId:call.id,businessId:call.businessId,configured,adminUrl,failureReceipt:receipt}));
+ return alerts;
+}
+async function deliverQueuedReports({prisma,alert,token,chatId,fetchImpl}){
+ if(!alert?.pendingIds?.length)return {skipped:true};
+ return require('./telegramOutboxRepository').processTelegramOutboxDb(prisma,{token,chatId,fetchImpl,itemIds:alert.pendingIds,maxBatch:alert.pendingIds.length});
 }
 async function redactExpiredReports({prisma,now=Date.now()}){
  await audit.cleanupJournals({prisma,now});
@@ -139,5 +170,5 @@ async function redactExpiredReports({prisma,now=Date.now()}){
   const updated=await prisma.call.updateMany({where:{id:row.id,toolCallSummary:{equals:row.toolCallSummary}},data:{toolCallSummary:{...row.toolCallSummary,intakeReport:stripValues(report)}}});count+=updated.count;}
  return count;
 }
-module.exports={FIELDS,buildIntakeReport,buildReport,mergeIntakeReports,projectIntakeReport,queueReportAlert,redactExpiredReports,stripValues,telegramNotice,sendAuditDownload,
+module.exports={FIELDS,buildIntakeReport,buildReport,mergeIntakeReports,projectIntakeReport,queueReportAlert,queueReceiptFailureReports,deliverQueuedReports,redactExpiredReports,stripValues,telegramNotice,sendAuditDownload,
  captureExchange:audit.captureExchange,exportAudit:audit.exportAudit,renderAuditMarkdown:audit.markdown};

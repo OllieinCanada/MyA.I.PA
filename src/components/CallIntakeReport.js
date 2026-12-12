@@ -8,11 +8,11 @@ export default function CallIntakeReport({report,downloadPaths,callId}) {
   async function download(format){
     setBusy(true);setError('');
     try{
-      const path=downloadPaths?.[format];if(!/^\/api\/(?:admin|customer\/dashboard)\/calls\/\d+\/audit\?format=(?:json|markdown)$/.test(path||''))throw Error('The audit download is unavailable.');
+      const path=downloadPaths?.[format];if(!/^\/api\/(?:admin|customer\/dashboard)\/calls\/\d+\/audit\?format=(?:json|markdown|pdf)$/.test(path||''))throw Error('The audit download is unavailable.');
       const response=await fetch(API_BASE+path,{credentials:'include',cache:'no-store'});
       if(!response.ok)throw Error('The audit could not be downloaded. Sign in again or refresh the call.');
       const url=URL.createObjectURL(await response.blob()),link=document.createElement('a');
-      link.href=url;link.download=`call-${callId}-audit.${format==='json'?'json':'md'}`;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),0);
+      link.href=url;link.download=`call-${callId}-audit.${format==='json'?'json':format==='pdf'?'pdf':'md'}`;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),0);
     }catch(e){setError(e.message);}finally{setBusy(false);}
   }
   if(!report)return null;
@@ -22,7 +22,7 @@ export default function CallIntakeReport({report,downloadPaths,callId}) {
       <h4>Conversation audit: {({needs_attention:'needs attention',needs_review:'needs review',evidence_incomplete:'evidence incomplete',checks_passed:'recorded checks passed'})[report.audit.status]||'awaiting evidence'}</h4>
       <p>{report.audit.spokenEvents} transcript events · {report.audit.backendExchanges} original tool exchanges. Flags use the recorded evidence; unclear cases need review.</p>
       {(report.audit.findings||[]).some(f=>f.status!=='pass')?<ul>{report.audit.findings.filter(f=>f.status!=='pass').map((f,i)=><li key={`${f.code}-${i}`}><strong>{f.code}</strong> ({f.status}): {f.why}</li>)}</ul>:null}
-      {downloadPaths?<div className="call-audit-downloads"><button type="button" disabled={busy} onClick={()=>download('markdown')}>Download readable audit</button><button type="button" disabled={busy} onClick={()=>download('json')}>Download JSON for word testing</button></div>:null}
+      {downloadPaths?<div className="call-audit-downloads"><button type="button" disabled={busy} onClick={()=>download('markdown')}>Download readable audit</button><button type="button" disabled={busy} onClick={()=>download('json')}>Download JSON for word testing</button>{downloadPaths.pdf?<button type="button" disabled={busy} onClick={()=>download('pdf')}>Download 1-page PDF</button>:null}</div>:null}
       {error?<p role="alert">{error}</p>:null}
     </div>:null}
     <p>Generated {time(report.generatedAt)}. {report.updatedAt&&report.updatedAt!==report.generatedAt?`Updated ${time(report.updatedAt)}. `:''}{report.coverage}</p>

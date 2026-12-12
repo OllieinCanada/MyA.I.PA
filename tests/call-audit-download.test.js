@@ -28,6 +28,7 @@ test('admin JSON and readable exports are explicit attachments with private no-s
   const response=await fetch(f.base+'/api/admin/calls/11/audit?format=json',{headers:{cookie:'admin=synthetic'}});assert.equal(response.status,200);assert.match(response.headers.get('content-disposition'),/attachment.*call-11-audit.json/);assert.equal(response.headers.get('cache-control'),'private, no-store');
   const file=await response.json();assert.equal(file.savedRecords.lead.summary,'Private audit value');assert.equal(file.providerEvents[0].text,'Private audit value');assert.ok(file.findings.some(x=>x.code==='TEXT_DELIVERY_UNVERIFIED'));
   const md=await fetch(f.base+'/api/admin/calls/11/audit?format=markdown',{headers:{cookie:'admin=synthetic'}});assert.match(md.headers.get('content-disposition'),/audit.md/);assert.match(await md.text(),/Spoken exchange/);
+  const pdf=await fetch(f.base+'/api/admin/calls/11/audit?format=pdf',{headers:{cookie:'admin=synthetic'}});assert.equal(pdf.status,200);assert.match(pdf.headers.get('content-type'),/application\/pdf/);assert.match(pdf.headers.get('content-disposition'),/audit.pdf/);assert.match(Buffer.from(await pdf.arrayBuffer()).toString(),/^%PDF-1.4/);
   assert.equal((await fetch(f.base+'/api/admin/calls/11/audit?format=html',{headers:{cookie:'admin=synthetic'}})).status,400);
  }finally{await f.close();}
 });
@@ -35,6 +36,7 @@ test('customer can download only its visible call and the database read is tenan
  const f=await fixture();try{
   assert.equal((await fetch(f.base+'/api/customer/dashboard/calls/11/audit',{headers:{cookie:'customer=synthetic'}})).status,200);assert.equal(JSON.stringify(f.reads[0]),JSON.stringify({id:11,businessId:7}));
   assert.equal((await fetch(f.base+'/api/customer/dashboard/calls/12/audit',{headers:{cookie:'customer=synthetic'}})).status,404);
+  assert.equal((await fetch(f.base+'/api/customer/dashboard/calls/12/audit?format=pdf',{headers:{cookie:'customer=synthetic'}})).status,404);
   f.rows.get(11).businessId=8;assert.equal((await fetch(f.base+'/api/customer/dashboard/calls/11/audit',{headers:{cookie:'customer=synthetic'}})).status,404,'Concurrent tenant reassignment cannot bypass the scoped DB read');
  }finally{await f.close();}
 });

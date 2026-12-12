@@ -300,6 +300,9 @@ function failureKind({ response, body, error }) {
 }
 
 async function postTelegramItem(item, { token, chatId, fetchImpl }) {
+  const document=item.document;
+  if(document&&(!Buffer.isBuffer(document.buffer)||document.buffer.length>256*1024||!document.buffer.subarray(0,8).toString().startsWith('%PDF-1.')||!/^call-\d+-issue\.pdf$/.test(document.filename)))
+    return {success:false,retry:false,code:'call_pdf_invalid',status:null,retryAfter:0};
   const body = {
     chat_id: chatId,
     text: item.text,
@@ -315,16 +318,22 @@ async function postTelegramItem(item, { token, chatId, fetchImpl }) {
   let response;
   let data = {};
   try {
-    response = await fetchImpl(`https://api.telegram.org/bot${token}/sendPhoto`, noticeRequest(body.text, {
-      chatId, replyMarkup: body.reply_markup,
-    }));
+    let request;
+    if(document){
+      const form=new FormData();form.append('chat_id',String(chatId));form.append('caption',String(body.text).slice(0,950));
+      form.append('document',new Blob([document.buffer],{type:'application/pdf'}),document.filename);
+      if(body.reply_markup)form.append('reply_markup',JSON.stringify(body.reply_markup));
+      request={method:'POST',body:form,signal:AbortSignal.timeout(7_000)};
+    }else request=noticeRequest(body.text,{chatId,replyMarkup:body.reply_markup});
+    response = await fetchImpl(`https://api.telegram.org/bot${token}/${document?'sendDocument':'sendPhoto'}`,request);
     data = await response.json().catch(() => ({}));
   } catch (error) {
-    return { success: false, ...failureKind({ error }) };
+    return document?{success:false,retry:false,code:'call_pdf_outcome_unconfirmed',status:null,retryAfter:0}:{ success: false, ...failureKind({ error }) };
   }
   if (response.ok && data?.ok === true) {
     const providerMessageId = Number(data?.result?.message_id);
-    if (Number.isSafeInteger(providerMessageId) && providerMessageId > 0) {
+    if (Number.isSafeInteger(providerMessageId) && providerMessageId > 0 && (!document ||
+      ((String(data.result?.chat?.id)===String(chatId)||(/^@[a-z0-9_]+$/i.test(String(chatId))&&String(data.result?.chat?.username||'').toLowerCase()===String(chatId).slice(1).toLowerCase()))&&typeof data.result?.document?.file_id==='string'&&data.result.document.file_id.length>0))) {
       return {
         success: true,
         status: Number(response.status) || 200,
@@ -333,13 +342,15 @@ async function postTelegramItem(item, { token, chatId, fetchImpl }) {
     }
     return {
       success: false,
-      retry: true,
+      retry: !document,
       code: "telegram_message_id_missing",
       status: Number(response.status) || 200,
       retryAfter: 0,
     };
   }
-  return { success: false, ...failureKind({ response, body: data }) };
+  const failure=failureKind({response,body:data});
+  if(document&&!(response.status>=400&&response.status<500&&data?.ok===false))return{success:false,retry:false,code:'call_pdf_outcome_unconfirmed',status:Number(response.status)||null,retryAfter:0};
+  return { success: false, ...failure };
 }
 
 async function mutateItem(filePath, itemId, mutation) {

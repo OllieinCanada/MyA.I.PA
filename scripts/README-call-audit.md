@@ -1,9 +1,16 @@
 # Automatic call audit and word-testing records
 
 Every saved end-of-call report includes a conversation audit. Call details show
-its findings and provide authenticated JSON and Markdown downloads. The existing
-configured Telegram channel gets one metadata-only alert with the call ID,
-assessment and flag codes. Caller words and values stay in protected call files.
+its findings and provide authenticated JSON, Markdown and one-page PDF downloads.
+The configured Telegram channel gets the report-ready alert. When evidence shows
+a failure, a review item or missing evidence, it also gets a downloadable **one-page
+PDF**. The PDF uses simple language: what worked and why, the three most useful
+problems, the relevant caller words/tool fields, saved values, text outcomes and
+the next diagnostic check. It distinguishes a confirmed problem from a review
+item or an unknown outcome. Full records remain in the protected JSON/Markdown.
+The attachment deliberately includes only a small diagnostic excerpt; email and
+phone numbers and credentials are hidden. Other transcript details may still be
+private, so send only to the existing configured owner operations chat.
 Historical sync enriches evidence without sending another alert or replaying a
 tool. No external model or provider is called to score a report.
 
@@ -45,6 +52,33 @@ file and extract reusable cases, run:
 ```sh
 npm run audit:call -- --input call-11-audit.json --output assessment.json --cases-output word-cases.json
 ```
+
+Add `--pdf-output call-11-issue.pdf` to generate the same one-page brief offline.
+The PDF is a fixed single Letter page with bounded 10-point-or-larger body text.
+Long records show a count of additional flags and point to the full audit. It
+uses standard embedded PDF text commands, with no browser, extra dependency,
+JavaScript, external links, model request or network call to render it.
+
+## Telegram PDF delivery
+
+Live end-of-call ingestion queues the normal alert and conditional PDF atomically
+with permanent Call markers. It starts a background drain of only those new
+outbox IDs, without waiting for the minute timer or delaying the saved call on a
+Telegram network request. The existing scheduled outbox remains the recovery
+path. A later authenticated failed/undelivered text receipt can queue one updated
+PDF for that message, even if the initial PDF was already sent. Receipt alerts
+require a matching saved notification SID and a prior live call-report marker;
+historical calls do not become enrolled by old receipt replay. There are at most
+two late-receipt PDFs per call, and receipt replay cannot duplicate them.
+
+Delivery uses Telegram `sendDocument` with PDF bytes, not an unauthenticated file
+URL. It re-reads the business-scoped Call and current messaging receipts. The Call
+marker binds business, outbox ID and dedupe hash, and is fenced before transmission.
+Acceptance requires a message ID, document file ID and the expected chat ID.
+Explicit provider refusals can retry under normal backoff. A timeout, lost reply,
+ambiguous response or interrupted transmission stays unconfirmed and is not
+automatically repeated. A queued file is not proof it reached Telegram; a Telegram
+acceptance is not proof the owner opened it. It remains downloadable in call details.
 
 The command reads local files only. It does not replay a call, invoke an intake
 tool, contact an AI model or send notifications. Outputs are private files. Real
