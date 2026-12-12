@@ -47,6 +47,7 @@ function createFixture({ count = 1, policy = {}, unoptimizedControl = false, wri
     },
     require: name => {
       if (name === './confirmedCallRequest') return { reconcileConfirmedRequest: reconcileRequest };
+      if (name === './controlledCallRuntime') return require('../../server/controlledCallRuntime');
       assert.equal(name, './callPersistence', 'Closed application import map');
       return { resolveCallRecord: async (_, identity) => {
         counts.reads++;
