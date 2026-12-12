@@ -21,9 +21,16 @@ const binding=call=>hash([call.id,call.assistantId,call.phoneNumberId,call.custo
 const code=x=>typeof x==='string'&&/^[a-zA-Z0-9_:-]{1,180}$/.test(x)?x:'';
 const endingCode=x=>typeof x==='string'&&/^[a-zA-Z0-9_.:-]{1,180}$/.test(x)?x:'';
 const setupFailed=x=>/^(?:assistant-request-(?:failed|returned-(?:error|unspeakable-error|invalid-assistant|no-assistant))|call\.ending\.hook-executed-(?:say|transfer))$/.test(x||'');
-function endingEvidence(previous,reason,reportedSetupFailure){
+const replyFailed=x=>x==='call.in-progress.error-providerfault-custom-llm-llm-failed';
+function endingEvidence(previous,reason,reportedSetupFailure,reportedReplyFailure){
  const current=endingCode(reason)||endingCode(previous?.reason),failure=setupFailed(reportedSetupFailure)?reportedSetupFailure:setupFailed(current)?current:endingCode(previous?.setupFailureReason);
- return {reason:current||null,setupFailureReason:setupFailed(failure)?failure:null};
+ const reply=replyFailed(reportedReplyFailure)?reportedReplyFailure:replyFailed(current)?current:previous?.replyFailureReason;
+ return {reason:current||null,setupFailureReason:setupFailed(failure)?failure:null,...(replyFailed(reply)?{replyFailureReason:reply}:{})};
+}
+function replyFinding(audit){
+ return replyFailed(audit.callEnding?.replyFailureReason)?{code:'CONTROLLED_REPLY_FAILED',objective:'evidence_coverage',status:'fail',
+  why:'The provider reports a custom-LLM reply failure after the call connected. This is a failed conversation, even when no tool was rejected. The precise backend cause, unsaved answers and unattempted text delivery are not established by this ending code.',
+  evidence:(audit.providerEvents||[]).filter(e=>e.kind==='speech').slice(-2).map(e=>e.id)}:null;
 }
 function setupFinding(audit){
  const reason=audit.callEnding?.setupFailureReason;
@@ -165,6 +172,10 @@ function questionKeys(text){
 function findings(audit,notifications){
  const out=[],add=(code,objective,status,why,evidence)=>out.push({code,objective,status,why,evidence});
  const setup=setupFinding(audit);if(setup)out.push(setup);
+ const reply=replyFinding(audit);if(reply){out.push(reply);
+  if(!(audit.captures||[]).some(c=>c.source==='controlled_runtime'&&/^(?:controlled_|notification_)/.test(c.handlerFailure?.code||'')))
+   add('CONTROLLED_FAILURE_DETAIL_UNAVAILABLE','evidence_coverage','unknown','The provider ending identifies a failed reply, but no matched backend failure response was retained in this audit. The precise cause remains unproven.',[]);
+ }
  const speech=audit.providerEvents.filter(e=>e.kind==='speech'),turns=[];
  for(const e of speech){const previous=turns.at(-1);if(previous?.role==='assistant'&&e.role==='assistant'){previous.text+=' '+e.text;previous.ids.push(e.id);}else turns.push({...e,ids:[e.id]});}
  for(const [i,turn]of turns.entries())if(turn.role==='assistant'){
@@ -290,7 +301,7 @@ function mergeAudits(old,next){
  const merge=(a,b)=>[...new Map([...(a||[]),...(b||[])].map(e=>[e.id||e.hash,e])).values()];
  const choseNext=next.providerEvents?.length>=old.providerEvents?.length;
  const result={...old,...next,generatedAt:old.generatedAt,providerEvents:[...(choseNext?next.providerEvents:old.providerEvents)],
-  callEnding:endingEvidence(old.callEnding,next.callEnding?.reason,next.callEnding?.setupFailureReason),
+  callEnding:endingEvidence(old.callEnding,next.callEnding?.reason,next.callEnding?.setupFailureReason,next.callEnding?.replyFailureReason),
   captures:merge(old.captures,next.captures).slice(-MAX_STEPS),frames:merge(old.frames,next.frames),plainTranscript:next.plainTranscript||old.plainTranscript,
   truncated:old.truncated||next.truncated,coverage:{...next.coverage,backendInputs:old.captures?.length||next.captures?.length?'captured':'unavailable'}};
  if(!choseNext)result.permissionObservation=old.permissionObservation;
@@ -314,6 +325,7 @@ function exportAudit(call,{now=Date.now()}={}){
  audit={...audit,callEnding:endingEvidence(audit.callEnding,call.endedReason)};
  const notifications=call.notificationEvidence||null,flags=expired?[...(audit.findings||[])]:findings(audit,notifications),state={clipped:false,redacted:0};
  if(expired&&!flags.some(f=>f.code==='ASSISTANT_SETUP_FAILED')){const setup=setupFinding(audit);if(setup)flags.push(setup);}
+ if(expired&&!flags.some(f=>f.code==='CONTROLLED_REPLY_FAILED')){const reply=replyFinding(audit);if(reply)flags.push(reply);}
  const leadInScope=!call.lead||call.lead.businessId===call.businessId;
  if(!leadInScope)flags.push({code:'CANONICAL_LEAD_SCOPE_UNPROVEN',objective:'save_evidence',status:'unknown',why:'The linked lead did not prove the same business as this call and is excluded from the export.',evidence:[]});
  const followingSpeech=index=>{if(index<0)return[];const next=audit.providerEvents.slice(index+1),stop=next.findIndex(e=>e.role==='user');return next.slice(0,stop<0?next.length:stop).filter(e=>e.role==='assistant').map(e=>({evidence:e.id,text:e.text,at:e.at}));};

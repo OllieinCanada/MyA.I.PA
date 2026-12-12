@@ -59,3 +59,24 @@ test('only documented assistant-request failures and their fallback handlers are
     assert.equal(file.findings.find(f=>f.code==='ASSISTANT_SETUP_FAILED').status,'fail');
   }
 });
+test('a connected call with a custom reply failure cannot receive an all-clear or be classified as a setup failure', () => {
+  const failed='call.in-progress.error-providerfault-custom-llm-llm-failed';
+  const messages=[{role:'bot',message:'How can I help you today?'},{role:'user',message:'I need a ceiling fan installed.'}];
+  const value=build(failed,messages),file=exported(value,failed);
+  assert.equal(file.assessment.status,'needs_attention');
+  assert.equal(file.findings.find(f=>f.code==='CONTROLLED_REPLY_FAILED').status,'fail');
+  assert.ok(!file.findings.some(f=>f.code==='ASSISTANT_SETUP_FAILED'));
+  assert.equal(file.captures.length,0);assert.equal(file.providerEvents.filter(e=>e.kind==='speech').length,2);
+  const brief=pdf.brief(file);assert.equal(brief.title,'CALL PROBLEM');
+  assert.equal(brief.issues[0].code,'CONTROLLED_REPLY_FAILED');assert.match(brief.issues[0].evidence,/custom-llm-llm-failed/);
+  assert.match(brief.issues[0].transcript.join(' '),/Caller:.*ceiling fan installed/);
+  assert.match(brief.issues[0].transcript[0],/^Agent:/);
+  assert.ok(file.findings.some(f=>f.code==='CONTROLLED_FAILURE_DETAIL_UNAVAILABLE'&&f.status==='unknown'));
+  const bytes=pdf.renderPdf(file).toString('latin1');assert.equal((bytes.match(/\/Type \/Page\b/g)||[]).length,1);
+  assert.match(bytes,/AI stopped after your answer/);
+  const merged=audit.mergeAudits(value,build('call.in-progress.twilio-completed-call',messages));
+  assert.ok(exported(merged,'call.in-progress.twilio-completed-call').findings.some(f=>f.code==='CONTROLLED_REPLY_FAILED'));
+  const expired=audit.stripAudit(value);assert.equal(exported(expired,failed).assessment.status,'needs_attention');
+  assert.deepEqual(exported(expired,failed).providerEvents,[]);
+  assert.ok(!exported(build('customer-ended-call',messages),'customer-ended-call').findings.some(f=>f.code==='CONTROLLED_REPLY_FAILED'));
+});

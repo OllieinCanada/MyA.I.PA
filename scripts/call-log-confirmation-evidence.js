@@ -5,17 +5,40 @@ const { conversation } = require('../server/callForensics');
 const { allowedAsset, publicAssetTarget, readPinnedAsset, assetUrlMetadata } = require('./public-provider-asset');
 const LIMIT = 20 * 1024 * 1024;
 function projectEntries(entries, call) {
-  const snapshots = [], seen = new Set();
+  const snapshots = [], seen = new Set(), controllerErrors = [], controllerRequests = [], diagnostics = new Set();
   let visited = 0, limited = false;
-  function visit(value, depth) {
+  function diagnostic(target, value) {
+    const key = JSON.stringify(value);
+    if (diagnostics.has(key)) return;
+    diagnostics.add(key);
+    if (target.length < 12) target.push(value); else limited = true;
+  }
+  function visit(value, depth, parentStatus = null) {
     if (++visited > 100000 || depth > 16) { limited = true; return; }
     if (typeof value === 'string') {
       if (value.length <= 1000000 && /^[\s]*[\[{]/.test(value)) {
-        try { visit(JSON.parse(value), depth + 1); } catch { /* Non-JSON log text. */ }
+        try { visit(JSON.parse(value), depth + 1, parentStatus); } catch { /* Non-JSON log text. */ }
       }
       return;
     }
     if (!value || typeof value !== 'object') return;
+    if (value.call?.id && value.call.id !== call.id) return;
+    const status = [value.statusCode, value.httpStatus, value.status, parentStatus]
+      .find(x => Number.isInteger(x) && x >= 100 && x <= 599) ?? null;
+    if (/^(?:controlled_[a-z_]{1,100}|notification_[a-z_]{1,100}|VAPI_BUSINESS_ROUTE_[A-Z_]{1,100})$/.test(value.code || '')) {
+      diagnostic(controllerErrors, {source:'linked_provider_log', code:value.code, httpStatus:status,
+        backendReceiptProven:false});
+    }
+    if (value.model === 'myaipa-controlled-v1' && value.call?.id === call.id && Array.isArray(value.messages)) {
+      diagnostic(controllerRequests, {source:'linked_provider_log', exactCall:true,
+        assistantIdPresent:typeof value.call.assistantId === 'string', assistantIdMatches:value.call.assistantId === call.assistantId && Boolean(call.assistantId),
+        phoneNumberIdPresent:typeof value.call.phoneNumberId === 'string', phoneNumberIdMatches:value.call.phoneNumberId === call.phoneNumberId && Boolean(call.phoneNumberId),
+        topLevelPhonePresent:Boolean(value.phoneNumber), topLevelCustomerPresent:Boolean(value.customer),
+        timestampKind:value.timestamp == null ? 'absent' : typeof value.timestamp,
+        messageCount:value.messages.length,
+        lastRole:['system','assistant','bot','user','tool'].includes(value.messages.at(-1)?.role) ? value.messages.at(-1).role : 'other',
+        backendReceiptProven:false});
+    }
     if (value.type === 'tool-calls' && value.call?.id === call.id
       && value.call.assistantId === call.assistantId && value.call.phoneNumberId === call.phoneNumberId) {
       const projected = conversation(value.artifact?.messages);
@@ -40,14 +63,14 @@ function projectEntries(entries, call) {
     }
     for (const [key, child] of Object.entries(value)) {
       // Never inspect credentials or unrelated assistant/system configuration.
-      if (['headers','authorization','cookie','server','assistant','system','environmentVariables'].includes(key)) continue;
+      if (/^(?:headers|authorization|cookie|server|assistant|system|environmentVariables|apiKey|token|password|secret|credentials?)$/i.test(key)) continue;
       if (visited > 100000) { limited = true; break; }
-      visit(child, depth + 1);
+      visit(child, depth + 1, status);
     }
   }
   for (const entry of entries) visit(entry, 0);
   return { status: snapshots.length ? 'snapshots_found' : 'no_exact_tool_envelope_found',
-    snapshots, traversalLimited: limited,
+    snapshots, controllerErrors, controllerRequests, traversalLimited: limited,
     // A pipeline log is not proof of HTTP delivery or backend receipt.
     backendReceiptProven: false };
 }

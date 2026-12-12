@@ -35,6 +35,14 @@ test('a problem queues metadata, one PDF and a full record; replay cannot duplic
  f.rows.clear();await reports.queueReportAlert(f.args());assert.equal(f.rows.size,0);
  const clean=fixture({clean:true});await reports.queueReportAlert(clean.args());assert.equal(clean.rows.size,1);assert.equal(clean.call.toolCallSummary.intakeReport.telegram.pdf,undefined);
 });
+test('a failed custom reply queues the PDF and full record even when no intake tool was rejected',async()=>{
+ const f=fixture({clean:true});f.call.status='FAILED';f.call.endedReason='call.in-progress.error-providerfault-custom-llm-llm-failed';
+ assert.equal(audit.exportAudit(f.call).assessment.status,'needs_attention');
+ await reports.queueReportAlert(f.args());assert.equal(f.rows.size,3);
+ assert.equal(f.call.toolCallSummary.intakeReport.telegram.pdf.deliveryState,'pending');
+ assert.equal(f.call.toolCallSummary.intakeReport.telegram.record.deliveryState,'pending');
+ f.rows.clear();await reports.queueReportAlert(f.args());assert.equal(f.rows.size,0);
+});
 test('outbox claims serialize concurrent sends; the attachment is an actual PDF accepted for the configured chat',async()=>{
  const f=fixture();await reports.queueReportAlert(f.args());const sends=[];
  const fetchImpl=async(url,request)=>{sends.push(url);if(url.endsWith('/sendDocument')){
