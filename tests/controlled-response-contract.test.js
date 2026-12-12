@@ -12,6 +12,8 @@ function setup() {
   const options = {webhookUrl: 'https://api.example.invalid/api/webhooks/voice', webhookSecret: 'synthetic-only'};
   const patch = newSignupAutomaticPatch({...options, assistant, aiNumber: '+19055550100'});
   const gate = {assistantId: assistant.id, assistantSnapshot: {...assistant, ...patch}};
+  gate.assistantSnapshot.model.toolIds = ['synthetic-shared-legacy-end-call'];
+  gate.assistantSnapshot.model.toolRefs = [{toolId:'synthetic-shared-legacy-end-call',version:1}];
   return {gate, options};
 }
 for (const kind of ['saved', 'transient', 'inherited-legacy-overrides']) test('controlled ' + kind + ' response follows the published provider contract', () => {

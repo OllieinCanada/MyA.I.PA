@@ -43,6 +43,9 @@ function responseFor({response, gate, webhookUrl, webhookSecret, env = process.e
     headers: {'x-vapi-secret': webhookSecret}, timeoutSeconds: 20};
   // Never retain an old provider credential/header, schema or model tuning.
   for (const key of ['temperature', 'maxTokens', 'numFastTurns', 'apiKey', 'credentialId', 'extraBody']) delete model[key];
+  // Saved agents can reference a shared legacy endCall tool. Explicit empty
+  // arrays clear inherited references so this controller owns one closing action.
+  model.toolIds = []; model.toolRefs = [];
   const overrides = {...(response.assistantOverrides || {}), model, modelOutputInMessagesEnabled: true,
     serverMessages: marked.serverMessages, endCallPhrases: [], endCallMessage: CLOSING};
   // AssistantOverrides has no endCallFunctionEnabled field. Native endCall is

@@ -155,7 +155,7 @@ for(const withTools of [false,true])for(const paid of [false,true])test('verifie
  const record={...signup,...{businessId:TARGET.businessId,vapiAssistantId:TARGET.assistantId,vapiPhoneNumberId:TARGET.phoneNumberId},signupAttemptId:'synthetic-testone-route',subscriptionStatus:paid?'active':'trialing'};
  __test.upsertSignupDashboardRecord(record);
  const send=structuredClone(require('../server/compositeCallNotifications').getVapiCompositeToolDefinition());send.function.name='send_call_summaries_auto_6636_1f3e13e8_v1';
- const snapshot={maxDurationSeconds:300,voice:{provider:'vapi',voiceId:'existing-fixture'},model:{provider:'openai',model:'gpt-4o',messages:[{role:'system',content}],tools:withTools?[send,require('../server/testoneRequestRecord').quietToolDefinition()]:[]}};
+ const snapshot={maxDurationSeconds:300,voice:{provider:'vapi',voiceId:'existing-fixture'},model:{provider:'openai',model:'gpt-4o',messages:[{role:'system',content}],toolIds:['synthetic-shared-legacy-end-call'],toolRefs:[{toolId:'synthetic-shared-legacy-end-call',version:1}],tools:withTools?[send,require('../server/testoneRequestRecord').quietToolDefinition()]:[]}};
  const targetGate={...gate,...TARGET,signupAttemptId:record.signupAttemptId,assistantSnapshot:snapshot};
  rows.clear();rows.set('trial-voice-gate:phone-id:'+TARGET.phoneNumberId,clone(targetGate));rows.set(keys[1],clone(targetGate));
  const response=await fetch(`${base}/api/webhooks/voice`,{method:'POST',headers:{'content-type':'application/json','x-vapi-secret':'synthetic-voice-route-secret'},body:JSON.stringify({message:{type:'assistant-request',call:{id:'synthetic-testone-saved-'+paid,phoneNumberId:TARGET.phoneNumberId,customer:{number:'+15555550102'}}}})});

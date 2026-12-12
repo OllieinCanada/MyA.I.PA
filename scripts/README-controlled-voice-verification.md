@@ -10,6 +10,8 @@ validator for every referenced provider configuration or proof of live acceptanc
 The controlled response omits the unsupported `endCallFunctionEnabled` override,
 including when inherited from an older response. Its existing native endCall
 tool and one blocking goodbye remain. Saved assistant settings are not rewritten.
+Explicit empty `toolIds` and `toolRefs` prevent a saved legacy endCall reference
+from being combined with that native tool on the controlled call.
 
 After an approved deployment, inspect a new inbound call with:
 

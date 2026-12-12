@@ -34,6 +34,8 @@ function assertControlledResponse(response) {
   const model = response.assistantOverrides.model;
   check(model, schemas.CustomLLMModel, 'custom-llm');
   assert.equal(model.provider, 'custom-llm');
+  assert.deepEqual(model.toolIds, [], 'No inherited legacy endCall IDs');
+  assert.deepEqual(model.toolRefs, [], 'No pinned legacy tools may override the native closing action');
   const end = model.tools.filter(tool => tool.type === 'endCall');
   assert.equal(end.length, 1);
   check(end[0], schemas.CreateEndCallToolDTO, 'endCall');
