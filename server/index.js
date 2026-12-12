@@ -3595,6 +3595,8 @@ async function upsertVapiCall(fullCall, store, { skipUnchanged = false } = {}) {
   const recordingConsent = getVapiRecordingConsent(fullCall);
   const toolCalls = summarizeVapiToolCalls(fullCall);
   const toolResults = summarizeVapiToolResults(fullCall);
+  const controlledNotification = await require('./controlledCallRuntime').notificationResultFor({prisma,call:fullCall,businessId}).catch(()=>null);
+  if (controlledNotification && !toolResults.some(r=>r.toolCallId===controlledNotification.toolCallId)) toolResults.push(controlledNotification);
   const artifactMessages = getVapiCustomerSafeMessages(fullCall);
   const artifactBasis = endedAt || startedAt || Date.now();
   const nextDurationSec = getVapiDurationSeconds(fullCall);
@@ -9420,8 +9422,10 @@ async function handleTrialAssistantRequest(message, guard) {
   }
 
   if (guard) { guard.businessId = config.businessId; guard.businessName = signup.businessName; guard.check(); }
+  const controlledResponse = response => require('./controlledConversationPolicy').responseFor({response, gate:config,
+    webhookUrl:TRIAL_USAGE_GATE_WEBHOOK_URL, webhookSecret:getVapiWebhookSecret()});
   const lifecycle = getTrialLifecycle(signup);
-  if (lifecycle.state === "paid") return buildVerifiedTestoneSavedResponse(config) || { assistantId: config.assistantId };
+  if (lifecycle.state === "paid") return controlledResponse(buildVerifiedTestoneSavedResponse(config) || { assistantId: config.assistantId });
   const callId = String(call.id || call.callId || "").trim();
   if (!callId) return { error: "This phone assistant is temporarily unavailable. Please try again later." };
   let decision;
@@ -9456,20 +9460,20 @@ async function handleTrialAssistantRequest(message, guard) {
   }
   if (decision.action === "allow-saved") {
     const adapted = buildVerifiedTestoneSavedResponse(config);
-    if (adapted) return adapted;
-    return { assistantId: config.assistantId };
+    if (adapted) return controlledResponse(adapted);
+    return controlledResponse({ assistantId: config.assistantId });
   }
   if (!config.assistantSnapshot) {
     await releaseTrialCallReservation(callId);
     return { error: "This phone assistant is temporarily unavailable. Please try again later." };
   }
-  return {
+  return controlledResponse({
     assistant: configureTestoneIntakeRecovery(configureTestonePermissionHistory(require('./automaticConfirmationPrompt').refreshAutomaticConfirmationSnapshot(sanitizeTransientAssistant(config.assistantSnapshot, {
       maxDurationSeconds: decision.allowanceSeconds,
       serverUrl: TRIAL_USAGE_GATE_WEBHOOK_URL,
       serverSecret: getVapiWebhookSecret(),
     })),config),config),
-  };
+  });
 }
 
 async function reconcileTrialUsageAfterCall(result) {
@@ -14293,6 +14297,10 @@ app.post(
   })
 );
 
+require('./controlledVoiceRoutes').registerControlledVoice({app, authenticate:requireVapiWebhookKey, prisma,
+  readContext:createAutomaticNotificationContextReader({prisma,readGate:readTrialGateConfiguration,listSignups:listSignupDashboardRecords,resolveBusinessId:resolveBusinessIdForVapiCall,includeControlled:true}),
+  suppressionChecker:phone=>isSmsSuppressed(phone)});
+
 app.post(
   "/api/webhooks/voice",
   requireVapiWebhookKey,
@@ -14303,9 +14311,14 @@ app.post(
     testonePermissionHistory.observe({authenticated:req.vapiWebhookAuthenticated===true,message:vapiMessage});
     require('./testoneTimingHistory').timingHistory.observe({authenticated:req.vapiWebhookAuthenticated===true,message:vapiMessage});
     signupPermissionHistory.observe({authenticated:req.vapiWebhookAuthenticated===true,message:vapiMessage});
+    if (['conversation-update','transcript','transcript[transcriptType="final"]','assistant.speechStarted','speech-update','user-interrupted','provider.failed'].includes(vapiMessage?.type)) {
+      await require('./controlledCallRuntime').observe({prisma, authenticated:req.vapiWebhookAuthenticated===true,message:vapiMessage,
+        readContext:createAutomaticNotificationContextReader({prisma,readGate:readTrialGateConfiguration,listSignups:listSignupDashboardRecords,resolveBusinessId:resolveBusinessIdForVapiCall,includeControlled:true})})
+        .catch(error=>console.warn('[voice:controlled-evidence]',JSON.stringify({code:error.code||'CONTROLLED_EVIDENCE_UNAVAILABLE'})));
+    }
     // Informational events contain no action request. Acknowledge them before
     // legacy business lookup; otherwise every speech update becomes a 422.
-    if (["assistant.started", "conversation-update", "speech-update", "transcript", "model-output"].includes(vapiMessageType)) {
+    if (["assistant.started", "assistant.speechstarted", "conversation-update", "speech-update", "transcript", 'transcript[transcripttype="final"]', "model-output", "user-interrupted", "provider.failed"].includes(vapiMessageType)) {
       return res.json({ ok: true, eventType: vapiMessageType, informational: true });
     }
     if (vapiMessageType === "assistant-request") {

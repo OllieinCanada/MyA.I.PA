@@ -22,6 +22,20 @@ function fixture(n=7){
   patchAssistant:async(id,patch)=>{assert.equal(id,live.id);live={...live,...structuredClone(patch)};},fetchAssistant:async()=>structuredClone(live)};
  return {signup,config,receipt,db,key,options,get live(){return live;},set live(v){live=v;}};
 }
+test('controller context requires the exact signup receipt; legacy contexts keep their old fingerprint',async()=>{
+ const f=fixture();await provisionNewSignupAutomaticNotifications(f.options);
+ const gate={status:'active',businessId:7,assistantId:f.live.id,phoneNumberId:f.signup.vapiPhoneNumberId,phoneNumber:f.signup.twilioPhoneNumber,
+  subscriptionId:f.signup.subscriptionId,signupAttemptId:f.signup.signupAttemptId,assistantSnapshot:f.live};
+ const options={prisma:f.db.db,readGate:async()=>gate,listSignups:()=>[f.signup],resolveBusinessId:async()=>7};
+ const call={id:'fixture-controlled-context',assistantId:f.live.id,phoneNumberId:f.signup.vapiPhoneNumberId,customer:{number:'+19055550999'}};
+ const legacy=await createAutomaticNotificationContextReader(options)(call);
+ assert.equal(Object.hasOwn(legacy,'controlledVoiceEligible'),false);
+ const enriched=await createAutomaticNotificationContextReader({...options,includeControlled:true})(call);
+ assert.equal(enriched.controlledVoiceEligible,true);assert.equal(enriched.controlledSummaryToolName,toolName(f.live.id,f.signup.twilioPhoneNumber));
+ const {controlledVoiceEligible,controlledPolicy,controlledSummaryToolName,...unchanged}=enriched;assert.deepEqual(unchanged,legacy);
+ f.db.rows.set(f.key,{key:f.key,data:{...f.receipt,status:'running'}});
+ assert.equal((await createAutomaticNotificationContextReader({...options,includeControlled:true})(call)).controlledVoiceEligible,undefined);
+});
 test('new setup installs one automatic tool, preserves endCall and business details, and reuses exact configuration',async()=>{
  const f=fixture();let patches=0;const patch=f.options.patchAssistant;f.options.patchAssistant=async(...a)=>{patches++;return patch(...a);};
  const first=await provisionNewSignupAutomaticNotifications(f.options);assert.equal(first.notificationMode,MODE);assert.equal(first.audit.healthy,true);

@@ -25,7 +25,7 @@ function buildIntakeReport(call,{expiresAt=null,now=Date.now()}={}){
   for(const tool of (Array.isArray(row.toolCalls)?row.toolCalls:[]).slice(0,LIMIT)){
    if(!tool||typeof tool!=='object')continue;
    const f=object(tool.function),name=f.name||tool.name,id=tool.id;
-   if(name!=='manage_testone_request'||typeof id!=='string'||id.length>200)continue;
+   if(!['manage_testone_request','manage_controlled_request'].includes(name)||typeof id!=='string'||id.length>200)continue;
    if(requests.size>=LIMIT&&!requests.has(id)){truncated=true;continue;}
    requests.set(id,{args:json(f.arguments??tool.parameters),...stamp(row,call.startedAt)});
   }

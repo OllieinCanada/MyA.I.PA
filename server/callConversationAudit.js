@@ -18,6 +18,7 @@ const object=x=>x&&typeof x==='object'&&!Array.isArray(x)?x:{};
 const keyFor=id=>'call-audit:v1:'+hash(id);
 const binding=call=>hash([call.id,call.assistantId,call.phoneNumberId,call.customer?.number]);
 const code=x=>typeof x==='string'&&/^[a-zA-Z0-9_:-]{1,180}$/.test(x)?x:'';
+const intakeName=name=>['manage_testone_request','manage_controlled_request'].includes(name);
 const parse=x=>{if(typeof x!=='string')return x;try{return JSON.parse(x);}catch{return x;}};
 function scrub(value,state={clipped:false,redacted:0},depth=0){
  if(depth>12){state.clipped=true;return '[depth limit]';}
@@ -92,7 +93,15 @@ async function captureExchange({prisma,authenticated,message,results,businessId,
   if(old&&(old.businessId!==businessId||old.binding!==binding(call)||!Number.isFinite(old.expiresAt)||old.expiresAt<=now))return{state:'scope_refused'};
   let database=null;
   const record=require('./testoneRequestRecord'),{isTargetCall}=require('./testoneTextConsent');
-  if(context&&record.enabled(context,call)&&context.businessId===businessId&&isTargetCall(call)){
+  if(context?.controlledVoiceEligible&&context.businessId===businessId){
+   const controlled=require('./controlledCallRuntime'),row=(await tx.runtimeStore.findUnique({where:{key:controlled.keyFor(call.id)}}))?.data;
+   if(row?.scope===controlled.authority(context,call)&&row.expiresAt>now)
+    database={source:'RuntimeStore controlled intake read',observedAt:new Date().toISOString(),revision:row.revision,
+     fields:scrub(row.fields,state),prepared:scrub(row.prepared,state),fixture:scrub(row.fixtureFlow||null,state),
+     controlState:scrub({version:row.version,expiresAt:row.expiresAt,phase:row.phase,intakeRecoveryMode:true,
+      intakeRecovery:Object.fromEntries(Object.entries(row.attempts||{}).map(([field,attempts])=>[field,{attempts:Math.min(attempts,1),answerAttempts:attempts,paused:row.phase==='closed'}]))},state)};
+  }
+  if(!database&&context&&record.enabled(context,call)&&context.businessId===businessId&&isTargetCall(call)){
    const row=(await tx.runtimeStore.findUnique({where:{key:record.keyFor(call)}}))?.data;
    if(row?.scope===hash([context,call.id,call.customer?.number])&&row.expiresAt>now)
     database={source:'RuntimeStore Testone intake read',observedAt:new Date().toISOString(),revision:row.revision,
@@ -110,7 +119,8 @@ async function captureExchange({prisma,authenticated,message,results,businessId,
     historySources:{primary:Array.isArray(message.artifact?.messages)&&message.artifact.messages.length?'artifact.messages':'messages',artifactCount:Array.isArray(message.artifact?.messages)?message.artifact.messages.length:null,messagesCount:Array.isArray(message.messages)?message.messages.length:null},
     result:response?scrub(parse(response.result),state):null,handlerFailure:response?null:scrub(failure||null,state),database};
    entry.backendRelease=/^[a-f0-9]{40}$/.test(process.env.RENDER_GIT_COMMIT||'')?process.env.RENDER_GIT_COMMIT:null;
-   entry.intakeSchema=name==='manage_testone_request'?record.toolDefinition().function.parameters:null;
+   entry.intakeSchema=intakeName(name)?record.toolDefinition().function.parameters:null;
+   if(message.controllerExchange===true)entry.source='controlled_runtime';
    entry.id='exchange-'+hash([toolCallId,name,message.timestamp,entry.rawToolCall,entry.result,entry.inputHistory]).slice(0,24);
    if(!captures.some(c=>c.id===entry.id))captures.push(entry);
   }
@@ -149,7 +159,9 @@ function findings(audit,notifications){
   if(!c.result)add('BACKEND_RESULT_UNAVAILABLE','evidence_coverage','unknown',c.handlerFailure?'The tool handler raised an error before returning this result. Its outcome remains unknown; the error code is retained in the exchange.':'The request was captured without a matching backend result. Do not infer failure, success or retry authority.',[c.id]);
   if(c.inputEnvelopesDiffer)add('INPUT_ENVELOPES_DISAGREE','evidence_coverage','review','The webhook supplied different artifact.messages and messages arrays. Both available histories are retained; they must not be treated as interchangeable proof.',[c.id]);
   if(r.ok===false||r.complete===false||r.errorCode)add('TOOL_REJECTED','correct_variables','review',REASONS[error]||'The backend reported a refusal or failure. Inspect the exact response; its internal reasoning is not available.',[c.id]);
-  if(c.name==='manage_testone_request'){
+  if(intakeName(c.name)){
+   if(c.source==='controlled_runtime'&&r.decisionReason==='clarification_limit')add('CONTROLLED_INTAKE_PAUSED','preserve_answers','review','The required answer remained unclear after the configured clarification. Earlier fields were kept and submission stopped.',[c.id]);
+   if(c.source==='controlled_runtime'&&r.decisionReason==='permission_completion_unproven')add('CONTROLLED_PERMISSION_UNPROVEN','permission_and_delivery','unknown','The available provider events did not establish a complete current permission exchange. No send was authorized by this turn.',[c.id]);
    const spoken=input.filter(e=>e.kind==='speech'),answer=spoken.at(-1),question=spoken.at(-2);
    const assent=answer?.text?.trim().toLowerCase().replace(/[’]/g,"'").replace(/[,.!?;]/g,' ').replace(/\s+/g,' ').trim();
    if(r.ok===true&&r.callbackNumberConfirmed===false&&answer?.role==='user'&&question?.role==='assistant'
@@ -177,7 +189,7 @@ function findings(audit,notifications){
     add('BARE_FIXTURE_WITH_UNPROVEN_WORK','fixture_intent','review','The caller supplied a fixture without work type, but a type was saved. No earlier explicit work wording was found by this bounded rule; inspect context before accepting the classification.',[c.id,lastUser.id]);
   }
  }
- const lastIntake=audit.captures.findLast(c=>c.name==='manage_testone_request');
+ const lastIntake=audit.captures.findLast(c=>intakeName(c.name));
  if(lastIntake?.result?.ok===true&&lastIntake.result.ready===false&&lastIntake.result.missingFields?.length)
   add('INTAKE_INCOMPLETE_AT_END','preserve_answers','review','The last observed intake record still had unresolved facts or checks. A successful write is not a completed request; this may reflect caller choice, safety priority or an unfinished call rather than lost data.',[lastIntake.id]);
  if(!audit.providerEvents.some(e=>e.kind==='speech'))add('SPOKEN_EXCHANGE_UNAVAILABLE','evidence_coverage','unknown','No structured spoken exchange was supplied. A plain transcript, if present, is retained separately.',[]);
@@ -186,14 +198,14 @@ function findings(audit,notifications){
  for(const e of audit.providerEvents.filter(e=>e.kind==='tool_result'))if(typeof e.result==='string'&&/tool call rejected based on configured rejection plan/i.test(e.result))
   add('PROVIDER_REJECTION_PLAN','permission_and_delivery','review','The provider reports that its configured rejection plan blocked the tool. The original backend request may never have run. Inspect the recorded question/answer and historical plan; this message does not authorize a retry.',[e.id]);
  for(const e of audit.providerEvents.filter(e=>e.kind==='tool_request'&&!captured.has(e.toolCallId))){
-  if(e.name==='manage_testone_request'&&Object.keys(object(object(e.arguments).fields)).some(k=>!allowed.includes(k)))add('UNSUPPORTED_INTAKE_FIELD','correct_variables','review','The provider artifact shows a field outside the report-generation schema. The original backend input and historical schema were not captured, so inspect the historical contract before assigning a confirmed cause.',[e.id]);
+  if(intakeName(e.name)&&Object.keys(object(object(e.arguments).fields)).some(k=>!allowed.includes(k)))add('UNSUPPORTED_INTAKE_FIELD','correct_variables','review','The provider artifact shows a field outside the report-generation schema. The original backend input and historical schema were not captured, so inspect the historical contract before assigning a confirmed cause.',[e.id]);
   const r=audit.providerEvents.findLast(x=>x.kind==='tool_result'&&x.toolCallId===e.toolCallId)?.result;
   if(object(r).ok===false||object(r).errorCode)add('PROVIDER_TOOL_REJECTION','correct_variables','review',REASONS[object(r).errorCode]||'The provider artifact retains a rejected tool result. Original backend input history and independent database state are unavailable for this exchange.',[e.id]);
  }
  if([...requested].some(id=>!captured.has(id)))add('BACKEND_INPUT_NOT_CAPTURED','evidence_coverage','unknown','Some provider tool requests have no original backend capture. Their end-of-call results cannot reconstruct the exact earlier input history or database observation.',[]);
  if(!audit.captures.length)add('ORIGINAL_BACKEND_EVIDENCE_UNAVAILABLE','evidence_coverage','unknown','No original backend exchange was retained for this call. Provider transcripts/results alone cannot prove which variables were saved.',[]);
  if(audit.permissionObservation?.allowed&&!audit.captures.some(c=>/^send_call_summaries_/i.test(c.name))&&!audit.providerEvents.some(e=>e.kind==='tool_request'&&/^send_call_summaries_/i.test(e.name)))add('APPROVAL_WITHOUT_SEND_REQUEST','permission_and_delivery','review','The final transcript shows an accepted permission wording and clear assent, but no notification-tool request was observed. Check evidence coverage before concluding that texts were attempted.',[]);
- if(audit.captures.some(c=>c.name==='manage_testone_request')&&!audit.captures.some(c=>c.database))add('DATABASE_OBSERVATION_UNAVAILABLE','save_evidence','unknown','Original backend requests were captured, but no matching scoped intake database observation was available.',[]);
+ if(audit.captures.some(c=>intakeName(c.name))&&!audit.captures.some(c=>c.database))add('DATABASE_OBSERVATION_UNAVAILABLE','save_evidence','unknown','Original backend requests were captured, but no matching scoped intake database observation was available.',[]);
  if(audit.truncated)add('EVIDENCE_LIMIT_REACHED','evidence_coverage','unknown','An evidence size or event limit was reached. This file must not be treated as a complete record.',[]);
  if(audit.providerEnvelopesDiffer)add('PROVIDER_ENVELOPES_DISAGREE','evidence_coverage','review','The end report supplied different message arrays. The primary and alternate transcripts are retained separately.',[]);
  if(notifications?.available)for(const leg of ['owner','customer']){
@@ -208,7 +220,7 @@ function buildAudit(call,{journal=null,businessId,expiresAt=null,now=Date.now()}
  const system=rowsFor(call).slice(0,MAX_EVENTS).filter(r=>r?.role==='system').map(r=>({hash:hash(r.message??r.content??''),source:'provider artifact system message'}));
  const {assessConfirmationHistory}=require('./callConfirmation'),{isTargetCall,normalizeTextConsent}=require('./testoneTextConsent');
  const spoken=rowsFor(call).filter(r=>['user','assistant','bot'].includes(r?.role)&&typeof(r.message??r.content)==='string').map(r=>({role:r.role==='bot'?'assistant':r.role,content:r.message??r.content}));
- const normalized=isTargetCall(call)?normalizeTextConsent(spoken,call.customer?.number):require('./combinedCallConfirmation').normalizeCombinedConfirmation(spoken,call.customer?.number);
+ const normalized=isTargetCall(call)||valid&&journal.captures.some(c=>c.source==='controlled_runtime')?normalizeTextConsent(spoken,call.customer?.number):require('./combinedCallConfirmation').normalizeCombinedConfirmation(spoken,call.customer?.number);
  const permissionObservation=assessConfirmationHistory(normalized);
  const audit=bounded({version:VERSION,objectiveVersion:'call-intake-quality-v1',objectives:OBJECTIVES,generatedAt:new Date(now).toISOString(),expiresAt,
   route:{assistantId:code(call.assistantId),phoneNumberId:code(call.phoneNumberId),providerCallId:code(call.id)},
@@ -293,8 +305,9 @@ function markdown(audit){
 function reviewAudit(file){const flags=findings(file,file.notifications);return{...file,findings:flags,assessment:summary({...file,findings:flags})};}
 async function cleanupJournals({prisma,now=Date.now()}){
  if(!prisma?.runtimeStore?.findMany)return 0;
+ const controlledCount=await require('./controlledCallRuntime').cleanupExpired({prisma,now});
  const rows=await prisma.runtimeStore.findMany({where:{key:{startsWith:'call-audit:v1:'},data:{path:['expiresAt'],lte:now}},select:{key:true},take:100});
- if(!rows.length)return 0;
- const result=await prisma.runtimeStore.deleteMany({where:{key:{in:rows.map(r=>r.key)},data:{path:['expiresAt'],lte:now}}});return result.count;
+ if(!rows.length)return controlledCount;
+ const result=await prisma.runtimeStore.deleteMany({where:{key:{in:rows.map(r=>r.key)},data:{path:['expiresAt'],lte:now}}});return result.count+controlledCount;
 }
 module.exports={VERSION,MAX_BYTES,OBJECTIVES,keyFor,binding,scrub,eventsFrom,captureExchange,buildAudit,stripAudit,mergeAudits,summary,exportAudit,markdown,cleanupJournals,reviewAudit};

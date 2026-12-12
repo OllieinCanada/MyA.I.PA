@@ -173,7 +173,7 @@
     "server/boundedBusinessMappingAdapters.js": "69cc5596edc20e8a2e689ff826bb2e424e4beaff8f41fa970ee40efa4aed3744",
     "server/boundedBusinessMappingWriter.js": "c8b129211d807e780d55600695362cbcb813c29ac784a147dbed1b9ca746db6a",
     "server/boundedMappingControl.js": "6bdf571cea3fc1d2a52c20e8bc89a49d10ffbe069a7d2fd463eaadb25354b36a",
-    "server/index.js": "7d142b5236d9cff8b02e853c8958211cd3ef6dbfe55a013475adf8b410b80d52",
+    "server/index.js": "4464231870ae6dd8a59e5993d2d64ea5d12cd26bfd57985aafc791e068ae3098",
     "server/provisioningRequestTrace.js": "4b417465c2ea5898a9b868b95921e0b07f54cd7de593fc72c39d13e7685b3c4a",
     "server/signupFailureDiagnosis.js": "1894fb8efeeccbeb999923d4430944466dd21e23105a358af8e8007b2d1c7f75",
     "server/signupExecutionEvidence.js": "dc367c0a76623b15cfcca94f609a38445be3e15b23ee65efe58483778b18a25f",
@@ -230,8 +230,8 @@
     "server/trialCalendarPolicy.js": "c1c7340b49fc85a35f1fa222a3abc6d5ebff43e60143adadb92df9867712c40e",
     "server/stripeTrialBilling.js": "bf14c9e88e23e91bc702f6f9f9eea2189eae993dbdd0c9ee3214014df50d84bc",
     "server/trialUsagePolicy.js": "8bc0a71f814852e3a525720998b2da249bc1fdc0c078f72fb1c98690c701fe81",
-    "server/automaticCallNotifications.js": "a0e0eaad10f049df994b05f595f0c7e81ced8f504a605b2fb1bed89e8e8eef04",
-    "server/automaticNotificationContext.js": "e931740fd72ab260738e82811446185e5658554aff75caf17f80661dad6db316",
+    "server/automaticCallNotifications.js": "cb1afe19cf03cd6f8bd1d91210375da090175526b9c77aecb819045fd97e1a23",
+    "server/automaticNotificationContext.js": "7777aa4b7a793430ea9ea4c804e08836b0b459c53d623120ed958e56b95e5f84",
     "server/notificationOutcomes.js": "f076cbf603264e58aa076f72fa797f6b8b9e760919ea1ce37f2598a03fd08eff",
     "server/compositeCallNotifications.js": "746f8c3395480278e209304eef194f7b423472c68ca0b0da6602a479aeea23be",
     "server/callNotificationEvidence.js": "46cf7c754098c568679433b99d5c0ea9b397bf6f6711282dd897e410e4f3f757",
@@ -244,7 +244,7 @@
     "server/automaticNotificationActivation.js": "59feac3e25a3272b8c3f771df5c2d90136248a6e7fec5a258d46b7a6cffe6776",
     "server/automaticNotificationActivationEvidence.js": "113f2a7b1d0e5fc5585afb2a5c92d956d080f238e898485a2ac2563307a74cf0",
     "scripts/activate-confirmed-notifications.js": "8747cdd10ffdbc3d8152540d754227822f4b57f6fcf45e9d4b7e0fc6c7417f31",
-    "server/newSignupAutomaticNotifications.js": "104e732743bb530494667a2e049c3ff5313531d97ac1cb06290e951dc1fe1470",
+    "server/newSignupAutomaticNotifications.js": "94cefaf2c15e9395df0a2305f6eb131002eba803a9fcb35b227cbae08c45c6c1",
     "server/automaticConfirmationPrompt.js": "b029b98d593f30ba3ae6edae3f06c4c1b049f0aa88fe424a2ea65dfa92b7e2a9",
     "server/combinedCallConfirmation.js": "4c7dd0cec8f639e140ca12e268e83862708d670b4ad3664a6a6d9ed770c35d31",
     "server/signupAssistantVerification.js": "6157e5976cc8437ac16a566f4ac4975badeb426a6053ecfe5d749554437e81de",
@@ -256,17 +256,20 @@
     "server/testoneRequestRecord.js": "715047136046307fde5f8c84f793036ebce70e066dce0cf570cd4f2515603cc3",
     "server/testonePermissionHistory.js": "03e6863e2d678bbb7a47396b1aaf2c3e3864cc50002c8a69134b8f4e0291673b",
     "server/testoneIntakeRecovery.js": "fc8e315b41c1eed1ebaf485e10a9c867f108ef4471b0191adc0cdfde41c299b4",
-    "server/postCallIntakeReport.js": "40b6d1801fd9cac08e6d2ff4f1ecd1f88b437b018bd53fc8803525b8b5be5ec3",
-    "server/callConversationAudit.js": "5169ff13a73f1932c3dcced91fc7c419724fd52d4a53e0f38fbd296906c921e6",
+    "server/postCallIntakeReport.js": "20a0ad4b9d66f7a3ad7ee2e758ed0d6e1499e1d17281b2c4c003a255e5f90263",
+    "server/callConversationAudit.js": "bafce4f893415ad59cae1783e56969683aaeb2a7d6713e1d46faeacad970cd39",
     "server/vapiToolCalls.js": "0be8d79855af5f6b7c8bc568a673e278557df8804a8b16761c57bf28e5549852",
-    "server/callAuditPdf.js": "0a41ecb8b981f1f53c38039730de48b86d12a0624de475e27dca48c4be045c48",
+    "server/callAuditPdf.js": "a5b399b40553bd40fe5ce124b87db6ec9656800c84c74e2b30059503b3ff2d8b",
     "server/callAuditTelegram.js": "4cf3d499d5ad802a0980241adb6bcfb1c6508b8f428fbb82744ed0d20cd511ac",
     "server/telegramOutbox.js": "985c7bb68bd0a4d01445df89afedc1ef67b1e3e9944224264302fcde837aff5e",
     "server/telegramOutboxRepository.js": "e8c6634cd69c35e8a8b84bb36092caf1d793bee5ecae7c5c94000b49b4bdeb5e",
     "server/testoneTimingHistory.js": "eff9edbfe87edbbd66e66b3f4ee85d58b5e2d93b0ec064810cab90232fbd95d0",
     "server/callAuditVerification.js": "c9962a90c88cf5cdd0dc459894faa969d4e53b9fabb1ed3234f13f9639ff0416",
     "server/callRecordVerification.js": "d25d2a3e9cefbf88e705882dd3c852aa499f35c05dc180c63b7f44bf0d58ff10",
-    "scripts/verify-saved-call-record.js": "ad7bcfec67d03450ba82ad24c333cd199e3e202b5c535f84dc8246805ccebfb8"
+    "scripts/verify-saved-call-record.js": "ad7bcfec67d03450ba82ad24c333cd199e3e202b5c535f84dc8246805ccebfb8",
+    "server/controlledCallRuntime.js": "670c4efe1e4a8ca4172aee0b97ffa8060ab82cc2423a0b8a9a1b9c058d078d91",
+    "server/controlledConversationPolicy.js": "5b540009ce82bbb7df1281aa1d0cc26a7396edebab6e54cfb5a0ee030e4fc031",
+    "server/controlledVoiceRoutes.js": "2ce4bafb8b4307216190119a03c3cd62d4d48d50e940aeddb8fa87ce777075de"
   },
   "scope": "Actual combined runtime, not reconstructed historical code. Synthetic CI only. No release, activation or production correction authorized.",
   "signupReceiptHardeningContinuation": {
@@ -401,5 +404,20 @@
   "testoneTranscriptApprovalContinuation": {
     "baseRelease": "2fcb798a482cb6c7d7f0024eada2186fcfc6d87f",
     "scope": "Candidate normalization of exactly two overlapping affirmative provider transcript versions after a fully completed two-text question, plus comma-delimited recap punctuation and explicit required-revision recovery. Preserves source rows and negative/correction/timing guards. Synthetic replay and exact-head CI do not prove live SMS delivery or authorize a further release."
+  },
+  "controlledConversationContinuation": {
+    "baseRelease": "56d1f3e6ec97fb7418a57689cdf7bb5d3e6bb3d1",
+    "scope": "Candidate durable shared voice controller, signup enrollment, authenticated response/event routes and one-page uncertainty reporting. Fresh sealed checks required; pins do not authorize merge, deployment, paid calls or provider changes.",
+    "sourceFiles": [
+      "server/index.js",
+      "server/automaticCallNotifications.js",
+      "server/automaticNotificationContext.js",
+      "server/newSignupAutomaticNotifications.js",
+      "server/postCallIntakeReport.js",
+      "server/callConversationAudit.js",
+      "server/controlledCallRuntime.js",
+      "server/controlledConversationPolicy.js",
+      "server/controlledVoiceRoutes.js"
+    ]
   }
 }

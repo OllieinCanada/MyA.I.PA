@@ -4,7 +4,7 @@ Every saved end-of-call report includes a conversation audit. Call details show
 its findings and provide authenticated JSON, Markdown and one-page PDF downloads.
 The configured Telegram channel gets the report-ready alert. When evidence shows
 a failure, a review item or missing evidence, it also gets a downloadable **one-page
-PDF**. The PDF uses simple language: what worked and why, the three most useful
+PDF**. The PDF uses simple language: what worked and why, the two most useful
 problems, the relevant caller words/tool fields, saved values, text outcomes and
 the next diagnostic check. It distinguishes a confirmed problem from a review
 item or an unknown outcome. Full records remain in the protected JSON/Markdown.
@@ -118,3 +118,20 @@ metadata rather than the raw conversation or tool payloads.
 This collection code does not merge/deploy its PR, publish an assistant, initiate
 a live call/message or repair a conversation automatically. Speech behavior and
 carrier delivery remain separate verification steps.
+
+### Uncertainty in the one-page PDF
+
+The brief now reserves five lines for recognition-confidence availability, the
+uncertainty found by recorded rules, the latest recorded clarification counters
+and pause state, a conservative rule-check verdict, and the expected bounded
+clarification behaviour. Numeric speech confidence is not retained by this audit
+schema, so the brief explicitly says it is unrecorded; it never manufactures a
+score or treats missing evidence as success. Counters are saved state observations,
+not proof that the spoken questions followed the intended script. Expired or
+malformed observations remain unavailable. Existing transcript flags require
+review; absence of flags does not verify a complete clarification sequence.
+
+To preserve one page at readable type sizes, the brief displays the two strongest
+issues, with the remaining count and full evidence in the existing audit download.
+This reporting change does not enforce new conversation behaviour, change alert
+selection, or replay messages.

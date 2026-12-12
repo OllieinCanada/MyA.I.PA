@@ -38,10 +38,11 @@ function newSignupAutomaticPatch({ assistant, aiNumber, tools = [], webhookUrl, 
   const sourceMessages = model.messages.map(m=>m.role==='system' ? {...m,content:restoreAutomaticResidentialPolicy(String(m.content)).replace(/\n*## MYAIPA AUTOMATIC CONFIRMATION[\s\S]*?## END MYAIPA AUTOMATIC CONFIRMATION/g,'')} : m);
   model.messages = updateMessages(sourceMessages,name).map(m=>m.role==='system'
     ? {...m,content:automaticConfirmationPrompt(m.content,name,{combined,legacyCombined})} : m);
-  return {model,...assistantTimingPatch(assistant),...assistantSecurityPatch({...assistant,model:{...assistant.model,messages:sourceMessages}}),
+  const patch = {model,...assistantTimingPatch(assistant),...assistantSecurityPatch({...assistant,model:{...assistant.model,messages:sourceMessages}}),
     server:{...(assistant.server || {}),url:webhookUrl,secret:webhookSecret},
     modelOutputInMessagesEnabled:false,
     serverMessages:[...new Set([...(assistant.serverMessages || []),'tool-calls','end-of-call-report','conversation-update','transcript'])]};
+  return combined && !legacyCombined ? require('./controlledConversationPolicy').markAssistant(patch) : patch;
 }
 function configurationMatches(patch, live) {
   if (!live || !live.server || (live.server.secret != null && live.server.secret !== patch.server.secret)) return false;
