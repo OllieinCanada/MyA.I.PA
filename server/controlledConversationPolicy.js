@@ -1,0 +1,41 @@
+'use strict';
+const {individualPricingPolicy} = require('../src/features/signup/pricingPolicy');
+const MARKER = 'MYAIPA CONTROLLED CONVERSATION V1';
+const BASE_PATH = '/api/integrations/vapi/controlled/v1';
+const CLOSING = 'Thank you for calling. Goodbye.';
+const hasMarker = assistant => assistant?.model?.messages?.some(m => m.role === 'system' && typeof m.content === 'string' && m.content.split('\n').includes(MARKER));
+function markAssistant(assistant) {
+  return {...assistant, model: {...assistant.model, messages: assistant.model.messages.map(m => m.role === 'system' && !m.content.split('\n').includes(MARKER)
+    ? {...m, content: m.content.replace('## END MYAIPA AUTOMATIC CONFIRMATION', MARKER + '\n## END MYAIPA AUTOMATIC CONFIRMATION')} : m)},
+  serverMessages: [...new Set([...(assistant.serverMessages || []), 'conversation-update', 'transcript', 'speech-update', 'assistant.speechStarted', 'user-interrupted', 'provider.failed'])]};
+}
+function policyForSignup(signup) {
+  const normalized = require('./signupAssistantVerification').buildNormalizedPayloadFromSignupRecord(signup);
+  const pricing = individualPricingPolicy(normalized.pricing);
+  return {version: 1, pricing, residentialElectrical: require('./signupSpeechPolicy').isResidentialElectrical(normalized)};
+}
+function eligibleGate(gate, env = process.env) {
+  const summaries = gate?.assistantSnapshot?.model?.tools?.filter(t => /^send_call_summaries_auto_\d{4}_[a-f0-9]{8}_v\d+$/i.test(t.function?.name || '')) || [];
+  return env.CONTROLLED_VOICE_ENABLED !== 'false' && summaries.length === 1
+    && (hasMarker(gate?.assistantSnapshot) || require('./testoneIntakeRecovery').enabledGate(gate));
+}
+function responseFor({response, gate, webhookUrl, webhookSecret, env = process.env}) {
+  if (!eligibleGate(gate, env)) return response;
+  if (!webhookSecret || !/^https:\/\//.test(webhookUrl || '')) throw Error('CONTROLLED_VOICE_AUTH_CONFIGURATION_REQUIRED');
+  const source = response.assistant || {...gate.assistantSnapshot, model: {...gate.assistantSnapshot.model, ...(response.assistantOverrides?.model || {})}};
+  if (!source?.model?.messages || source.model.provider === 'custom-llm' && source.model.model !== 'myaipa-controlled-v1') throw Error('CONTROLLED_VOICE_SOURCE_UNPROVEN');
+  const marked = markAssistant(source);
+  const model = {...marked.model, provider: 'custom-llm', model: 'myaipa-controlled-v1',
+    url: new URL(webhookUrl).origin + BASE_PATH, metadataSendMode: 'variable', defaultsOmitEnabled: true,
+    headers: {'x-vapi-secret': webhookSecret}, timeoutSeconds: 20};
+  // Never retain an old provider credential/header, schema or model tuning.
+  for (const key of ['temperature', 'maxTokens', 'numFastTurns', 'apiKey', 'credentialId', 'extraBody']) delete model[key];
+  const overrides = {...(response.assistantOverrides || {}), model, modelOutputInMessagesEnabled: true,
+    serverMessages: marked.serverMessages, endCallFunctionEnabled: false, endCallPhrases: [], endCallMessage: CLOSING};
+  model.tools = [...(model.tools || []).filter(t => t.type !== 'endCall'), {type: 'endCall',
+    messages: [{type: 'request-start', content: CLOSING, blocking: true}]}];
+  for (const key of ['maxDurationSeconds', 'firstMessage', 'firstMessageMode', 'firstMessageInterruptionsEnabled', 'voice', 'transcriber'])
+    if (response.assistant?.[key] !== undefined) overrides[key] = response.assistant[key];
+  return {assistantId: gate.assistantId, assistantOverrides: overrides};
+}
+module.exports = {MARKER, BASE_PATH, CLOSING, hasMarker, markAssistant, policyForSignup, eligibleGate, responseFor};

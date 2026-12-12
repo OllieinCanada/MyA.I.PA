@@ -87,12 +87,14 @@ async function executeAutomaticCallNotificationsInternal({ prisma, authenticated
     let conversation = confirmationMessages(message);
     // Select the pilot only from the verified server-owned route snapshot.
     // Reading context is not a send/claim. Other businesses retain their path.
-    const pilotContext = isTargetCall(call) ? validateContext(await readContext(call),call) : null;
+    const controlledRuntime = require('./controlledCallRuntime');
+    const controlledSession = await controlledRuntime.hasSession(prisma, call);
+    const pilotContext = isTargetCall(call) || controlledSession ? validateContext(await readContext(call),call) : null;
     const explicitTexts = pilotContext?.businessId === TESTONE_TARGET.businessId && pilotContext?.textPermissionMode === TESTONE_MODE;
-    singleQuestion = explicitTexts && pilotContext.intakeRecoveryMode === true;
+    singleQuestion = controlledSession || explicitTexts && pilotContext.intakeRecoveryMode === true;
     // A yes to saving a draft is NOT a yes to send it. Keep the shared legacy
     // draft conversation guard intact; only this automatic path excludes it.
-    const normalize = () => (explicitTexts ? normalizeTextConsent(conversation,call.customer?.number,message.artifact.messages)
+    const normalize = () => (explicitTexts || controlledSession ? normalizeTextConsent(conversation,call.customer?.number,message.artifact.messages)
       : normalizeCombinedConfirmation(conversation,call.customer?.number)).map(row => row.role === 'assistant'
       && /should i save this request for review\?/i.test(row.content)
       ? { ...row, content: row.content + ' [Draft review does not authorize sending.]' } : row);
@@ -110,7 +112,8 @@ async function executeAutomaticCallNotificationsInternal({ prisma, authenticated
     targetEnabled(env, context.businessId, context.automaticSignupEnrolled);
     let args = { ...toolCall.parameters, businessName: context.businessName };
     let recordRevision=null;
-    if(requestRecord.enabled(context,call)){const prepared=await requestRecord.preparedArguments({prisma,message,context,provided:toolCall.parameters});args=prepared.args;recordRevision=prepared.revision;}
+    const activeRecord = controlledSession ? controlledRuntime : requestRecord;
+    if(controlledSession || requestRecord.enabled(context,call)){const prepared=await activeRecord.preparedArguments({prisma,message,context,provided:toolCall.parameters});args=prepared.args;recordRevision=prepared.revision;}
     validateArguments(args);
     if(explicitTexts){
       const missingFields=missingIntake(args);
@@ -126,7 +129,7 @@ async function executeAutomaticCallNotificationsInternal({ prisma, authenticated
     if (args.pricingDiscussed === true && !context.pricingOptions) throw fail('notification_pricing_policy_unproven');
     const fresh = async () => {
       assertSpokenHistory();
-      if(recordRevision!==null){const prepared=await requestRecord.preparedArguments({prisma,message,context,provided:toolCall.parameters});if(prepared.revision!==recordRevision)throw fail('notification_record_revision_changed');}
+      if(recordRevision!==null){const prepared=await activeRecord.preparedArguments({prisma,message,context,provided:toolCall.parameters});if(prepared.revision!==recordRevision)throw fail('notification_record_revision_changed');}
       targetEnabled(env, context.businessId, context.automaticSignupEnrolled);
       requireFreshConversation(conversationTimestamp);
       assertSpokenHistory();

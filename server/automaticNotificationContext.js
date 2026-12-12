@@ -8,7 +8,7 @@ const refuse = () => { throw Object.assign(new Error('notification_route_or_elig
 
 // Existing exact voice-gate and open-signup selection; no name/contact matching,
 // provisioning, subscription updates, trial reservations or provider reads.
-function createAutomaticNotificationContextReader({ prisma, readGate, listSignups, resolveBusinessId }) {
+function createAutomaticNotificationContextReader({ prisma, readGate, listSignups, resolveBusinessId, includeControlled = false }) {
   return async call => {
     const routed = await resolveBusinessId(call);
     const gate = await readGate(call);
@@ -29,7 +29,11 @@ function createAutomaticNotificationContextReader({ prisma, readGate, listSignup
     const requestRecordMode = gate.businessId===57 && require('./testoneTextConsent').isTargetCall(gate) && gate.assistantSnapshot?.model?.messages?.some(m=>m.role==='system'&&typeof m.content==='string'&&m.content.split('\n').includes(require('./testoneRequestRecord').MARKER));
     const timingQuestionsMode = requestRecordMode && gate.assistantSnapshot.model.messages.some(m=>m.role==='system'&&m.content?.split('\n').includes(require('./testoneRequestRecord').TIMING_MARKER));
     const intakeRecoveryMode = timingQuestionsMode && require('./testoneIntakeRecovery').enabledGate(gate);
-    return { ...(intakeRecoveryMode?{intakeRecoveryMode:true}:{}), ...(timingQuestionsMode?{timingQuestionsMode:true}:{}), ...(requestRecordMode?{requestRecordMode:true}:{}), ...(textPermissionMode ? {textPermissionMode} : {}), ...(automaticSignupEnrolled ? {automaticSignupEnrolled:true,automaticSignupToolName:require('./newSignupAutomaticNotifications').toolName(gate.assistantId,from)} : {}), businessId: routed, businessName: business.name, assistantId: gate.assistantId,
+    const controlled = require('./controlledConversationPolicy');
+    const controlledVoiceEligible = controlled.eligibleGate(gate) && (intakeRecoveryMode || automaticSignupEnrolled);
+    const summaryTools = gate.assistantSnapshot?.model?.tools?.filter(t=>/^send_call_summaries_auto_\d{4}_[a-f0-9]{8}_v\d+$/i.test(t.function?.name||'')) || [];
+    const controlledSummaryToolName = automaticSignupEnrolled ? require('./newSignupAutomaticNotifications').toolName(gate.assistantId,from) : summaryTools.length === 1 ? summaryTools[0].function.name : '';
+    return { ...(includeControlled && controlledVoiceEligible && controlledSummaryToolName ? {controlledVoiceEligible:true,controlledPolicy:controlled.policyForSignup(signup),controlledSummaryToolName} : {}), ...(intakeRecoveryMode?{intakeRecoveryMode:true}:{}), ...(timingQuestionsMode?{timingQuestionsMode:true}:{}), ...(requestRecordMode?{requestRecordMode:true}:{}), ...(textPermissionMode ? {textPermissionMode} : {}), ...(automaticSignupEnrolled ? {automaticSignupEnrolled:true,automaticSignupToolName:require('./newSignupAutomaticNotifications').toolName(gate.assistantId,from)} : {}), businessId: routed, businessName: business.name, assistantId: gate.assistantId,
       phoneNumberId: gate.phoneNumberId, from, owner, eligible: true,
       signupAttemptId: signup.signupAttemptId, subscriptionId: signup.subscriptionId,
       lifecycle: lifecycle.state, periodEnd: lifecycle.endAt,

@@ -1,0 +1,83 @@
+'use strict';
+const test = require('node:test'), assert = require('node:assert/strict');
+const express = require('express');
+const {fixture, installation} = require('./helpers/controlled-call-fixture');
+const {registerControlledVoice} = require('../server/controlledVoiceRoutes');
+const runtime = require('../server/controlledCallRuntime');
+const policy = require('../server/controlledConversationPolicy');
+const audit = require('../server/callConversationAudit');
+const pdf = require('../server/callAuditPdf');
+async function serverFixture() {
+  const f = fixture(), app = express(); app.use(express.json({limit: '128kb'}));
+  registerControlledVoice({app, authenticate: (req, res, next) => {
+    if (req.headers['x-vapi-secret'] !== 'synthetic-test-only') return res.sendStatus(401);
+    req.vapiWebhookAuthenticated = true; next();
+  }, prisma: f.stub.db, readContext: f.readContext, env: f.env, send: f.sender});
+  const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
+  const base = 'http://127.0.0.1:' + server.address().port + policy.BASE_PATH + '/chat/completions';
+  const request = (body, auth = true) => fetch(base, {method: 'POST', headers: {'content-type': 'application/json', ...(auth ? {'x-vapi-secret': 'synthetic-test-only'} : {})}, body: JSON.stringify(body)});
+  return {...f, server, request};
+}
+test('HTTP bridge saves each turn, emits only literal SSE and captures independent database evidence', async () => {
+  const f = await serverFixture();
+  try {
+    for (const text of installation) {
+      const response = await f.request(await f.prepare(text));
+      assert.equal(response.status, 200); assert.match(response.headers.get('content-type'), /text\/event-stream/);
+      const stream = await response.text(); assert.match(stream, /data: \[DONE\]/);
+      assert.doesNotMatch(stream, /"name":"(?:send_|manage_)/);
+      assert.equal(f.posts.length, 0);
+    }
+    const response = await f.request(await f.prepare('Yes, you may.')); assert.equal(response.status, 200);
+    const stream = await response.text(); assert.match(stream, /"name":"endCall"/);
+    assert.equal(f.posts.length, 2);
+    const journal = f.stub.rows.get(audit.keyFor(f.call.id)).data;
+    assert.equal(journal.captures.length, installation.length + 2);
+    const last = journal.captures.findLast(c=>c.name==='manage_controlled_request');
+    assert.equal(last.source, 'controlled_runtime'); assert.equal(last.database.fields.city, 'Welland');
+    assert.equal(last.database.source, 'RuntimeStore controlled intake read');
+    const report = audit.buildAudit({...f.call, artifact: {messages: f.rows}}, {journal, businessId: 7});
+    assert.equal(report.coverage.backendInputs, 'captured');
+    assert.ok(report.findings.some(x => x.code === 'SAVE_DATABASE_VERIFIED' && x.status === 'pass'));
+    assert.equal(report.findings.some(x => x.code === 'APPROVAL_WITHOUT_SEND_REQUEST'), false);
+    const bytes = pdf.renderPdf({...report, call: {id: 123, businessId: 7}}).toString('latin1');
+    assert.equal((bytes.match(/\/Type \/Page\b/g) || []).length, 1);
+    assert.match(bytes, /UNCERTAINTY AND HOW IT WAS HANDLED/);
+  } finally { f.server.closeAllConnections(); await new Promise(resolve => f.server.close(resolve)); }
+});
+test('HTTP authentication failure performs no storage or provider work', async () => {
+  const f = await serverFixture();
+  try { assert.equal((await f.request({call: f.call, messages: []}, false)).status, 401); assert.equal(f.stub.rows.size, 0); assert.equal(f.posts.length, 0); }
+  finally { f.server.closeAllConnections(); await new Promise(resolve => f.server.close(resolve)); }
+});
+test('fresh signup configuration enrolls the controller while preserving voice and private routing', () => {
+  const {buildExpectedSignupAssistantConfig} = require('../server/signupAssistantVerification');
+  const {newSignupAutomaticPatch} = require('../server/newSignupAutomaticNotifications');
+  const signup = {businessName: 'Synthetic Electric', businessType: 'electrician', specializations: ['residential'],
+    ownerPhone: '+19055550101', serviceArea: 'Niagara', serviceSummary: 'Residential electrical work',
+    pricing: {includeVisitFee: true, includeHourlyRate: true, repairVisitFee: '125.50', repairHourlyRate: '10.25', installationFreeEstimate: true}};
+  const original = {...buildExpectedSignupAssistantConfig(signup, {assignedPhone: '+19055550100'}), id: 'synthetic-assistant'};
+  const patch = newSignupAutomaticPatch({assistant: original, aiNumber: '+19055550100', webhookUrl: 'https://api.example.invalid/api/webhooks/voice', webhookSecret: 'synthetic-only'});
+  assert.equal(policy.hasMarker(patch), true);
+  const gate = {assistantId: original.id, assistantSnapshot: {...original, ...patch}};
+  const response = policy.responseFor({response: {assistantId: gate.assistantId}, gate,
+    webhookUrl: 'https://api.example.invalid/api/webhooks/voice', webhookSecret: 'synthetic-only'});
+  assert.equal(response.assistantId, original.id);
+  assert.equal(response.assistantOverrides.model.provider, 'custom-llm');
+  assert.equal(response.assistantOverrides.model.url, 'https://api.example.invalid' + policy.BASE_PATH);
+  assert.equal(response.assistantOverrides.model.headers['x-vapi-secret'], 'synthetic-only');
+  assert.equal(response.assistantOverrides.model.metadataSendMode, 'variable');
+  assert.equal(response.assistantOverrides.modelOutputInMessagesEnabled, true);
+  assert.ok(response.assistantOverrides.serverMessages.includes('user-interrupted'));
+  assert.ok(response.assistantOverrides.serverMessages.includes('assistant.speechStarted'));
+  assert.deepEqual(response.assistantOverrides.endCallPhrases, []);
+  const endTool = response.assistantOverrides.model.tools.find(t => t.type === 'endCall');
+  assert.deepEqual(endTool.messages, [{type: 'request-start', content: policy.CLOSING, blocking: true}]);
+  assert.deepEqual(gate.assistantSnapshot.voice, original.voice);
+  assert.equal(policy.policyForSignup(signup).pricing.repairVisitFee, '125.5');
+});
+test('one native blocking goodbye, no duplicate goodbye in model output', () => {
+  const message = runtime.completion({text: 'The request was saved. ' + policy.CLOSING, endCall: true}).choices[0].message;
+  assert.equal(message.content, 'The request was saved.');
+  assert.equal(message.tool_calls[0].function.name, 'endCall');
+});

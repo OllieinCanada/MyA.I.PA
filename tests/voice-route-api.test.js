@@ -162,5 +162,11 @@ for(const withTools of [false,true])for(const paid of [false,true])test('verifie
  assert.equal(response.status,200);const body=await response.json();assert.equal(body.assistantId,TARGET.assistantId);const overrides=body.assistantOverrides;assert.ok(overrides,JSON.stringify(body));assert.match(overrides.model.messages[0].content,/TESTONE CALLBACK RECORD CONTRACT V7/);assert.equal(overrides.voice,undefined);assert.equal(overrides.maxDurationSeconds,undefined);assert.equal(overrides.server,undefined);
  if(withTools){assert.deepEqual(overrides.model.tools[0].function.parameters,{type:'object',properties:{},additionalProperties:false});assert.deepEqual(overrides.model.tools[1],snapshot.model.tools[1]);}else assert.equal(overrides.model.tools,undefined);
  assert.match(overrides.model.messages[0].content,/Ask this one question, then stop and wait/);assert.doesNotMatch(overrides.model.messages[0].content,/After the prepared recap is confirmed/);
- assert.deepEqual(Object.keys(overrides).sort(),['model','modelOutputInMessagesEnabled','serverMessages']);assert.equal(overrides.modelOutputInMessagesEnabled,false);assert.equal(transactions,paid?0:1);
+ if(withTools){
+  assert.equal(overrides.model.provider,'custom-llm');assert.equal(overrides.model.model,'myaipa-controlled-v1');
+  assert.match(overrides.model.url,/\/api\/integrations\/vapi\/controlled\/v1$/);
+  assert.equal(overrides.modelOutputInMessagesEnabled,true);assert.equal(overrides.endCallFunctionEnabled,false);
+  assert.deepEqual(overrides.endCallPhrases,[]);assert.equal(overrides.model.tools.at(-1).messages[0].blocking,true);
+ }else{assert.deepEqual(Object.keys(overrides).sort(),['model','modelOutputInMessagesEnabled','serverMessages']);assert.equal(overrides.modelOutputInMessagesEnabled,false);}
+ assert.equal(transactions,paid?0:1);
 });

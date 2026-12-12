@@ -1,0 +1,42 @@
+'use strict';
+const runtime = require('./controlledCallRuntime');
+const {BASE_PATH} = require('./controlledConversationPolicy');
+function registerControlledVoice({app, authenticate, prisma, readContext, suppressionChecker, env = process.env,
+  send, captureExchange = require('./callConversationAudit').captureExchange}) {
+  app.post(BASE_PATH + '/chat/completions', authenticate, async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    let submission = null;
+    const dispatch = send || (input => require('./automaticCallNotifications').executeAutomaticCallNotifications({
+      ...input, prisma, authenticated: true, readContext, suppressionChecker, env}));
+    try {
+      const result = await runtime.run({prisma, authenticated: req.vapiWebhookAuthenticated === true,
+        body: req.body, readContext, env, send: async input => {
+          submission = {...input}; submission.result = await dispatch(input); return submission.result;
+        }});
+      if (!result.duplicate) {
+        const id = 'controlled-revision-' + result.row.revision;
+        const tool = {id, name: 'manage_controlled_request', parameters: {action: 'update', expectedRevision: result.row.revision - 1, fields: result.row.fields}};
+        await captureExchange({prisma, authenticated: true, context: result.context, businessId: result.context.businessId,
+          message: {...result.message, controllerExchange: true, toolCallList: [tool, ...(submission ? [submission.toolCall] : [])]},
+          results: [{toolCallId: id, name: tool.name, result: JSON.stringify({ok: true, revision: result.row.revision,
+            fields: result.row.fields, nextField: result.row.pending?.field, nextQuestion: result.text,
+            decisionReason: result.reason, ...(result.receipt ? {notificationResult: result.receipt} : {})})},
+            ...(submission ? [{toolCallId: submission.toolCall.id, name: submission.toolCall.name, result: JSON.stringify(submission.result)}] : [])]}).catch(() => {});
+      }
+      const streaming = req.body?.stream === true;
+      res.type(streaming ? 'text/event-stream' : 'application/json');
+      return res.send(runtime.completion(result, streaming));
+    } catch (error) {
+      const code = /^controlled_|^notification_/.test(error.code || '') ? error.code : 'controlled_runtime_unavailable';
+      if (submission) {
+        try {
+          const context = await readContext(submission.message.call);
+          await captureExchange({prisma, authenticated: true, context, businessId: context.businessId,
+            message: {...submission.message, controllerExchange: true, toolCallList: [submission.toolCall]}, results: [], failure: {code}});
+        } catch { /* The durable sending claim still prevents a retry. */ }
+      }
+      return res.status(code.includes('auth') || code.includes('route') ? 403 : 409).json({error: {code, message: 'The call state needs verification. No fallback model response was generated.'}});
+    }
+  });
+}
+module.exports = {registerControlledVoice};
