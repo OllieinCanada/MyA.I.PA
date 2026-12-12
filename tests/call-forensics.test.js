@@ -19,7 +19,8 @@ function decrypt(envelope) {
 function fixture(options = {}) {
   const requests = [], env = { CALL_REF: refs.callRef, BUSINESS_REF: refs.businessRef,
     INSPECTION_PUBLIC_KEY: publicKey, RENDER_DIAGNOSTICS_API_KEY: 'SECRET_CONTROL' };
-  const call = { id, ...(options.dynamic ? {} : { assistantId: 'assistant-1' }), phoneNumberId: 'phone-1', createdAt: '2026-12-03T12:00:00.000Z' };
+  const call = { id, ...(options.dynamic ? {} : { assistantId: 'assistant-1' }), phoneNumberId: 'phone-1', createdAt: '2026-12-03T12:00:00.000Z',
+    ...(options.carrier ? {customer:{number:'+15555550101'},phoneCallProviderId:'CA'+'d'.repeat(32),transport:{callSid:'CA'+'d'.repeat(32),accountSid:'AC'+'c'.repeat(32)},status:'ended',endedReason:'call.in-progress.twilio-completed-call',cost:0} : {}) };
   const success = { name: tool, toolCallId: 'first', owner: { sent: true, attempted: true, messageId: sid, status: 'queued' } };
   const fetchImpl = async (url, init) => {
     requests.push({ url, method: init.method }); const u = new URL(url);
@@ -40,11 +41,13 @@ function fixture(options = {}) {
       { role: 'tool', toolCallId: 'second', message: JSON.stringify({ errorCode: 'notification_conversation_required', actionAttempted: false, headers: 'SECRET_RESULT', requestCapture: { state: 'unconfirmed', errorCode: 'notification_request_store_unavailable', token: 'SECRET_CAPTURE' } }) },
       { role: 'user', message: 'Yes, please.' }] }, assistant: { environmentVariables: 'SECRET_CONFIG' } };
     else if (u.pathname === '/api/admin/signups') {
-      const signup = { businessId: options.wrongBusiness ? 8 : 7, businessName: 'Synthetic Electric', vapiAssistantId: options.wrongAssistant ? 'other' : 'assistant-1', vapiPhoneNumberId: options.wrongPhone ? 'other' : call.phoneNumberId };
+      const signup = { businessId: options.wrongBusiness ? 8 : 7, businessName: 'Synthetic Electric', vapiAssistantId: options.wrongAssistant ? 'other' : 'assistant-1', vapiPhoneNumberId: options.wrongPhone ? 'other' : call.phoneNumberId,
+        ...(options.carrier ? {twilioPhoneNumber:'+15555550102'} : {}) };
       data = { signups: options.duplicateSignup ? [signup, signup] : [signup] };
     }
     else if (u.pathname === '/api/admin/calls') data = { calls: [{ id: 31, externalProvider: 'vapi', externalId: id, businessId: options.wrongSavedBusiness ? 8 : 7,
       status: 'FAILED', transcriptAvailable: options.savedAudit === true,
+      ...(options.carrier ? {twilioCallSid:'CA'+'d'.repeat(32),endedReason:'call.start.error-example',durationSec:0} : {}),
       ...(options.savedAudit ? { auditPaths: { json: options.wrongAuditPath ? 'https://foreign.invalid/audit' : '/api/admin/calls/31/audit?format=json' },
         intakeReport: { telegram: { pdf: { deliveryState: 'accepted', providerMessageId: 123, documentAcknowledged: true, byteCount: 4102, pageCount: 1, credential: 'SECRET_MARKER' } } } } : {}),
       business: { name: 'Synthetic Electric' }, toolCallSummary: { results: [success] }, caller: { phone: 'SECRET_IGNORED_PHONE' } }] };
@@ -67,6 +70,12 @@ function fixture(options = {}) {
     else if (u.origin === 'https://api.twilio.com' && u.pathname.endsWith('/Messages/' + sid + '.json')) {
       if (options.messageUnavailable) throw Error('SECRET_FAILURE');
       data = { sid, status: 'delivered', body: 'Job: Install two fixtures', to: '+15555551234', auth_token: 'SECRET_PROVIDER' };
+    } else if (options.carrier && u.origin === 'https://api.twilio.com' && u.pathname.includes('/Calls/'+'CA'+'d'.repeat(32))) {
+      if(u.pathname.endsWith('/Events.json')) data={events:[],next_page_uri:null};
+      else if(u.pathname.endsWith('/Notifications.json'))data={notifications:[],next_page_uri:null};
+      else data={sid:'CA'+'d'.repeat(32),account_sid:'AC'+'c'.repeat(32),from:'+15555550101',to:'+15555550102',status:'completed',direction:'inbound',duration:'0'};
+    } else if (options.carrier && u.origin === 'https://api.twilio.com' && u.pathname.endsWith('/Calls.json')) {
+      assert.equal(u.searchParams.get('ParentCallSid'),'CA'+'d'.repeat(32));data={calls:[],next_page_uri:null};
     } else throw Error('Unexpected read ' + url);
     return { ok: true, headers: { get: () => 'admin_session=SECRET_COOKIE; HttpOnly' }, json: async () => data };
   };
@@ -153,6 +162,17 @@ test('expired saved audit remains expired and no provider-only transcript is inv
   assert.equal(p.savedAudit.plainTranscript, null);
   assert.deepEqual(p.savedAudit.providerEvents, []);
   assert.equal(p.transcript, '');
+});
+test('carrier diagnosis follows saved ownership verification and preserves distinct saved/provider ending reasons', async () => {
+  const f=fixture({dynamic:true,noProviderHistory:true,savedAudit:true,carrier:true}),p=decrypt(await operate(f));
+  assert.equal(p.savedRecord.endedReason,'call.start.error-example');
+  assert.equal(p.providerState.endedReason,'call.in-progress.twilio-completed-call');
+  assert.equal(p.carrier.identityVerified,true);assert.equal(p.carrier.call.durationSeconds,0);
+  const carrierIndex=f.requests.findIndex(r=>r.url.includes('/Calls/CA'));
+  assert.ok(carrierIndex>f.requests.findIndex(r=>r.url.includes('/api/admin/calls/31/audit')));
+  assert.equal(JSON.stringify(p).includes('SECRET'),false);
+  const wrong=fixture({dynamic:true,carrier:true,wrongSavedBusiness:true});await assert.rejects(operate(wrong));
+  assert.equal(wrong.requests.some(r=>r.url.includes('/Calls/CA')),false);
 });
 test('Twilio read failure is unknown, never a failed or delivered message claim', async () => {
   const p = decrypt(await operate(fixture({ messageUnavailable: true })));

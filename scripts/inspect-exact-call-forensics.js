@@ -8,6 +8,7 @@ const { sealEvidence } = require('./postrelease-evidence-envelope');
 const { totpCode } = require('../server/adminSecurity');
 const { callLogConfirmationEvidence } = require('./call-log-confirmation-evidence');
 const { speechTimingEvidence } = require('./call-speech-timing-evidence');
+const { inspectCarrier, providerState, code: reasonCode } = require('./exact-call-carrier-evidence');
 const SERVICE = 'srv-d92503a8qa3s73crdpog', WORKSPACE = 'tea-d9247q1o3t8c73avjscg';
 const hash = v => crypto.createHash('sha256').update(v).digest('hex');
 async function operate({ env = process.env, fetchImpl = fetch, now = Date.now(), logLookup, logFetchImpl } = {}) {
@@ -100,6 +101,8 @@ async function operate({ env = process.env, fetchImpl = fetch, now = Date.now(),
   const savedRecord = { id: saved[0].id, businessId: signup.businessId,
     status: ['STARTED','COMPLETED','MISSED','ABANDONED','FAILED'].includes(saved[0].status) ? saved[0].status : 'unknown',
     startedAt: saved[0].startedAt || null, endedAt: saved[0].endedAt || null,
+    endedReason: reasonCode(saved[0].endedReason),
+    durationSec: Number.isSafeInteger(saved[0].durationSec) && saved[0].durationSec >= 0 && saved[0].durationSec <= 86400 ? saved[0].durationSec : null,
     transcriptAvailable: saved[0].transcriptAvailable === true,
     pdf: !pdf ? null : {
       deliveryState: ['accepted','pending','attempting','unconfirmed'].includes(pdf.deliveryState) ? pdf.deliveryState : 'unknown',
@@ -108,6 +111,11 @@ async function operate({ env = process.env, fetchImpl = fetch, now = Date.now(),
       byteCount: Number.isSafeInteger(pdf.byteCount) && pdf.byteCount >= 0 && pdf.byteCount <= 262144 ? pdf.byteCount : null,
       pageCount: pdf.pageCount === 1 ? 1 : null,
     } };
+  const carrier = await inspectCarrier({ savedSid: saved[0].twilioCallSid,
+    providerSid: call.transport?.callSid || call.phoneCallProviderId,
+    providerAliasSid: call.transport?.callSid ? call.phoneCallProviderId : null,
+    providerAccountSid: call.transport?.accountSid, caller: call.customer?.number, called: signup.twilioPhoneNumber,
+    env: selected, fetchImpl });
   const savedSummary = summary(saved[0].toolCallSummary), live = conversation(call.artifact?.messages || call.messages);
   const outcomes = await admin('/api/admin/call-notification-outcomes?businessId=' + signup.businessId);
   if (!Array.isArray(outcomes.alerts)) throw Error('RECEIPT_RESPONSE_INVALID');
@@ -146,7 +154,7 @@ async function operate({ env = process.env, fetchImpl = fetch, now = Date.now(),
   return sealEvidence({ schemaVersion: 1, readOnly: true, ...query, callId: call.id,
     businessId: signup.businessId, businessName: String(signup.businessName || '').slice(0,200),
     savedBusinessName: String(saved[0].business?.name || '').slice(0,200), assistantId: call.assistantId,
-    observedAt: new Date(now).toISOString(), savedRecord, savedAudit,
+    observedAt: new Date(now).toISOString(), savedRecord, savedAudit, carrier, providerState: providerState(call),
     savedAuditStatus: savedAudit ? savedAudit.valuesExpired ? 'values_expired' : 'available' : 'not_available',
     identityBasis: hasAssistantId ? 'saved_assistant_phone_and_persisted_call' : 'exact_phone_and_persisted_call',
     savedSummary, conversation: live, retainedLogEvidence, speechTiming:speechTimingEvidence(call), receipts,
