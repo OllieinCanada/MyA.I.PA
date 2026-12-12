@@ -47,6 +47,7 @@ function fixture(overrides = {}, cost = 0.2) {
   const context = {
     callSyncWorkload: createCallSyncWorkload({ wait: async () => {} }),
     require(name) {
+      if (name === './controlledCallRuntime') return require('../server/controlledCallRuntime');
       assert.equal(name, './callPersistence');
       return { resolveCallRecord };
     },

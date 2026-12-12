@@ -129,7 +129,10 @@ function extract(text, field, fields) {
   if (field === 'streetAddress' && /^\d[\p{L}\d .,'’#-]{2,119}$/u.test(text)) patch.streetAddress = text;
   if (field === 'city' && /^[\p{L}][\p{L} ’'.-]{0,79}$/u.test(text) && !/\b(?:don't|not sure|maybe|actually)\b/i.test(text)) patch.city = text;
   if (['preferredStartDate', 'bestCallbackTime'].includes(field) && !text.includes('?')) patch[field] = DECLINE(text) ? 'Not provided' : text;
-  if (['message', 'additionText'].includes(field)) patch.message = [fields.message, text].filter(Boolean).join(' ').slice(0, 1600);
+  if (['message', 'additionText'].includes(field)) {
+    patch.message = [fields.message, text].filter(Boolean).join(' ').slice(0, 1600);
+    if (fields.requestType === 'message') patch.jobDetails = patch.message;
+  }
   return patch;
 }
 function money(value) {

@@ -102,6 +102,13 @@ test('wrong binding, missing authentication and client-supplied approval cannot 
   await assert.rejects(runtime.run({prisma: f.stub.db, authenticated: true, body: {call: {...f.call, assistantId: 'other'}}, readContext: f.readContext, env: f.env}), /controlled_route/);
   assert.equal(f.stub.rows.size, 0);
 });
+test('a general message retains its content as both message and work description', async () => {
+  const f = fixture();
+  for(const text of ['I want to leave a message.','Synthetic Caller','Please call about the invoice.','Yes.','No preference.','No.']) await f.input(text);
+  const result=await f.input('Yes, you may.');assert.equal(result.receipt.complete,true,JSON.stringify(result.receipt));
+  assert.equal(result.row.fields.message,'Please call about the invoice.');assert.equal(result.row.fields.jobDetails,result.row.fields.message);
+  assert.equal(result.row.fields.streetAddress,undefined);assert.equal(f.posts.length,2);
+});
 test('Testone uses the same controller without weakening its existing record/recipient gates', async () => {
   const f = fixture(57), {TARGET, MODE} = require('../server/testoneTextConsent');
   Object.assign(f.call, TARGET); Object.assign(f.context, TARGET, {textPermissionMode: MODE, requestRecordMode: true,
