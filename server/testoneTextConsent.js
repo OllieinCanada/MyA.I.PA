@@ -1,5 +1,5 @@
 'use strict';
-const {assessConfirmationHistory}=require('./callConfirmation');
+const {assessConfirmationHistory,acceptsConfirmation}=require('./callConfirmation');
 const {matchesCombinedQuestion}=require('./combinedCallConfirmation');
 const MARKER='TESTONE CONVERSATION V2';
 const MODE='testone_explicit_texts_v2';
@@ -7,12 +7,40 @@ const TARGET={businessId:57,assistantId:'9ff7159f-3b58-4ba7-99c4-8a9d263d4b96',p
 const QUESTIONS=Object.freeze(['May I text the business these details and send you a confirmation?',
   'Can I text the business these details and send you a confirmation?',
   'Would you like me to text the business these details and send you a confirmation?']);
+function textQuestion(text){
+  const spoken=text.trim().toLowerCase().replace(/[?.]$/,'');
+  return QUESTIONS.some(q=>{
+    const complete=q.toLowerCase().slice(0,-1);
+    return spoken===complete||['. ',', ','? '].some(boundary=>spoken.endsWith(boundary+complete));
+  });
+}
 const isTargetCall=call=>call?.assistantId===TARGET.assistantId&&call?.phoneNumberId===TARGET.phoneNumberId;
 function snapshotMode(gate){
   return gate?.businessId===TARGET.businessId&&isTargetCall(gate)
     &&gate.assistantSnapshot?.model?.messages?.some(m=>m.role==='system'&&typeof m.content==='string'&&m.content.split('\n').includes(MARKER))?MODE:null;
 }
 function normalizeTextConsent(rows,caller,sourceRows){
+  // A provider can publish a short final transcript and then an overlapping
+  // refinement of the same spoken approval ("Yeah" / "Yes, please"). Keep the
+  // latest wording only when exactly two affirmative events overlap AFTER the
+  // complete two-text question. Never combine distinct answers or corrections.
+  if(Array.isArray(sourceRows)&&sourceRows.length===rows.length){
+    const q=rows.findLastIndex(r=>r.role==='assistant'&&textQuestion(r.content));
+    const answers=rows.flatMap((r,i)=>i>q&&r.role==='user'?[i]:[]);
+    if(q>=0&&answers.length===2){
+      const [first,last]=answers,question=sourceRows[q],a=sourceRows[first],b=sourceRows[last];
+      const valid=(raw,row)=>raw?.role==='user'&&(raw.message??raw.content??'')===row.content
+        &&Number.isFinite(raw.time)&&Number.isFinite(raw.endTime)&&raw.time<raw.endTime;
+      if(valid(a,rows[first])&&valid(b,rows[last])
+        &&['bot','assistant'].includes(question?.role)&&(question.message??question.content??'')===rows[q].content
+        &&acceptsConfirmation(rows[first].content,'Should I send this request to the team now?')
+        &&acceptsConfirmation(rows[last].content,'Should I send this request to the team now?')
+        &&Number.isFinite(question?.time)&&Number.isFinite(question?.endTime)&&question.time<question.endTime
+        &&question.endTime<=a.time&&question.endTime<=b.time
+        &&a.time<=b.time&&b.time<a.endTime&&a.time<b.endTime)
+        rows=rows.map((row,i)=>i===first?{role:'tool',content:''}:row);
+    }
+  }
   // Same-length projection preserves diagnostic indexes. Only identical user
   // events with positive overlapping provider intervals can be ignored; never
   // erase a later correction/refusal. Genuine plain Yes replies are handled
@@ -33,9 +61,8 @@ function normalizeTextConsent(rows,caller,sourceRows){
   if(!/^\+[1-9]\d{7,14}$/.test(caller||''))return rows.map(r=>r.role==='assistant'?{...r,content:r.content+' [Caller identity unavailable.]'}:r);
   const normalized=rows.map(row=>{
     if(row.role!=='assistant')return row;
-    const text=row.content.trim().toLowerCase().replace(/[?.]$/,'');
     // Entire terminal question required; no partial, suffix speech or tool/user quotations.
-    if(QUESTIONS.some(q=>{const complete=q.toLowerCase().slice(0,-1);return text===complete||text.endsWith('. '+complete)||text.endsWith('? '+complete);}))
+    if(textQuestion(row.content))
       return{...row,content:'Should I send this request to the team now?'};
     if(matchesCombinedQuestion(row.content,caller)||assessConfirmationHistory([row,{role:'user',content:'Yes.'}]).allowed)
       return{...row,content:row.content+' [Explicit business and caller text permission required.]'};

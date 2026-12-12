@@ -163,9 +163,9 @@
     "server/confirmationDecisionDiagnostics.js": "508bbe26f33e1f4a7cb69b06bc2e9dcf9bb2251f7e47d04d2a608abbc1296b19",
     "server/callConfirmation.js": "898d34b4c47b03e89698d27670ddba60cc9574399a6ca6a3e01b32fb098c9d95",
     "server/automaticNotificationContext.js": "e931740fd72ab260738e82811446185e5658554aff75caf17f80661dad6db316",
-    "server/testoneTextConsent.js": "92311804a430ed9b7e34aff47f1e5c626aa3b8761b67beb65e8bd30b03dd44af",
-    "server/testoneRequestRecord.js": "ddc6fab36e0a09b342acf206e26dbe355a866e81f9672ac479f698ff6eede7e7",
-    "server/testonePermissionHistory.js": "ed2608d7953310c9b711490a16af77f267c2003bfd761a4f4300513f40a2457d",
+    "server/testoneTextConsent.js": "c84e9d06510777b3913d8023a3c0617cf2dcb0ea637ee945b3c111320ad2bac8",
+    "server/testoneRequestRecord.js": "715047136046307fde5f8c84f793036ebce70e066dce0cf570cd4f2515603cc3",
+    "server/testonePermissionHistory.js": "03e6863e2d678bbb7a47396b1aaf2c3e3864cc50002c8a69134b8f4e0291673b",
     "server/testoneIntakeRecovery.js": "fc8e315b41c1eed1ebaf485e10a9c867f108ef4471b0191adc0cdfde41c299b4",
     "server/postCallIntakeReport.js": "40b6d1801fd9cac08e6d2ff4f1ecd1f88b437b018bd53fc8803525b8b5be5ec3",
     "server/callConversationAudit.js": "5169ff13a73f1932c3dcced91fc7c419724fd52d4a53e0f38fbd296906c921e6",
@@ -307,5 +307,9 @@
       "server/index.js": "1cec626a38ca03d781242c12b35606be00c00b86f02ebd9406d885bb7a89913c"
     },
     "scope": "Candidate Testone callback tool-contract and ordinary-answer recovery, bounded authenticated final timing-history wait, and explicit assistant bookkeeping guidance. Fresh exact-head CI and review required; not deployment, sending authority, or live delivery proof."
+  },
+  "testoneTranscriptApprovalContinuation": {
+    "baseRelease": "2fcb798a482cb6c7d7f0024eada2186fcfc6d87f",
+    "scope": "Candidate normalization of exactly two overlapping affirmative provider transcript versions after a fully completed two-text question, plus comma-delimited recap punctuation and explicit required-revision recovery. Preserves source rows and negative/correction/timing guards. Synthetic replay and exact-head CI do not prove live SMS delivery or authorize a further release."
   }
 }

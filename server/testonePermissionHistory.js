@@ -36,7 +36,7 @@ function textQuestion(text,fragment=false){
   const ending=fragment?question.slice(0,-' you a confirmation?'.length):question;
   if(!value.toLowerCase().endsWith(ending.toLowerCase()))continue;
   const lead=value.slice(0,-ending.length);
-  if(!lead||/[.?]\s+$/.test(lead))return lead+question;
+  if(!lead||/[.,?]\s+$/.test(lead))return lead+question;
  }
  return null;
 }
