@@ -165,7 +165,8 @@ for(const withTools of [false,true])for(const paid of [false,true])test('verifie
  if(withTools){
   assert.equal(overrides.model.provider,'custom-llm');assert.equal(overrides.model.model,'myaipa-controlled-v1');
   assert.match(overrides.model.url,/\/api\/integrations\/vapi\/controlled\/v1$/);
-  assert.equal(overrides.modelOutputInMessagesEnabled,true);assert.equal(overrides.endCallFunctionEnabled,false);
+  assert.equal(overrides.modelOutputInMessagesEnabled,true);assert.equal(Object.hasOwn(overrides,'endCallFunctionEnabled'),false);
+  require('./helpers/controlled-response-contract').assertControlledResponse(body);
   assert.deepEqual(overrides.endCallPhrases,[]);assert.equal(overrides.model.tools.at(-1).messages[0].blocking,true);
  }else{assert.deepEqual(Object.keys(overrides).sort(),['model','modelOutputInMessagesEnabled','serverMessages']);assert.equal(overrides.modelOutputInMessagesEnabled,false);}
  assert.equal(transactions,paid?0:1);

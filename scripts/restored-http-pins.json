@@ -179,7 +179,7 @@
     "server/callRecordVerification.js": "d25d2a3e9cefbf88e705882dd3c852aa499f35c05dc180c63b7f44bf0d58ff10",
     "scripts/verify-saved-call-record.js": "ad7bcfec67d03450ba82ad24c333cd199e3e202b5c535f84dc8246805ccebfb8",
     "server/controlledCallRuntime.js": "670c4efe1e4a8ca4172aee0b97ffa8060ab82cc2423a0b8a9a1b9c058d078d91",
-    "server/controlledConversationPolicy.js": "5b540009ce82bbb7df1281aa1d0cc26a7396edebab6e54cfb5a0ee030e4fc031",
+    "server/controlledConversationPolicy.js": "361fbb509cafa38b97c7dac4e74e802ae9bece7022e458d16a54ce24a122273a",
     "server/controlledVoiceRoutes.js": "2ce4bafb8b4307216190119a03c3cd62d4d48d50e940aeddb8fa87ce777075de"
   },
   "signupReceiptHardeningContinuation": {
@@ -329,5 +329,12 @@
       "server/controlledConversationPolicy.js",
       "server/controlledVoiceRoutes.js"
     ]
+  },
+  "controlledAssistantResponseContractContinuation": {
+    "baseRelease": "1c10fc822fad2aba006f46d8886aa86d48d535b3",
+    "previousRuntimeSha256": {
+      "server/controlledConversationPolicy.js": "5b540009ce82bbb7df1281aa1d0cc26a7396edebab6e54cfb5a0ee030e4fc031"
+    },
+    "scope": "Candidate omission of the unsupported assistant override, preserving native endCall and the existing saved configuration. Pin exact candidate bytes for fresh sealed HTTP/SQL/full CI. No provider acceptance, live-call recovery, sending or release approval is implied."
   }
 }

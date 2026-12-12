@@ -44,7 +44,10 @@ function responseFor({response, gate, webhookUrl, webhookSecret, env = process.e
   // Never retain an old provider credential/header, schema or model tuning.
   for (const key of ['temperature', 'maxTokens', 'numFastTurns', 'apiKey', 'credentialId', 'extraBody']) delete model[key];
   const overrides = {...(response.assistantOverrides || {}), model, modelOutputInMessagesEnabled: true,
-    serverMessages: marked.serverMessages, endCallFunctionEnabled: false, endCallPhrases: [], endCallMessage: CLOSING};
+    serverMessages: marked.serverMessages, endCallPhrases: [], endCallMessage: CLOSING};
+  // AssistantOverrides has no endCallFunctionEnabled field. Native endCall is
+  // configured below; do not send the obsolete field, even from older overrides.
+  delete overrides.endCallFunctionEnabled;
   model.tools = [...(model.tools || []).filter(t => t.type !== 'endCall'), {type: 'endCall',
     messages: [{type: 'request-start', content: CLOSING, blocking: true}]}];
   for (const key of ['maxDurationSeconds', 'firstMessage', 'firstMessageMode', 'firstMessageInterruptionsEnabled', 'voice', 'transcriber'])

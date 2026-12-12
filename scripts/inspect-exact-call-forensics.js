@@ -11,6 +11,20 @@ const { speechTimingEvidence } = require('./call-speech-timing-evidence');
 const { inspectCarrier, providerState, code: reasonCode } = require('./exact-call-carrier-evidence');
 const SERVICE = 'srv-d92503a8qa3s73crdpog', WORKSPACE = 'tea-d9247q1o3t8c73avjscg';
 const hash = v => crypto.createHash('sha256').update(v).digest('hex');
+function documentReceipt(marker, kind) {
+  if (!marker || typeof marker !== 'object' || Array.isArray(marker)) return null;
+  const pdf = kind === 'pdf', format = pdf ? 'call-audit-pdf:v1' : 'call-audit-record:v1';
+  return {
+    format: marker.format === format ? format : null,
+    businessId: Number.isSafeInteger(marker.businessId) && marker.businessId > 0 ? marker.businessId : null,
+    deliveryState: ['accepted','pending','attempting','unconfirmed'].includes(marker.deliveryState) ? marker.deliveryState : 'unknown',
+    providerMessageId: Number.isSafeInteger(marker.providerMessageId) && marker.providerMessageId > 0 ? marker.providerMessageId : null,
+    documentAcknowledged: marker.documentAcknowledged === true,
+    byteCount: Number.isSafeInteger(marker.byteCount) && marker.byteCount >= 0 && marker.byteCount <= (pdf ? 262144 : 4194304) ? marker.byteCount : null,
+    contentSha256: /^[a-f0-9]{64}$/.test(marker.contentSha256 || '') ? marker.contentSha256 : null,
+    ...(pdf ? {pageCount: marker.pageCount === 1 ? 1 : null} : {}),
+  };
+}
 async function operate({ env = process.env, fetchImpl = fetch, now = Date.now(), logLookup, logFetchImpl } = {}) {
   const query = parseQuery({ callRef: env.CALL_REF, businessRef: env.BUSINESS_REF });
   sealEvidence({}, env.INSPECTION_PUBLIC_KEY);
@@ -97,20 +111,14 @@ async function operate({ env = process.env, fetchImpl = fetch, now = Date.now(),
       || !Array.isArray(savedAudit.captures) || savedAudit.captures.length > 320
       || Buffer.byteLength(JSON.stringify(savedAudit)) > 8 * 1024 * 1024) throw Error('SAVED_AUDIT_IDENTITY_CHANGED');
   }
-  const pdf = saved[0].intakeReport?.telegram?.pdf;
+  const telegram = saved[0].intakeReport?.telegram;
   const savedRecord = { id: saved[0].id, businessId: signup.businessId,
     status: ['STARTED','COMPLETED','MISSED','ABANDONED','FAILED'].includes(saved[0].status) ? saved[0].status : 'unknown',
     startedAt: saved[0].startedAt || null, endedAt: saved[0].endedAt || null,
     endedReason: reasonCode(saved[0].endedReason),
     durationSec: Number.isSafeInteger(saved[0].durationSec) && saved[0].durationSec >= 0 && saved[0].durationSec <= 86400 ? saved[0].durationSec : null,
     transcriptAvailable: saved[0].transcriptAvailable === true,
-    pdf: !pdf ? null : {
-      deliveryState: ['accepted','pending','attempting','unconfirmed'].includes(pdf.deliveryState) ? pdf.deliveryState : 'unknown',
-      providerMessageId: Number.isSafeInteger(pdf.providerMessageId) && pdf.providerMessageId > 0 ? pdf.providerMessageId : null,
-      documentAcknowledged: pdf.documentAcknowledged === true,
-      byteCount: Number.isSafeInteger(pdf.byteCount) && pdf.byteCount >= 0 && pdf.byteCount <= 262144 ? pdf.byteCount : null,
-      pageCount: pdf.pageCount === 1 ? 1 : null,
-    } };
+    pdf: documentReceipt(telegram?.pdf, 'pdf'), fullRecord: documentReceipt(telegram?.record, 'record') };
   const carrier = await inspectCarrier({ savedSid: saved[0].twilioCallSid,
     providerSid: call.transport?.callSid || call.phoneCallProviderId,
     providerAliasSid: call.transport?.callSid ? call.phoneCallProviderId : null,

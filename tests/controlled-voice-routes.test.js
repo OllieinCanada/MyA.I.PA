@@ -7,6 +7,7 @@ const runtime = require('../server/controlledCallRuntime');
 const policy = require('../server/controlledConversationPolicy');
 const audit = require('../server/callConversationAudit');
 const pdf = require('../server/callAuditPdf');
+const {assertControlledResponse} = require('./helpers/controlled-response-contract');
 async function serverFixture() {
   const f = fixture(), app = express(); app.use(express.json({limit: '128kb'}));
   registerControlledVoice({app, authenticate: (req, res, next) => {
@@ -62,6 +63,7 @@ test('fresh signup configuration enrolls the controller while preserving voice a
   const gate = {assistantId: original.id, assistantSnapshot: {...original, ...patch}};
   const response = policy.responseFor({response: {assistantId: gate.assistantId}, gate,
     webhookUrl: 'https://api.example.invalid/api/webhooks/voice', webhookSecret: 'synthetic-only'});
+  assertControlledResponse(response);
   assert.equal(response.assistantId, original.id);
   assert.equal(response.assistantOverrides.model.provider, 'custom-llm');
   assert.equal(response.assistantOverrides.model.url, 'https://api.example.invalid' + policy.BASE_PATH);
