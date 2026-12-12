@@ -260,7 +260,7 @@
     "server/callConversationAudit.js": "0fccb22d1bbbe0c154c9db0a261464bc5f4b7794d7c5b4ae4f1cc13cf2d08bce",
     "server/vapiToolCalls.js": "0be8d79855af5f6b7c8bc568a673e278557df8804a8b16761c57bf28e5549852",
     "server/callAuditPdf.js": "f64cbd29d54d27b1a1ae23a6dcb09684ae4a32a89e51b97b95b1539fd503cc57",
-    "server/callAuditTelegram.js": "2effcad2d03f404c070e2313bb61cfc81dc0c34073399dd2de26656990c17aeb",
+    "server/callAuditTelegram.js": "0fc55383015d77b4ee6e5fe108333e349087521e5d5c910c54978bd8c6f9098c",
     "server/telegramOutbox.js": "27b04bcf445fedff1426fa0659f17a981d59e8824d46ce43831dfac10bf5122a",
     "server/telegramOutboxRepository.js": "e8c6634cd69c35e8a8b84bb36092caf1d793bee5ecae7c5c94000b49b4bdeb5e",
     "server/testoneTimingHistory.js": "eff9edbfe87edbbd66e66b3f4ee85d58b5e2d93b0ec064810cab90232fbd95d0",

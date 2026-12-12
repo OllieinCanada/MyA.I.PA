@@ -106,6 +106,16 @@ test('full record delivery has its own scope, receipt and uncertainty fence',asy
  await processTelegramOutboxDb(a.db,{...options(a),fetchImpl:async(url,request)=>{if(url.endsWith('/sendDocument')&&!isPdf(request))exposed++;return accepted(url,request);}});
  assert.equal(exposed,0);
 });
+test('a competing attachment cannot lose an accepted receipt or cause another provider request',async()=>{
+ const f=fixture();await reports.queueReportAlert(f.args());const update=f.db.call.updateMany;let lost=false,sends=0;
+ f.db.call.updateMany=async args=>{
+  if(!lost&&args.data.toolCallSummary?.intakeReport?.telegram?.pdf?.deliveryState==='accepted'){lost=true;return{count:0};}
+  return update(args);
+ };
+ await processTelegramOutboxDb(f.db,{...options(f),fetchImpl:async(url,request)=>{if(url.endsWith('/sendDocument'))sends++;return accepted(url,request);}});
+ assert.equal(lost,true);assert.equal(sends,2);assert.equal(f.call.toolCallSummary.intakeReport.telegram.pdf.deliveryState,'accepted');
+ assert.equal(f.call.toolCallSummary.intakeReport.telegram.record.deliveryState,'accepted');
+});
 test('the readable companion honors retention and excludes system prompts and credentials',async()=>{
  for(const expired of [false,true]){
   const f=fixture();const a=f.call.toolCallSummary.intakeReport.audit;

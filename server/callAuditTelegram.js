@@ -38,13 +38,18 @@ async function prepareDocument(prisma,item,{claimToken,now=Date.now()}={}){
   async complete(delivery){
    // A lost network/commit acknowledgement must not create another attachment.
    // A definite provider refusal can return to pending under the existing backoff.
-   const current=await prisma.call.findFirst({where:{id,businessId,externalProvider:'vapi'}}),s=current?.toolCallSummary,
-    m=receiptHash?s?.intakeReport?.telegram?.[kind+'Receipts']?.[receiptHash]:s?.intakeReport?.telegram?.[kind];
-   if(m?.attemptToken!==claimToken||m.outboxId!==item.id)return;
-   const finished={...m,deliveryState:delivery.success?'accepted':delivery.retry?'pending':'unconfirmed',
-    ...(delivery.success?{providerMessageId:delivery.providerMessageId,documentAcknowledged:delivery.documentAcknowledged===true,acceptedAt:new Date(now).toISOString()}:{lastFailure:delivery.code})};
-   delete finished.attemptToken;
-   await prisma.call.updateMany({where:{id,businessId,toolCallSummary:{equals:s}},data:{toolCallSummary:withMarker(s,finished,receiptHash,kind)}});
+   // The other attachment can update this same Call JSON. Retry only receipt
+   // persistence after a known lost CAS; never repeat the network request.
+   for(let attempt=0;attempt<5;attempt++){
+    const current=await prisma.call.findFirst({where:{id,businessId,externalProvider:'vapi'}}),s=current?.toolCallSummary,
+     m=receiptHash?s?.intakeReport?.telegram?.[kind+'Receipts']?.[receiptHash]:s?.intakeReport?.telegram?.[kind];
+    if(m?.attemptToken!==claimToken||m.outboxId!==item.id)return;
+    const finished={...m,deliveryState:delivery.success?'accepted':delivery.retry?'pending':'unconfirmed',
+     ...(delivery.success?{providerMessageId:delivery.providerMessageId,documentAcknowledged:delivery.documentAcknowledged===true,acceptedAt:new Date(now).toISOString()}:{lastFailure:delivery.code})};
+    delete finished.attemptToken;
+    const saved=await prisma.call.updateMany({where:{id,businessId,toolCallSummary:{equals:s}},data:{toolCallSummary:withMarker(s,finished,receiptHash,kind)}});
+    if(saved.count===1)return;
+   }
   }};
 }
 module.exports={HEADER,FORMAT,RECORD_HEADER,RECORD_FORMAT,dedupeKey,recordDedupeKey,prepareDocument,receiptHash:hash};
