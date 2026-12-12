@@ -42,7 +42,7 @@ test('HTTP bridge saves each turn, emits only literal SSE and captures independe
     assert.equal(report.findings.some(x => x.code === 'APPROVAL_WITHOUT_SEND_REQUEST'), false);
     const bytes = pdf.renderPdf({...report, call: {id: 123, businessId: 7}}).toString('latin1');
     assert.equal((bytes.match(/\/Type \/Page\b/g) || []).length, 1);
-    assert.match(bytes, /UNCERTAINTY AND HOW IT WAS HANDLED/);
+    assert.match(bytes, /EVIDENCE AND UNCERTAINTY/);
   } finally { f.server.closeAllConnections(); await new Promise(resolve => f.server.close(resolve)); }
 });
 test('HTTP authentication failure performs no storage or provider work', async () => {

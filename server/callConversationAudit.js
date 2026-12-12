@@ -9,6 +9,7 @@ const OBJECTIVES=Object.freeze({
  preserve_answers:'Reuse known answers and preserve caller corrections instead of restarting the interview.',
  correct_variables:'Use declared fields; keep work-start, callback timing, job description and trusted phone identity separate.',
  fixture_intent:'A clear ceiling-fan repair or installation saves that work; a fixture alone gets one work clarification. Safety and message-only paths keep priority.',
+ silent_tools:'Keep tool work silent; do not add waiting or sending narration to the conversation.',
  save_evidence:'Separate a requested save, backend acknowledgement and independently observed database state.',
  permission_and_delivery:'Require fresh explicit text permission. Distinguish request capture, provider acceptance and carrier delivery.',
  evidence_coverage:'Retain the available exchange and label missing, clipped or delayed evidence without guessing model reasoning.'
@@ -136,18 +137,35 @@ const REASONS=Object.freeze({notification_record_arguments_invalid:'The intake r
  notification_record_intake_required:'Required intake facts or checks were still unresolved.',notification_record_recap_required:'The prepared recap/approval evidence was incomplete for the selected flow.',
  FRESH_SEND_CONFIRMATION_REQUIRED:'A fresh complete permission question and clear current answer were not proven in the received history.',
  REFUSAL_CORRECTION_OR_UNCERTAINTY:'The caller refused, corrected details or gave an uncertain answer. Blocking execution preserves the permission objective.'});
+function nativeEndCall(event,events){
+ return event.name==='endCall'&&validateVapiToolArguments(event.rawToolCall).ok&&event.arguments&&typeof event.arguments==='object'&&!Array.isArray(event.arguments)
+  &&Object.keys(event.arguments).length===0&&events.some(r=>r.kind==='tool_result'&&r.toolCallId===event.toolCallId
+   &&r.name==='endCall'&&typeof r.result==='string'&&/^Success\.?$/i.test(r.result.trim()));
+}
+function questionKeys(text){
+ const normalize=value=>value.toLowerCase().replace(/[^a-z0-9 ]/g,'').replace(/\s+/g,' ').trim();
+ const permission=text.match(/\b(?:may|can) i text the team and send your confirmation to ([+\da-z\s(),.\-]+)[?.]\s*$/i);
+ if(permission){
+  const digits=require('./combinedCallConfirmation').spokenDigits(permission[1]);
+  if(digits)return['text-permission:'+digits.replace(/^1(?=\d{10}$)/,'')];
+ }
+ return (text.match(/[^.!?]+\?/g)||[]).map(normalize).filter(Boolean);
+}
 function findings(audit,notifications){
  const out=[],add=(code,objective,status,why,evidence)=>out.push({code,objective,status,why,evidence});
  const speech=audit.providerEvents.filter(e=>e.kind==='speech'),turns=[];
  for(const e of speech){const previous=turns.at(-1);if(previous?.role==='assistant'&&e.role==='assistant'){previous.text+=' '+e.text;previous.ids.push(e.id);}else turns.push({...e,ids:[e.id]});}
  for(const [i,turn]of turns.entries())if(turn.role==='assistant'){
   if((turn.text.match(/\?/g)||[]).length>1)add('MULTIPLE_QUESTIONS','one_question','review','The transcript contains multiple questions before a caller turn. Check audio and whether these were separate requests.',turn.ids);
-  const normalized=turn.text.toLowerCase().replace(/[^a-z0-9 ]/g,'').replace(/\s+/g,' ').trim();
-  if(turn.text.includes('?')){
-   const previous=turns.slice(0,i).findLast(t=>t.role==='assistant'&&t.text.toLowerCase().replace(/[^a-z0-9 ]/g,'').replace(/\s+/g,' ').trim()===normalized);
-   const intervening=previous&&speech.slice(speech.findIndex(e=>e.id===previous.id)+1,speech.findIndex(e=>e.id===turn.id)).some(e=>e.role==='user');
-   if(intervening)add('REPEATED_QUESTION_AFTER_REPLY','preserve_answers','review','The same question follows a caller reply. Inspect the reply, tool error and any correction before deciding whether repetition was justified.',[...previous.ids,...turn.ids]);
+  const questions=questionKeys(turn.text);
+  if(questions.length){
+   const previous=turns.slice(0,i).findLast(t=>t.role==='assistant'&&questionKeys(t.text).some(q=>questions.includes(q)));
+   const intervening=previous?speech.slice(speech.findIndex(e=>e.id===previous.id)+1,speech.findIndex(e=>e.id===turn.id)).filter(e=>e.role==='user'):[];
+   if(intervening.length)add('REPEATED_QUESTION_AFTER_REPLY','preserve_answers','review','The same question follows a caller reply. Inspect the reply, tool error, interruption and any correction before deciding whether repetition was justified.',[...previous.ids,...intervening.map(e=>e.id),...turn.ids]);
   }
+  if(audit.providerEvents.some(e=>e.kind==='tool_request'&&/^send_call_summaries_/i.test(e.name))
+   &&/\b(?:one moment|1 moment|hold on|this(?:['’]ll| will) just take a sec(?:ond)?|i (?:am|will be) sending|i will notify the team now)\b/i.test(turn.text))
+   add('WAITING_NARRATION','silent_tools','review','The transcript includes waiting or sending narration on a managed summary call. Compare the quoted speech with the silent-tool objective; audio is not independently verified.',[...(turns[i-1]?.role==='user'?turns[i-1].ids:[]),...turn.ids]);
   const prior=turns[i-1];
   if(prior?.role==='user'&&/^my ceiling fan (?:isn['’]t|is not) working[.!?]*$/i.test(prior.text.trim())&&/what.*(?:wrong|problem|issue)|installation.*repair|repair.*installation/i.test(turn.text))
    add('KNOWN_WORK_ASKED_AGAIN','fixture_intent','review','A clear ceiling-fan repair and symptom were followed by a work-type or symptom question. Check the safety context and audible exchange before deciding whether the extra question was justified.',[...prior.ids,...turn.ids]);
@@ -193,7 +211,25 @@ function findings(audit,notifications){
  if(lastIntake?.result?.ok===true&&lastIntake.result.ready===false&&lastIntake.result.missingFields?.length)
   add('INTAKE_INCOMPLETE_AT_END','preserve_answers','review','The last observed intake record still had unresolved facts or checks. A successful write is not a completed request; this may reflect caller choice, safety priority or an unfinished call rather than lost data.',[lastIntake.id]);
  if(!audit.providerEvents.some(e=>e.kind==='speech'))add('SPOKEN_EXCHANGE_UNAVAILABLE','evidence_coverage','unknown','No structured spoken exchange was supplied. A plain transcript, if present, is retained separately.',[]);
- const requested=new Set(audit.providerEvents.filter(e=>e.kind==='tool_request').map(e=>e.toolCallId));
+ const applicationRequests=audit.providerEvents.filter(e=>e.kind==='tool_request'&&!nativeEndCall(e,audit.providerEvents));
+ for(const request of applicationRequests.filter(e=>/^send_call_summaries_/i.test(e.name))){
+  const args=object(request.arguments),before=audit.providerEvents.slice(0,audit.providerEvents.indexOf(request));
+  const spoken=before.filter(e=>e.kind==='speech');
+  const normalize=value=>value.normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
+  const city=typeof args.city==='string'&&args.city.trim().length>=3?normalize(args.city):'';
+  const recap=spoken.findLast(e=>e.role==='assistant'&&/\b(?:to recap|to confirm|let me recap)\b/i.test(e.text));
+  const cityAnswer=city&&spoken.findLast(e=>e.role==='user'&&normalize(e.text).includes(city));
+  if(city&&recap&&!normalize(recap.text).includes(city))add('RECAP_CITY_NOT_MATCHED','correct_variables','review','The submitted city is absent from the last spoken recap. Compare the quoted caller location, recap and submitted city; transcription differences or a correction may explain it.',[...(cityAnswer?[cityAnswer.id]:[]),recap.id,request.id]);
+  else if(city&&recap&&cityAnswer)add('RECAP_CITY_MATCHED','correct_variables','pass','The caller location, spoken recap and submitted city agree in the provider transcript. This is not an independent database-save check.',[cityAnswer.id,recap.id,request.id]);
+  if(typeof args.preferredStartDate==='string'&&/^(?:as soon as possible|asap)[.!]*$/i.test(args.preferredStartDate.trim())){
+   const asked=spoken.findLast(e=>e.role==='assistant'&&/when would you ideally like the work to begin\?/i.test(e.text));
+   const replies=asked?spoken.slice(spoken.indexOf(asked)+1).filter(e=>e.role==='user'):[];
+   if(replies[0]&&/\b(?:when can you|how soon can|when can someone|when can the team)\b/i.test(replies[0].text)
+    &&!replies.some(e=>/\b(?:as soon as possible|asap|right away|immediately)\b/i.test(e.text)))
+    add('START_PREFERENCE_INFERRED','correct_variables','review','The caller asked about availability, but ASAP was submitted as a work-start preference without explicit ASAP words after the start question. Check the full exchange; availability questions alone do not supply that preference.',[asked.id,replies[0].id,request.id]);
+  }
+ }
+ const requested=new Set(applicationRequests.map(e=>e.toolCallId));
  const captured=new Set(audit.captures.map(c=>c.toolCallId));
  for(const e of audit.providerEvents.filter(e=>e.kind==='tool_result'))if(typeof e.result==='string'&&/tool call rejected based on configured rejection plan/i.test(e.result))
   add('PROVIDER_REJECTION_PLAN','permission_and_delivery','review','The provider reports that its configured rejection plan blocked the tool. The original backend request may never have run. Inspect the recorded question/answer and historical plan; this message does not authorize a retry.',[e.id]);
@@ -202,8 +238,9 @@ function findings(audit,notifications){
   const r=audit.providerEvents.findLast(x=>x.kind==='tool_result'&&x.toolCallId===e.toolCallId)?.result;
   if(object(r).ok===false||object(r).errorCode)add('PROVIDER_TOOL_REJECTION','correct_variables','review',REASONS[object(r).errorCode]||'The provider artifact retains a rejected tool result. Original backend input history and independent database state are unavailable for this exchange.',[e.id]);
  }
- if([...requested].some(id=>!captured.has(id)))add('BACKEND_INPUT_NOT_CAPTURED','evidence_coverage','unknown','Some provider tool requests have no original backend capture. Their end-of-call results cannot reconstruct the exact earlier input history or database observation.',[]);
- if(!audit.captures.length)add('ORIGINAL_BACKEND_EVIDENCE_UNAVAILABLE','evidence_coverage','unknown','No original backend exchange was retained for this call. Provider transcripts/results alone cannot prove which variables were saved.',[]);
+ const missing=applicationRequests.filter(e=>!captured.has(e.toolCallId));
+ if(missing.length)add('BACKEND_INPUT_NOT_CAPTURED','evidence_coverage','unknown','These application tool requests have no original backend capture. Their later provider results cannot prove the earlier input history or saved database values. Native provider end-call actions do not require backend captures.',missing.map(e=>e.id));
+ if(applicationRequests.length&&!audit.captures.length)add('ORIGINAL_BACKEND_EVIDENCE_UNAVAILABLE','evidence_coverage','unknown','No original application backend exchange was retained. The transcript is separate evidence and cannot prove which variables were saved.',applicationRequests.map(e=>e.id));
  if(audit.permissionObservation?.allowed&&!audit.captures.some(c=>/^send_call_summaries_/i.test(c.name))&&!audit.providerEvents.some(e=>e.kind==='tool_request'&&/^send_call_summaries_/i.test(e.name)))add('APPROVAL_WITHOUT_SEND_REQUEST','permission_and_delivery','review','The final transcript shows an accepted permission wording and clear assent, but no notification-tool request was observed. Check evidence coverage before concluding that texts were attempted.',[]);
  if(audit.captures.some(c=>intakeName(c.name))&&!audit.captures.some(c=>c.database))add('DATABASE_OBSERVATION_UNAVAILABLE','save_evidence','unknown','Original backend requests were captured, but no matching scoped intake database observation was available.',[]);
  if(audit.truncated)add('EVIDENCE_LIMIT_REACHED','evidence_coverage','unknown','An evidence size or event limit was reached. This file must not be treated as a complete record.',[]);
@@ -273,7 +310,9 @@ function exportAudit(call,{now=Date.now()}={}){
    previousDatabaseObservation:before,saved:c.database,savedChanges:changes,checks:flags.filter(f=>f.evidence.includes(c.id))};
  });
  if(!expired){const captured=new Set(audit.captures.map(c=>c.toolCallId));for(const [index,e]of audit.providerEvents.entries())if(e.kind==='tool_request'&&!captured.has(e.toolCallId)){
-  wordTestCases.push({evidence:e.id,callerInput:audit.providerEvents.slice(0,index).findLast(x=>x.role==='user')?.text||null,callerInputSource:'Final provider artifact only; exact original backend history was not captured.',tool:e.name,arguments:e.arguments,
+  wordTestCases.push({evidence:e.id,callerInput:audit.providerEvents.slice(0,index).findLast(x=>x.role==='user')?.text||null,
+   callerInputSource:nativeEndCall(e,audit.providerEvents)?'Provider-native call action; no application backend input is expected.':'Final provider artifact only; exact original backend history was not captured.',tool:e.name,arguments:e.arguments,
+   executionSource:nativeEndCall(e,audit.providerEvents)?'provider_native':'application_backend_unobserved',
    followingAssistantSpeech:followingSpeech(index),
    result:audit.providerEvents.findLast(x=>x.kind==='tool_result'&&x.toolCallId===e.toolCallId)?.result||null,saved:null,savedChanges:[],checks:flags.filter(f=>f.evidence.includes(e.id))});
  }}

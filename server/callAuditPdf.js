@@ -1,7 +1,16 @@
 'use strict';
-// A bounded, single-page brief. Full evidence stays in the protected JSON file.
+// A bounded, single-page brief. The separate record retains the full evidence.
 const {scrub}=require('./callConversationAudit');
 const LABELS={
+ BACKEND_RESULT_UNAVAILABLE:['A captured step has no matching reply','The input was retained, but its backend response was not. Success, failure and retry permission remain unverified.','Read the captured step and any handler error; do not resend from a missing reply.'],
+ DATABASE_OBSERVATION_UNAVAILABLE:['Saved values were not independently checked','Tool inputs were retained, but no separate scoped database snapshot was available. A reply alone does not prove a save.','Compare the submitted values with a fresh authorized database observation.'],
+ SPOKEN_EXCHANGE_UNAVAILABLE:['Speaker-by-speaker transcript is unavailable','No structured spoken turns were supplied. Any plain transcript remains in the full record.','Inspect the retained transcript and provider event coverage before judging the conversation.'],
+ EVIDENCE_LIMIT_REACHED:['Some evidence exceeded its retention limit','An event or size limit clipped the evidence. This report cannot claim a complete record.','Read the full record\'s coverage notes and obtain the missing portion if still retained.'],
+ RECAP_CITY_NOT_MATCHED:['The recap and submitted city need checking','The city passed to the sending step was not found in the last recap. Check the quoted location and submitted value.','Compare the city words and submitted city in the full record; do not silently replace either.'],
+ START_PREFERENCE_INFERRED:['Availability was turned into an ASAP request','The caller asked when someone was available; the tool submitted ASAP without that preference being stated.','Keep availability questions separate from the caller\'s preferred work-start answer.'],
+ BACKEND_INPUT_NOT_CAPTURED:['An original application input is missing','The transcript exists, but this step has no original backend capture. Its later result cannot prove what was saved.','Inspect the named application step in the full record; do not infer lost transcript or resend.'],
+ ORIGINAL_BACKEND_EVIDENCE_UNAVAILABLE:['Original save evidence was not retained','The conversation can be reviewed, but the original application exchange cannot be independently reconstructed.','Compare the retained transcript and current saved values; label the missing earlier evidence explicitly.'],
+ WAITING_NARRATION:['Tool work was spoken aloud','The agent added a waiting or sending phrase where the call policy requires silent tool work.','Keep the tool step silent; compare the surrounding answer and next spoken line.'],
  CONTROLLED_INTAKE_PAUSED:['An answer stayed unclear','Earlier answers were kept, but the request paused after its clarification limit.','Compare the caller words with the missing field. Nothing was submitted by this pause.'],
  CONTROLLED_PERMISSION_UNPROVEN:['Text permission could not be verified','The speech events did not prove a complete current permission exchange.','Check the question, interruption events and final answer. Do not count setup texts or resend.'],
  CLEAR_CALLBACK_ASSENT_UNRECOGNIZED:['The callback answer was missed','The caller said yes, but the callback answer stayed "not confirmed".','Check the callback-answer parser and the original input history.'],
@@ -50,6 +59,7 @@ function text(value,limit=180){
 function issueEvidence(file,flag){
  if(file.valuesExpired)return 'The caller words and saved values have expired.';
  if(flag.code==='TEXT_DELIVERY_FAILED')return ['owner','customer'].filter(leg=>file.notifications?.[leg]?.state==='failed').map(leg=>`${leg==='owner'?'Owner':'Caller'} text: failed; error ${text(file.notifications[leg].errorCode||'unknown',35)}; receipt ${text(file.notifications[leg].receiptAt||'time unknown',30)}`).join('. ');
+ if(flag.code==='BACKEND_INPUT_NOT_CAPTURED')return 'Application input: not retained. Transcript: '+((file.providerEvents||[]).some(e=>e.kind==='speech')?'available.':'unavailable.');
  const step=(file.wordTestCases||[]).find(s=>(flag.evidence||[]).includes(s.evidence));
  const capture=(file.captures||[]).find(s=>(flag.evidence||[]).includes(s.id));
  if(flag.code==='UNSUPPORTED_INTAKE_FIELD'){
@@ -70,10 +80,26 @@ function issueEvidence(file,flag){
  const spoken=(file.providerEvents||[]).find(s=>(flag.evidence||[]).includes(s.id)&&s.kind==='speech');
  return spoken?`${spoken.role==='user'?'Caller':'Assistant'}: "${text(spoken.text,140)}"`:'Evidence: '+text((flag.evidence||[]).join(', ')||'no matching original input',100);
 }
+function transcriptEvidence(file,flag){
+ if(file.valuesExpired)return[];
+ const lookup=new Map([...(file.frames||[]),...(file.providerEvents||[])].map(e=>[e.id,e]));
+ const linked=(flag.evidence||[]).map(id=>lookup.get(id)).filter(e=>e?.kind==='speech');
+ const last=role=>linked.findLast(e=>e.role===role);
+ const firstAgent=linked.find(e=>e.role==='assistant'),agent=last('assistant'),caller=last('user');
+ const selected=flag.code==='REPEATED_QUESTION_AFTER_REPLY'?[firstAgent,caller,agent]:[caller,agent];
+ return selected.filter((e,i,rows)=>e&&rows.findIndex(r=>r?.id===e.id)===i).map(e=>{
+  let quote=text(e.text,2000);
+  if(flag.code==='REPEATED_QUESTION_AFTER_REPLY')quote=quote.match(/\b(?:may|can) i text the team.*$/i)?.[0]||quote;
+  if(quote.length>62)quote=quote.slice(0,59)+'...';
+  const seconds=e.secondsFromStart,stamp=Number.isFinite(seconds)&&seconds>=0?`${Math.floor(seconds/60)}:${String(Math.floor(seconds)%60).padStart(2,'0')} `:'';
+  return `${stamp}${e.role==='user'?'Caller':'Agent'}: "${quote}"`;
+ });
+}
 function brief(file){
  const all=[...(file.findings||[])],byCode=new Map();
  if(['owner','customer'].some(leg=>file.notifications?.[leg]?.state==='failed')&&!all.some(f=>f.code==='TEXT_DELIVERY_FAILED'))all.push({code:'TEXT_DELIVERY_FAILED',status:'fail',evidence:[]});
- for(const f of all.filter(f=>f.status!=='pass').sort((a,b)=>(order[a.status]??2)-(order[b.status]??2)||Number(b.code==='TEXT_DELIVERY_FAILED')-Number(a.code==='TEXT_DELIVERY_FAILED')))if(!byCode.has(f.code))byCode.set(f.code,f);
+ const priority=code=>({TEXT_DELIVERY_FAILED:0,START_PREFERENCE_INFERRED:1,RECAP_CITY_NOT_MATCHED:2,REPEATED_QUESTION_AFTER_REPLY:3,WAITING_NARRATION:4})[code]??5;
+ for(const f of all.filter(f=>f.status!=='pass').sort((a,b)=>(order[a.status]??2)-(order[b.status]??2)||priority(a.code)-priority(b.code)))if(!byCode.has(f.code))byCode.set(f.code,f);
  const unique=[...byCode.values()];
  const selected=unique.filter(f=>(f.code!=='TOOL_REJECTED'||!unique.some(x=>x.code==='UNSUPPORTED_INTAKE_FIELD'&&x.evidence?.some(id=>f.evidence?.includes(id))))
   &&(f.code!=='INTAKE_INCOMPLETE_AT_END'||!unique.some(x=>x.code==='CONTROLLED_INTAKE_PAUSED'&&x.evidence?.some(id=>f.evidence?.includes(id))))).slice(0,2);
@@ -81,20 +107,28 @@ function brief(file){
  const worked=[];
  if(all.some(f=>f.code==='SAVE_DATABASE_VERIFIED'&&f.status==='pass'))worked.push('Saved values matched a separate database read at the same revision.');
  if(all.some(f=>f.code==='KNOWN_FIXTURE_INTENT_SAVED'&&f.status==='pass'))worked.push('The ceiling-fan repair or installation matched the saved job type.');
+ if(all.some(f=>f.code==='RECAP_CITY_MATCHED'&&f.status==='pass'))worked.push('Caller location, spoken recap and submitted city agree in the transcript.');
  for(const [leg,label]of [['owner','Owner'],['customer','Caller']])if(file.notifications?.[leg]?.state==='delivered')worked.push(`${label} text: a carrier receipt confirms delivery.`);
+ const speech=(file.providerEvents||[]).filter(e=>e.kind==='speech');
+ if(!file.valuesExpired&&speech.length)worked.push(`Transcript retained: ${speech.length} speaker turns are available for review.`);
  if(!worked.length)worked.push('No successful step could be independently checked from this record.');
  const latest=(file.captures||[]).filter(c=>c.database).sort((a,b)=>b.database.revision-a.database.revision)[0]?.database;
- const timing=selected.some(f=>/TIMING|ANSWER_ABSENT/.test(f.code));
- const keys=timing?['preferredStartDate','bestCallbackTime','jobDetails','requestType','city']:['requestType','jobDetails','city','preferredStartDate','bestCallbackTime'];
- const saved=latest?keys.filter(k=>Object.hasOwn(latest.fields||{},k)).slice(0,3).map(k=>`${k}=${text(latest.fields[k],85)}`).join('; '):'No separate saved-value snapshot is available.';
+ const timing=selected.some(f=>/START_PREFERENCE|TIMING|ANSWER_ABSENT/.test(f.code));
+ const keys=timing?['preferredStartDate','bestCallbackTime','city','requestType','jobDetails']:['requestType','city','preferredStartDate','bestCallbackTime','jobDetails'];
+ const labels={requestType:'Job type',jobDetails:'Work',city:'City',preferredStartDate:'Work start',bestCallbackTime:'Callback'};
+ const format=fields=>keys.filter(k=>Object.hasOwn(fields||{},k)).slice(0,5).map(k=>`${labels[k]||k}: ${text(fields[k],65)}`).join('; ');
+ const submitted=(file.providerEvents||[]).findLast(e=>e.kind==='tool_request'&&/^send_call_summaries_/i.test(e.name))?.arguments;
+ const saved=latest?`Database observed (revision ${latest.revision}): ${format(latest.fields)}`
+  :submitted?`Submitted values; database read-back unavailable: ${format(submitted)}`:'Saved-value evidence is unavailable; no successful save is assumed.';
  const controlledStop=(file.captures||[]).findLast(c=>c.source==='controlled_runtime'&&c.name==='manage_controlled_request');
  const noSubmission=controlledStop?.database?.controlState?.phase==='closed'&&!controlledStop.database.prepared
   &&['clarification_limit','caller_cancelled','text_permission_declined','recording_objection','pricing_declined','callback_declined','safety_stop'].includes(controlledStop.result?.decisionReason);
  const delivery=leg=>({delivered:'delivered (carrier receipt)',failed:file.notifications?.[leg]?.receiptStatus?'failed (carrier receipt)':'send failed (saved result)',accepted:'accepted; delivery not confirmed',pending:'pending',not_submitted:'not submitted',unconfirmed:'not confirmed',disabled:'disabled by policy',needs_number:'waiting for a confirmed number'})[file.notifications?.[leg]?.state]||(noSubmission?'not submitted (controller stopped before permission)':'unknown');
  return{title:failed?'CALL PROBLEM':unique.length?'CALL NEEDS CHECKING':'CALL CHECKS PASSED',
   summary:failed?`${failed} confirmed problem${failed===1?'':'s'}. ${review} item${review===1?'':'s'} need review; ${unknown} lack evidence.`:unique.length?'We cannot give this call an all-clear yet. The items below need checking.':'No recorded rule found a problem. This does not prove every spoken detail was correct.',
-  worked:worked.slice(0,3),issues:selected.map(f=>{const known=LABELS[f.code];return{code:f.code,status:f.status,title:known?.[0]||'Some call evidence needs checking',why:known?.[1]||text(f.why,170),next:known?.[2]||'Open call details and compare the original exchange with the saved record.',evidence:issueEvidence(file,f)};}),
-  saved:file.valuesExpired?'The saved words and values have expired.':`Observed revision ${latest?.revision??'unknown'}: ${saved}`,
+  worked:worked.slice(0,3),issues:selected.map(f=>{const known=LABELS[f.code];return{code:f.code,status:f.status,title:known?.[0]||'Some call evidence needs checking',why:known?.[1]||text(f.why,170),next:known?.[2]||'Open call details and compare the original exchange with the saved record.',evidence:issueEvidence(file,f),transcript:transcriptEvidence(file,f)};}),
+  saved:file.valuesExpired?'The saved words and values have expired.':saved,
+  coverage:file.valuesExpired?'Transcript and value retention expired.':`Transcript: ${speech.length?speech.length+' turns retained':'not supplied'}. Original backend: ${(file.captures||[]).length} exchange(s). Audio: not reviewed.`,
   texts:`Owner text: ${delivery('owner')}. Caller text: ${delivery('customer')}.`,
   uncertainty:uncertainty(file),remaining:Math.max(0,unique.length-selected.length),expired:Boolean(file.valuesExpired),
   reference:`Call #${Number.isSafeInteger(file.call?.id)?file.call.id:'unknown'} | Business ${Number.isSafeInteger(file.call?.businessId)?file.call.businessId:'unknown'} | ${text(file.call?.endedAt||file.generatedAt||'time unavailable',32)}`,
@@ -121,23 +155,27 @@ function renderPdf(file){
  wrap(b.summary,46,687,{size:11,max:2});
  heading('WHAT WORKED - AND WHY',642);
  let y=619;for(const item of b.worked)y=wrap('- '+item,46,y,{max:1})-3;
- heading('WHAT WENT WRONG / NEEDS CHECKING',558);
+ heading('TRANSCRIPT CHECK - WHAT HAPPENED AND WHY',558);
  y=535;
  for(const issue of b.issues){
-  line((issue.status==='fail'?'PROBLEM: ':issue.status==='review'?'CHECK: ':'UNKNOWN: ')+text(issue.title,58),46,y,11,true);
-  y=wrap(issue.evidence,46,y-17,{size:10,max:2});
+  line((issue.status==='fail'?'PROBLEM: ':issue.status==='review'?'CHECK: ':'MISSING EVIDENCE: ')+text(issue.title,55),46,y,11,true);
+  y-=17;
+  if(issue.transcript.length){for(const quote of issue.transcript)y=wrap(quote,46,y,{size:10,max:1});}
+  else y=wrap(issue.evidence,46,y,{size:10,max:2});
   y=wrap('Why: '+issue.why,46,y-1,{size:10,max:2});
-  line(text(issue.code,76),46,y-1,8.5,false,'0.35 0.39 0.45');y-=24;
+  y-=18;
  }
  if(!b.issues.length)wrap('No rule-based problems were found in the available record.',46,y,{max:2});
- if(b.remaining)line(`${b.remaining} other flag(s) are in the full audit file.`,46,345,9);
- heading('UNCERTAINTY AND HOW IT WAS HANDLED',323);
- y=301;for(const item of b.uncertainty)y=wrap(item,46,y,{size:10,max:1});
- heading('SAVED VALUES AND TEXTS',219);
- wrap(b.saved,46,197,{size:10,max:3});wrap(b.texts,46,151,{size:10,max:2});
- heading('WHAT TO CHECK NEXT',108);
- wrap(b.issues[0]?.next||'Keep the full record for word testing. Compare future calls with this one.',46,86,{size:10,max:2});
- line('Full transcript, tool inputs and saved variables: open this call in Calls.',46,48,8.5);
+ if(b.remaining)line(`${b.remaining} other flag(s) are in the full audit file.`,46,308,9);
+ heading('SAVED OR SUBMITTED - KEEP THE DIFFERENCE CLEAR',288);
+ wrap(b.saved,46,266,{size:10,max:3});wrap(b.texts,46,220,{size:10,max:2});
+ heading('EVIDENCE AND UNCERTAINTY',178);
+ wrap(b.coverage,46,157,{size:10,max:1});
+ wrap(b.uncertainty[0],46,143,{size:10,max:1});
+ wrap(b.uncertainty[2],46,129,{size:10,max:1});
+ heading('WHAT TO CHECK NEXT',103);
+ wrap(b.issues[0]?.next||'Keep the full record for word testing. Compare future calls with this one.',46,82,{size:10,max:2});
+ line('Full transcript + tool/state evidence: companion record TXT or this call in Calls.',46,48,8.5);
  line('1 page | Evidence only; no automatic fix or resend | Transcript is not audio proof.',46,35,8);
  const stream=ops.join('\n'),objects=[
  '<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>',

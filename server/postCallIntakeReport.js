@@ -138,11 +138,21 @@ async function queueReportAlert({prisma,callId,businessId,adminUrl,configured,fa
   const telegram={...marker,state:'queued'};
   if(needsPdf&&(receiptHash||!marker.pdf)){
    const queued=await enqueueTelegramMessageDb(tx,{dedupeKey:pdfTelegram.dedupeKey(businessId,callId,receiptHash),
-    text:`${pdfTelegram.HEADER}\nBusiness ID: ${businessId}\nCall: #${callId}\n${receiptHash?'Receipt key: '+receiptHash+'\n':''}One-page call check: what worked, what needs fixing, and why.\nNext: Download the attached PDF; open Calls for the full evidence.`,adminUrl,buttonText:'Open call evidence'});
+    text:`${pdfTelegram.HEADER}\nBusiness ID: ${businessId}\nCall: #${callId}\n${receiptHash?'Receipt key: '+receiptHash+'\n':''}One-page transcript check: what worked, what needs fixing, and why.\nNext: Download the PDF and companion full-record TXT; inspect their separate delivery states in Calls.`,adminUrl,buttonText:'Open call evidence'});
    if(!queued.queued&&!queued.duplicate)throw Object.assign(Error('Post-call PDF could not be queued.'),{code:'POSTCALL_REPORT_QUEUE_FULL'});
    const pdfMarker={format:pdfTelegram.FORMAT,outboxId:queued.id,businessId,deliveryState:'pending'};
    if(receiptHash)telegram.pdfReceipts={...marker.pdfReceipts,[receiptHash]:pdfMarker};else telegram.pdf=pdfMarker;
    if(queued.queued)pendingIds.push(queued.id);
+   // Only a newly queued PDF gets a companion. Old markers/replayed webhooks
+   // never backfill historical transcripts or retry an uncertain attachment.
+   if(queued.queued){
+    const companion=await enqueueTelegramMessageDb(tx,{dedupeKey:pdfTelegram.recordDedupeKey(businessId,callId,receiptHash),
+     text:`${pdfTelegram.RECORD_HEADER}\nBusiness ID: ${businessId}\nCall: #${callId}\n${receiptHash?'Receipt key: '+receiptHash+'\n':''}Full transcript, original tool exchanges and saved-value evidence for this call.\nNext: Read alongside the one-page PDF.`,adminUrl,buttonText:'Open full call evidence'});
+    if(!companion.queued&&!companion.duplicate)throw Object.assign(Error('Full call record could not be queued.'),{code:'POSTCALL_REPORT_QUEUE_FULL'});
+    const recordMarker={format:pdfTelegram.RECORD_FORMAT,outboxId:companion.id,businessId,deliveryState:'pending'};
+    if(receiptHash)telegram.recordReceipts={...marker.recordReceipts,[receiptHash]:recordMarker};else telegram.record=recordMarker;
+    if(companion.queued)pendingIds.push(companion.id);
+   }
   }
   const summary={...call.toolCallSummary,intakeReport:{...call.toolCallSummary.intakeReport,telegram}};
   const changed=await tx.call.updateMany({where:{id:callId,businessId,toolCallSummary:{equals:call.toolCallSummary}},data:{toolCallSummary:summary}});

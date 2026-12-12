@@ -119,24 +119,32 @@ test('isolated PostgreSQL terminal-call save and no-send webhook drill', {skip:!
       const row=await save(prisma,s,{...s.data,toolCallSummary:{intakeReport:{version:1,events:[],containsValues:true,audit:record}}});
       const args={prisma,callId:row.id,businessId:s.business.id,configured:true,adminUrl:'https://example.invalid/#/admin?tab=calls'};
       const queued=await Promise.allSettled([report.queueReportAlert(args),report.queueReportAlert(args)]);assert.ok(queued.some(r=>r.status==='fulfilled'));
-      const saved=await prisma.call.findUnique({where:{id:row.id}}),id=saved.toolCallSummary.intakeReport.telegram.pdf.outboxId;
+      const saved=await prisma.call.findUnique({where:{id:row.id}}),id=saved.toolCallSummary.intakeReport.telegram.pdf.outboxId,
+        recordId=saved.toolCallSummary.intakeReport.telegram.record.outboxId;
+      assert.notEqual(recordId,id);
       assert.equal(await prisma.telegramOutboxMessage.count({where:{id}}),1);let documents=0;
-      const fetchImpl=async(url,request)=>{assert.ok(url.endsWith('/sendDocument'));documents++;const blob=request.body.get('document');assert.equal(blob.type,'application/pdf');assert.match(Buffer.from(await blob.arrayBuffer()).toString(),/^%PDF-1.4/);
+      const fetchImpl=async(url,request)=>{assert.ok(url.endsWith('/sendDocument'));documents++;const blob=request.body.get('document');
+        if(blob.name.endsWith('.pdf')){assert.equal(blob.type,'application/pdf');assert.match(Buffer.from(await blob.arrayBuffer()).toString(),/^%PDF-1.4/);}
+        else{assert.equal(blob.type,'text/plain');assert.match(await blob.text(),/Which city\? What time\?/);}
         return{ok:true,status:200,json:async()=>({ok:true,result:{message_id:123,chat:{id:'synthetic-chat'},document:{file_id:'synthetic-document'}}})};};
-      await Promise.all([0,1].map(()=>processTelegramOutboxDb(prisma,{token:'synthetic-token',chatId:'synthetic-chat',itemIds:[id],fetchImpl})));
-      assert.equal(documents,1);assert.equal((await prisma.telegramOutboxMessage.findUnique({where:{id}})).status,'DELIVERED');
+      await Promise.all([0,1].map(()=>processTelegramOutboxDb(prisma,{token:'synthetic-token',chatId:'synthetic-chat',itemIds:[id,recordId],fetchImpl})));
+      // Separate attachments may race on the same Call JSON marker. A lost
+      // pre-send CAS safely retries later; neither provider request is replayed.
+      await processTelegramOutboxDb(prisma,{token:'synthetic-token',chatId:'synthetic-chat',itemIds:[id,recordId],now:Date.now()+120000,fetchImpl});
+      assert.equal(documents,2);assert.equal((await prisma.telegramOutboxMessage.findUnique({where:{id}})).status,'DELIVERED');
+      assert.equal((await prisma.telegramOutboxMessage.findUnique({where:{id:recordId}})).status,'DELIVERED');
       assert.equal((await prisma.call.findUnique({where:{id:row.id}})).toolCallSummary.intakeReport.telegram.pdf.deliveryState,'accepted');
       const verify=require('../server/callRecordVerification');
       const proof=await verify.inspectCallRecord({prisma,query:verify.makeReferences(s.identity.externalId,s.business.id),includeAudit:true});
       assert.equal(proof.savedRecordVerified,true);assert.equal(proof.auditVerification.pdfState,'accepted');assert.equal(proof.auditVerification.pdfFileAcknowledged,true);assert.equal(proof.auditVerification.pdfOnePage,true);assert.ok(proof.auditVerification.pdfByteCount>0);
-      await prisma.telegramOutboxMessage.delete({where:{id}});await report.queueReportAlert(args);assert.equal(await prisma.telegramOutboxMessage.count({where:{id}}),0);
+      await prisma.telegramOutboxMessage.deleteMany({where:{id:{in:[id,recordId]}}});await report.queueReportAlert(args);assert.equal(await prisma.telegramOutboxMessage.count({where:{id:{in:[id,recordId]}}}),0);
       // Exercise PostgreSQL JSON containment and receipt joins, not a fixture
       // that merely returns a matching Call for every query.
       const sid='SM'+'d'.repeat(32),receipt={MessageSid:sid,MessageStatus:'failed',ErrorCode:'30003'},key=require('../server/twilioStatusInbox').receiptKey(receipt);
       const latest=await prisma.call.findUnique({where:{id:row.id}});
       await prisma.call.update({where:{id:row.id},data:{toolCallSummary:{...latest.toolCallSummary,results:[{name:'send_call_summaries_synthetic',ok:true,owner:{sent:true,messageIdSet:true,messageId:sid}}]}}});
       await prisma.runtimeStore.create({data:{key,data:{receipt,receivedAt:Date.now()}}});
-      const updates=await report.queueReceiptFailureReports({...args,receipt});assert.equal(updates.length,1);assert.equal(updates[0].pendingIds.length,1);
+      const updates=await report.queueReceiptFailureReports({...args,receipt});assert.equal(updates.length,1);assert.equal(updates[0].pendingIds.length,2);
       const updateId=updates[0].pendingIds[0];let updatedDocuments=0;
       await processTelegramOutboxDb(prisma,{token:'synthetic-token',chatId:'synthetic-chat',itemIds:[updateId],fetchImpl:async(url,request)=>{
         updatedDocuments++;assert.match(Buffer.from(await request.body.get('document').arrayBuffer()).toString(),/error 30003/);return fetchImpl(url,request);
