@@ -97,3 +97,12 @@ test('only the verified Testone route subscribes to spoken-history events; gener
  const out=configureAssistant(assistant,gate);assert.deepEqual(out.serverMessages,['tool-calls','conversation-update','transcript']);assert.equal(out.modelOutputInMessagesEnabled,false);assert.deepEqual(out.voice,assistant.voice);assert.equal(assistant.modelOutputInMessagesEnabled,true);
  assert.equal(configureAssistant(assistant,{...gate,businessId:58}),assistant);assert.equal(configureAssistant(assistant,{...gate,assistantSnapshot:{}}),assistant);
 });
+
+test('late final permission clause preserves a comma-joined recap byte for byte',async()=>{
+ const f=fixture();const lead='The callback preference is after six, ';f.rows[2].message=lead+f.rows[2].message;f.update.artifact.messages[2].message=lead+QUESTIONS[0];
+ const pending=f.wait();await tick();f.observe();const x=await pending;assert.equal(x.reconciled,true);assert.equal(x.message.artifact.messages[2].message,lead+QUESTIONS[0]);x.assertCurrent();
+});
+test('comma punctuation cannot admit a changed recap during final-clause recovery',async()=>{
+ const f=fixture({waitMs:5});f.rows[2].message='The callback preference is after six, '+f.rows[2].message;f.update.artifact.messages[2].message='The callback preference is after seven, '+QUESTIONS[0];
+ const pending=f.wait();await tick();f.observe();assert.equal((await pending).reconciled,false);
+});

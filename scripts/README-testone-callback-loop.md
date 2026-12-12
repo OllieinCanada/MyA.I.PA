@@ -143,3 +143,33 @@ validate the captured request, and admit exactly one stub message per recipient.
 These prove backend decisions and admission, not audible phrasing or carrier
 delivery. Speech still comes from the model: exact wording and one-question
 behavior require a post-release call check. No live call or SMS was made.
+
+## Transcript-only permission edge cases
+
+A release test exposed two pre-send refusals after otherwise completed intake:
+one utterance appeared as overlapping "Yeah." and "Yes, please." provider
+transcripts, and another full permission question was joined to its recap by
+a comma. Both retain the complete two-text question; neither should require
+a different phone number or a second confirmation question.
+
+The candidate projection retains the latest of exactly two affirmative
+versions only when their matching provider intervals overlap, both begin after
+the complete question ends, their raw words/roles match the normalized source,
+and there is no later caller turn. Separate answers, refusals, corrections,
+uncertainty, missing timing and incomplete questions retain their refusal.
+The original transcript and diagnostic indexes are preserved. A comma may
+delimit the existing final permission clause, including during the existing
+byte-bound late-clause reconciliation; it cannot rewrite the recap.
+
+Invalid-argument guidance now explicitly names expectedRevision for every
+action, including inspect. The required schema, read/write validation and
+revision fences stay intact. A model can still submit invalid arguments; the
+server rejects them and the report records that outcome.
+
+Run npm run test:testone-phrases. The added regressions exercise real prepared
+intake and the sender with synthetic transports: one capture and one message
+per role after valid approval, no duplicate send, and zero request/provider
+effects for rejected evidence. Private offline replay of captured provider
+artifacts is diagnostic evidence, not a replayed webhook or delivery proof.
+Fresh exact-head CI/review and a separately authorized corrective release
+remain necessary before claiming the new edge cases work live.
