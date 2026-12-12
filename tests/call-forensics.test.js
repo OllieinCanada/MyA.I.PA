@@ -19,7 +19,7 @@ function decrypt(envelope) {
 function fixture(options = {}) {
   const requests = [], env = { CALL_REF: refs.callRef, BUSINESS_REF: refs.businessRef,
     INSPECTION_PUBLIC_KEY: publicKey, RENDER_DIAGNOSTICS_API_KEY: 'SECRET_CONTROL' };
-  const call = { id, assistantId: 'assistant-1', phoneNumberId: 'phone-1', createdAt: '2026-12-03T12:00:00.000Z' };
+  const call = { id, ...(options.dynamic ? {} : { assistantId: 'assistant-1' }), phoneNumberId: 'phone-1', createdAt: '2026-12-03T12:00:00.000Z' };
   const success = { name: tool, toolCallId: 'first', owner: { sent: true, attempted: true, messageId: sid, status: 'queued' } };
   const fetchImpl = async (url, init) => {
     requests.push({ url, method: init.method }); const u = new URL(url);
@@ -33,15 +33,27 @@ function fixture(options = {}) {
     else if (u.origin === 'https://api.render.com') data = { id: 'srv-d92503a8qa3s73crdpog', ownerId: options.wrongWorkspace ? 'wrong' : 'tea-d9247q1o3t8c73avjscg', branch: 'main', repo: 'https://github.com/OllieinCanada/MyA.I.PA' };
     else if (u.pathname === '/api/admin/login') data = { ok: true };
     else if (u.origin === 'https://api.vapi.ai' && u.pathname === '/call') data = [call];
-    else if (u.origin === 'https://api.vapi.ai' && u.pathname === '/call/' + id) data = { ...call, transcript: 'Caller: Install two fixtures. Assistant: May I send your confirmation?',
+    else if (u.origin === 'https://api.vapi.ai' && u.pathname === '/call/' + id) data = options.noProviderHistory ? { ...call } : { ...call, transcript: 'Caller: Install two fixtures. Assistant: May I send your confirmation?',
       artifact: { presignedLogUrl: options.logs ? 'https://storage.vapi.ai/synthetic.jsonl?signature=SECRET_URL' : undefined,
       messages: [{ role: 'system', message: 'SECRET_SYSTEM' }, { role: 'bot', toolCalls: [{ id: 'second', function: { name: tool,
         arguments: JSON.stringify({ jobDetails: 'Install two fixtures', headers: 'SECRET_ARGUMENT' }) } }] },
       { role: 'tool', toolCallId: 'second', message: JSON.stringify({ errorCode: 'notification_conversation_required', actionAttempted: false, headers: 'SECRET_RESULT', requestCapture: { state: 'unconfirmed', errorCode: 'notification_request_store_unavailable', token: 'SECRET_CAPTURE' } }) },
       { role: 'user', message: 'Yes, please.' }] }, assistant: { environmentVariables: 'SECRET_CONFIG' } };
-    else if (u.pathname === '/api/admin/signups') data = { signups: [{ businessId: options.wrongBusiness ? 8 : 7, businessName: 'Synthetic Electric', vapiAssistantId: call.assistantId, vapiPhoneNumberId: call.phoneNumberId }] };
-    else if (u.pathname === '/api/admin/calls') data = { calls: [{ externalProvider: 'vapi', externalId: id, businessId: 7,
+    else if (u.pathname === '/api/admin/signups') {
+      const signup = { businessId: options.wrongBusiness ? 8 : 7, businessName: 'Synthetic Electric', vapiAssistantId: options.wrongAssistant ? 'other' : 'assistant-1', vapiPhoneNumberId: options.wrongPhone ? 'other' : call.phoneNumberId };
+      data = { signups: options.duplicateSignup ? [signup, signup] : [signup] };
+    }
+    else if (u.pathname === '/api/admin/calls') data = { calls: [{ id: 31, externalProvider: 'vapi', externalId: id, businessId: options.wrongSavedBusiness ? 8 : 7,
+      status: 'FAILED', transcriptAvailable: options.savedAudit === true,
+      ...(options.savedAudit ? { auditPaths: { json: options.wrongAuditPath ? 'https://foreign.invalid/audit' : '/api/admin/calls/31/audit?format=json' },
+        intakeReport: { telegram: { pdf: { deliveryState: 'accepted', providerMessageId: 123, documentAcknowledged: true, byteCount: 4102, pageCount: 1, credential: 'SECRET_MARKER' } } } } : {}),
       business: { name: 'Synthetic Electric' }, toolCallSummary: { results: [success] }, caller: { phone: 'SECRET_IGNORED_PHONE' } }] };
+    else if (u.pathname === '/api/admin/calls/31/audit') data = {
+      version: 1, objectiveVersion: 'call-intake-quality-v1', valuesExpired: options.expired === true,
+      call: { id: options.wrongAuditId ? 32 : 31, businessId: options.wrongAuditBusiness ? 8 : 7, provider: 'vapi', providerCallId: options.wrongAuditCall ? 'foreign' : id },
+      providerEvents: options.expired ? [] : [{ kind: 'speech', role: 'user', text: 'My ceiling fan is broken.' }],
+      frames: [], captures: [], plainTranscript: options.expired ? null : 'Caller: My ceiling fan is broken.',
+    };
     else if (u.pathname === '/api/admin/call-notification-outcomes') data = { complete: true, alerts: [{ callReference: crypto.createHash('sha256').update(id).digest('hex'), recipientRole: 'owner', receiptStatus: 'delivered', deliveryProven: true },
       { callReference: 'foreign', recipientRole: 'owner', body: 'SECRET_FOREIGN' }] };
     else if (u.origin === 'https://storage.vapi.ai') {
@@ -97,6 +109,50 @@ test('wrong business proof stops before saved call or receipt reads', async () =
   const f = fixture({ wrongBusiness: true }); await assert.rejects(operate(f));
   assert.equal(f.requests.some(r => r.url.includes('/api/admin/calls')), false);
   assert.equal(f.requests.some(r => new URL(r.url).origin === 'https://api.twilio.com'), false);
+});
+test('server-selected call without assistant ID exports exact saved audit and Telegram acknowledgement', async () => {
+  const f = fixture({ dynamic: true, noProviderHistory: true, savedAudit: true });
+  const p = decrypt(await operate(f));
+  assert.equal(p.identityBasis, 'exact_phone_and_persisted_call');
+  assert.equal(p.transcript, '');
+  assert.deepEqual(p.conversation.turns, []);
+  assert.equal(p.savedAudit.plainTranscript, 'Caller: My ceiling fan is broken.');
+  assert.equal(p.savedAuditStatus, 'available');
+  assert.equal(p.savedRecord.id, 31);
+  assert.equal(p.savedRecord.status, 'FAILED');
+  assert.equal(p.savedRecord.pdf.providerMessageId, 123);
+  assert.equal(p.savedRecord.pdf.byteCount, 4102);
+  assert.equal(JSON.stringify(p).includes('SECRET'), false);
+  assert.ok(f.requests.some(r => r.url.endsWith('/api/admin/calls/31/audit?format=json')));
+  assert.equal(p.messagesSent, 0);
+  assert.equal(p.providerWrites, 0);
+});
+test('missing assistant ID never substitutes for exact phone, unique signup and saved business ownership', async () => {
+  for (const options of [{ wrongPhone: true }, { wrongBusiness: true }, { duplicateSignup: true }, { wrongSavedBusiness: true }]) {
+    const f = fixture({ dynamic: true, savedAudit: true, ...options });
+    await assert.rejects(operate(f));
+    assert.equal(f.requests.some(r => r.url.includes('/calls/31/audit')), false);
+    assert.equal(f.requests.some(r => r.url.includes('call-notification-outcomes')), false);
+  }
+});
+test('present assistant ID mismatch still stops before saved call access', async () => {
+  const f = fixture({ wrongAssistant: true });
+  await assert.rejects(operate(f));
+  assert.equal(f.requests.some(r => r.url.includes('/api/admin/calls')), false);
+});
+test('saved audit path and call/business/provider identity must match before evidence is returned', async () => {
+  for (const options of [{ wrongAuditPath: true }, { wrongAuditId: true }, { wrongAuditBusiness: true }, { wrongAuditCall: true }]) {
+    const f = fixture({ dynamic: true, savedAudit: true, ...options });
+    await assert.rejects(operate(f));
+    assert.equal(f.requests.some(r => r.url.includes('call-notification-outcomes')), false);
+  }
+});
+test('expired saved audit remains expired and no provider-only transcript is invented', async () => {
+  const p = decrypt(await operate(fixture({ dynamic: true, noProviderHistory: true, savedAudit: true, expired: true })));
+  assert.equal(p.savedAuditStatus, 'values_expired');
+  assert.equal(p.savedAudit.plainTranscript, null);
+  assert.deepEqual(p.savedAudit.providerEvents, []);
+  assert.equal(p.transcript, '');
 });
 test('Twilio read failure is unknown, never a failed or delivered message claim', async () => {
   const p = decrypt(await operate(fixture({ messageUnavailable: true })));
