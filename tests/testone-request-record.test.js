@@ -106,10 +106,10 @@ test('real intake execution saves a late finalized callback answer once, outside
 test('callback readiness returns a valid empty update instead of turning its status name into a writable field',async()=>{
  const f=timingFixture();f.message.artifact.messages=[{role:'user',message:'Please install garage wiring.'}];
  let x=await f.run('update',0,fields);assert.equal(x.nextField,'callbackNumber');
- assert.deepEqual(x.nextUpdate,{action:'update',expectedRevision:1,fields:{}});assert.equal(x.nextQuestion,'Can the team call you back on this number?');
+ assert.equal(x.nextUpdate,undefined,'Ask the missing question before proposing an answer update');assert.equal(x.nextQuestion,'Can the team call you back on this number?');
  assert.equal(Object.hasOwn(r.toolDefinition().function.parameters.properties.fields.properties,x.nextField),false);
  f.message.artifact.messages.push({role:'bot',message:x.nextQuestion});
- x=await f.run('inspect',1);assert.equal(x.nextQuestion,null);assert.match(x.instruction,/do not repeat the number question/);
+ x=await f.run('inspect',1);assert.equal(x.nextQuestion,null);assert.deepEqual(x.nextUpdate,{action:'update',expectedRevision:1,fields:{}});assert.match(x.instruction,/do not repeat the number question/);
  f.message.artifact.messages.push({role:'user',message:'Of course.'});
  const a=x.nextUpdate;x=await f.run(a.action,a.expectedRevision,a.fields);
  assert.equal(x.ok,true);assert.equal(x.callbackNumberConfirmed,true);assert.equal(x.nextField,'preferredStartDate');assert.equal(x.nextUpdate,undefined);
@@ -150,4 +150,12 @@ test('a stale or replayed update cannot mint a new write proposal from its old h
  const stale=await f.run('update',1,{bestCallbackTime:'Old wording'});assert.equal(stale.errorCode,'notification_record_revision_changed');assert.equal(stale.nextUpdate,undefined);assert.equal(stale.revision,2);
  const replay=await f.run('update',1,{preferredStartDate:'Next week'},'saved-start');assert.equal(replay.revision,2);assert.equal(replay.nextUpdate,undefined);
  const refreshed=await f.run('inspect',1);assert.deepEqual(refreshed.nextUpdate,{action:'update',expectedRevision:2,fields:{bestCallbackTime:'Sometime around 5 30.'}});
+});
+
+
+test('an already volunteered callback preference returns a save action instead of a redundant timing question',async()=>{
+ const f=timingFixture();await f.run('update',0,fields);answer(f,'preferredStartDate','Next week.');await f.run('update',1,{preferredStartDate:'Next week'});
+ f.message.artifact.messages.push({role:'user',message:'Call me after lunch.'});
+ const result=await f.run('inspect',2);assert.equal(result.nextQuestion,null);assert.deepEqual(result.nextUpdate,{action:'update',expectedRevision:2,fields:{bestCallbackTime:'Call me after lunch.'}});assert.match(result.instruction,/Do not ask its timing question again/);
+ const a=result.nextUpdate,saved=await f.run(a.action,a.expectedRevision,a.fields);assert.equal(saved.fields.bestCallbackTime,'Call me after lunch.');assert.equal(saved.ready,true);
 });
