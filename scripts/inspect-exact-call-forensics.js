@@ -71,12 +71,43 @@ async function operate({ env = process.env, fetchImpl = fetch, now = Date.now(),
   if (call.id !== target.id || call.assistantId !== target.assistantId || call.phoneNumberId !== target.phoneNumberId) throw Error('CALL_IDENTITY_CHANGED');
   const inventory = await admin('/api/admin/signups');
   if (!Array.isArray(inventory.signups)) throw Error('SIGNUP_INVENTORY_INVALID');
-  const matches = inventory.signups.filter(s => s.vapiAssistantId === call.assistantId && s.vapiPhoneNumberId === call.phoneNumberId
+  // A server-selected assistant can have no saved assistantId on the provider
+  // call. Never use two missing IDs as identity proof: require the exact phone,
+  // call-bound business reference and persisted call ownership below instead.
+  const hasAssistantId = typeof call.assistantId === 'string' && call.assistantId.length > 0;
+  if (typeof call.phoneNumberId !== 'string' || !call.phoneNumberId
+    || call.assistantId != null && !hasAssistantId) throw Error('CALL_IDENTITY_CHANGED');
+  const matches = inventory.signups.filter(s => (!hasAssistantId || s.vapiAssistantId === call.assistantId) && s.vapiPhoneNumberId === call.phoneNumberId
     && Number.isSafeInteger(s.businessId) && makeReferences(call.id, s.businessId).businessRef === query.businessRef);
   if (matches.length !== 1) throw Error('EXACT_SIGNUP_OWNERSHIP_UNAVAILABLE');
   const signup = matches[0], rows = await admin('/api/admin/calls?businessId=' + signup.businessId);
   const saved = rows.calls?.filter(c => c.externalProvider === 'vapi' && c.externalId === call.id && c.businessId === signup.businessId);
-  if (!Array.isArray(saved) || saved.length !== 1) throw Error('SAVED_CALL_IDENTITY_UNAVAILABLE');
+  if (!Array.isArray(saved) || saved.length !== 1 || !Number.isSafeInteger(saved[0].id) || saved[0].id < 1) throw Error('SAVED_CALL_IDENTITY_UNAVAILABLE');
+  let savedAudit = null;
+  if (saved[0].auditPaths?.json) {
+    const path = '/api/admin/calls/' + saved[0].id + '/audit?format=json';
+    if (saved[0].auditPaths.json !== path) throw Error('SAVED_AUDIT_IDENTITY_CHANGED');
+    savedAudit = await admin(path);
+    if (savedAudit?.version !== 1 || savedAudit.objectiveVersion !== 'call-intake-quality-v1'
+      || savedAudit.call?.id !== saved[0].id || savedAudit.call.businessId !== signup.businessId
+      || savedAudit.call.provider !== 'vapi' || savedAudit.call.providerCallId !== call.id
+      || !Array.isArray(savedAudit.providerEvents) || savedAudit.providerEvents.length > 1200
+      || !Array.isArray(savedAudit.frames) || savedAudit.frames.length > 12000
+      || !Array.isArray(savedAudit.captures) || savedAudit.captures.length > 320
+      || Buffer.byteLength(JSON.stringify(savedAudit)) > 8 * 1024 * 1024) throw Error('SAVED_AUDIT_IDENTITY_CHANGED');
+  }
+  const pdf = saved[0].intakeReport?.telegram?.pdf;
+  const savedRecord = { id: saved[0].id, businessId: signup.businessId,
+    status: ['STARTED','COMPLETED','MISSED','ABANDONED','FAILED'].includes(saved[0].status) ? saved[0].status : 'unknown',
+    startedAt: saved[0].startedAt || null, endedAt: saved[0].endedAt || null,
+    transcriptAvailable: saved[0].transcriptAvailable === true,
+    pdf: !pdf ? null : {
+      deliveryState: ['accepted','pending','attempting','unconfirmed'].includes(pdf.deliveryState) ? pdf.deliveryState : 'unknown',
+      providerMessageId: Number.isSafeInteger(pdf.providerMessageId) && pdf.providerMessageId > 0 ? pdf.providerMessageId : null,
+      documentAcknowledged: pdf.documentAcknowledged === true,
+      byteCount: Number.isSafeInteger(pdf.byteCount) && pdf.byteCount >= 0 && pdf.byteCount <= 262144 ? pdf.byteCount : null,
+      pageCount: pdf.pageCount === 1 ? 1 : null,
+    } };
   const savedSummary = summary(saved[0].toolCallSummary), live = conversation(call.artifact?.messages || call.messages);
   const outcomes = await admin('/api/admin/call-notification-outcomes?businessId=' + signup.businessId);
   if (!Array.isArray(outcomes.alerts)) throw Error('RECEIPT_RESPONSE_INVALID');
@@ -115,7 +146,10 @@ async function operate({ env = process.env, fetchImpl = fetch, now = Date.now(),
   return sealEvidence({ schemaVersion: 1, readOnly: true, ...query, callId: call.id,
     businessId: signup.businessId, businessName: String(signup.businessName || '').slice(0,200),
     savedBusinessName: String(saved[0].business?.name || '').slice(0,200), assistantId: call.assistantId,
-    observedAt: new Date(now).toISOString(), savedSummary, conversation: live, retainedLogEvidence, speechTiming:speechTimingEvidence(call), receipts,
+    observedAt: new Date(now).toISOString(), savedRecord, savedAudit,
+    savedAuditStatus: savedAudit ? savedAudit.valuesExpired ? 'values_expired' : 'available' : 'not_available',
+    identityBasis: hasAssistantId ? 'saved_assistant_phone_and_persisted_call' : 'exact_phone_and_persisted_call',
+    savedSummary, conversation: live, retainedLogEvidence, speechTiming:speechTimingEvidence(call), receipts,
     transcript: typeof (call.artifact?.transcript || call.transcript) === 'string'
       ? (call.artifact?.transcript || call.transcript).slice(0,60000) : '',
     transcriptTruncated: typeof (call.artifact?.transcript || call.transcript) === 'string'
