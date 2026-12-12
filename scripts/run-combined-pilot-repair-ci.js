@@ -30,7 +30,7 @@ const TESTS={entry:['tests/bounded-mapping-control.integration.cjs','tests/bound
     'tests/call-notification-evidence.test.js','tests/runtime-incident-store.test.js',
     'tests/controlled-call-runtime.test.js','tests/controlled-voice-routes.test.js',
     'tests/controlled-response-contract.test.js','tests/controlled-voice-verification.test.js',
-    'tests/call-setup-report.test.js']};
+    'tests/call-setup-report.test.js','tests/call-log-confirmation-evidence.test.js','tests/call-decision-tracker.test.js']};
 const SOURCES=[...new Set([...Object.keys(provenance.runtimeSha256),...Object.values(TESTS).flat(),
   'server/leadHandoffs.js','server/vapiSms.js','server/vapiInventoryCoverage.js','scripts/recovery-notification-state.js',
   'scripts/prepare-call-sync-simulation-evidence.js','scripts/testone-conversation-pilot.js','scripts/testone-conversation-v2.js','scripts/testone-conversation-v4.js','scripts/testone-conversation-v5.js','scripts/run-testone-phrase-regressions.js','tests/fixtures/testone-call-phrases.json',
@@ -45,7 +45,8 @@ const SOURCES=[...new Set([...Object.keys(provenance.runtimeSha256),...Object.va
   'tests/helpers/automatic-notification-activation-fixture.js','tests/automatic-notification-activation-postgres.test.js',
   'scripts/run-private-notification-activation.js','.github/workflows/notification-activation.yml',
   'tests/helpers/controlled-response-contract.js','tests/fixtures/vapi-controlled-response-contract-20261212.json',
-  'scripts/verify-controlled-voice-call.js',
+  'scripts/verify-controlled-voice-call.js','scripts/replay-controlled-voice.js','tests/helpers/controlled-call-fixture.js',
+  'scripts/call-log-confirmation-evidence.js','scripts/public-provider-asset.js',
   'prisma/schema.prisma','package.json','package-lock.json','.github/workflows/bounded-mapping-entry.yml',
   '.github/workflows/bounded-mapping-integration.yml','.github/workflows/expanded-release.yml',
   '.github/workflows/quality.yml','.github/workflows/public-browser-quality.yml','.github/workflows/pilot-safety.yml'])];

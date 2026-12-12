@@ -223,8 +223,9 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     if (row.phase === 'closed') return {duplicate: true, text: '', row};
     if (row.revision >= 80) throw fail('controlled_turn_limit');
     if (row.pending && answerPair(h).question?.content !== row.pending.text) throw fail('controlled_answer_question_mismatch');
-    const before = structuredClone(row.fields), text = latest.content.trim(), field = row.pending?.field;
-    let output, shouldSend = false, endCall = false, reason = 'next_missing_fact';
+    const before = structuredClone(row.fields), callbackBefore = row.callbackConfirmed === true,
+      text = latest.content.trim(), field = row.pending?.field;
+    let output, shouldSend = false, endCall = false, reason = 'next_missing_fact', decisionRule = null;
     const close = (sentence, why) => { output = {field: 'closed', text: sentence.replace(/(?:Thank you for calling\.\s*)?Goodbye\.$/i, '').trim() + ' ' + policy.CLOSING}; reason = why; row.phase = 'closed'; endCall = true; };
     if (/\b(?:do not|don't|stop|not comfortable with).{0,35}\b(?:record|recording|recorded)\b/i.test(text)) close('I understand. I will end the call without collecting any more details. Goodbye.', 'recording_objection');
     else if (/\b(?:smoke|sparking|fire|electric shock|burning smell)\b/i.test(text.replace(/\bno (?:smoke|sparking|fire|burning smell)\b/ig, '')) || field === 'safetyConcern' && YES(text)) {
@@ -234,8 +235,10 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       const correction = text.match(/^(?:actually[, ]+|change (?:the )?)(city|name|street address|callback (?:time|preference)|work start(?: date)?) (?:is |to )?(.+)$/i);
       const workCorrection = /\b(?:actually|instead|i meant|change the work)\b/i.test(text) ? work(text, row.fields) : {};
       if (workCorrection.requestType) {
+        decisionRule = 'work_correction_saved';
         Object.assign(row.fields, workCorrection); row.prepared = null; row.pricingDone = false; delete row.fields.pricingDiscussed;
       } else if (correction) {
+        decisionRule = 'caller_correction_saved';
         const target = {city: 'city', name: 'name', 'street address': 'streetAddress', 'callback time': 'bestCallbackTime', 'callback preference': 'bestCallbackTime', 'work start': 'preferredStartDate', 'work start date': 'preferredStartDate'}[correction[1].toLowerCase()];
         const patch = extract(correction[2], target, row.fields);
         if (!patch[target]) throw fail('controlled_correction_unclear');
@@ -253,16 +256,16 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
           else { output = {field: 'permission', text: row.pending.text}; reason = 'permission_completion_unproven'; }
         }
       } else if (field === 'pricingApproval') {
-        if (YES(text)) { row.pricingDone = true; row.fields.pricingDiscussed = true; }
+        if (YES(text)) { row.pricingDone = true; row.fields.pricingDiscussed = true; decisionRule = 'pricing_accepted'; }
         else if (NO(text)) close('I understand. I will stop here without submitting a request. Goodbye.', 'pricing_declined');
       } else if (field === 'callbackNumber') {
-        if (YES(text) || /^(?:of course|course|(?:you can |please )?use this number)[.!\s]*$/i.test(text)) row.callbackConfirmed = true;
+        if (YES(text) || /^(?:of course|course|(?:you can |please )?use this number)[.!\s]*$/i.test(text)) {row.callbackConfirmed = true; decisionRule = 'callback_assent_accepted';}
         else if (NO(text)) close('I cannot confirm a callback on this number. Please contact the business directly. No texts have been sent. Goodbye.', 'callback_declined');
-      } else if (field === 'safetyConcern' && NO(text)) row.fields.safetyConcern = 'none';
+      } else if (field === 'safetyConcern' && NO(text)) {row.fields.safetyConcern = 'none'; decisionRule = 'safety_answer_accepted';}
       else if (field === 'additions') {
-        if (NO(text)) row.additionsDone = true;
-        else if (YES(text)) output = {field: 'additionText', text: Q.additionText};
-        else { Object.assign(row.fields, extract(text, 'additionText', row.fields)); row.additionsDone = true; }
+        if (NO(text)) {row.additionsDone = true; decisionRule = 'no_additions';}
+        else if (YES(text)) {output = {field: 'additionText', text: Q.additionText}; decisionRule = 'more_details_requested';}
+        else { Object.assign(row.fields, extract(text, 'additionText', row.fields)); row.additionsDone = true; decisionRule = 'addition_saved'; }
       } else { Object.assign(row.fields, extract(text, field, row.fields)); if (field === 'additionText') row.additionsDone = true; }
       if (!output && !shouldSend) output = next(row, context);
       if (!shouldSend && output && output.field === field && hash(before) === hash(row.fields) && !['permission', 'additionText'].includes(field)) {
@@ -278,8 +281,18 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       source: 'caller_work_description'};
     row.revision++; row.operations.push(operation);
     if (output && !shouldSend) row.pending = {...output, id: randomUUID(), at: Date.now(), endCall};
+    const changedFields = [...new Set([...Object.keys(before), ...Object.keys(row.fields)])].filter(k => hash([Object.hasOwn(before,k),before[k]]) !== hash([Object.hasOwn(row.fields,k),row.fields[k]]));
+    if (callbackBefore !== (row.callbackConfirmed === true)) changedFields.push('callbackNumberConfirmed');
+    const stepBefore = field || 'requestType', stepAfter = shouldSend ? 'submission' : output?.field || stepBefore;
+    const decision = {version:1, rulesVersion:'controlled-intake-v1', policyVersion:context.controlledPolicy.version,
+      policySha256:hash(context.controlledPolicy), backendRelease:/^[a-f0-9]{40}$/.test(env.RENDER_GIT_COMMIT||'')?env.RENDER_GIT_COMMIT:null,
+      revision:row.revision, stepBefore, stepAfter,
+      outcome:endCall?'stopped':stepBefore===stepAfter?'stayed':'advanced',
+      rule:reason!=='next_missing_fact'?reason:decisionRule||(before.requestType!==row.fields.requestType&&row.fields.requestType?'work_intent_identified':changedFields.length?'answer_saved':'next_missing_fact'),
+      inputHash:hash(text),fieldsSha256:hash(row.fields),callbackNumberConfirmed:row.callbackConfirmed===true,
+      changedFields, clarificationCount:row.attempts[field]||0, recordedAt:new Date().toISOString()};
     row.audit.push({input: text, before, fields: structuredClone(row.fields), revision: row.revision, reason,
-      expectedText: output?.text || null, confidence: 'not_measured', permissionProof: shouldSend ? 'provider_history_and_stop' : null});
+      expectedText: output?.text || null, confidence: 'not_measured', permissionProof: shouldSend ? 'provider_history_and_stop' : null, decision});
     const freshContext = await readContext(call); assertContext(freshContext, call, env);
     if (authority(freshContext, call) !== row.scope) throw fail('controlled_authority_changed');
     if (saved) await tx.runtimeStore.update({where: {key}, data: {data: row}}); else await tx.runtimeStore.create({data: {key, data: row}});

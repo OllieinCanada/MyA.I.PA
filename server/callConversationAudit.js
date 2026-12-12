@@ -21,9 +21,16 @@ const binding=call=>hash([call.id,call.assistantId,call.phoneNumberId,call.custo
 const code=x=>typeof x==='string'&&/^[a-zA-Z0-9_:-]{1,180}$/.test(x)?x:'';
 const endingCode=x=>typeof x==='string'&&/^[a-zA-Z0-9_.:-]{1,180}$/.test(x)?x:'';
 const setupFailed=x=>/^(?:assistant-request-(?:failed|returned-(?:error|unspeakable-error|invalid-assistant|no-assistant))|call\.ending\.hook-executed-(?:say|transfer))$/.test(x||'');
-function endingEvidence(previous,reason,reportedSetupFailure){
+const replyFailed=x=>x==='call.in-progress.error-providerfault-custom-llm-llm-failed';
+function endingEvidence(previous,reason,reportedSetupFailure,reportedReplyFailure){
  const current=endingCode(reason)||endingCode(previous?.reason),failure=setupFailed(reportedSetupFailure)?reportedSetupFailure:setupFailed(current)?current:endingCode(previous?.setupFailureReason);
- return {reason:current||null,setupFailureReason:setupFailed(failure)?failure:null};
+ const reply=replyFailed(reportedReplyFailure)?reportedReplyFailure:replyFailed(current)?current:previous?.replyFailureReason;
+ return {reason:current||null,setupFailureReason:setupFailed(failure)?failure:null,...(replyFailed(reply)?{replyFailureReason:reply}:{})};
+}
+function replyFinding(audit){
+ return replyFailed(audit.callEnding?.replyFailureReason)?{code:'CONTROLLED_REPLY_FAILED',objective:'evidence_coverage',status:'fail',
+  why:'The provider reports a custom-LLM reply failure after the call connected. This is a failed conversation, even when no tool was rejected. The precise backend cause, unsaved answers and unattempted text delivery are not established by this ending code.',
+  evidence:(audit.providerEvents||[]).filter(e=>e.kind==='speech').slice(-2).map(e=>e.id)}:null;
 }
 function setupFinding(audit){
  const reason=audit.callEnding?.setupFailureReason;
@@ -110,7 +117,9 @@ async function captureExchange({prisma,authenticated,message,results,businessId,
    if(row?.scope===controlled.authority(context,call)&&row.expiresAt>now)
     database={source:'RuntimeStore controlled intake read',observedAt:new Date().toISOString(),revision:row.revision,
      fields:scrub(row.fields,state),prepared:scrub(row.prepared,state),fixture:scrub(row.fixtureFlow||null,state),
+     decision:scrub(row.audit?.at(-1)?.decision||null,state),
      controlState:scrub({version:row.version,expiresAt:row.expiresAt,phase:row.phase,intakeRecoveryMode:true,
+      callbackNumberConfirmed:row.callbackConfirmed===true,
       intakeRecovery:Object.fromEntries(Object.entries(row.attempts||{}).map(([field,attempts])=>[field,{attempts:Math.min(attempts,1),answerAttempts:attempts,paused:row.phase==='closed'}]))},state)};
   }
   if(!database&&context&&record.enabled(context,call)&&context.businessId===businessId&&isTargetCall(call)){
@@ -164,7 +173,14 @@ function questionKeys(text){
 }
 function findings(audit,notifications){
  const out=[],add=(code,objective,status,why,evidence)=>out.push({code,objective,status,why,evidence});
+ const decisions=require('./callDecisionTracker').project(audit);
+ if(decisions.unavailableExchanges||decisions.steps.length&&!decisions.coverageComplete||decisions.steps.some(s=>!s.rule||s.saveState!=='matching_database_revision_observed'))
+  add('DECISION_TRACKING_UNVERIFIED','evidence_coverage','unknown','Some controller steps lack a recorded rule or a matching saved revision/value check. Their decisions cannot be reconstructed from the transcript.',[]);
  const setup=setupFinding(audit);if(setup)out.push(setup);
+ const reply=replyFinding(audit);if(reply){out.push(reply);
+  if(!(audit.captures||[]).some(c=>c.source==='controlled_runtime'&&/^(?:controlled_|notification_)/.test(c.handlerFailure?.code||'')))
+   add('CONTROLLED_FAILURE_DETAIL_UNAVAILABLE','evidence_coverage','unknown','The provider ending identifies a failed reply, but no matched backend failure response was retained in this audit. The precise cause remains unproven.',[]);
+ }
  const speech=audit.providerEvents.filter(e=>e.kind==='speech'),turns=[];
  for(const e of speech){const previous=turns.at(-1);if(previous?.role==='assistant'&&e.role==='assistant'){previous.text+=' '+e.text;previous.ids.push(e.id);}else turns.push({...e,ids:[e.id]});}
  for(const [i,turn]of turns.entries())if(turn.role==='assistant'){
@@ -266,7 +282,8 @@ function findings(audit,notifications){
 }
 function buildAudit(call,{journal=null,businessId,expiresAt=null,now=Date.now()}={}){
  const state={clipped:false,redacted:0},valid=journal?.version===VERSION&&journal.businessId===businessId&&journal.binding===binding(call)&&journal.expiresAt>now;
- const system=rowsFor(call).slice(0,MAX_EVENTS).filter(r=>r?.role==='system').map(r=>({hash:hash(r.message??r.content??''),source:'provider artifact system message'}));
+ const system=rowsFor(call).slice(0,MAX_EVENTS).filter(r=>r?.role==='system').map(r=>({hash:hash(r.message??r.content??''),source:'provider artifact system message',
+  agentVersion:/^MYAIPA_AGENT_VERSION: ([a-zA-Z0-9_:-]{1,100})\s*$/m.exec(r.message??r.content??'')?.[1]||null}));
  const {assessConfirmationHistory}=require('./callConfirmation'),{isTargetCall,normalizeTextConsent}=require('./testoneTextConsent');
  const spoken=rowsFor(call).filter(r=>['user','assistant','bot'].includes(r?.role)&&typeof(r.message??r.content)==='string').map(r=>({role:r.role==='bot'?'assistant':r.role,content:r.message??r.content}));
  const normalized=isTargetCall(call)||valid&&journal.captures.some(c=>c.source==='controlled_runtime')?normalizeTextConsent(spoken,call.customer?.number):require('./combinedCallConfirmation').normalizeCombinedConfirmation(spoken,call.customer?.number);
@@ -284,13 +301,13 @@ function buildAudit(call,{journal=null,businessId,expiresAt=null,now=Date.now()}
   coverage:{backendInputs:valid?'captured':'unavailable',spokenSource:'Provider transcript; audible playback is not independently verified.',database:'Scoped runtime observations when available; canonical Call/Lead state is re-read at download. Observation times are not commit timestamps.',excluded:'Transport credentials, system prompt contents and internal model reasoning are not included.'}});
  audit.findings=findings(audit);return expiresAt&&Date.parse(expiresAt)<=now?stripAudit(audit):audit;
 }
-function stripAudit(audit){if(!audit)return audit;return{...audit,containsValues:false,valuesExpired:true,providerEvents:[],alternateProviderEvents:[],plainTranscript:null,captures:[],frames:[]};}
+function stripAudit(audit){if(!audit)return audit;const {decisionTracker,...rest}=audit;return{...rest,containsValues:false,valuesExpired:true,providerEvents:[],alternateProviderEvents:[],plainTranscript:null,captures:[],frames:[]};}
 function mergeAudits(old,next){
  if(!old)return next;if(!next)return old;if(old.valuesExpired)return stripAudit({...old,findings:old.findings||[]});
  const merge=(a,b)=>[...new Map([...(a||[]),...(b||[])].map(e=>[e.id||e.hash,e])).values()];
  const choseNext=next.providerEvents?.length>=old.providerEvents?.length;
  const result={...old,...next,generatedAt:old.generatedAt,providerEvents:[...(choseNext?next.providerEvents:old.providerEvents)],
-  callEnding:endingEvidence(old.callEnding,next.callEnding?.reason,next.callEnding?.setupFailureReason),
+  callEnding:endingEvidence(old.callEnding,next.callEnding?.reason,next.callEnding?.setupFailureReason,next.callEnding?.replyFailureReason),
   captures:merge(old.captures,next.captures).slice(-MAX_STEPS),frames:merge(old.frames,next.frames),plainTranscript:next.plainTranscript||old.plainTranscript,
   truncated:old.truncated||next.truncated,coverage:{...next.coverage,backendInputs:old.captures?.length||next.captures?.length?'captured':'unavailable'}};
  if(!choseNext)result.permissionObservation=old.permissionObservation;
@@ -314,6 +331,7 @@ function exportAudit(call,{now=Date.now()}={}){
  audit={...audit,callEnding:endingEvidence(audit.callEnding,call.endedReason)};
  const notifications=call.notificationEvidence||null,flags=expired?[...(audit.findings||[])]:findings(audit,notifications),state={clipped:false,redacted:0};
  if(expired&&!flags.some(f=>f.code==='ASSISTANT_SETUP_FAILED')){const setup=setupFinding(audit);if(setup)flags.push(setup);}
+ if(expired&&!flags.some(f=>f.code==='CONTROLLED_REPLY_FAILED')){const reply=replyFinding(audit);if(reply)flags.push(reply);}
  const leadInScope=!call.lead||call.lead.businessId===call.businessId;
  if(!leadInScope)flags.push({code:'CANONICAL_LEAD_SCOPE_UNPROVEN',objective:'save_evidence',status:'unknown',why:'The linked lead did not prove the same business as this call and is excluded from the export.',evidence:[]});
  const followingSpeech=index=>{if(index<0)return[];const next=audit.providerEvents.slice(index+1),stop=next.findIndex(e=>e.role==='user');return next.slice(0,stop<0?next.length:stop).filter(e=>e.role==='assistant').map(e=>({evidence:e.id,text:e.text,at:e.at}));};
@@ -340,13 +358,14 @@ function exportAudit(call,{now=Date.now()}={}){
   audioEvidence:{recordingReferencePresent:Boolean(call.recordingUrl),playbackVerified:false,note:'Use the protected call recording view for consent and retention checks. This file contains transcript and tool evidence.'},
   savedRecords:expired?{state:'values_expired'}:{source:'Current canonical Call/Caller/Lead database read',observedAt:new Date(now).toISOString(),
    caller:scrub(call.caller,state),lead:leadInScope?scrub(call.lead,state):null,callVariables:scrub({structuredData:call.structuredData,structuredOutputs:call.structuredOutputs,aiSummary:call.aiSummary,outcome:call.outcome},state)},
-  wordTestCases};
+  wordTestCases,decisionTracker:require('./callDecisionTracker').project(audit)};
 }
 function markdown(audit){
  const lines=['# Call audit',`Call #${audit.call.id} · business ${audit.call.businessId}`,`Generated: ${audit.generatedAt}`,`Assessment: ${audit.assessment.status}`,'',
   '## Objectives',...Object.entries(audit.objectives).map(([id,text])=>`- ${id}: ${text}`),'','## Findings',
   ...(audit.findings.length?audit.findings.map(f=>`- [${f.status}] ${f.code}: ${f.why} Evidence: ${f.evidence.join(', ')||'unavailable'}`):['No rule-based flags were found. This does not establish universal script compliance.']),
   '','## Spoken exchange',...audit.providerEvents.filter(e=>e.kind==='speech').map(e=>'    '+`${e.at||'Time unavailable'} ${e.role}: ${e.text}`.replace(/\n/g,'\n    ')),
+  '','## Step-by-step decision tracker','These are recorded controller decisions with matching saved revisions, not reconstructed AI thoughts.','```json',JSON.stringify(require('./callDecisionTracker').project(audit),null,2),'```',
   '','## Original backend exchanges and saved variables'];
  for(const step of audit.wordTestCases)lines.push('',`### ${step.evidence}`,'```json',JSON.stringify(step,null,2),'```');
  lines.push('','## Provider tool exchange','```json',JSON.stringify(audit.providerEvents.filter(e=>e.kind!=='speech'),null,2),'```',

@@ -257,9 +257,9 @@
     "server/testonePermissionHistory.js": "03e6863e2d678bbb7a47396b1aaf2c3e3864cc50002c8a69134b8f4e0291673b",
     "server/testoneIntakeRecovery.js": "fc8e315b41c1eed1ebaf485e10a9c867f108ef4471b0191adc0cdfde41c299b4",
     "server/postCallIntakeReport.js": "9091b788ec400e3ed9c5eed5ac28c42aa06aad62b7867fb11cfcab6dd9b7e2f6",
-    "server/callConversationAudit.js": "ffa13d6193ac198db2f94dfa81052f7870f97a8d4be49bf5963ba8df4c5cc57f",
+    "server/callConversationAudit.js": "05e9525f731d0d5dc9d1b3114e57dfce333c3aa9dcd281d09f8ac47507a062ef",
     "server/vapiToolCalls.js": "0be8d79855af5f6b7c8bc568a673e278557df8804a8b16761c57bf28e5549852",
-    "server/callAuditPdf.js": "bd171cd3778d0ef1bcbb3bdf077cb3b0294d9428b121c0b4ae8fd1129b42df0c",
+    "server/callAuditPdf.js": "ddc8c11774a8b8f0bb57c29302bd0e4d7659e2c6856599ac53dab8ccb7639606",
     "server/callAuditTelegram.js": "0fc55383015d77b4ee6e5fe108333e349087521e5d5c910c54978bd8c6f9098c",
     "server/telegramOutbox.js": "27b04bcf445fedff1426fa0659f17a981d59e8824d46ce43831dfac10bf5122a",
     "server/telegramOutboxRepository.js": "e8c6634cd69c35e8a8b84bb36092caf1d793bee5ecae7c5c94000b49b4bdeb5e",
@@ -267,9 +267,10 @@
     "server/callAuditVerification.js": "c9962a90c88cf5cdd0dc459894faa969d4e53b9fabb1ed3234f13f9639ff0416",
     "server/callRecordVerification.js": "d25d2a3e9cefbf88e705882dd3c852aa499f35c05dc180c63b7f44bf0d58ff10",
     "scripts/verify-saved-call-record.js": "ad7bcfec67d03450ba82ad24c333cd199e3e202b5c535f84dc8246805ccebfb8",
-    "server/controlledCallRuntime.js": "670c4efe1e4a8ca4172aee0b97ffa8060ab82cc2423a0b8a9a1b9c058d078d91",
+    "server/controlledCallRuntime.js": "6bdffa17483dedf02cb7ed1406ee1dd1ac637cc5ffdc9c0c542f44eb53e60747",
     "server/controlledConversationPolicy.js": "7e624912dcc44962bbb36970595b632987ba95b6047a24132f31e98f70c4c6f9",
-    "server/controlledVoiceRoutes.js": "2ce4bafb8b4307216190119a03c3cd62d4d48d50e940aeddb8fa87ce777075de"
+    "server/controlledVoiceRoutes.js": "8a664dbae4c0101ec952b1c51555b04315231946605825754aed327aa734ab2c",
+    "server/callDecisionTracker.js": "e24b2e48ec19a9488d5ec17d8f395c933d4180c22a4871986a718e533396e831"
   },
   "scope": "Actual combined runtime, not reconstructed historical code. Synthetic CI only. No release, activation or production correction authorized.",
   "signupReceiptHardeningContinuation": {
@@ -430,5 +431,27 @@
     "scope": "Candidate removal of the unsupported endCallFunctionEnabled per-call override, including inherited legacy overrides. Native endCall and one blocking goodbye remain. Candidate source hashes require fresh exact-head sealed SQL/HTTP/full CI and review; they are not provider acceptance, call recovery, delivery or release approval. Call306 proves assistant-request failure and Say fallback; original provider rejection detail is unavailable.",
     "reportingScope": "Retain valid dotted ending codes and label documented assistant-request failures in the one-page report. Preserve earlier setup failure metadata across later carrier completion. Do not reconstruct missing transcripts, rewrite expired values, replay or resend.",
     "closingScope": "Clear inherited toolIds/toolRefs on controlled per-call overrides so a saved legacy endCall reference cannot compete with the explicit native endCall tool. Retain saved agent settings and inline application definitions. This is not live acceptance proof."
+  },
+  "controlledReplyFailureEvidenceContinuation": {
+    "baseRelease": "32841991c71fd50b87cbead2209da35c37428663",
+    "previousRuntimeSha256": {
+      "server/callConversationAudit.js": "ffa13d6193ac198db2f94dfa81052f7870f97a8d4be49bf5963ba8df4c5cc57f",
+      "server/callAuditPdf.js": "bd171cd3778d0ef1bcbb3bdf077cb3b0294d9428b121c0b4ae8fd1129b42df0c",
+      "server/controlledVoiceRoutes.js": "2ce4bafb8b4307216190119a03c3cd62d4d48d50e940aeddb8fa87ce777075de"
+    },
+    "scope": "Flag the exact observed custom-LLM reply failure in passive call reports, preserve its ending metadata and add bounded error-code-only diagnostics. No retry, notification replay, routing relaxation or inferred backend root cause. Candidate bytes still require full exact-head CI and release authorization."
+  },
+  "controlledDecisionTrackerContinuation": {
+    "baseCandidateHead": "a5e0abd27a41ff45c9bd5b7d9f4136ba6d8b9fd1",
+    "baseRelease": "32841991c71fd50b87cbead2209da35c37428663",
+    "previousRuntimeSha256": {
+      "server/controlledCallRuntime.js": "670c4efe1e4a8ca4172aee0b97ffa8060ab82cc2423a0b8a9a1b9c058d078d91",
+      "server/callConversationAudit.js": "f5836fcde6a51dc1dd049b2746de3c78b3b0484004943d3356dbc32871a6ba89",
+      "server/callAuditPdf.js": "b92aaa701dc4d7b6d8a70c845b98b0c9434647c77b72fe4967edcde748e3f459"
+    },
+    "addedFiles": [
+      "server/callDecisionTracker.js"
+    ],
+    "scope": "Passive rule-coded step decisions, matching separately observed saved values and an ELI10 one-page PDF. Prompt hashes, code/rule versions and full retained trace remain in the companion record. No conversation selection, consent, send authorization, retry, routing or live provider changes."
   }
 }

@@ -91,3 +91,16 @@ test('bounded input, decompression, traversal and snapshot counts report limits'
   const p = projectEntries(entries, call);
   assert.equal(p.snapshots.length, 12); assert.equal(p.traversalLimited, true);
 });
+test('linked custom-controller diagnostics retain error codes and request shape without words, credentials or authority claims', () => {
+  const request={model:'myaipa-controlled-v1',call:{...call,assistantId:undefined},phoneNumber:{id:'p',secret:'SECRET_PHONE'},customer:{number:'SECRET_NUMBER'},
+    messages:[{role:'system',content:'SECRET_SYSTEM'},{role:'user',content:'SECRET_CALLER_WORDS'}],headers:{authorization:'SECRET_HEADER'}};
+  const error={status:409,data:JSON.stringify({error:{code:'controlled_final_transcript_pending',message:'SECRET_DETAIL'}})};
+  const p=projectEntries([{request,response:error},{headers:{code:'controlled_secret_header'},assistant:{code:'controlled_secret_prompt'}},
+    {model:'myaipa-controlled-v1',call:{...call,id:'foreign'},messages:[]}],call);
+  assert.deepEqual(p.controllerErrors,[{source:'linked_provider_log',code:'controlled_final_transcript_pending',httpStatus:409,backendReceiptProven:false}]);
+  assert.equal(p.controllerRequests.length,1);assert.equal(p.controllerRequests[0].assistantIdPresent,false);
+  assert.equal(p.controllerRequests[0].phoneNumberIdMatches,true);assert.equal(p.controllerRequests[0].lastRole,'user');
+  assert.equal(p.controllerRequests[0].timestampKind,'absent');assert.equal(p.backendReceiptProven,false);
+  assert.ok(!JSON.stringify(p).includes('SECRET'));assert.ok(!JSON.stringify(p).includes('+1555'));
+  assert.equal(projectEntries([{code:'UNRECOGNIZED_SECRET',message:'controlled_caller_utterance'}],call).controllerErrors.length,0);
+});

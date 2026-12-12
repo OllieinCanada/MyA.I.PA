@@ -2,7 +2,8 @@
 const runtime = require('./controlledCallRuntime');
 const {BASE_PATH} = require('./controlledConversationPolicy');
 function registerControlledVoice({app, authenticate, prisma, readContext, suppressionChecker, env = process.env,
-  send, captureExchange = require('./callConversationAudit').captureExchange}) {
+  send, captureExchange = require('./callConversationAudit').captureExchange,
+  logFailure = record => console.warn('[voice:controlled-turn]', JSON.stringify(record))}) {
   app.post(BASE_PATH + '/chat/completions', authenticate, async (req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
     let submission = null;
@@ -30,6 +31,14 @@ function registerControlledVoice({app, authenticate, prisma, readContext, suppre
       return res.send(runtime.completion(result, streaming));
     } catch (error) {
       const code = /^controlled_|^notification_/.test(error.code || '') ? error.code : 'controlled_runtime_unavailable';
+      const diagnosticCode = /^(?:controlled_[a-z_]{1,100}|notification_[a-z_]{1,100}|VAPI_BUSINESS_ROUTE_[A-Z_]{1,100})$/.test(error.code || '') ? error.code : 'controlled_runtime_unavailable';
+      const callId = req.body?.call?.id;
+      try { logFailure({code:diagnosticCode,
+        callReference:typeof callId === 'string' && callId.length <= 180 ? require('node:crypto').createHash('sha256').update(callId).digest('hex') : null,
+        assistantIdPresent:typeof req.body?.call?.assistantId === 'string',
+        phoneNumberIdPresent:typeof req.body?.call?.phoneNumberId === 'string',
+        timestampKind:req.body?.timestamp == null ? 'absent' : typeof req.body.timestamp,
+        responseStatus:code.includes('auth') || code.includes('route') ? 403 : 409}); } catch { /* Diagnostic failure never changes the response or permits a retry. */ }
       if (submission) {
         try {
           const context = await readContext(submission.message.call);

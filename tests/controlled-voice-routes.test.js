@@ -8,12 +8,12 @@ const policy = require('../server/controlledConversationPolicy');
 const audit = require('../server/callConversationAudit');
 const pdf = require('../server/callAuditPdf');
 const {assertControlledResponse} = require('./helpers/controlled-response-contract');
-async function serverFixture() {
+async function serverFixture(overrides = {}) {
   const f = fixture(), app = express(); app.use(express.json({limit: '128kb'}));
   registerControlledVoice({app, authenticate: (req, res, next) => {
     if (req.headers['x-vapi-secret'] !== 'synthetic-test-only') return res.sendStatus(401);
     req.vapiWebhookAuthenticated = true; next();
-  }, prisma: f.stub.db, readContext: f.readContext, env: f.env, send: f.sender});
+  }, prisma: f.stub.db, readContext: f.readContext, env: f.env, send: f.sender, ...overrides});
   const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
   const base = 'http://127.0.0.1:' + server.address().port + policy.BASE_PATH + '/chat/completions';
   const request = (body, auth = true) => fetch(base, {method: 'POST', headers: {'content-type': 'application/json', ...(auth ? {'x-vapi-secret': 'synthetic-test-only'} : {})}, body: JSON.stringify(body)});
@@ -43,7 +43,8 @@ test('HTTP bridge saves each turn, emits only literal SSE and captures independe
     assert.equal(report.findings.some(x => x.code === 'APPROVAL_WITHOUT_SEND_REQUEST'), false);
     const bytes = pdf.renderPdf({...report, call: {id: 123, businessId: 7}}).toString('latin1');
     assert.equal((bytes.match(/\/Type \/Page\b/g) || []).length, 1);
-    assert.match(bytes, /EVIDENCE AND UNCERTAINTY/);
+    assert.match(bytes, /WHAT WE KNOW AND WHAT IS MISSING/);
+    assert.match(bytes, /STEP TRACKER/);
   } finally { f.server.closeAllConnections(); await new Promise(resolve => f.server.close(resolve)); }
 });
 test('HTTP authentication failure performs no storage or provider work', async () => {
@@ -82,4 +83,15 @@ test('one native blocking goodbye, no duplicate goodbye in model output', () => 
   const message = runtime.completion({text: 'The request was saved. ' + policy.CLOSING, endCall: true}).choices[0].message;
   assert.equal(message.content, 'The request was saved.');
   assert.equal(message.tool_calls[0].function.name, 'endCall');
+});
+test('failed controller requests expose only safe diagnostic codes and hashed call identity, without altering admission or retry behavior', async () => {
+  const logs=[];const f=await serverFixture({readContext:async()=>{throw Object.assign(Error('SECRET_ERROR'),{code:'VAPI_BUSINESS_ROUTE_UNKNOWN_IDENTIFIER'});},logFailure:r=>logs.push(r)});
+  try {
+    const response=await f.request({call:f.call,messages:[{role:'user',content:'SECRET_CALLER_WORDS'}],stream:true});
+    assert.equal(response.status,409);assert.equal((await response.json()).error.code,'controlled_runtime_unavailable');
+    assert.equal(logs.length,1);assert.equal(logs[0].code,'VAPI_BUSINESS_ROUTE_UNKNOWN_IDENTIFIER');
+    assert.match(logs[0].callReference,/^[a-f0-9]{64}$/);assert.equal(logs[0].assistantIdPresent,true);
+    assert.equal(JSON.stringify(logs).includes(f.call.id),false);assert.equal(JSON.stringify(logs).includes('SECRET'),false);
+    assert.equal(f.posts.length,0);
+  } finally {await new Promise(resolve=>f.server.close(resolve));}
 });

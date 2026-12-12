@@ -49,3 +49,37 @@ assistant-request failures as setup failures in its one-page PDF. A later generi
 carrier-completion update cannot erase an earlier observed setup failure. Missing
 speech remains explicitly unavailable; no transcript is reconstructed. These are
 passive reporting changes and never replay a call, text or Telegram attachment.
+
+A connected call ending with
+`call.in-progress.error-providerfault-custom-llm-llm-failed` is a failed reply,
+not an all-clear because no tool ran. The one-page report flags that failure,
+shows the last retained agent/caller exchange in time order, and separates the
+known ending from an unavailable backend cause. Existing queue deduplication
+still governs the PDF and full record; this change never replays old alerts.
+
+The protected exact-call log reader also projects bounded controller error codes
+and request identity-presence checks from the linked provider log. It excludes
+headers, credentials, caller words and system prompts, and does not turn a
+provider-side log into independent proof of backend receipt. Controller rejections
+log the code and a hashed call reference without raw identifiers or answers.
+These diagnostics do not relax admission, authorize a resend, or establish the
+precise cause until the actual call-linked error is observed.
+
+The decision tracker stores the controller's current step, selected next step,
+fixed rule code, changed field names, input/value hashes and rule/app versions
+in the same transaction as each accepted state revision. The audit then takes
+a separate scoped read. A tracker row requires matching revisions, input hash,
+value hash and callback state; an older transcript never supplies a guessed
+reason. The one-page PDF highlights a pause/stop and related progress in simple
+words. The companion full record keeps every retained step, source identifiers,
+observed times, hashes and versions. These records describe explicit backend
+rules, not private model thoughts or independently reviewed audio.
+
+Generate a local example with no real calls or texts:
+
+```sh
+node scripts/replay-controlled-voice.js --scenario=decision-tracker --out=/tmp/decision-report
+```
+
+The example includes one unclear city answer followed by Welland and the
+callback assent “Yes, you may.” It is visibly labeled as an example.
