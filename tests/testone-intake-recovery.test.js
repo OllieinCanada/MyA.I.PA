@@ -200,3 +200,8 @@ test('failed persistence cannot return a successful fan acknowledgement',async()
 test('a recorded active hazard keeps priority over the exact fan acknowledgement',async()=>{
  const f=fixture();f.say("My ceiling fan isn't working.");const x=await f.run('update',{safetyConcern:'reported_hazard'});assert.equal(x.fixtureAction,undefined);assert.equal(x.fields.safetyConcern,'reported_hazard');
 });
+
+
+test('an established general-message request is not converted into a repair interview by a fan statement',async()=>{
+ const f=fixture();f.say('Please just take a message.');await f.run('update',{requestType:'message',message:'Please call me.'});f.say("My ceiling fan isn't working.");const x=await f.run('update',{});assert.equal(x.fields.requestType,'message');assert.equal(x.fixtureAction,undefined);
+});

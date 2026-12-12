@@ -33,6 +33,7 @@ function buildPrompt(source) {
 const FAN_QUESTION='What would you like done to the ceiling fan?';
 const FAN_ACK=Object.freeze({repair:'Got it—a ceiling fan repair.',installation:'Got it—a ceiling fan installation.',maintenance:'Got it—ceiling fan maintenance.',service:'Got it—a ceiling fan service.'});
 function fixtureTurn(row,previous,history){
+ if(previous.fields.requestType==='message')return{row};
  if(row.fields.safetyConcern==='reported_hazard'||previous.fields.safetyConcern==='reported_hazard')return{row};
  const last=history.at(-1);if(last?.role!=='user')return{row};
  const count=history.filter(r=>r.role==='user').length,prior=previous.fixtureFlow;
