@@ -127,6 +127,20 @@ test('isolated PostgreSQL terminal-call save and no-send webhook drill', {skip:!
       assert.equal(documents,1);assert.equal((await prisma.telegramOutboxMessage.findUnique({where:{id}})).status,'DELIVERED');
       assert.equal((await prisma.call.findUnique({where:{id:row.id}})).toolCallSummary.intakeReport.telegram.pdf.deliveryState,'accepted');
       await prisma.telegramOutboxMessage.delete({where:{id}});await report.queueReportAlert(args);assert.equal(await prisma.telegramOutboxMessage.count({where:{id}}),0);
+      // Exercise PostgreSQL JSON containment and receipt joins, not a fixture
+      // that merely returns a matching Call for every query.
+      const sid='SM'+'d'.repeat(32),receipt={MessageSid:sid,MessageStatus:'failed',ErrorCode:'30003'},key=require('../server/twilioStatusInbox').receiptKey(receipt);
+      const latest=await prisma.call.findUnique({where:{id:row.id}});
+      await prisma.call.update({where:{id:row.id},data:{toolCallSummary:{...latest.toolCallSummary,results:[{name:'send_call_summaries_synthetic',ok:true,owner:{sent:true,messageIdSet:true,messageId:sid}}]}}});
+      await prisma.runtimeStore.create({data:{key,data:{receipt,receivedAt:Date.now()}}});
+      const updates=await report.queueReceiptFailureReports({...args,receipt});assert.equal(updates.length,1);assert.equal(updates[0].pendingIds.length,1);
+      const updateId=updates[0].pendingIds[0];let updatedDocuments=0;
+      await processTelegramOutboxDb(prisma,{token:'synthetic-token',chatId:'synthetic-chat',itemIds:[updateId],fetchImpl:async(url,request)=>{
+        updatedDocuments++;assert.match(Buffer.from(await request.body.get('document').arrayBuffer()).toString(),/error 30003/);return fetchImpl(url,request);
+      }});assert.equal(updatedDocuments,1);
+      await prisma.telegramOutboxMessage.delete({where:{id:updateId}});
+      await report.queueReceiptFailureReports({...args,receipt});assert.equal(await prisma.telegramOutboxMessage.count({where:{id:updateId}}),0);
+      assert.deepEqual(await report.queueReceiptFailureReports({...args,receipt:{...receipt,MessageSid:'SM'+'e'.repeat(32)}}),[]);
     });
     // Exercise the real authenticated HTTP ingestion branches, not just a helper.
     const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
