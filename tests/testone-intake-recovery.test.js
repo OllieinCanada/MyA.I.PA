@@ -195,3 +195,8 @@ test('repeated clear fan statements and concurrent saves issue the acknowledgeme
 test('failed persistence cannot return a successful fan acknowledgement',async()=>{
  const f=fixture();f.say('I need a ceiling fan installed.');f.gate.db.runtimeStore.create=async()=>{throw Error('synthetic persistence failure');};const x=await f.run('update',{});assert.equal(x.ok,false);assert.equal(x.fixtureAction,undefined);assert.equal(x.actionAttempted,false);
 });
+
+
+test('a recorded active hazard keeps priority over the exact fan acknowledgement',async()=>{
+ const f=fixture();f.say("My ceiling fan isn't working.");const x=await f.run('update',{safetyConcern:'reported_hazard'});assert.equal(x.fixtureAction,undefined);assert.equal(x.fields.safetyConcern,'reported_hazard');
+});
