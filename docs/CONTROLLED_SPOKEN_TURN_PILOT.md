@@ -1,5 +1,8 @@
 # Controlled spoken turn pilot
 
+This file describes the earlier offline prototype. The implemented shared runtime,
+signup enrollment and HTTP routes are documented in [CONTROLLED_VOICE_RUNTIME.md](CONTROLLED_VOICE_RUNTIME.md).
+
 Status: offline executable prototype. It is not mounted in the application,
 enabled on a phone number, or integrated with Vapi playback events.
 

@@ -20,6 +20,8 @@ function registerControlledVoice({app, authenticate, prisma, readContext, suppre
           message: {...result.message, controllerExchange: true, toolCallList: [tool, ...(submission ? [submission.toolCall] : [])]},
           results: [{toolCallId: id, name: tool.name, result: JSON.stringify({ok: true, revision: result.row.revision,
             fields: result.row.fields, nextField: result.row.pending?.field, nextQuestion: result.text,
+            ready: Boolean(result.receipt?.complete), missingFields: result.row.unresolvedField ? [result.row.unresolvedField] : [],
+            callbackNumberConfirmed: result.row.callbackConfirmed === true,
             decisionReason: result.reason, ...(result.receipt ? {notificationResult: result.receipt} : {})})},
             ...(submission ? [{toolCallId: submission.toolCall.id, name: submission.toolCall.name, result: JSON.stringify(submission.result)}] : [])]}).catch(() => {});
       }

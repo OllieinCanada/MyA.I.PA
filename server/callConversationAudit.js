@@ -97,9 +97,9 @@ async function captureExchange({prisma,authenticated,message,results,businessId,
    const controlled=require('./controlledCallRuntime'),row=(await tx.runtimeStore.findUnique({where:{key:controlled.keyFor(call.id)}}))?.data;
    if(row?.scope===controlled.authority(context,call)&&row.expiresAt>now)
     database={source:'RuntimeStore controlled intake read',observedAt:new Date().toISOString(),revision:row.revision,
-     fields:scrub(row.fields,state),prepared:scrub(row.prepared,state),fixture:null,
+     fields:scrub(row.fields,state),prepared:scrub(row.prepared,state),fixture:scrub(row.fixtureFlow||null,state),
      controlState:scrub({version:row.version,expiresAt:row.expiresAt,phase:row.phase,intakeRecoveryMode:true,
-      intakeRecovery:Object.fromEntries(Object.entries(row.attempts||{}).map(([field,attempts])=>[field,{attempts,paused:row.phase==='closed'}]))},state)};
+      intakeRecovery:Object.fromEntries(Object.entries(row.attempts||{}).map(([field,attempts])=>[field,{attempts:Math.min(attempts,1),answerAttempts:attempts,paused:row.phase==='closed'}]))},state)};
   }
   if(!database&&context&&record.enabled(context,call)&&context.businessId===businessId&&isTargetCall(call)){
    const row=(await tx.runtimeStore.findUnique({where:{key:record.keyFor(call)}}))?.data;
@@ -160,6 +160,8 @@ function findings(audit,notifications){
   if(c.inputEnvelopesDiffer)add('INPUT_ENVELOPES_DISAGREE','evidence_coverage','review','The webhook supplied different artifact.messages and messages arrays. Both available histories are retained; they must not be treated as interchangeable proof.',[c.id]);
   if(r.ok===false||r.complete===false||r.errorCode)add('TOOL_REJECTED','correct_variables','review',REASONS[error]||'The backend reported a refusal or failure. Inspect the exact response; its internal reasoning is not available.',[c.id]);
   if(intakeName(c.name)){
+   if(c.source==='controlled_runtime'&&r.decisionReason==='clarification_limit')add('CONTROLLED_INTAKE_PAUSED','preserve_answers','review','The required answer remained unclear after the configured clarification. Earlier fields were kept and submission stopped.',[c.id]);
+   if(c.source==='controlled_runtime'&&r.decisionReason==='permission_completion_unproven')add('CONTROLLED_PERMISSION_UNPROVEN','permission_and_delivery','unknown','The available provider events did not establish a complete current permission exchange. No send was authorized by this turn.',[c.id]);
    const spoken=input.filter(e=>e.kind==='speech'),answer=spoken.at(-1),question=spoken.at(-2);
    const assent=answer?.text?.trim().toLowerCase().replace(/[’]/g,"'").replace(/[,.!?;]/g,' ').replace(/\s+/g,' ').trim();
    if(r.ok===true&&r.callbackNumberConfirmed===false&&answer?.role==='user'&&question?.role==='assistant'

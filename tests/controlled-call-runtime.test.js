@@ -36,6 +36,11 @@ test('repair paraphrase saves work before speech, applies saved prices once, the
   assert.equal(f.stub.rows.get(runtime.keyFor(f.call.id)).data.fields.pricingDiscussed, true);
   assert.equal(f.posts.length, 0);
 });
+test('fixture, intent, symptom and job duty are saved as server-derived state', async () => {
+  const f = fixture(); await f.input("My ceiling fan isn't working.");
+  const row = f.stub.rows.get(runtime.keyFor(f.call.id)).data;
+  assert.deepEqual(row.fixtureFlow, {fixture:'ceiling fan',intent:'repair',jobDuty:'repair',symptom:"isn't working",source:'caller_work_description'});
+});
 test('bare fan gets exactly one work question and clear repair answer advances', async () => {
   const f = fixture(); assert.equal((await f.input('Ceiling fan.')).text, 'What would you like done to the ceiling fan?');
   assert.match((await f.input('Repair.')).text, /^Got it—a ceiling fan repair\. Is there an electrical safety concern/);
@@ -96,4 +101,40 @@ test('wrong binding, missing authentication and client-supplied approval cannot 
   await assert.rejects(runtime.run({prisma: f.stub.db, authenticated: false, body: {}, readContext: f.readContext, env: f.env}), /controlled_auth/);
   await assert.rejects(runtime.run({prisma: f.stub.db, authenticated: true, body: {call: {...f.call, assistantId: 'other'}}, readContext: f.readContext, env: f.env}), /controlled_route/);
   assert.equal(f.stub.rows.size, 0);
+});
+test('Testone uses the same controller without weakening its existing record/recipient gates', async () => {
+  const f = fixture(57), {TARGET, MODE} = require('../server/testoneTextConsent');
+  Object.assign(f.call, TARGET); Object.assign(f.context, TARGET, {textPermissionMode: MODE, requestRecordMode: true,
+    timingQuestionsMode: true, intakeRecoveryMode: true, automaticSignupEnrolled: false});
+  f.env.SMS_AUTOMATIC_NOTIFICATION_BUSINESS_IDS = '[57]';
+  for (const text of installation) await f.input(text);
+  assert.equal((await f.input('Yes, you may.')).receipt.complete, true); assert.equal(f.posts.length, 2);
+});
+test('controlled send result is scoped into call details; setup receipts cannot prove delivery', async () => {
+  const f = fixture(); for (const text of installation) await f.input(text); await f.input('Yes.');
+  const result = await runtime.notificationResultFor({prisma: f.stub.db, call: f.call, businessId: f.context.businessId});
+  assert.equal(result.source, 'controlled_runtime'); assert.equal(result.owner.sent, true);
+  const {notificationEvidence} = require('../server/callNotificationEvidence');
+  const evidence = notificationEvidence({results: [result]}, new Map([['SM'+'a'.repeat(32), {status: 'delivered'}]]), true);
+  assert.equal(evidence.owner.state, 'accepted'); assert.equal(evidence.customer.state, 'accepted');
+  assert.equal(await runtime.notificationResultFor({prisma: f.stub.db, call: {...f.call, assistantId: 'other'}, businessId: 7}), null);
+  assert.equal(await runtime.notificationResultFor({prisma: f.stub.db, call: f.call, businessId: 8}), null);
+});
+test('a positive overlapping final refinement is one permission answer, not another question', async () => {
+  const f = fixture(); for (const text of installation) await f.input(text);
+  const body = await f.prepare('Yes.');
+  const last = f.rows.at(-1); f.rows.push({...last, message: 'Yes, please.', time: last.time + 0.2});
+  await f.observe({type:'conversation-update',messages:f.rows,timestamp:Date.now()+30});
+  const result = await runtime.run({prisma:f.stub.db,authenticated:true,body:{...body,messages:f.rows},readContext:f.readContext,env:f.env,send:f.sender,waitMs:0});
+  assert.equal(result.receipt.complete,true,JSON.stringify(result.receipt));assert.equal(f.posts.length,2);
+});
+test('a late correction invalidates a prepared send even after the first permission check', async () => {
+  const f = fixture(); for (const text of installation) await f.input(text);
+  const body = await f.prepare('Yes.'); let rejected;
+  const result = await runtime.run({prisma:f.stub.db,authenticated:true,body,readContext:f.readContext,env:f.env,waitMs:0,
+    send:async input=>{
+      await f.observe({type:'transcript',role:'user',transcriptType:'final',transcript:'No, change the city.',timestamp:Date.now()+40});
+      rejected=await f.sender(input); return rejected;
+    }});
+  assert.equal(rejected.complete,false);assert.equal(f.posts.length,0);assert.match(result.text,/could not submit/);
 });

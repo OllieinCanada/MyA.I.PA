@@ -3595,6 +3595,8 @@ async function upsertVapiCall(fullCall, store, { skipUnchanged = false } = {}) {
   const recordingConsent = getVapiRecordingConsent(fullCall);
   const toolCalls = summarizeVapiToolCalls(fullCall);
   const toolResults = summarizeVapiToolResults(fullCall);
+  const controlledNotification = await require('./controlledCallRuntime').notificationResultFor({prisma,call:fullCall,businessId}).catch(()=>null);
+  if (controlledNotification && !toolResults.some(r=>r.toolCallId===controlledNotification.toolCallId)) toolResults.push(controlledNotification);
   const artifactMessages = getVapiCustomerSafeMessages(fullCall);
   const artifactBasis = endedAt || startedAt || Date.now();
   const nextDurationSec = getVapiDurationSeconds(fullCall);

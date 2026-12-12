@@ -2,6 +2,8 @@
 // A bounded, single-page brief. Full evidence stays in the protected JSON file.
 const {scrub}=require('./callConversationAudit');
 const LABELS={
+ CONTROLLED_INTAKE_PAUSED:['An answer stayed unclear','Earlier answers were kept, but the request paused after its clarification limit.','Compare the caller words with the missing field. Nothing was submitted by this pause.'],
+ CONTROLLED_PERMISSION_UNPROVEN:['Text permission could not be verified','The speech events did not prove a complete current permission exchange.','Check the question, interruption events and final answer. Do not count setup texts or resend.'],
  CLEAR_CALLBACK_ASSENT_UNRECOGNIZED:['The callback answer was missed','The caller said yes, but the callback answer stayed "not confirmed".','Check the callback-answer parser and the original input history.'],
  UNSUPPORTED_INTAKE_FIELD:['The save used the wrong field','The tool used a field name that the saved-record rules do not allow.','Use the declared field name; inspect the saved revision before retrying.'],
  ACK_DATABASE_MISMATCH:['The save reply and database disagree','The reply and a separate database read show different values at the same revision.','Compare the exact reply with the saved record.'],
@@ -55,7 +57,10 @@ function issueEvidence(file,flag){
   const keys=Object.keys(fields).filter(k=>!Object.hasOwn(allowed,k));
   return 'Tool fields: '+text((keys.length?keys:Object.keys(fields)).join(', '),92);
  }
- const input=step?.callerInput||(file.frames||[]).find(s=>(flag.evidence||[]).includes(s.id)&&s.role==='user')?.text;
+ const input=step?.callerInput||(file.frames||[]).find(s=>(flag.evidence||[]).includes(s.id)&&s.role==='user')?.text
+  ||capture?.inputHistory?.map(id=>(file.frames||[]).find(f=>f.id===id)).findLast(f=>f?.role==='user')?.text;
+ if(flag.code==='CONTROLLED_INTAKE_PAUSED')return `Caller: "${text(input||'quote unavailable',55)}"; still missing: ${text((capture?.result?.missingFields||[]).join(', ')||'see full record',60)}.`;
+ if(flag.code==='CONTROLLED_PERMISSION_UNPROVEN')return `Caller: "${text(input||'quote unavailable',55)}"; complete permission speech was not established.`;
  const result=step?.result||capture?.result;
  if(flag.code==='INTAKE_INCOMPLETE_AT_END')return 'Still missing: '+text((result?.missingFields||[]).join(', ')||'see original intake result',145);
  if(flag.code==='ANSWER_ABSENT_FROM_TOOL_HISTORY')return `Tool input received: ${text(capture?.receivedAt||'time unknown',30)}; the completed caller answer was absent.`;
@@ -70,7 +75,8 @@ function brief(file){
  if(['owner','customer'].some(leg=>file.notifications?.[leg]?.state==='failed')&&!all.some(f=>f.code==='TEXT_DELIVERY_FAILED'))all.push({code:'TEXT_DELIVERY_FAILED',status:'fail',evidence:[]});
  for(const f of all.filter(f=>f.status!=='pass').sort((a,b)=>(order[a.status]??2)-(order[b.status]??2)||Number(b.code==='TEXT_DELIVERY_FAILED')-Number(a.code==='TEXT_DELIVERY_FAILED')))if(!byCode.has(f.code))byCode.set(f.code,f);
  const unique=[...byCode.values()];
- const selected=unique.filter(f=>f.code!=='TOOL_REJECTED'||!unique.some(x=>x.code==='UNSUPPORTED_INTAKE_FIELD'&&x.evidence?.some(id=>f.evidence?.includes(id)))).slice(0,2);
+ const selected=unique.filter(f=>(f.code!=='TOOL_REJECTED'||!unique.some(x=>x.code==='UNSUPPORTED_INTAKE_FIELD'&&x.evidence?.some(id=>f.evidence?.includes(id))))
+  &&(f.code!=='INTAKE_INCOMPLETE_AT_END'||!unique.some(x=>x.code==='CONTROLLED_INTAKE_PAUSED'&&x.evidence?.some(id=>f.evidence?.includes(id))))).slice(0,2);
  const failed=unique.filter(f=>f.status==='fail').length,review=unique.filter(f=>f.status==='review').length,unknown=unique.filter(f=>f.status==='unknown').length;
  const worked=[];
  if(all.some(f=>f.code==='SAVE_DATABASE_VERIFIED'&&f.status==='pass'))worked.push('Saved values matched a separate database read at the same revision.');
@@ -81,7 +87,10 @@ function brief(file){
  const timing=selected.some(f=>/TIMING|ANSWER_ABSENT/.test(f.code));
  const keys=timing?['preferredStartDate','bestCallbackTime','jobDetails','requestType','city']:['requestType','jobDetails','city','preferredStartDate','bestCallbackTime'];
  const saved=latest?keys.filter(k=>Object.hasOwn(latest.fields||{},k)).slice(0,3).map(k=>`${k}=${text(latest.fields[k],85)}`).join('; '):'No separate saved-value snapshot is available.';
- const delivery=leg=>({delivered:'delivered (carrier receipt)',failed:file.notifications?.[leg]?.receiptStatus?'failed (carrier receipt)':'send failed (saved result)',accepted:'accepted; delivery not confirmed',pending:'pending',not_submitted:'not submitted',unconfirmed:'not confirmed',disabled:'disabled by policy',needs_number:'waiting for a confirmed number'})[file.notifications?.[leg]?.state]||'unknown';
+ const controlledStop=(file.captures||[]).findLast(c=>c.source==='controlled_runtime'&&c.name==='manage_controlled_request');
+ const noSubmission=controlledStop?.database?.controlState?.phase==='closed'&&!controlledStop.database.prepared
+  &&['clarification_limit','caller_cancelled','text_permission_declined','recording_objection','pricing_declined','callback_declined','safety_stop'].includes(controlledStop.result?.decisionReason);
+ const delivery=leg=>({delivered:'delivered (carrier receipt)',failed:file.notifications?.[leg]?.receiptStatus?'failed (carrier receipt)':'send failed (saved result)',accepted:'accepted; delivery not confirmed',pending:'pending',not_submitted:'not submitted',unconfirmed:'not confirmed',disabled:'disabled by policy',needs_number:'waiting for a confirmed number'})[file.notifications?.[leg]?.state]||(noSubmission?'not submitted (controller stopped before permission)':'unknown');
  return{title:failed?'CALL PROBLEM':unique.length?'CALL NEEDS CHECKING':'CALL CHECKS PASSED',
   summary:failed?`${failed} confirmed problem${failed===1?'':'s'}. ${review} item${review===1?'':'s'} need review; ${unknown} lack evidence.`:unique.length?'We cannot give this call an all-clear yet. The items below need checking.':'No recorded rule found a problem. This does not prove every spoken detail was correct.',
   worked:worked.slice(0,3),issues:selected.map(f=>{const known=LABELS[f.code];return{code:f.code,status:f.status,title:known?.[0]||'Some call evidence needs checking',why:known?.[1]||text(f.why,170),next:known?.[2]||'Open call details and compare the original exchange with the saved record.',evidence:issueEvidence(file,f)};}),

@@ -9,9 +9,22 @@ function markAssistant(assistant) {
     ? {...m, content: m.content.replace('## END MYAIPA AUTOMATIC CONFIRMATION', MARKER + '\n## END MYAIPA AUTOMATIC CONFIRMATION')} : m)},
   serverMessages: [...new Set([...(assistant.serverMessages || []), 'conversation-update', 'transcript', 'speech-update', 'assistant.speechStarted', 'user-interrupted', 'provider.failed'])]};
 }
-function policyForSignup(signup) {
+function policyForSignup(signup, snapshot) {
   const normalized = require('./signupAssistantVerification').buildNormalizedPayloadFromSignupRecord(signup);
-  const pricing = individualPricingPolicy(normalized.pricing);
+  let source = normalized.pricing;
+  // Older records can reuse only exact managed snapshot choices and amounts.
+  // Caller messages and arbitrary pricing prose are never policy inputs.
+  if (!require('../src/features/signup/pricingPolicy').hasIndividualPricingChoices(source) && snapshot) {
+    const prompt = (snapshot.model?.messages || []).filter(m=>m.role==='system').map(m=>m.content).join('\n');
+    const choices = [...prompt.matchAll(/^MYAIPA_PRICING_CHOICES: (.+)$/gm)];
+    if (choices.length === 1) {
+      const flags = JSON.parse(choices[0][1]);
+      if (['includeVisitFee','includeHourlyRate','includeAssessment','includePartsExtra','installationFreeEstimate'].some(k=>typeof flags[k]!=='boolean')) throw Error('CONTROLLED_PRICE_CHOICES_UNPROVEN');
+      const amount = label => {const found=[...prompt.matchAll(new RegExp('^- Signup '+label+': ([0-9]+(?:\\.[0-9]{1,2})?) dollars$','gm'))];return found.length===1?found[0][1]:'';};
+      source = {...flags,repairVisitFee:source.repairVisitFee||amount('repair visit fee'),repairHourlyRate:source.repairHourlyRate||amount('repair hourly rate')};
+    }
+  }
+  const pricing = individualPricingPolicy(source);
   return {version: 1, pricing, residentialElectrical: require('./signupSpeechPolicy').isResidentialElectrical(normalized)};
 }
 function eligibleGate(gate, env = process.env) {

@@ -11,6 +11,7 @@ const {FAN_ACK} = require('./testoneIntakeRecovery');
 const policy = require('./controlledConversationPolicy');
 const keyFor = id => 'controlled-call:v1:' + hash(id);
 const eventKey = id => 'controlled-events:v1:' + hash(id);
+const binding = call => hash([call.id, call.assistantId, call.phoneNumberId, call.customer?.number]);
 const fail = code => Object.assign(new Error(code), {code});
 const YES = text => acceptsConfirmation(text, 'Should I send this request to the team now?');
 const NO = text => /^(?:no(?:[, ]+(?:thanks|thank you))?|nope|not now|do not|don't|cancel|stop)[.!\s]*$/i.test(text);
@@ -53,6 +54,18 @@ function history(rows) {
   });
 }
 const words = h => h.map(r => ({role: r.role, content: r.content}));
+function answerPair(h) {
+  const index = h.findLastIndex(r => r.role === 'assistant'), answers = h.slice(index + 1);
+  const valid = r => Number.isFinite(r.time) && Number.isFinite(r.endTime) && r.time < r.endTime;
+  const overlap = answers.length === 2 && answers.every(r => r.role === 'user' && YES(r.content) && valid(r))
+    && answers[0].time < answers[1].endTime && answers[1].time < answers[0].endTime;
+  return {question: h[index], answers, valid: answers.length === 1 && answers[0].role === 'user' || overlap};
+}
+function corroborated(broker, h) {
+  const pair = answerPair(h);
+  return Boolean(pair.valid && (broker?.final?.text === h.at(-1)?.content
+    || pair.answers.length === 2 && pair.answers.some(r => r.content === broker?.final?.text)));
+}
 const fresh = timestamp => Number.isSafeInteger(timestamp) && Date.now() - timestamp <= 60000 && timestamp <= Date.now() + 5000;
 async function observe({prisma, authenticated, message, readContext, env = process.env}) {
   if (authenticated !== true || !fresh(message?.timestamp)) return {captured: false};
@@ -162,10 +175,10 @@ function next(row, context) {
 }
 function permissionProof(row, broker, h) {
   if (!broker || broker.clipped || !row.pending || row.pending.field !== 'permission') return false;
-  const q = h.at(-2), answer = h.at(-1), events = broker.events.filter(e => e.timestamp >= row.pending.at);
+  const pair = answerPair(h), q = pair.question, answer = pair.answers[0], events = broker.events.filter(e => e.timestamp >= row.pending.at);
   const speech = events.findLast(e => e.type === 'assistant.speechStarted' && e.text === row.pending.text);
   const stop = speech && events.find(e => e.type === 'speech-update' && e.role === 'assistant' && e.status === 'stopped' && e.turn === speech.turn && e.timestamp >= speech.timestamp);
-  return Boolean(q?.role === 'assistant' && q.content === row.pending.text && answer?.role === 'user'
+  return Boolean(pair.valid && pair.answers.every(r=>YES(r.content)) && q?.role === 'assistant' && q.content === row.pending.text && answer?.role === 'user'
     && [q.time, q.endTime, answer.time, answer.endTime].every(Number.isFinite) && q.time < q.endTime
     && q.endTime <= answer.time && answer.time < answer.endTime && speech && stop
     && !events.some(e => ['user-interrupted', 'provider.failed'].includes(e.type)));
@@ -177,7 +190,7 @@ async function preparedArguments({prisma, message, context, provided}) {
   const h = history(message.artifact?.messages);
   if (!row || row.scope !== authority(context, message.call) || row.expiresAt < Date.now() || row.phase !== 'sending'
     || !row.prepared || row.prepared.historyHash !== hash(words(h)) || Object.keys(provided || {}).length
-    || broker?.final?.text !== h.at(-1)?.content || !permissionProof(row, broker, h)) throw fail('notification_record_prepare_required');
+    || !corroborated(broker,h) || !permissionProof(row, broker, h)) throw fail('notification_record_prepare_required');
   require('./confirmedCallRequest').requestFields(row.prepared.args, context, message.call);
   return {args: structuredClone(row.prepared.args), revision: row.revision};
 }
@@ -190,7 +203,8 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
   const end = Date.now() + waitMs;
   do {
     broker = (await prisma.runtimeStore.findUnique({where: {key: eventKey(call.id)}}))?.data;
-    if (broker?.scope === authority(context, call) && broker.final?.text === latest.content && fresh(broker.final.timestamp)) break;
+    const candidate = broker?.history && hash(words(broker.history)) === hash(words(incoming)) ? broker.history : incoming;
+    if (broker?.scope === authority(context, call) && corroborated(broker,candidate) && fresh(broker.final.timestamp)) break;
     if (Date.now() >= end) throw fail('controlled_final_transcript_pending');
     await new Promise(resolve => setTimeout(resolve, 30));
   } while (true);
@@ -198,14 +212,14 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
   const operation = hash(words(h));
   const result = await locked(prisma, call.id, async tx => {
     const key = keyFor(call.id), saved = await tx.runtimeStore.findUnique({where: {key}});
-    let row = saved?.data || {version: 1, scope: authority(context, call), businessId: context.businessId,
+    let row = saved?.data || {version: 1, scope: authority(context, call), binding: binding(call), businessId: context.businessId, summaryToolName: context.controlledSummaryToolName,
       revision: 0, expiresAt: Date.now() + 2 * 3600000, fields: {}, operations: [], attempts: {}, audit: [], phase: 'intake'};
     if (row.scope !== authority(context, call) || row.expiresAt < Date.now()) throw fail('controlled_scope_changed');
     if (row.operations.includes(operation)) return {duplicate: true, text: '', row};
     if (row.phase === 'sending') throw fail('controlled_submission_requires_inspection');
     if (row.phase === 'closed') return {duplicate: true, text: '', row};
     if (row.revision >= 80) throw fail('controlled_turn_limit');
-    if (row.pending && h.at(-2)?.content !== row.pending.text) throw fail('controlled_answer_question_mismatch');
+    if (row.pending && answerPair(h).question?.content !== row.pending.text) throw fail('controlled_answer_question_mismatch');
     const before = structuredClone(row.fields), text = latest.content.trim(), field = row.pending?.field;
     let output, shouldSend = false, endCall = false, reason = 'next_missing_fact';
     const close = (sentence, why) => { output = {field: 'closed', text: sentence.replace(/(?:Thank you for calling\.\s*)?Goodbye\.$/i, '').trim() + ' ' + policy.CLOSING}; reason = why; row.phase = 'closed'; endCall = true; };
@@ -250,11 +264,15 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       if (!output && !shouldSend) output = next(row, context);
       if (!shouldSend && output && output.field === field && hash(before) === hash(row.fields) && !['permission', 'additionText'].includes(field)) {
         const attempts = row.attempts[field] || 0; row.attempts[field] = attempts + 1;
-        if (attempts) close('I cannot confirm that answer. I have kept the earlier details, but have not submitted the request. Please contact the business directly. Goodbye.', 'clarification_limit');
+        if (attempts) {row.unresolvedField = field; close('I cannot confirm that answer. I have kept the earlier details, but have not submitted the request. Please contact the business directly. Goodbye.', 'clarification_limit');}
         else { output = {field, text: field === 'city' ? 'Please tell me the city or town for the work.' : 'Please clarify your answer. ' + Q[field]}; reason = 'bounded_clarification'; }
       }
       if (!shouldSend && output && row.phase !== 'closed' && before.requestType !== row.fields.requestType && /ceiling fan/i.test(row.fields.jobDetails || '') && FAN_ACK[row.fields.requestType]) output.text = FAN_ACK[row.fields.requestType] + ' ' + output.text;
     }
+    if (/\bceiling fan\b/i.test(row.fields.jobDetails || '')) row.fixtureFlow = {
+      fixture: 'ceiling fan', intent: row.fields.requestType || null, jobDuty: row.fields.requestType || null,
+      symptom: row.fields.jobDetails.match(/isn['’]t working|is not working|not working|doesn['’]t work|no power|broken/i)?.[0] || null,
+      source: 'caller_work_description'};
     row.revision++; row.operations.push(operation);
     if (output && !shouldSend) row.pending = {...output, id: randomUUID(), at: Date.now(), endCall};
     row.audit.push({input: text, before, fields: structuredClone(row.fields), revision: row.revision, reason,
@@ -303,4 +321,11 @@ async function cleanupExpired({prisma,now=Date.now()}) {
   }
   return count;
 }
-module.exports = {keyFor, eventKey, authority, observe, history, work, extract, prices, money, run, hasSession, preparedArguments, completion, cleanupExpired};
+async function notificationResultFor({prisma,call,businessId}) {
+  const row = (await prisma.runtimeStore.findUnique({where:{key:keyFor(call.id)}}))?.data;
+  if (!row || row.version !== 1 || row.businessId !== businessId || row.binding !== binding(call) || row.expiresAt < Date.now()
+    || !row.prepared || !row.summaryToolName) return null;
+  return {name:row.summaryToolName, toolCallId:'controlled-'+hash([call.id,row.revision]).slice(0,40), source:'controlled_runtime',
+    ...require('./callNotificationEvidence').parseToolResult(row.receipt || {status:'unknown',requiresReconciliation:true})};
+}
+module.exports = {keyFor, eventKey, authority, observe, history, work, extract, prices, money, run, hasSession, preparedArguments, completion, cleanupExpired, notificationResultFor};

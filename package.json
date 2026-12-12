@@ -345,6 +345,7 @@
     "verify:saved-call": "node scripts/verify-saved-call-record.js",
     "test:sms-approvals": "node --test tests/sms-notification-drafts.test.js tests/sms-ordering-audit.test.js tests/confirmation-no-send-integration.test.js",
     "test:sms-approvals:ui": "react-scripts test --env=jsdom --watchAll=false --runInBand --runTestsByPath src/NotificationDraftsPanel.test.js",
+    "rehearse:controlled-voice": "node scripts/replay-controlled-voice.js",
     "test:controlled-voice": "node --test tests/controlled-call-runtime.test.js tests/controlled-voice-routes.test.js tests/controlled-spoken-turn-vapi-evidence.test.js",
     "test:controlled-spoken-turn": "node --test tests/controlled-spoken-turn-pilot.test.js tests/controlled-spoken-turn-vapi-evidence.test.js",
     "rehearse:controlled-spoken-turn": "node scripts/controlled-spoken-turn-rehearsal.js",
