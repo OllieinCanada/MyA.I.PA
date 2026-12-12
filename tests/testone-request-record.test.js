@@ -143,3 +143,11 @@ test('typed timing recovery cannot invent a preference from an unrelated answer 
  for(const utterance of ['Yes.','Wait.']){const f=timingFixture();await f.run('update',0,fields);answer(f,'preferredStartDate','Next week.');await f.run('update',1,{preferredStartDate:'Next week'});answer(f,'bestCallbackTime',utterance);assert.equal((await f.run('inspect',2)).nextUpdate,undefined);}
  const f=timingFixture();await f.run('update',0,fields);answer(f,'preferredStartDate','Next week.');await f.run('update',1,{preferredStartDate:'Next week'});f.message.artifact.messages.push({role:'bot',message:'Is there anything else to add?'},{role:'user',message:'Sometime around 5 30.'});assert.equal((await f.run('inspect',2)).nextUpdate,undefined);
 });
+
+
+test('a stale or replayed update cannot mint a new write proposal from its old history',async()=>{
+ const f=timingFixture();await f.run('update',0,fields);answer(f,'preferredStartDate','Next week.');await f.run('update',1,{preferredStartDate:'Next week'},'saved-start');answer(f,'bestCallbackTime','Sometime around 5 30.');
+ const stale=await f.run('update',1,{bestCallbackTime:'Old wording'});assert.equal(stale.errorCode,'notification_record_revision_changed');assert.equal(stale.nextUpdate,undefined);assert.equal(stale.revision,2);
+ const replay=await f.run('update',1,{preferredStartDate:'Next week'},'saved-start');assert.equal(replay.revision,2);assert.equal(replay.nextUpdate,undefined);
+ const refreshed=await f.run('inspect',1);assert.deepEqual(refreshed.nextUpdate,{action:'update',expectedRevision:2,fields:{bestCallbackTime:'Sometime around 5 30.'}});
+});
