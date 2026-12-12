@@ -338,6 +338,7 @@ async function postTelegramItem(item, { token, chatId, fetchImpl }) {
         success: true,
         status: Number(response.status) || 200,
         providerMessageId,
+        ...(document?{documentAcknowledged:true}:{}),
       };
     }
     return {

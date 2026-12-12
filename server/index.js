@@ -9385,6 +9385,22 @@ async function releaseTrialCallReservation(callId) {
   }, { maxWait: 300, timeout: 1800 });
 }
 
+function buildVerifiedTestoneSavedResponse(config) {
+  if (!require('./testoneIntakeRecovery').enabledGate(config)) return null;
+  const model = config.assistantSnapshot?.model;
+  if (!model?.provider || !model?.model) return null;
+  const adapted = configureTestoneIntakeRecovery(configureTestonePermissionHistory(config.assistantSnapshot, config), config);
+  if (!adapted.model.messages.some(m => m.role === 'system' && m.content.includes(require('./testoneIntakeRecovery').MARKER))) return null;
+  // Vapi's documented assistant-request overrides retain the saved assistant ID,
+  // voice, duration and server settings. Change only the known prompt/history contract.
+  return {assistantId: config.assistantId, assistantOverrides: {
+    model: {provider: model.provider, model: model.model, messages: adapted.model.messages.filter(m => m.role === 'system'),
+      ...(adapted.model.tools !== model.tools ? {tools: adapted.model.tools} : {})},
+    modelOutputInMessagesEnabled: false,
+    serverMessages: [...new Set([...(adapted.serverMessages || []), 'tool-calls', 'end-of-call-report'])],
+  }};
+}
+
 async function handleTrialAssistantRequest(message, guard) {
   if (!TRIAL_USAGE_LIMIT_ENABLED) {
     return { error: "This phone assistant is not available right now. Please try again later." };
@@ -9405,7 +9421,7 @@ async function handleTrialAssistantRequest(message, guard) {
 
   if (guard) { guard.businessId = config.businessId; guard.businessName = signup.businessName; guard.check(); }
   const lifecycle = getTrialLifecycle(signup);
-  if (lifecycle.state === "paid") return { assistantId: config.assistantId };
+  if (lifecycle.state === "paid") return buildVerifiedTestoneSavedResponse(config) || { assistantId: config.assistantId };
   const callId = String(call.id || call.callId || "").trim();
   if (!callId) return { error: "This phone assistant is temporarily unavailable. Please try again later." };
   let decision;
@@ -9438,7 +9454,11 @@ async function handleTrialAssistantRequest(message, guard) {
     if (fallback) return fallback;
     return { error: "The team is unavailable right now. Please try again shortly." };
   }
-  if (decision.action === "allow-saved") return { assistantId: config.assistantId };
+  if (decision.action === "allow-saved") {
+    const adapted = buildVerifiedTestoneSavedResponse(config);
+    if (adapted) return adapted;
+    return { assistantId: config.assistantId };
+  }
   if (!config.assistantSnapshot) {
     await releaseTrialCallReservation(callId);
     return { error: "This phone assistant is temporarily unavailable. Please try again later." };
@@ -14281,6 +14301,7 @@ app.post(
     const vapiMessage = payload.message && typeof payload.message === "object" ? payload.message : null;
     const vapiMessageType = String(vapiMessage?.type || "").toLowerCase();
     testonePermissionHistory.observe({authenticated:req.vapiWebhookAuthenticated===true,message:vapiMessage});
+    require('./testoneTimingHistory').timingHistory.observe({authenticated:req.vapiWebhookAuthenticated===true,message:vapiMessage});
     signupPermissionHistory.observe({authenticated:req.vapiWebhookAuthenticated===true,message:vapiMessage});
     // Informational events contain no action request. Acknowledge them before
     // legacy business lookup; otherwise every speech update becomes a 422.

@@ -43,3 +43,36 @@ updates. Offline tests prove record/dispatch behavior and instruction preservati
 they cannot guarantee a live model's dialogue compliance. A fresh controlled call
 after release must verify natural city collection, fixture clarification and both
 delivery receipts. No real calls or messages are initiated by these tests.
+
+
+## Explicit ceiling-fan intake steps
+
+For the verified Testone route, the intake record now recognizes these completed
+caller statements before choosing its next missing step:
+
+| Caller statement | Saved facts | Spoken response |
+| --- | --- | --- |
+| My ceiling fan isn't working. | ceiling fan; repair; not working | Got it—a ceiling fan repair. |
+| I need a ceiling fan installed. | ceiling fan; installation | Got it—a ceiling fan installation. |
+| Ceiling fan. | ceiling fan; work type unresolved | What would you like done to the ceiling fan? |
+
+The same path retains explicitly stated fan maintenance and service requests.
+The known statements have a deliberately bounded matcher; mixed hazard reports,
+negations and other wording remain under the existing intake/safety policy and
+are not guessed into these cases. A later work answer can resolve the bare-fan
+question through the same record. Explicit work corrections replace the old job;
+correction to another fixture removes the old fan-specific metadata.
+
+`fixtureAction` returns either the exact one-sentence acknowledgement or the one
+work question, plus the next-step decision. The fixture, intent, job duty and
+available symptom are saved in the same revision-fenced record. A model-supplied
+misclassification is corrected from the recognized caller statement. Unsupported
+phone fields, stale revisions, inspection, replay and failed persistence cannot
+issue a new successful acknowledgement. Repeated statements and concurrent writes
+are deduplicated. No second record, provider publication or recipient change is
+introduced. Existing safety and pricing checks still apply before ordinary flow.
+
+The prompt instructs the voice model to speak the returned line verbatim once,
+then advance using saved facts. Tests prove exact backend outputs, persisted
+fields and bounded next-step behavior. They do not constitute a live audio test
+or guarantee that a generative voice model never deviates from supplied wording.

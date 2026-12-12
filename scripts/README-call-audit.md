@@ -80,6 +80,17 @@ ambiguous response or interrupted transmission stays unconfirmed and is not
 automatically repeated. A queued file is not proof it reached Telegram; a Telegram
 acceptance is not proof the owner opened it. It remains downloadable in call details.
 
+The existing protected exact-call verification GET can additionally report an
+anonymous audit projection when `x-call-audit-verification: 1` is supplied. The
+existing manual `verify-saved-call.yml` uses this to inspect live saved receipt
+states and the PDF acknowledgement without retrieving provider/admin credentials
+or opening database network access. It returns only bounded booleans, counts and
+enums after exact canonical-call and business-reference checks, in the same
+read-only transaction. No caller words, values, raw provider IDs, hashes, private
+records or credentials are printed. PDF transmission records its one-page byte
+count/hash and whether Telegram acknowledged a document; the anonymous projection
+does not reveal the hash. A PDF acknowledgement is not proof the owner opened it.
+
 The command reads local files only. It does not replay a call, invoke an intake
 tool, contact an AI model or send notifications. Outputs are private files. Real
 call exports contain private caller information and belong outside source

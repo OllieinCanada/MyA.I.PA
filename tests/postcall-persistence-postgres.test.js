@@ -126,6 +126,9 @@ test('isolated PostgreSQL terminal-call save and no-send webhook drill', {skip:!
       await Promise.all([0,1].map(()=>processTelegramOutboxDb(prisma,{token:'synthetic-token',chatId:'synthetic-chat',itemIds:[id],fetchImpl})));
       assert.equal(documents,1);assert.equal((await prisma.telegramOutboxMessage.findUnique({where:{id}})).status,'DELIVERED');
       assert.equal((await prisma.call.findUnique({where:{id:row.id}})).toolCallSummary.intakeReport.telegram.pdf.deliveryState,'accepted');
+      const verify=require('../server/callRecordVerification');
+      const proof=await verify.inspectCallRecord({prisma,query:verify.makeReferences(s.identity.externalId,s.business.id),includeAudit:true});
+      assert.equal(proof.savedRecordVerified,true);assert.equal(proof.auditVerification.pdfState,'accepted');assert.equal(proof.auditVerification.pdfFileAcknowledged,true);assert.equal(proof.auditVerification.pdfOnePage,true);assert.ok(proof.auditVerification.pdfByteCount>0);
       await prisma.telegramOutboxMessage.delete({where:{id}});await report.queueReportAlert(args);assert.equal(await prisma.telegramOutboxMessage.count({where:{id}}),0);
       // Exercise PostgreSQL JSON containment and receipt joins, not a fixture
       // that merely returns a matching Call for every query.
@@ -138,6 +141,7 @@ test('isolated PostgreSQL terminal-call save and no-send webhook drill', {skip:!
       await processTelegramOutboxDb(prisma,{token:'synthetic-token',chatId:'synthetic-chat',itemIds:[updateId],fetchImpl:async(url,request)=>{
         updatedDocuments++;assert.match(Buffer.from(await request.body.get('document').arrayBuffer()).toString(),/error 30003/);return fetchImpl(url,request);
       }});assert.equal(updatedDocuments,1);
+      const receiptProof=await verify.inspectCallRecord({prisma,query:verify.makeReferences(s.identity.externalId,s.business.id),includeAudit:true});assert.equal(receiptProof.auditVerification.ownerText,'failed');assert.equal(receiptProof.auditVerification.pdfFileAcknowledged,true);
       await prisma.telegramOutboxMessage.delete({where:{id:updateId}});
       await report.queueReceiptFailureReports({...args,receipt});assert.equal(await prisma.telegramOutboxMessage.count({where:{id:updateId}}),0);
       assert.deepEqual(await report.queueReceiptFailureReports({...args,receipt:{...receipt,MessageSid:'SM'+'e'.repeat(32)}}),[]);

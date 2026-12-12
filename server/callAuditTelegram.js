@@ -23,7 +23,8 @@ async function prepareDocument(prisma,item,{claimToken,now=Date.now()}={}){
  if(marker.deliveryState!=='pending')return failure('call_pdf_outcome_unconfirmed');
  const enriched=(await enrichNotificationEvidence(prisma,[call]))[0],record=audit.exportAudit(enriched,{now});
  if(!record)return failure('call_pdf_record_unavailable');
- const buffer=renderPdf(record),nextMarker={...marker,deliveryState:'attempting',attemptToken:claimToken,attemptedAt:new Date(now).toISOString()};
+ const buffer=renderPdf(record),nextMarker={...marker,deliveryState:'attempting',attemptToken:claimToken,attemptedAt:new Date(now).toISOString(),
+  pageCount:1,byteCount:buffer.length,contentSha256:crypto.createHash('sha256').update(buffer).digest('hex')};
  const next=withMarker(summary,nextMarker,receiptHash);
  const changed=await prisma.call.updateMany({where:{id,businessId,toolCallSummary:{equals:summary}},data:{toolCallSummary:next}});
  if(changed.count!==1)return failure('call_pdf_record_changed',true);
@@ -35,7 +36,7 @@ async function prepareDocument(prisma,item,{claimToken,now=Date.now()}={}){
     m=receiptHash?s?.intakeReport?.telegram?.pdfReceipts?.[receiptHash]:s?.intakeReport?.telegram?.pdf;
    if(m?.attemptToken!==claimToken||m.outboxId!==item.id)return;
    const finished={...m,deliveryState:delivery.success?'accepted':delivery.retry?'pending':'unconfirmed',
-    ...(delivery.success?{providerMessageId:delivery.providerMessageId,acceptedAt:new Date(now).toISOString()}:{lastFailure:delivery.code})};
+    ...(delivery.success?{providerMessageId:delivery.providerMessageId,documentAcknowledged:delivery.documentAcknowledged===true,acceptedAt:new Date(now).toISOString()}:{lastFailure:delivery.code})};
    delete finished.attemptToken;
    await prisma.call.updateMany({where:{id,businessId,toolCallSummary:{equals:s}},data:{toolCallSummary:withMarker(s,finished,receiptHash)}});
   }};

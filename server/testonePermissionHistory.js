@@ -28,6 +28,18 @@ function combinedParts(text,callerNumber) {
   const lead=text.slice(0,match.index+match[0].length-match[1].length);
   return {full:lead+QUESTION_PREFIX+callerNumber+'?'};
 }
+// Preserve a declarative recap byte-for-byte while completing only the known
+// final permission clause. Never recover a generic or arbitrary partial turn.
+function textQuestion(text,fragment=false){
+ const value=text.trim();
+ for(const question of QUESTIONS){
+  const ending=fragment?question.slice(0,-' you a confirmation?'.length):question;
+  if(!value.toLowerCase().endsWith(ending.toLowerCase()))continue;
+  const lead=value.slice(0,-ending.length);
+  if(!lead||/[.?]\s+$/.test(lead))return lead+question;
+ }
+ return null;
+}
 function project(rows,call,combined=false) {
   if (!Array.isArray(rows) || !rows.length || rows.length>1000) return null;
   const spoken=[]; let bytes=0;
@@ -41,7 +53,7 @@ function project(rows,call,combined=false) {
     spoken.push({index,role,hash:digest(text),time:row.time,endTime:row.endTime,
       question:role==='assistant' ? combined
         ? matchesCombinedQuestion(text,call?.customer?.number) ? combinedParts(text,call.customer.number)?.full||null : null
-        : QUESTIONS.includes(text.trim())?text.trim():null : null});
+        : textQuestion(text) : null});
   }
   return spoken;
 }
@@ -55,7 +67,7 @@ function plan(message,combined=false) {
   // Only the observed final-clause boundary, never a generic incomplete prefix.
   const full=combined
     ? !matchesCombinedQuestion(fragment,message.call.customer.number) ? combinedParts(fragment,message.call.customer.number)?.full : null
-    : QUESTIONS.find(s=>s.slice(0,-' you a confirmation?'.length).toLowerCase()===fragment.toLowerCase());
+    : textQuestion(fragment,true);
   if(!full||message.timestamp-question.time>QUESTION_MAX_AGE_MS||![question,...users].every(r=>Number.isFinite(r.time)&&Number.isFinite(r.endTime)&&r.time>0&&r.time<r.endTime&&r.endTime<=message.timestamp)
     || users.some(r=>r.time<question.endTime))return null;
   const patched=structuredClone(rows);const key=patched[question.index].message!=null?'message':'content';patched[question.index][key]=full;
@@ -103,7 +115,7 @@ function createPermissionHistory({combined=false,now=Date.now,waitMs=combined?50
     if(primary===undefined&&!terminal){
       // A final caller withdrawal may precede the full conversation artifact.
       // It can revoke a held send, but a bare Yes can never complete a question.
-      if(combined&&message.type==='transcript'&&message.role==='user'
+      if(message.type==='transcript'&&message.role==='user'
         &&!assessConfirmationHistory([{role:'assistant',content:'Should I send this request to the team now?'},
           {role:'user',content:message.transcript||''}]).allowed){
         prune();let state=calls.get(key);

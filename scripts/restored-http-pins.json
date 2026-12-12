@@ -87,7 +87,7 @@
   "sha256": {
     "scripts/run-composite-recovery-ci.js": "9a3c2069cb268c25d8add52cbf4884d076cca9a7f4e8db55b9d4ee3d60d4c4ae",
     "scripts/composite-recovery-fixture.js": "46085044ab3ef3df77401c0c7f954691206ea52d5d71893a5f7ed1f02cd1d4e7",
-    "server/index.js": "e8d0a91c9b3b9d6a683c026a4c3efb333c8d92cdf7fda05b902ab6a6876ae6a7",
+    "server/index.js": "7d142b5236d9cff8b02e853c8958211cd3ef6dbfe55a013475adf8b410b80d52",
     "server/provisioningRequestTrace.js": "4b417465c2ea5898a9b868b95921e0b07f54cd7de593fc72c39d13e7685b3c4a",
     "server/signupFailureDiagnosis.js": "1894fb8efeeccbeb999923d4430944466dd21e23105a358af8e8007b2d1c7f75",
     "server/signupExecutionEvidence.js": "dc367c0a76623b15cfcca94f609a38445be3e15b23ee65efe58483778b18a25f",
@@ -155,7 +155,7 @@
     "scripts/activate-confirmed-notifications.js": "8747cdd10ffdbc3d8152540d754227822f4b57f6fcf45e9d4b7e0fc6c7417f31",
     "server/newSignupAutomaticNotifications.js": "104e732743bb530494667a2e049c3ff5313531d97ac1cb06290e951dc1fe1470",
     "server/automaticConfirmationPrompt.js": "b029b98d593f30ba3ae6edae3f06c4c1b049f0aa88fe424a2ea65dfa92b7e2a9",
-    "server/automaticCallNotifications.js": "75b52b20f05b563728fc8db800e5fa213c2c6de8df9ebc5533ce600a6a5eb19e",
+    "server/automaticCallNotifications.js": "a0e0eaad10f049df994b05f595f0c7e81ced8f504a605b2fb1bed89e8e8eef04",
     "server/combinedCallConfirmation.js": "4c7dd0cec8f639e140ca12e268e83862708d670b4ad3664a6a6d9ed770c35d31",
     "server/signupAssistantVerification.js": "6157e5976cc8437ac16a566f4ac4975badeb426a6053ecfe5d749554437e81de",
     "server/automaticCallbackConfirmation.js": "bb60c714342b6cccbbc4168ab3d375a6cb59d95762589ced4080bfd7b7ae8efd",
@@ -164,16 +164,20 @@
     "server/callConfirmation.js": "898d34b4c47b03e89698d27670ddba60cc9574399a6ca6a3e01b32fb098c9d95",
     "server/automaticNotificationContext.js": "e931740fd72ab260738e82811446185e5658554aff75caf17f80661dad6db316",
     "server/testoneTextConsent.js": "92311804a430ed9b7e34aff47f1e5c626aa3b8761b67beb65e8bd30b03dd44af",
-    "server/testoneRequestRecord.js": "2ba2e64d90bdf370418bc8dfe42b1d54543f63a72056555ec0b0c0a5f1dfd27d",
-    "server/testonePermissionHistory.js": "1e72f4bd7dbef84c6d0006f64f618569291ad9b9b63b8ea4e72a47471a35c603",
-    "server/testoneIntakeRecovery.js": "4e63f574e60b028e8265aecf617d21c96521ac89dccabf3c6a7e2f5763007f94",
+    "server/testoneRequestRecord.js": "ddc6fab36e0a09b342acf206e26dbe355a866e81f9672ac479f698ff6eede7e7",
+    "server/testonePermissionHistory.js": "ed2608d7953310c9b711490a16af77f267c2003bfd761a4f4300513f40a2457d",
+    "server/testoneIntakeRecovery.js": "fc8e315b41c1eed1ebaf485e10a9c867f108ef4471b0191adc0cdfde41c299b4",
     "server/postCallIntakeReport.js": "40b6d1801fd9cac08e6d2ff4f1ecd1f88b437b018bd53fc8803525b8b5be5ec3",
     "server/callConversationAudit.js": "5169ff13a73f1932c3dcced91fc7c419724fd52d4a53e0f38fbd296906c921e6",
     "server/vapiToolCalls.js": "0be8d79855af5f6b7c8bc568a673e278557df8804a8b16761c57bf28e5549852",
     "server/callAuditPdf.js": "0a41ecb8b981f1f53c38039730de48b86d12a0624de475e27dca48c4be045c48",
-    "server/callAuditTelegram.js": "a5a457f6e5b9070314a1dafc71c8407cc90554f4f302aef37e4992ca1340cff2",
-    "server/telegramOutbox.js": "072766de2e3396ebd24c6d97ecc2241f8b32797d1af59ccecb321e842d5324c7",
-    "server/telegramOutboxRepository.js": "e8c6634cd69c35e8a8b84bb36092caf1d793bee5ecae7c5c94000b49b4bdeb5e"
+    "server/callAuditTelegram.js": "4cf3d499d5ad802a0980241adb6bcfb1c6508b8f428fbb82744ed0d20cd511ac",
+    "server/telegramOutbox.js": "985c7bb68bd0a4d01445df89afedc1ef67b1e3e9944224264302fcde837aff5e",
+    "server/telegramOutboxRepository.js": "e8c6634cd69c35e8a8b84bb36092caf1d793bee5ecae7c5c94000b49b4bdeb5e",
+    "server/testoneTimingHistory.js": "eff9edbfe87edbbd66e66b3f4ee85d58b5e2d93b0ec064810cab90232fbd95d0",
+    "server/callAuditVerification.js": "c9962a90c88cf5cdd0dc459894faa969d4e53b9fabb1ed3234f13f9639ff0416",
+    "server/callRecordVerification.js": "d25d2a3e9cefbf88e705882dd3c852aa499f35c05dc180c63b7f44bf0d58ff10",
+    "scripts/verify-saved-call-record.js": "ad7bcfec67d03450ba82ad24c333cd199e3e202b5c535f84dc8246805ccebfb8"
   },
   "signupReceiptHardeningContinuation": {
     "baseRelease": "ab5d61a7d7403205a93eb34e146cd74e49635fbe",
@@ -294,5 +298,14 @@
       "server/testonePermissionHistory.js": "55beb11ccc41ef679d4463b92fca6f58102b6269945c86baf5531680a250f359"
     },
     "scope": "Candidate single combined text permission, clear assent, authenticated call-bound final-clause reconciliation for enrolled signups, required work description and exact managed trial-snapshot refresh. Fresh exact-head SQL/HTTP/full CI and review required; source pins do not prove live speech, carrier delivery, deployment or release approval."
+  },
+  "testoneCallbackLoopContinuation": {
+    "baseHead": "158707332d67c09ee1b7f408a97de8b7c4fe86b2",
+    "previousRuntimeSha256": {
+      "server/testoneRequestRecord.js": "2ba2e64d90bdf370418bc8dfe42b1d54543f63a72056555ec0b0c0a5f1dfd27d",
+      "server/testoneIntakeRecovery.js": "4e63f574e60b028e8265aecf617d21c96521ac89dccabf3c6a7e2f5763007f94",
+      "server/index.js": "1cec626a38ca03d781242c12b35606be00c00b86f02ebd9406d885bb7a89913c"
+    },
+    "scope": "Candidate Testone callback tool-contract and ordinary-answer recovery, bounded authenticated final timing-history wait, and explicit assistant bookkeeping guidance. Fresh exact-head CI and review required; not deployment, sending authority, or live delivery proof."
   }
 }
