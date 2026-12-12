@@ -5,6 +5,25 @@ const record = require('../server/testoneRequestRecord');
 const {TARGET, MODE} = require('../server/testoneTextConsent');
 const {createDispatchStub} = require('./stub-notification-dispatch');
 const {ControlledSpokenTurnPilot, completion} = require('../server/controlledSpokenTurnPilot');
+const {VapiSpokenTurnEvidence} = require('../server/controlledSpokenTurnVapiEvidence');
+
+function providerEvidenceExamples() {
+  const timestamp = Date.now(), text = 'May I text the business these details and send you a confirmation?';
+  const binding = {businessId: 57, callId: 'synthetic-evidence', assistantId: 'synthetic-assistant', phoneNumberId: 'synthetic-phone'};
+  const call = {id: binding.callId, assistantId: binding.assistantId, phoneNumberId: binding.phoneNumberId};
+  return ['generated_only', 'text_only', 'full_provider_progress', 'interrupted', 'late_yes'].map(name => {
+    const evidence = new VapiSpokenTurnEvidence({binding, expected: {outputId: name, text, sentAt: timestamp,
+      providerTurn: 2, modelTurnId: 'synthetic-model-turn'}, now: () => timestamp + 10000});
+    const emit = patch => evidence.observe({authenticated: true, message: {call, timestamp: timestamp + 1000, ...patch}});
+    if (name === 'generated_only') emit({type: 'model-output', turnId: 'synthetic-model-turn', output: text});
+    else emit({type: 'assistant.speechStarted', turn: 2, source: 'model', text,
+      ...(name === 'text_only' ? {} : {timing: {type: 'word-progress', wordsSpoken: 15, totalWords: 15}})});
+    emit({type: 'speech-update', turn: 2, role: 'assistant', status: 'stopped', timestamp: timestamp + 2000});
+    if (name === 'interrupted') emit({type: 'user-interrupted', turnId: 'synthetic-model-turn', timestamp: timestamp + 1500});
+    if (name === 'late_yes') emit({type: 'transcript', role: 'user', transcriptType: 'final', transcript: 'Yes, you may.', timestamp: timestamp + 2500});
+    return {name, source: 'synthetic_documented_event_shape', evidence: evidence.snapshot()};
+  });
+}
 
 function createRehearsal({seed = {}, profile = 'testone'} = {}) {
   const stub = createDispatchStub();
@@ -66,8 +85,9 @@ async function main() {
       streetAddress: '1 Synthetic Street', safetyConcern: 'none', pricingDiscussed: false}, inputs: ['I need a ceiling fan installed.', 'Hi', 'Hi']}
   ];
   const report = {schemaVersion: 1, scope: 'Offline controlled spoken turn proof; no production effects',
-    cases: await Promise.all(cases.map(async ({name, ...scenario}) => ({name, ...await replay(scenario)})))};
+    cases: await Promise.all(cases.map(async ({name, ...scenario}) => ({name, ...await replay(scenario)}))),
+    providerEvidenceExamples: providerEvidenceExamples()};
   process.stdout.write(JSON.stringify(report, null, 2) + '\n');
 }
 if (require.main === module) main().catch(error => {process.stderr.write(error.code || error.message); process.exitCode = 1;});
-module.exports = {createRehearsal, replay};
+module.exports = {createRehearsal, replay, providerEvidenceExamples};

@@ -3,6 +3,9 @@
 Status: offline executable prototype. It is not mounted in the application,
 enabled on a phone number, or integrated with Vapi playback events.
 
+The provider evidence adapter now consumes synthetic payloads using the documented
+Vapi event contracts. This is contract coverage, not a live provider integration.
+
 The current model receives a backend instruction and composes the spoken reply.
 This pilot replaces that last composition step with a literal sentence selected
 by code after a successful backend save:
@@ -25,6 +28,8 @@ previous/saved fields, decision reason, chosen sentence and simulated playback
 result. A separate observation list captures partial, duplicate, deferred and
 refused inputs without advancing intake. Capture is bounded at 500 observations;
 `omittedObservations` explicitly counts further observations.
+Provider examples distinguish generation, text-only playback events, full reported
+word progress, interruption, and a final answer whose question correlation is unknown.
 Seeded facts represent previously completed intake and are identified
 separately. They are not claimed as extracted from the first replayed sentence.
 No provider calls, text messages, Telegram messages or PDF changes occur.
@@ -97,3 +102,44 @@ provide exclusive output and adequate turn correlation, a direct-speech transpor
 such as LiveKit or Pipecat can reuse the controller boundary; its behavior must
 also be tested. Neither adding a workflow diagram nor passing this rehearsal is
 proof of a repaired production call.
+
+## Evidence required for confidence
+
+Treat confidence as evidence at separate layers, not one percentage inferred from
+the number of unit tests. The provider adapter is based on
+[Vapi server events](https://docs.vapi.ai/server-url/events), read 2026-12-12:
+
+- `model-output` proves generation, not speech.
+- `assistant.speechStarted` contains cumulative text, not a spoken-word cursor.
+  Text-only events and force-say events do not establish that the full question
+  finished. Word alignment chunks are retained as a signal, not guessed into a
+  complete cursor. The current adapter only evaluates explicit word-progress.
+- `speech-update: stopped` detects a stop, including a potentially interrupted
+  turn. It cannot establish complete speech on its own.
+- Full matching word-progress plus a matching later stop can establish a
+  **provider report** of full playback. A later interruption, conflicting text,
+  provider failure, or incomplete capture invalidates that candidate.
+- A final caller transcript has no documented question/output ID. An answer
+  arriving late cannot be safely assigned to the latest question just by arrival
+  time. The bridge needs trustworthy history intervals and output correlation.
+
+The adapter requires a trusted call/assistant/phone binding and explicit provider
+turn and model-turn IDs. It does not infer a mapping between those two IDs, mutate
+intake, issue a controller playback receipt, or grant SMS permission. Unavailable
+audio evidence and correlation remain unknown, even when provider progress matches.
+
+The release evidence must cover both the existing Testone assistant and a newly
+provisioned signup assistant, with varied ordinary callers and the known failure
+cases. For every controlled telephone test, compare:
+
+| Layer | Evidence needed to mark the result passed |
+| --- | --- |
+| Interpretation and save | Final caller wording, exact saved fields, corrections and source intervals agree. No unsupported write keys. |
+| Spoken conversation | Review recorded audio against the selected sentence. No variable labels, extra questions or repeat of a clearly answered question. Include barge-in and late-ASR cases. |
+| Restart and retries | Durable records survive restart; duplicates do not repeat writes, speech or sends; missing evidence pauses truthfully. |
+| Permission and two texts | One complete question and fresh approval for the frozen request; two distinct carrier-delivered message records linked to that call after approval. Earlier setup texts do not count. |
+| Telegram PDF | Telegram accepts the document; parse/read back the actual PDF as one page and match it to the same call. API acceptance is not proof the user opened it. |
+
+Require zero critical failures in that release matrix and retain the results by
+exact release/configuration and call IDs. Passing a finite matrix increases
+confidence; it does not prove every future utterance or network condition works.
