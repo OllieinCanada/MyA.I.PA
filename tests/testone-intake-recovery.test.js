@@ -35,7 +35,7 @@ test('verified v5 inline repair changes only intake instructions and preserves p
   assert.deepEqual(result.serverMessages, assistant.serverMessages); assert.equal(JSON.stringify(assistant), before);
   assert.ok(prompt.includes(QUESTIONS[0])); assert.ok(prompt.includes('No old prepared record survives a correction'));
   assert.ok(prompt.includes("A clearly stated ceiling-fan repair goes straight to the electrical safety check"));
-  assert.ok(prompt.includes("Missing is different from unclear")); assert.ok(!prompt.includes("For a city/street use spelling"));
+  assert.ok(prompt.includes("fixtureAction and fixture are read-only server outputs"));assert.ok(prompt.includes("Missing is different from unclear")); assert.ok(!prompt.includes("For a city/street use spelling"));
 });
 test('wrong route, business, source layout and legacy snapshots cannot opt into the inline change', () => {
   const source = sourcePrompt(), assistant = {model: {messages: [{role: 'system', content: source}]}};
