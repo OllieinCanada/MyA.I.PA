@@ -20,7 +20,7 @@ function fixture(businessId = 7) {
   const readContext = async () => structuredClone(context);
   const sender = input => executeAutomaticCallNotifications({...input, prisma: stub.db, authenticated: true, readContext,
     suppressionChecker: async () => false, env, fetchImpl: async (url, options) => {
-      assert.match(url, /^https:\/\/api.twilio.com\//); posts.push(Object.fromEntries(new URLSearchParams(options.body)));
+      assert.match(url, /^https:\/\/api\.twilio\.com\//); posts.push(Object.fromEntries(new URLSearchParams(options.body)));
       return {ok: true, status: 201, json: async () => ({sid: 'SM' + String(posts.length).padStart(32, '0'), status: 'queued'})};
     }});
   const observe = patch => runtime.observe({prisma: stub.db, authenticated: true, message: {call, timestamp: Date.now(), ...patch}, readContext, env});
