@@ -94,7 +94,8 @@ conversation; invented, retimed, clipped or merely similar words do not. The
 controller restores the original step's draft before interpreting the completed
 answer. It cannot reuse this path for text permission or a submitted request.
 If the next question has already started speaking, its pending identity stays
-and the update does not speak the question again. Hazard and stop rules still
+and the update does not speak the question again. An observed interruption
+after that question was selected instead permits one complete retry. Hazard and stop rules still
 run before ordinary intake.
 
 An unverified final answer returns a valid silent completion while waiting,

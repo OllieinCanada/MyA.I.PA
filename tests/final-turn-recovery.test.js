@@ -127,3 +127,12 @@ test('an unrelated question with reused provider timestamps cannot refine the ea
  await assert.rejects(refine(f,'Please use the existing fixture.'),/controlled_answer_question_mismatch/);
  assert.equal(f.stub.rows.get(runtime.keyFor(f.call.id)).data.revision,1);assert.equal(f.posts.length,0);
 });
+
+test('a next question cut short by interruption is spoken again after saving the completed original answer',async()=>{
+ const f=fixture();opening(f);const first=await f.input('I need a ceiling fan installed.');const pending=first.row.pending;
+ await f.observe({type:'assistant.speechStarted',text:pending.text,turn:2,timestamp:pending.at+1});
+ await f.observe({type:'user-interrupted',timestamp:pending.at+2});
+ const result=await refine(f,'Please use the existing ceiling fan fixture.');
+ assert.match(result.text,/Is there an electrical safety concern right now/);assert.equal((result.text.match(/\?/g)||[]).length,1);
+ assert.notEqual(result.row.pending.id,pending.id);assert.equal(result.row.fields.safetyConcern,undefined);assert.equal(f.posts.length,0);
+});

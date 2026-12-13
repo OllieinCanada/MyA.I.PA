@@ -331,6 +331,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     // A final version can update the draft after the next question started.
     // Keep that already-spoken pending question instead of asking it twice.
     const alreadySpoken=refinement&&pendingBefore&&output?.field===pendingBefore.field&&!['permission','closed'].includes(output.field)
+      &&!broker.events.some(e=>e.type==='user-interrupted'&&e.timestamp>=pendingBefore.at)
       &&broker.events.some(e=>e.type==='assistant.speechStarted'&&e.timestamp>=pendingBefore.at&&sameSpokenQuestion(e.text,pendingBefore.text));
     if(alreadySpoken)row.pending=pendingBefore;
     const freshContext = await readContext(call); assertContext(freshContext, call, env);
