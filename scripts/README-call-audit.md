@@ -171,3 +171,18 @@ issues, with the remaining count and full evidence in the existing audit downloa
 This reporting change does not enforce new conversation behaviour or replay
 messages. Recognition confidence is not recorded by this audit; no numeric score
 is manufactured in either layout. Truncation and retention expiry remain visible.
+
+
+### Updated answers and silent waits
+
+The connected PDF labels a proven same-turn longer answer UPDATED and describes
+which saved details changed. WAITING means no new save or send occurred, not
+that the answer passed. The companion record retains both original versions,
+matching saved revisions and the explicit rule/turn identities.
+
+For an old untimed pending-answer capture, linkage requires one exact timed
+provider pair, a strictly shorter earlier version with the same start times,
+an independently observed unchanged scoped database revision, and capture
+within five seconds of that final answer. Ambiguity, missing evidence or a late
+capture stays unlinked. This derives a labelled link; it does not backfill raw
+provider times, invent a save, reconstruct lost evidence, or resend old alerts.

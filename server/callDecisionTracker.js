@@ -13,6 +13,7 @@ const FIELDS=Object.freeze({requestType:'Job type',jobDetails:'Work',name:'Name'
  preferredStartDate:'Work start',bestCallbackTime:'Callback time',safetyConcern:'Safety answer',pricingDiscussed:'Prices discussed',
  message:'Message',callbackNumberConfirmed:'Callback number approved'});
 const RULES=Object.freeze({callback_assent_accepted:'The caller agreed to use this number.',
+ answer_refined:'The completed version updated the same answer and its saved details.',
  answer_saved:'The answer supplied a required detail.',work_intent_identified:'The caller identified the work they wanted.',
  caller_correction_saved:'The caller gave a correction, so the recap needs confirmation.',work_correction_saved:'The caller corrected the job, so prices and the recap need another check.',
  safety_answer_accepted:'The caller reported no current hazard.',pricing_accepted:'The caller agreed to continue after hearing the prices.',

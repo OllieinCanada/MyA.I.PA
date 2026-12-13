@@ -10,6 +10,7 @@ const {QUESTIONS: TEXT_QUESTIONS} = require('./testoneTextConsent');
 const {FAN_ACK} = require('./testoneIntakeRecovery');
 const policy = require('./controlledConversationPolicy');
 const {sameSpokenQuestion} = require('./spokenQuestionMatch');
+const turnEvidence = require('./controlledTurnEvidence');
 const keyFor = id => 'controlled-call:v1:' + hash(id);
 const eventKey = id => 'controlled-events:v1:' + hash(id);
 const binding = call => hash([call.id, call.assistantId, call.phoneNumberId, call.customer?.number]);
@@ -225,8 +226,15 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
   do {
     broker = (await prisma.runtimeStore.findUnique({where: {key: eventKey(call.id)}}))?.data;
     const candidate = broker?.history && hash(words(broker.history)) === hash(words(incoming)) ? broker.history : incoming;
-    if (broker?.scope === authority(context, call) && corroborated(broker,candidate) && fresh(broker.final.timestamp)) break;
-    if (Date.now() >= end) throw rejectedTurn('controlled_final_transcript_pending', {context,call,history:incoming,timestamp:body.timestamp});
+    const permissionCandidate=broker?.history?.findLast(r=>r.role==='assistant')?.content;
+    const row=(await prisma.runtimeStore.findUnique({where:{key:keyFor(call.id)}}))?.data;
+    const mayJoin=row?.phase!=='sending'&&row?.phase!=='closed'&&row?.pending?.field!=='permission'
+      &&!TEXT_QUESTIONS.some(q=>permissionCandidate?.includes(q));
+    if (broker?.scope === authority(context, call) && (corroborated(broker,candidate)||mayJoin&&turnEvidence.fragmentsCorroborate(broker,candidate)) && fresh(broker.final.timestamp)) break;
+    if (Date.now() >= end) {
+      const scoped=row?.scope===authority(context,call)&&row.expiresAt>=Date.now()?row:null;
+      throw rejectedTurn('controlled_final_transcript_pending', {context,call,history:broker?.scope===authority(context,call)&&broker.history&&hash(words(broker.history))===hash(words(incoming))?broker.history:incoming,timestamp:body.timestamp,row:scoped});
+    }
     await new Promise(resolve => setTimeout(resolve, 30));
   } while (true);
   const h = broker.history && hash(words(broker.history)) === hash(words(incoming)) ? broker.history : incoming;
@@ -240,9 +248,15 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     if (row.phase === 'sending') throw rejectedTurn('controlled_submission_requires_inspection',{context,call,history:h,timestamp:broker.final.timestamp,row});
     if (row.phase === 'closed') return {duplicate: true, text: '', row};
     if (row.revision >= 80) throw rejectedTurn('controlled_turn_limit',{context,call,history:h,timestamp:broker.final.timestamp,row});
-    if (row.pending && !sameSpokenQuestion(answerPair(h).question?.content, row.pending.text)) throw rejectedTurn('controlled_answer_question_mismatch',{context,call,history:h,timestamp:broker.final.timestamp,row});
-    const before = structuredClone(row.fields), callbackBefore = row.callbackConfirmed === true,
-      text = latest.content.trim(), field = row.pending?.field;
+    const proof=turnEvidence.anchor(h),last=row.lastTurn;
+    const refinement=proof&&last?.version===1&&last.id===proof.id&&proof.answerEndAt>=last.answerEndAt
+      &&turnEvidence.extendsAnswer(last.input,latest.content)&&last.field!=='permission'&&last.refinements<8;
+    if (row.pending && !refinement&&!sameSpokenQuestion(answerPair(h).question?.content, row.pending.text)) throw rejectedTurn('controlled_answer_question_mismatch',{context,call,history:h,timestamp:broker.final.timestamp,row});
+    const before = structuredClone(row.fields), callbackBefore = row.callbackConfirmed === true, pendingBefore=row.pending;
+    const restoreKeys=['fields','callbackConfirmed','pricingDone','additionsDone','attempts','fixtureFlow','unresolvedField'];
+    const snapshot=refinement?last.before:Object.fromEntries(restoreKeys.filter(k=>row[k]!==undefined).map(k=>[k,structuredClone(row[k])]));
+    if(refinement)for(const k of restoreKeys){if(Object.hasOwn(snapshot,k))row[k]=structuredClone(snapshot[k]);else delete row[k];}
+    const text = latest.content.trim(), field = refinement?last.field:row.pending?.field;
     let output, shouldSend = false, endCall = false, reason = 'next_missing_fact', decisionRule = null;
     const close = (sentence, why) => { output = {field: 'closed', text: sentence.replace(/(?:Thank you for calling\.\s*)?Goodbye\.$/i, '').trim() + ' ' + policy.CLOSING}; reason = why; row.phase = 'closed'; endCall = true; };
     if (/\b(?:do not|don't|stop|not comfortable with).{0,35}\b(?:record|recording|recorded)\b/i.test(text)) close('I understand. I will end the call without collecting any more details. Goodbye.', 'recording_objection');
@@ -306,15 +320,22 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       policySha256:hash(context.controlledPolicy), backendRelease:/^[a-f0-9]{40}$/.test(env.RENDER_GIT_COMMIT||'')?env.RENDER_GIT_COMMIT:null,
       revision:row.revision, stepBefore, stepAfter,
       outcome:endCall?'stopped':stepBefore===stepAfter?'stayed':'advanced',
-      rule:reason!=='next_missing_fact'?reason:decisionRule||(before.requestType!==row.fields.requestType&&row.fields.requestType?'work_intent_identified':changedFields.length?'answer_saved':'next_missing_fact'),
+      rule:refinement&&reason==='next_missing_fact'?'answer_refined':reason!=='next_missing_fact'?reason:decisionRule||(before.requestType!==row.fields.requestType&&row.fields.requestType?'work_intent_identified':changedFields.length?'answer_saved':'next_missing_fact'),
+      ...(proof?{turn:{version:1,...proof,refinesRevision:refinement?last.revision:null}}:{}),
       inputHash:hash(text),fieldsSha256:hash(row.fields),callbackNumberConfirmed:row.callbackConfirmed===true,
       changedFields, clarificationCount:row.attempts[field]||0, recordedAt:new Date().toISOString()};
     row.audit.push({input: text, before, fields: structuredClone(row.fields), revision: row.revision, reason,
       expectedText: output?.text || null, confidence: 'not_measured', permissionProof: shouldSend ? 'provider_history_and_stop' : null, decision});
+    if(proof&&!shouldSend&&row.phase==='intake')row.lastTurn={version:1,...proof,input:text,field:field||'requestType',before:snapshot,revision:row.revision,refinements:refinement?last.refinements+1:0};
+    // A final version can update the draft after the next question started.
+    // Keep that already-spoken pending question instead of asking it twice.
+    const alreadySpoken=refinement&&pendingBefore&&output?.field===pendingBefore.field&&!['permission','closed'].includes(output.field)
+      &&broker.events.some(e=>e.type==='assistant.speechStarted'&&e.timestamp>=pendingBefore.at&&sameSpokenQuestion(e.text,pendingBefore.text));
+    if(alreadySpoken)row.pending=pendingBefore;
     const freshContext = await readContext(call); assertContext(freshContext, call, env);
     if (authority(freshContext, call) !== row.scope) throw fail('controlled_authority_changed');
     if (saved) await tx.runtimeStore.update({where: {key}, data: {data: row}}); else await tx.runtimeStore.create({data: {key, data: row}});
-    return {text: output?.text || '', endCall, shouldSend, row, reason};
+    return {text: alreadySpoken?'':output?.text || '',plannedQuestion:alreadySpoken?pendingBefore.text:output?.text, endCall, shouldSend, row, reason};
   });
   const message = {call, timestamp: broker.final.timestamp, artifact: {messages: h}, toolCallList: [{}]};
   if (result.shouldSend) {
@@ -334,6 +355,25 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     });
   }
   return {...result, message, context};
+}
+async function recoverPending({error,prisma,readContext,env=process.env}){
+  const trace=rejectionEvidence(error);
+  if(trace?.rejection.code!=='controlled_final_transcript_pending')return null;
+  const call=trace.message.call,context=await readContext(call);assertContext(context,call,env);
+  if(authority(context,call)!==authority(trace.context,call))throw fail('controlled_authority_changed');
+  const recovered=await locked(prisma,call.id,async tx=>{
+    const key=eventKey(call.id),saved=await tx.runtimeStore.findUnique({where:{key}});
+    const broker=saved?.data||{scope:authority(context,call),expiresAt:Date.now()+2*3600000,events:[],clipped:false};
+    if(broker.scope!==authority(context,call)||broker.expiresAt<Date.now())throw fail('controlled_event_scope_changed');
+    const id=hash(words(trace.message.artifact.messages)),waits=broker.deferred||{};
+    const attempts=Math.min((waits[id]||0)+1,3);broker.deferred={...Object.fromEntries(Object.entries(waits).slice(-19)),[id]:attempts};
+    if(saved)await tx.runtimeStore.update({where:{key},data:{data:broker}});else await tx.runtimeStore.create({data:{key,data:broker}});
+    const endCall=attempts>=3;
+    return {text:endCall?'I could not confirm your complete answer. Please contact the business directly. '+policy.CLOSING:'',endCall,row:null,attempts};
+  });
+  trace.rejection={...trace.rejection,httpStatus:200,outcome:recovered.endCall?'stopped_waiting':'waiting',dispatchInvoked:false};
+  trace.message.toolCallList[0].id+='-wait-'+recovered.attempts;
+  return recovered;
 }
 function completion(result, stream = false) {
   const id = 'chatcmpl-controlled-' + (result.row?.pending?.id || randomUUID());
@@ -362,4 +402,4 @@ async function notificationResultFor({prisma,call,businessId}) {
   return {name:row.summaryToolName, toolCallId:'controlled-'+hash([call.id,row.revision]).slice(0,40), source:'controlled_runtime',
     ...require('./callNotificationEvidence').parseToolResult(row.receipt || {status:'unknown',requiresReconciliation:true})};
 }
-module.exports = {keyFor, eventKey, authority, observe, history, work, extract, prices, money, run, hasSession, preparedArguments, completion, cleanupExpired, notificationResultFor,rejectionEvidence};
+module.exports = {keyFor, eventKey, authority, observe, history, work, extract, prices, money, run, hasSession, preparedArguments, completion, cleanupExpired, notificationResultFor,rejectionEvidence,recoverPending};

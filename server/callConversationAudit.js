@@ -208,7 +208,7 @@ function findings(audit,notifications){
  const allowed=Object.keys(require('./testoneRequestRecord').toolDefinition().function.parameters.properties.fields.properties);
  for(const c of audit.captures){
   const rejected=require('./callEventTimeline').rejection(c);
-  if(rejected)add('CONTROLLED_TURN_REJECTED','preserve_answers',replyFailed(audit.callEnding?.replyFailureReason)?'fail':'review',require('./callEventTimeline').REJECTIONS[rejected.code],[c.id]);
+  if(rejected)add(rejected.httpStatus===200?'CONTROLLED_TURN_WAITING':'CONTROLLED_TURN_REJECTED','preserve_answers',replyFailed(audit.callEnding?.replyFailureReason)?'fail':'review',rejected.httpStatus===200?'The controller waited for the completed answer without saving it or dispatching texts.':require('./callEventTimeline').REJECTIONS[rejected.code],[c.id]);
   const r=object(c.result),args=object(c.arguments),error=code(r.errorCode||r.code),history=new Map(audit.frames.map(f=>[f.id,f]));
   const input=(c.inputHistory||[]).map(id=>history.get(id)).filter(Boolean),lastUser=input.findLast(e=>e.role==='user');
   if(!c.result&&!rejected)add('BACKEND_RESULT_UNAVAILABLE','evidence_coverage','unknown',c.handlerFailure?'The tool handler raised an error before returning this result. Its outcome remains unknown; the error code is retained in the exchange.':'The request was captured without a matching backend result. Do not infer failure, success or retry authority.',[c.id]);

@@ -28,7 +28,7 @@ const TESTS={entry:['tests/bounded-mapping-control.integration.cjs','tests/bound
     'tests/automatic-call-notifications.test.js','tests/automatic-callback-confirmation.test.js','tests/confirmation-decision-diagnostics.test.js','tests/voice-route-api.test.js','tests/testone-conversation-v2.test.js','tests/testone-request-record.test.js','tests/testone-conversation-v4.test.js','tests/testone-conversation-v5.test.js','tests/testone-call-phrases.test.js','tests/testone-latest-confirmation.test.js',
     'tests/testone-permission-history.test.js','tests/testone-permission-dispatch.test.js','tests/testone-timing-history.test.js','tests/testone-intake-recovery.test.js',
     'tests/call-notification-evidence.test.js','tests/runtime-incident-store.test.js',
-    'tests/controlled-call-runtime.test.js','tests/controlled-voice-routes.test.js',
+    'tests/controlled-call-runtime.test.js','tests/controlled-voice-routes.test.js','tests/final-turn-recovery.test.js','tests/qa-caller-timing.test.js',
     'tests/controlled-response-contract.test.js','tests/controlled-voice-verification.test.js',
     'tests/call-setup-report.test.js','tests/call-log-confirmation-evidence.test.js','tests/call-decision-tracker.test.js','tests/spoken-question-match.test.js','tests/call-event-timeline.test.js']};
 const SOURCES=[...new Set([...Object.keys(provenance.runtimeSha256),...Object.values(TESTS).flat(),
