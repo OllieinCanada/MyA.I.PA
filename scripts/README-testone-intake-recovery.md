@@ -52,8 +52,8 @@ caller statements before choosing its next missing step:
 
 | Caller statement | Saved facts | Spoken response |
 | --- | --- | --- |
-| My ceiling fan isn't working. | ceiling fan; repair; not working | Got it—a ceiling fan repair. |
-| I need a ceiling fan installed. | ceiling fan; installation | Got it—a ceiling fan installation. |
+| My ceiling fan isn't working. | ceiling fan; repair; not working | Got it, a ceiling fan repair. |
+| I need a ceiling fan installed. | ceiling fan; installation | Got it, a ceiling fan installation. |
 | Ceiling fan. | ceiling fan; work type unresolved | What would you like done to the ceiling fan? |
 
 The same path retains explicitly stated fan maintenance and service requests.

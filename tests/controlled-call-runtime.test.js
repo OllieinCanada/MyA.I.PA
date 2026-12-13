@@ -10,7 +10,7 @@ for (const businessId of [7, 8]) test('full durable signup call ' + businessId +
     assert.ok((result.text.match(/\?/g) || []).length <= 1);
     assert.equal(f.posts.length, 0, 'No send before the single complete permission question');
   }
-  assert.match(spoken[0], /^Got it—a ceiling fan installation\./);
+  assert.match(spoken[0], /^Got it, a ceiling fan installation\./);
   assert.match(spoken.at(-1), /May I text the business these details and send you a confirmation\?$/);
   assert.doesNotMatch(spoken.join(' '), /spell|callbackNumber|bestCallbackTime|preferredStartDate/);
   const sent = await f.input('Yes, you may.');
@@ -27,7 +27,7 @@ for (const businessId of [7, 8]) test('full durable signup call ' + businessId +
 });
 test('repair paraphrase saves work before speech, applies saved prices once, then advances', async () => {
   const f = fixture();
-  assert.equal((await f.input("I'm looking to get a ceiling fan fixed.")).text, 'Got it—a ceiling fan repair. Is there an electrical safety concern right now?');
+  assert.equal((await f.input("I'm looking to get a ceiling fan fixed.")).text, 'Got it, a ceiling fan repair. Is there an electrical safety concern right now?');
   const price = await f.input('No.');
   assert.match(price.text, /one hundred twenty-five dollars and fifty cents/);
   assert.match(price.text, /ten dollars and twenty-five cents per hour/);
@@ -43,7 +43,7 @@ test('fixture, intent, symptom and job duty are saved as server-derived state', 
 });
 test('bare fan gets exactly one work question and clear repair answer advances', async () => {
   const f = fixture(); assert.equal((await f.input('Ceiling fan.')).text, 'What would you like done to the ceiling fan?');
-  assert.match((await f.input('Repair.')).text, /^Got it—a ceiling fan repair\. Is there an electrical safety concern/);
+  assert.match((await f.input('Repair.')).text, /^Got it, a ceiling fan repair\. Is there an electrical safety concern/);
 });
 test('refusal prevents sending; interrupted permission cannot authorize either text', async () => {
   for (const mode of ['refused', 'interrupted']) {

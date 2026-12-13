@@ -22,6 +22,14 @@ test('complete permission survives transcript punctuation variation without acce
  assert.equal(assess(rows(QUESTIONS[0]+' Anything else?')).allowed,false);
  assert.equal(assess(rows(QUESTIONS[0].replace(' and send you a confirmation?','?'))).allowed,false);
 });
+test('permission comparison tolerates cosmetic spacing and case while retaining words and original evidence',()=>{
+ const r=rows('Your request is saved. MAY  I TEXT THE BUSINESS THESE DETAILS AND SEND YOU A CONFIRMATION.');
+ const before=structuredClone(r);assert.equal(assess(r).allowed,true);assert.deepEqual(r,before);
+ for(const question of ['May I text the business these details and not send you a confirmation?',
+  'May I text the business these details and send you a confirmation tomorrow?',
+  'May I text the business these details and send you a confirmation? No, do not.',
+  'May I text the business these details and send you confirmation?'])assert.equal(assess(rows(question)).allowed,false);
+});
 for(const q of ['May I send this request to the team now?','Should I send this request to the team now?','Should I save this request for review?', 'May I text the business these details?', 'May I text the business these details and send you a','May I text the business these details and send you a confirmation? Anything else?','Is that right?'])test('recap, legacy send, draft and incomplete permission do not authorise v2: '+q,()=>assert.equal(assess(rows(q)).allowed,false));
 for(const answer of ['No.','Yes, but change the city.',"Yes, I've got",'Maybe.','Wait.','Yes?'])test('refusal and unfinished/uncertain approvals still refuse: '+answer,()=>assert.equal(assess(rows(QUESTIONS[0],answer)).allowed,false));
 test('no backend-forced duplicate consent; one approved question is enough, interruptions need fresh approval',()=>{

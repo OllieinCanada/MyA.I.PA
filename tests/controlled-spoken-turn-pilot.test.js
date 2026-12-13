@@ -17,7 +17,7 @@ for (const input of ["My ceiling fan isn't working.", "I'm looking to get a ceil
   test('real backend save and literal repair output: ' + input, async () => {
     const f = createRehearsal();
     const x = await f.pilot.turn(first(input));
-    assert.equal(x.output.text, 'Got it—a ceiling fan repair. Is there an electrical safety concern right now?');
+    assert.equal(x.output.text, 'Got it, a ceiling fan repair. Is there an electrical safety concern right now?');
     const snapshot = f.pilot.snapshot();
     assert.equal(snapshot.fields.requestType, 'repair');
     assert.equal(snapshot.fields.jobDetails, input);
@@ -30,13 +30,13 @@ test('fixture-only asks once; work answer advances without fixture explanation',
   const report = await replay({inputs: ['Ceiling fan.', 'Repair.']});
   assert.deepEqual(report.exchanges.map(x => x.assistant), [
     'What would you like done to the ceiling fan?',
-    'Got it—a ceiling fan repair. Is there an electrical safety concern right now?'
+    'Got it, a ceiling fan repair. Is there an electrical safety concern right now?'
   ]);
   assert.equal(report.state.fields.requestType, 'repair');
 });
 test('installation acknowledgement is literal and each emitted turn contains at most one question', async () => {
   const installation = await replay({inputs: ['I need a ceiling fan installed.']});
-  assert.equal(installation.exchanges[0].assistant, 'Got it—a ceiling fan installation. Is there an electrical safety concern right now?');
+  assert.equal(installation.exchanges[0].assistant, 'Got it, a ceiling fan installation. Is there an electrical safety concern right now?');
   for (const inputs of [['Ceiling fan.', 'Repair.'], ["My ceiling fan isn't working.", 'No.']]) {
     const result = await replay({inputs});
     for (const turn of result.exchanges) assert.ok((turn.assistant.match(/\?/g) || []).length <= 1);

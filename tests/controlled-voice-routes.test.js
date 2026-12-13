@@ -52,6 +52,22 @@ test('HTTP authentication failure performs no storage or provider work', async (
   try { assert.equal((await f.request({call: f.call, messages: []}, false)).status, 401); assert.equal(f.stub.rows.size, 0); assert.equal(f.posts.length, 0); }
   finally { f.server.closeAllConnections(); await new Promise(resolve => f.server.close(resolve)); }
 });
+test('HTTP Call309 regression retains cosmetic transcript differences and advances past safety', async () => {
+  const f = await serverFixture();
+  try {
+    let response = await f.request(await f.prepare('I need a ceiling fan installed.'));
+    assert.equal(response.status, 200); await response.text();
+    const transcript='Got it. A ceiling fan installation. Is there an electrical safety concern right now?';
+    response = await f.request(await f.prepare('No.', {questionTransform:()=>transcript}));
+    assert.equal(response.status, 200); assert.match(await response.text(), /What is your name/);
+    const journal=f.stub.rows.get(audit.keyFor(f.call.id)).data;
+    const last=journal.captures.at(-1);
+    assert.equal(last.database.fields.safetyConcern, 'none');
+    assert.equal(last.database.decision.rule, 'safety_answer_accepted');
+    assert.ok(journal.frames.some(e=>e.text===transcript));
+    assert.equal(f.posts.length,0);
+  } finally {f.server.closeAllConnections(); await new Promise(resolve=>f.server.close(resolve));}
+});
 test('fresh signup configuration enrolls the controller while preserving voice and private routing', () => {
   const {buildExpectedSignupAssistantConfig} = require('../server/signupAssistantVerification');
   const {newSignupAutomaticPatch} = require('../server/newSignupAutomaticNotifications');

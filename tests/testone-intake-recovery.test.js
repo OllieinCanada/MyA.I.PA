@@ -159,12 +159,12 @@ test('clear fan request and normal city answer still prepare and dispatch exactl
 
 test('exact ceiling-fan repair wording saves the fixture, intent and symptom and advances without reclassification',async()=>{
  const f=fixture();f.say("My ceiling fan isn't working.");const x=await f.run('update',{requestType:'installation',jobDetails:'Ceiling patch'});
- assert.equal(x.fields.requestType,'repair');assert.equal(x.fields.jobDetails,"My ceiling fan isn't working.");assert.deepEqual(x.fixtureAction,{fixture:'ceiling fan',intent:'repair',symptom:'not working',jobDuty:'repair',acknowledgement:'Got it—a ceiling fan repair.',question:null,advance:'next_missing_step'});assert.equal(x.nextQuestion,null);assert.ok(!x.missingFields.includes('requestType'));assert.ok(!x.missingFields.includes('jobDetails'));
+ assert.equal(x.fields.requestType,'repair');assert.equal(x.fields.jobDetails,"My ceiling fan isn't working.");assert.deepEqual(x.fixtureAction,{fixture:'ceiling fan',intent:'repair',symptom:'not working',jobDuty:'repair',acknowledgement:'Got it, a ceiling fan repair.',question:null,advance:'next_missing_step'});assert.equal(x.nextQuestion,null);assert.ok(!x.missingFields.includes('requestType'));assert.ok(!x.missingFields.includes('jobDetails'));
  const inspect=await f.run('inspect');assert.equal(inspect.fixtureAction,undefined);assert.equal(inspect.fixture.name,'ceiling fan');assert.equal(inspect.fields.requestType,'repair');
 });
 test('exact ceiling-fan installation wording saves and advances with its one sentence',async()=>{
  const f=fixture();f.say('I need a ceiling fan installed.');const x=await f.run('update',{});
- assert.equal(x.fields.requestType,'installation');assert.equal(x.fields.jobDetails,'I need a ceiling fan installed.');assert.equal(x.fixtureAction.acknowledgement,'Got it—a ceiling fan installation.');assert.equal(x.fixtureAction.question,null);assert.equal(x.fixtureAction.advance,'next_missing_step');
+ assert.equal(x.fields.requestType,'installation');assert.equal(x.fields.jobDetails,'I need a ceiling fan installed.');assert.equal(x.fixtureAction.acknowledgement,'Got it, a ceiling fan installation.');assert.equal(x.fixtureAction.question,null);assert.equal(x.fixtureAction.advance,'next_missing_step');
 });
 test('a fixture alone asks exactly one work question, refuses invented intent and accepts the next work answer',async()=>{
  const f=fixture();f.say('Ceiling fan.');const x=await f.run('update',{requestType:'repair',jobDetails:'Fan motor is broken'},'fan-only');
@@ -172,7 +172,7 @@ test('a fixture alone asks exactly one work question, refuses invented intent an
  const blocked=await f.run('prepare');assert.equal(blocked.ok,false);assert.equal(blocked.nextQuestion,null);
  const replay=await record.execute({...f.options,toolCall:{name:record.TOOL,id:'fan-only',parameters:{action:'update',expectedRevision:0,fields:{requestType:'repair',jobDetails:'Fan motor is broken'}}}});assert.equal(replay.fixtureAction,undefined);assert.equal(replay.nextQuestion,null);assert.match(replay.instruction,/already asked/);
  const repeated=await f.run('update',{});assert.equal(repeated.fixtureAction,undefined);assert.equal(repeated.nextQuestion,null);
- f.say('Installation.');const saved=await f.run('update',{});assert.equal(saved.fields.requestType,'installation');assert.equal(saved.fixtureAction.acknowledgement,'Got it—a ceiling fan installation.');assert.equal(saved.nextQuestion,null);
+ f.say('Installation.');const saved=await f.run('update',{});assert.equal(saved.fields.requestType,'installation');assert.equal(saved.fixtureAction.acknowledgement,'Got it, a ceiling fan installation.');assert.equal(saved.nextQuestion,null);
 });
 for(const [text,intent]of [['I need maintenance on my ceiling fan.','maintenance'],['I need my ceiling fan serviced.','service']])test('explicit fan work retains '+intent,async()=>{
  const f=fixture();f.say(text);const x=await f.run('update',{});assert.equal(x.fields.requestType,intent);assert.equal(x.fixtureAction.intent,intent);assert.equal(x.fixtureAction.question,null);
