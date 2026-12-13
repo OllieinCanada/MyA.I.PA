@@ -19,7 +19,8 @@ test('partial restored HTTP evidence cannot clear live or full recovery predicat
 });
 test('canonical pinned dependencies are exact; corruption refused',()=>{
  const pins=require('../scripts/restored-http-pins.json'),sha=require('../scripts/composite-recovery-fixture').sha;
- assert.equal(pins.reviewedHead,BASE_HEAD);assert.equal(Object.keys(pins.sha256).length,98);
+ assert.equal(pins.reviewedHead,BASE_HEAD);assert.equal(Object.keys(pins.sha256).length,99);
+ assert.ok(pins.sha256['server/callEventTimeline.js'],'The connected timeline dependency must remain source pinned');
  assert.ok(pins.sha256['server/spokenQuestionMatch.js'],'Speech comparison must remain exact-source pinned');
  assert.ok(pins.sha256['server/callDecisionTracker.js'],'The report decision projection must remain exact-source pinned');
  for(const file of ['server/controlledCallRuntime.js','server/controlledConversationPolicy.js','server/controlledVoiceRoutes.js'])assert.ok(pins.sha256[file]);

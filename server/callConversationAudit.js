@@ -98,7 +98,7 @@ function bounded(value){
  }
  return value;
 }
-async function captureExchange({prisma,authenticated,message,results,businessId,context,receivedAt,failure,now=Date.now()}){
+async function captureExchange({prisma,authenticated,message,results,businessId,context,receivedAt,failure,rejection,now=Date.now()}){
  const call=message?.call;
  if(authenticated!==true||!Number.isSafeInteger(businessId)||businessId<1||!code(call?.id)||!code(call.assistantId)||!code(call.phoneNumberId)
   ||!Number.isSafeInteger(message.timestamp)||now-message.timestamp>60000||message.timestamp-now>5000)return{state:'not_captured'};
@@ -119,6 +119,7 @@ async function captureExchange({prisma,authenticated,message,results,businessId,
      fields:scrub(row.fields,state),prepared:scrub(row.prepared,state),fixture:scrub(row.fixtureFlow||null,state),
      decision:scrub(row.audit?.at(-1)?.decision||null,state),
      controlState:scrub({version:row.version,expiresAt:row.expiresAt,phase:row.phase,intakeRecoveryMode:true,
+      pendingField:row.pending?.field||null,pendingQuestion:row.pending?.text||null,
       callbackNumberConfirmed:row.callbackConfirmed===true,
       intakeRecovery:Object.fromEntries(Object.entries(row.attempts||{}).map(([field,attempts])=>[field,{attempts:Math.min(attempts,1),answerAttempts:attempts,paused:row.phase==='closed'}]))},state)};
   }
@@ -142,6 +143,12 @@ async function captureExchange({prisma,authenticated,message,results,businessId,
    entry.backendRelease=/^[a-f0-9]{40}$/.test(process.env.RENDER_GIT_COMMIT||'')?process.env.RENDER_GIT_COMMIT:null;
    entry.intakeSchema=intakeName(name)?record.toolDefinition().function.parameters:null;
    if(message.controllerExchange===true)entry.source='controlled_runtime';
+   if(message.controllerExchange===true&&rejection?.version===1&&rejection.code===failure?.code
+    &&Object.hasOwn(require('./callEventTimeline').REJECTIONS,rejection.code)&&rejection.stage==='before_intake_write'
+    &&rejection.dispatchInvoked===false){
+     entry.rejection=scrub(rejection,state);
+     if(rejection.timestampSource==='server_received')entry.providerTimestamp=null;
+   }
    entry.id='exchange-'+hash([toolCallId,name,message.timestamp,entry.rawToolCall,entry.result,entry.inputHistory]).slice(0,24);
    if(!captures.some(c=>c.id===entry.id))captures.push(entry);
   }
@@ -200,9 +207,11 @@ function findings(audit,notifications){
  }
  const allowed=Object.keys(require('./testoneRequestRecord').toolDefinition().function.parameters.properties.fields.properties);
  for(const c of audit.captures){
+  const rejected=require('./callEventTimeline').rejection(c);
+  if(rejected)add('CONTROLLED_TURN_REJECTED','preserve_answers',replyFailed(audit.callEnding?.replyFailureReason)?'fail':'review',require('./callEventTimeline').REJECTIONS[rejected.code],[c.id]);
   const r=object(c.result),args=object(c.arguments),error=code(r.errorCode||r.code),history=new Map(audit.frames.map(f=>[f.id,f]));
   const input=(c.inputHistory||[]).map(id=>history.get(id)).filter(Boolean),lastUser=input.findLast(e=>e.role==='user');
-  if(!c.result)add('BACKEND_RESULT_UNAVAILABLE','evidence_coverage','unknown',c.handlerFailure?'The tool handler raised an error before returning this result. Its outcome remains unknown; the error code is retained in the exchange.':'The request was captured without a matching backend result. Do not infer failure, success or retry authority.',[c.id]);
+  if(!c.result&&!rejected)add('BACKEND_RESULT_UNAVAILABLE','evidence_coverage','unknown',c.handlerFailure?'The tool handler raised an error before returning this result. Its outcome remains unknown; the error code is retained in the exchange.':'The request was captured without a matching backend result. Do not infer failure, success or retry authority.',[c.id]);
   if(c.inputEnvelopesDiffer)add('INPUT_ENVELOPES_DISAGREE','evidence_coverage','review','The webhook supplied different artifact.messages and messages arrays. Both available histories are retained; they must not be treated as interchangeable proof.',[c.id]);
   if(r.ok===false||r.complete===false||r.errorCode)add('TOOL_REJECTED','correct_variables','review',REASONS[error]||'The backend reported a refusal or failure. Inspect the exact response; its internal reasoning is not available.',[c.id]);
   if(intakeName(c.name)){
@@ -301,7 +310,7 @@ function buildAudit(call,{journal=null,businessId,expiresAt=null,now=Date.now()}
   coverage:{backendInputs:valid?'captured':'unavailable',spokenSource:'Provider transcript; audible playback is not independently verified.',database:'Scoped runtime observations when available; canonical Call/Lead state is re-read at download. Observation times are not commit timestamps.',excluded:'Transport credentials, system prompt contents and internal model reasoning are not included.'}});
  audit.findings=findings(audit);return expiresAt&&Date.parse(expiresAt)<=now?stripAudit(audit):audit;
 }
-function stripAudit(audit){if(!audit)return audit;const {decisionTracker,...rest}=audit;return{...rest,containsValues:false,valuesExpired:true,providerEvents:[],alternateProviderEvents:[],plainTranscript:null,captures:[],frames:[]};}
+function stripAudit(audit){if(!audit)return audit;const {decisionTracker,eventTimeline,recordLinks,...rest}=audit;return{...rest,containsValues:false,valuesExpired:true,providerEvents:[],alternateProviderEvents:[],plainTranscript:null,captures:[],frames:[]};}
 function mergeAudits(old,next){
  if(!old)return next;if(!next)return old;if(old.valuesExpired)return stripAudit({...old,findings:old.findings||[]});
  const merge=(a,b)=>[...new Map([...(a||[]),...(b||[])].map(e=>[e.id||e.hash,e])).values()];
@@ -323,7 +332,7 @@ function summary(audit){
   status:flags.some(f=>f.status==='fail')?'needs_attention':flags.some(f=>f.status==='review')?'needs_review':flags.some(f=>f.status==='unknown')?'evidence_incomplete':'checks_passed',
   findings:flags,spokenEvents:audit.providerEvents?.filter(e=>e.kind==='speech').length||0,backendExchanges:audit.captures?.length||0,coverage:audit.coverage};
 }
-function exportAudit(call,{now=Date.now()}={}){
+function exportAudit(call,{now=Date.now(),audience='admin'}={}){
  let audit=call.toolCallSummary?.intakeReport?.audit;
  if(!audit)return null;
  const expired=audit.valuesExpired||call.toolCallSummary.intakeReport.valuesExpired||[audit.expiresAt,call.toolCallSummary.intakeReport.expiresAt,call.transcriptExpiresAt].some(x=>x&&Date.parse(x)<=now);
@@ -353,18 +362,31 @@ function exportAudit(call,{now=Date.now()}={}){
  if(!expired){const requests=new Set(audit.providerEvents.filter(e=>e.kind==='tool_request').map(e=>e.toolCallId)),captured=new Set(audit.captures.map(c=>c.toolCallId));for(const [index,e]of audit.providerEvents.entries())if(e.kind==='tool_result'&&!requests.has(e.toolCallId)&&!captured.has(e.toolCallId)){
   wordTestCases.push({evidence:e.id,callerInput:audit.providerEvents.slice(0,index).findLast(x=>x.role==='user')?.text||null,callerInputSource:'Unmatched provider result; original request and backend input are unavailable.',tool:e.name||'unknown',arguments:null,result:e.result,saved:null,savedChanges:[],followingAssistantSpeech:followingSpeech(index),checks:flags.filter(f=>f.evidence.includes(e.id))});
  }}
- return{...audit,findings:flags,assessment:summary({...audit,findings:flags}),
+ const file={...audit,findings:flags,assessment:summary({...audit,findings:flags}),
   call:{id:call.id,businessId:call.businessId,provider:call.externalProvider||'vapi',providerCallId:call.externalId||audit.route?.providerCallId||null,startedAt:call.startedAt,endedAt:call.endedAt,status:call.status,endedReason:endingCode(call.endedReason)},notifications,
   audioEvidence:{recordingReferencePresent:Boolean(call.recordingUrl),playbackVerified:false,note:'Use the protected call recording view for consent and retention checks. This file contains transcript and tool evidence.'},
   savedRecords:expired?{state:'values_expired'}:{source:'Current canonical Call/Caller/Lead database read',observedAt:new Date(now).toISOString(),
    caller:scrub(call.caller,state),lead:leadInScope?scrub(call.lead,state):null,callVariables:scrub({structuredData:call.structuredData,structuredOutputs:call.structuredOutputs,aiSummary:call.aiSummary,outcome:call.outcome},state)},
   wordTestCases,decisionTracker:require('./callDecisionTracker').project(audit)};
+ const markers=call.toolCallSummary?.intakeReport?.telegram||{};
+ file.reportDelivery={};
+ for(const kind of ['pdf','record']){
+  const m=markers[kind];
+  if(m?.businessId===call.businessId&&m.format===(kind==='pdf'?'call-audit-pdf:v1':'call-audit-record:v1'))
+   file.reportDelivery[kind]={state:['pending','attempting','accepted','unconfirmed'].includes(m.deliveryState)?m.deliveryState:'unknown',
+    documentAcknowledged:m.documentAcknowledged===true,providerMessageId:Number.isSafeInteger(m.providerMessageId)?m.providerMessageId:null,
+    acceptedAt:m.acceptedAt||null};
+ }
+ file.eventTimeline=require('./callEventTimeline').project(file);
+ file.recordLinks={fullRecord:require('./callEventTimeline').recordLink(file,audience),requiresSignIn:true};
+ return file;
 }
 function markdown(audit){
  const lines=['# Call audit',`Call #${audit.call.id} · business ${audit.call.businessId}`,`Generated: ${audit.generatedAt}`,`Assessment: ${audit.assessment.status}`,'',
   '## Objectives',...Object.entries(audit.objectives).map(([id,text])=>`- ${id}: ${text}`),'','## Findings',
   ...(audit.findings.length?audit.findings.map(f=>`- [${f.status}] ${f.code}: ${f.why} Evidence: ${f.evidence.join(', ')||'unavailable'}`):['No rule-based flags were found. This does not establish universal script compliance.']),
   '','## Spoken exchange',...audit.providerEvents.filter(e=>e.kind==='speech').map(e=>'    '+`${e.at||'Time unavailable'} ${e.role}: ${e.text}`.replace(/\n/g,'\n    ')),
+  '','## Connected event timeline','Question transcript -> answer -> decision and recorded reason -> saved values -> next step -> delivery result.','Transcript evidence is not independently reviewed audio. Missing or late decisions stay unknown.','```json',JSON.stringify(require('./callEventTimeline').project(audit),null,2),'```',
   '','## Step-by-step decision tracker','These are recorded controller decisions with matching saved revisions, not reconstructed AI thoughts.','```json',JSON.stringify(require('./callDecisionTracker').project(audit),null,2),'```',
   '','## Original backend exchanges and saved variables'];
  for(const step of audit.wordTestCases)lines.push('',`### ${step.evidence}`,'```json',JSON.stringify(step,null,2),'```');

@@ -34,6 +34,7 @@ function project(file){
  if(file.valuesExpired)return empty('expired');
  const frames=new Map((file.frames||[]).map(f=>[f.id,f])),steps=[],seen=new Set();let unavailable=0;
  for(const c of (file.captures||[]).filter(c=>c.source==='controlled_runtime'&&c.name==='manage_controlled_request').slice(0,80)){
+  if(require('./callEventTimeline').rejection(c))continue;
   const d=c.database?.decision,input=(c.inputHistory||[]).map(id=>frames.get(id)).findLast(e=>e?.kind==='speech'&&e.role==='user')?.text;
   if(d?.version!==1||d.rulesVersion!=='controlled-intake-v1'||d.policyVersion!==1||!Number.isSafeInteger(d.revision)||d.revision<1||d.revision>80
    ||d.revision!==c.database.revision||d.revision!==c.result?.revision||c.result?.ok!==true

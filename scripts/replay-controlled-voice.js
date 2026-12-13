@@ -12,24 +12,27 @@ async function main(){
  const out=process.argv.find(x=>x.startsWith('--out='))?.slice(6)||fs.mkdtempSync(path.join(os.tmpdir(),'controlled-voice-'));
  fs.mkdirSync(out,{recursive:true,mode:0o700});
  const scenario=process.argv.find(x=>x.startsWith('--scenario='))?.slice(11)||'bounded-stop';
- if(!['bounded-stop','decision-tracker'].includes(scenario))throw Error('Use bounded-stop or decision-tracker scenario.');
+ if(!['bounded-stop','decision-tracker','timeline-rejection','timeline-success'].includes(scenario))throw Error('Unknown synthetic call scenario.');
  const f=fixture(),app=express();app.use(express.json({limit:'128kb'}));
+ const opening=Date.now()-100;
+ f.rows.push({role:'bot',message:'How can I help you today?',time:opening,endTime:opening+20});
  registerControlledVoice({app,authenticate:(req,res,next)=>{if(req.headers['x-vapi-secret']!=='synthetic-only')return res.sendStatus(401);req.vapiWebhookAuthenticated=true;next();},
   prisma:f.stub.db,readContext:f.readContext,env:f.env,send:f.sender});
  const server=app.listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));
  try{
   const exchanges=[];
-  const inputs=scenario==='decision-tracker'?[...installation.slice(0,4),'Hi',...installation.slice(4),'Yes, you may.']:[...installation.slice(0,4),'Hi','Hi'];
+  const inputs=['decision-tracker','timeline-success'].includes(scenario)?[...installation.slice(0,4),'Hi',...installation.slice(4),'Yes, you may.']:scenario==='timeline-rejection'?installation.slice(0,2):[...installation.slice(0,4),'Hi','Hi'];
   for(const input of inputs){
-   const body={...await f.prepare(input),stream:false};
+   const body={...await f.prepare(input,scenario==='timeline-rejection'&&exchanges.length===1?{questionTransform:()=> 'Is the ceiling fan already installed?'}:{}),stream:false};
    const response=await fetch('http://127.0.0.1:'+server.address().port+BASE_PATH+'/chat/completions',{
     method:'POST',headers:{'content-type':'application/json','x-vapi-secret':'synthetic-only'},body:JSON.stringify(body)});
-   if(!response.ok)throw Error('Synthetic HTTP rehearsal failed: '+response.status);
+   if(!response.ok){if(scenario==='timeline-rejection'&&response.status===409){exchanges.push({input,rejected:await response.json(),httpStatus:409});break;}throw Error('Synthetic HTTP rehearsal failed: '+response.status);}
    const result=await response.json();exchanges.push({input,output:result.choices[0].message});
   }
   const row=f.stub.rows.get(runtime.keyFor(f.call.id)).data,journal=f.stub.rows.get(audit.keyFor(f.call.id)).data;
-  const retained=audit.buildAudit({...f.call,artifact:{messages:[{role:'system',message:'MYAIPA_AGENT_VERSION: synthetic-tracker-demo-v1'},...f.rows]}},{journal,businessId:f.context.businessId});
-  const report={...audit.exportAudit({id:1,businessId:f.context.businessId,externalId:f.call.id,
+  const endedReason=scenario==='timeline-rejection'?'call.in-progress.error-providerfault-custom-llm-llm-failed':'customer-ended-call';
+  const retained=audit.buildAudit({...f.call,endedReason,artifact:{messages:[{role:'system',message:'MYAIPA_AGENT_VERSION: synthetic-tracker-demo-v1'},...f.rows]}},{journal,businessId:f.context.businessId});
+  const report={...audit.exportAudit({id:1,businessId:f.context.businessId,externalId:f.call.id,endedReason,endedAt:new Date().toISOString(),status:scenario==='timeline-rejection'?'FAILED':'COMPLETED',
     toolCallSummary:{intakeReport:{version:1,audit:retained}}}),demonstration:true};
   const pdfPath=path.resolve(out,'call-check.pdf'),recordPath=path.resolve(out,'full-record.json');
   const bytes=pdf.renderPdf(report);

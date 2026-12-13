@@ -2,6 +2,7 @@
 // A bounded, single-page brief. The separate record retains the full evidence.
 const {scrub}=require('./callConversationAudit');
 const LABELS={
+ CONTROLLED_TURN_REJECTED:['An answer was blocked before saving','The recorded backend guard rejected this attempt. The connected timeline shows its exact question, answer and reason.','Read the blocked step and its full record before another test.'],
  DECISION_TRACKING_UNVERIFIED:['Some step records could not be checked','A recorded rule or a matching saved-value check is missing. We have not guessed why the system moved or stayed.','Open the full record and compare the decision with its saved revision and values.'],
  CONTROLLED_REPLY_FAILED:['The AI stopped after your answer','The call connected, but the provider could not get the next AI reply. This call did not finish successfully.','Inspect the controller error before another test. Saved answers and text delivery must be checked separately.'],
  CONTROLLED_FAILURE_DETAIL_UNAVAILABLE:['The exact cause still needs checking','The ending code tells us which part failed, but no matching backend error was saved in this audit.','Read the call-linked provider error and backend diagnostic before choosing a repair.'],
@@ -146,7 +147,9 @@ function brief(file){
 }
 // Standard PDF fonts need no process, browser, network, filesystem or dependency.
 // Courier's fixed width makes wrapping exact. Never reduce below 10-point body.
-function renderPdf(file){
+function renderPdf(file,{audience='admin'}={}){
+ const timeline=require('./callEventTimeline').project(file);
+ if(!file.valuesExpired&&(file.captures||[]).some(c=>c.source==='controlled_runtime')&&timeline.turns.length)return renderConnectedPdf(file,timeline,audience);
  const b=brief(file),ops=[],escape=s=>text(s,1000).replace(/([\\()])/g,'\\$1');
  function line(value,x,y,size=11,bold=false,color='0.12 0.16 0.23'){
   if(y<34||y>765)throw Error('Single-page call brief exceeded its layout.');
@@ -160,7 +163,8 @@ function renderPdf(file){
  }
  function heading(value,y){line(value,46,y,12,true);ops.push(`0.8 0.84 0.89 RG 0.6 w 46 ${y-7} m 566 ${y-7} l S`);}
  ops.push('0.96 0.97 0.99 rg 0 0 612 792 re f');
- line('MY AI PA | '+b.title,46,749,18,true,b.title==='CALL PROBLEM'?'0.65 0.12 0.15':'0.12 0.25 0.4');
+ const title=b.title==='CALL CHECKS PASSED'&&timeline.coverage.unlinkedAnswers?'CALL NEEDS CHECKING':b.title;
+ line('MY AI PA | '+title,46,749,18,true,title==='CALL PROBLEM'?'0.65 0.12 0.15':'0.12 0.25 0.4');
  line(b.reference,46,727,9);if(b.synthetic)line('EXAMPLE ONLY - NO REAL CALL OR TEXT WAS SENT',46,710,9,true);
  wrap(b.summary,46,687,{size:11,max:2});
  heading('WHAT WORKED - AND WHY',642);
@@ -200,12 +204,74 @@ function renderPdf(file){
  wrap(b.issues[0]?.next||'Keep the full record for word testing. Compare future calls with this one.',46,82,{size:10,max:2});
  line('Full transcript + tool/state evidence: companion record TXT or this call in Calls.',46,48,8.5);
  line('1 page | Evidence only; no automatic fix or resend | Transcript is not audio proof.',46,35,8);
+ return finishPdf(ops,require('./callEventTimeline').recordLink(file,audience));
+}
+function finishPdf(ops,recordUrl){
  const stream=ops.join('\n'),objects=[
  '<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
- '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>',
+ '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R '+(recordUrl?'/Annots [7 0 R] ':'')+'>>',
  '<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>','<< /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold >>',`<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`];
+ if(recordUrl)objects.push('<< /Type /Annot /Subtype /Link /Rect [46 43 566 64] /Border [0 0 0] /A << /S /URI /URI ('+recordUrl.replace(/([\\()])/g,'\\$1')+') >> >>');
  let pdf='%PDF-1.4\n',offsets=[0];for(const [i,obj]of objects.entries()){offsets.push(Buffer.byteLength(pdf));pdf+=`${i+1} 0 obj\n${obj}\nendobj\n`;}
  const xref=Buffer.byteLength(pdf);pdf+=`xref\n0 ${objects.length+1}\n0000000000 65535 f \n`+offsets.slice(1).map(n=>String(n).padStart(10,'0')+' 00000 n \n').join('');
  pdf+=`trailer\n<< /Size ${objects.length+1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;return Buffer.from(pdf);
+}
+function renderConnectedPdf(file,timeline,audience){
+ const b=brief(file),ops=[],selected=require('./callEventTimeline').highlights(timeline),last=timeline.turns.at(-1);
+ const clipped=(value,n)=>{const s=text(value,5000);return s.length>n?s.slice(0,n-3)+'...':s;};
+ const line=(value,x,y,size=10.5,bold=false,color='0.12 0.16 0.23')=>{
+  if(y<32||y>765)throw Error('Connected call PDF exceeded one page.');
+  ops.push(`${color} rg BT /${bold?'F2':'F1'} ${size} Tf 1 0 0 1 ${x} ${y} Tm (${text(value,1000).replace(/([\\()])/g,'\\$1')}) Tj ET`);
+ };
+ const wrap=(value,y,max=2,size=10.5)=>{
+  const limit=Math.floor(520/(size*0.6)),words=text(value,2000).split(' '),rows=[];let row='';
+  for(let word of words){while(word.length>limit){if(row){rows.push(row);row='';}rows.push(word.slice(0,limit));word=word.slice(limit);}if((row?row.length+1:0)+word.length>limit){rows.push(row);row='';}row+=(row?' ':'')+word;}
+  if(row)rows.push(row);if(rows.length>max){rows.length=max;rows[max-1]=rows[max-1].slice(0,limit-3)+'...';}
+  rows.forEach((r,i)=>line(r,46,y-i*14,size));return y-rows.length*14;
+ };
+ const heading=(s,y)=>{line(s,46,y,12,true);ops.push(`0.8 0.84 0.89 RG 0.6 w 46 ${y-7} m 566 ${y-7} l S`);};
+ ops.push('0.96 0.97 0.99 rg 0 0 612 792 re f');
+ const title=b.title==='CALL CHECKS PASSED'&&timeline.coverage.unlinkedAnswers?'CALL NEEDS CHECKING':b.title;
+ line('MY AI PA | '+title,46,749,18,true,title==='CALL PROBLEM'?'0.65 0.12 0.15':'0.12 0.25 0.4');
+ line(b.reference,46,728,9);
+ if(b.synthetic)line('EXAMPLE ONLY - NO REAL CALL OR TEXT WAS SENT',46,710,9,true);
+ const problem=last.decision.status==='rejected'?'The last answer was blocked before saving. Earlier saved details are shown below.'
+  :last.decision.status==='unknown'?'The last answer is in the transcript, but its save or rejection was not recorded.'
+  :b.issues[0]?b.issues[0].title+'. '+b.issues[0].why:'The call steps were recorded. Check the separate delivery results below.';
+ wrap(problem,688,2,11);wrap('Worked: '+b.worked[0],645,1);
+ heading('CONNECTED TIMELINE / STEP TRACKER',614);
+ let y=591;
+ for(const [i,turn]of selected.entries()){
+  const label=({accepted:'SAVED',stayed:'WAITED',stopped:'STOPPED',rejected:'BLOCKED',unknown:'NOT RECORDED'})[turn.decision.status];
+  line(`${i+1}. ${label}`,46,y,11,true);y-=17;
+  y=wrap('Asked: '+(turn.question?'"'+clipped(turn.question.text,140)+'"':'The earlier question was not retained.'),y,2);
+  if(turn.decision.status==='rejected'&&turn.expected?.question)y=wrap('Expected: "'+clipped(turn.expected.question,140)+'"',y,2);
+  y=wrap('Answer: '+(turn.answer?'"'+clipped(turn.answer.text,140)+'"':'Caller words were not retained.'),y,2);
+  const short={controlled_answer_question_mismatch:'The received question did not match the saved question. This answer was blocked.',controlled_final_transcript_pending:'The required completed-answer event had not arrived, so the answer was not saved yet.',controlled_submission_requires_inspection:'An earlier submission needs checking. A duplicate was blocked.',controlled_turn_limit:'The call reached its step limit.'};
+  y=wrap('Why: '+(short[turn.decision.rule]||turn.decision.why),y,2);
+  let saved=turn.saved.summary;
+  if(turn.saved.state==='not_saved'&&turn.saved.fields){
+   const names={requestType:'Job',jobDetails:'Work',name:'Name',city:'City',safetyConcern:'Safety'};
+   const kept=Object.entries(turn.saved.fields).filter(([k])=>Object.hasOwn(names,k)).slice(0,2).map(([k,v])=>names[k]+': '+v).join('; ');
+   saved='No new save.'+(kept?' Kept '+kept.replace(/[.!?]+$/,'')+'.':' Earlier details were kept.');
+  }
+  y=wrap('Saved: '+saved,y,2);
+  const next=turn.next.state==='blocked'?'No next reply from this attempt.'
+   :turn.next.step?turn.next.step+'. '+(turn.next.state==='transcript_observed'?'Next line is in the transcript.':turn.next.state==='different_transcript'?'A different next line was recorded.':'Planned; next speech was not recorded.')
+    :'Next step was not recorded.';
+  y=wrap('Next: '+next,y,1)-11;
+ }
+ const deliveryY=Math.min(y-1,270);heading('TEXTS AND REPORT DELIVERY',deliveryY);let dy=deliveryY-23;
+ dy=wrap('Owner text: '+timeline.delivery.owner.label,dy,2);
+ dy=wrap('Caller text: '+timeline.delivery.customer.label,dy,2);
+ const docs=timeline.delivery.telegram;
+ dy=wrap('Telegram PDF / full record: '+(docs.pdf.documentAcknowledged&&docs.record.documentAcknowledged?'both acknowledged; opening is not proven.':docs.pdf.state==='pending'||docs.record.state==='pending'?'queued; acceptance is not yet proven.':'check their separate attachment receipts in Calls.'),dy,2);
+ const evidenceY=Math.min(dy-8,133);heading('WHAT WE KNOW AND WHAT IS MISSING',evidenceY);
+ wrap(`${selected.length}/${timeline.turns.length} steps shown; ${timeline.coverage.unlinkedAnswers} unlinked, ${timeline.coverage.missingReasons||0} reasons missing; no decisions were guessed.`,evidenceY-22,1,10);
+ wrap('Words are from transcripts. Audio was not independently reviewed. Save times are observations.',evidenceY-36,2,10);
+ const name=file.demonstration?'full-record.txt':`call-${file.call?.id}-record.txt`;
+ line('Full record: '+name+(file.demonstration?' (beside this PDF)':' in Telegram. Open saved record: sign-in required.'),46,53,9.5,false,'0.05 0.25 0.65');
+ line('1 page | Full quotes, error codes, saved values and delivery evidence are in the full record.',46,35,8.5);
+ return finishPdf(ops,require('./callEventTimeline').recordLink(file,audience));
 }
 module.exports={brief,renderPdf};

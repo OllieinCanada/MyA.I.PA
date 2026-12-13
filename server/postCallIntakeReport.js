@@ -64,10 +64,11 @@ async function buildReport(call,options={}){
 }
 function sendAuditDownload(req,res,call){
  const format=String(req.query.format||'json');if(!['json','markdown','pdf'].includes(format))return res.status(400).json({error:'Choose JSON, Markdown or PDF.'});
- const record=audit.exportAudit(call);if(!record)return res.status(404).json({error:'The call audit is not available yet.'});
+ const audience=String(req.originalUrl||req.path||'').startsWith('/api/customer/dashboard/calls/')?'customer':'admin';
+ const record=audit.exportAudit(call,{audience});if(!record)return res.status(404).json({error:'The call audit is not available yet.'});
  res.setHeader('Cache-Control','private, no-store');res.setHeader('X-Content-Type-Options','nosniff');
  res.setHeader('Content-Disposition',`attachment; filename="call-${Number(call.id)}-audit.${format==='json'?'json':format==='pdf'?'pdf':'md'}"`);
- res.type(format==='json'?'application/json':format==='pdf'?'application/pdf':'text/markdown');return res.send(format==='json'?JSON.stringify(record,null,2):format==='pdf'?pdf.renderPdf(record):audit.markdown(record));
+ res.type(format==='json'?'application/json':format==='pdf'?'application/pdf':'text/markdown');return res.send(format==='json'?JSON.stringify(record,null,2):format==='pdf'?pdf.renderPdf(record,{audience}):audit.markdown(record));
 }
 function stripValues(report){return {...report,containsValues:false,valuesExpired:true,events:(report.events||[]).map(({requested,confirmed,...e})=>e),...(report.audit?{audit:audit.stripAudit(report.audit)}:{})};}
 function mergeIntakeReports(old,next,now=Date.now()){
@@ -128,7 +129,7 @@ async function queueReportAlert({prisma,callId,businessId,adminUrl,configured,fa
    !(call.toolCallSummary.results||[]).some(r=>/^send_call_summaries_/i.test(r.name||'')&&['owner','customer'].some(leg=>r[leg]?.messageId===failureReceipt.MessageSid))))return {state:'scope_refused'};
   if(marker.state&&(!receiptHash||marker.pdfReceipts?.[receiptHash]||Object.keys(marker.pdfReceipts||{}).length>=2))return marker;
   const enriched=(await require('./callNotificationEvidence').enrichNotificationEvidence(tx,[call]))[0];
-  const record=audit.exportAudit(enriched),needsPdf=Boolean(record&&(receiptHash||record.findings.some(f=>['fail','review','unknown'].includes(f.status))));
+  const record=audit.exportAudit(enriched),needsPdf=Boolean(record&&(receiptHash||record.captures?.some(c=>c.source==='controlled_runtime')||record.findings.some(f=>['fail','review','unknown'].includes(f.status))));
   if(receiptHash&&!needsPdf)return marker;
   const notice=telegramNotice(call,adminUrl);
   if(!marker.state){const queued=await enqueueTelegramMessageDb(tx,notice);
@@ -138,7 +139,7 @@ async function queueReportAlert({prisma,callId,businessId,adminUrl,configured,fa
   const telegram={...marker,state:'queued'};
   if(needsPdf&&(receiptHash||!marker.pdf)){
    const queued=await enqueueTelegramMessageDb(tx,{dedupeKey:pdfTelegram.dedupeKey(businessId,callId,receiptHash),
-    text:`${pdfTelegram.HEADER}\nBusiness ID: ${businessId}\nCall: #${callId}\n${receiptHash?'Receipt key: '+receiptHash+'\n':''}One-page transcript check: what worked, what needs fixing, and why.\nNext: Download the PDF and companion full-record TXT; inspect their separate delivery states in Calls.`,adminUrl,buttonText:'Open call evidence'});
+    text:`${pdfTelegram.HEADER}\nBusiness ID: ${businessId}\nCall: #${callId}\n${receiptHash?'Receipt key: '+receiptHash+'\n':''}One-page call timeline: what was said, accepted or rejected, saved, and sent.\nNext: Read with call-${callId}-record.txt. The PDF links to the protected full record; sign in to open it.`,adminUrl,buttonText:'Open call evidence'});
    if(!queued.queued&&!queued.duplicate)throw Object.assign(Error('Post-call PDF could not be queued.'),{code:'POSTCALL_REPORT_QUEUE_FULL'});
    const pdfMarker={format:pdfTelegram.FORMAT,outboxId:queued.id,businessId,deliveryState:'pending'};
    if(receiptHash)telegram.pdfReceipts={...marker.pdfReceipts,[receiptHash]:pdfMarker};else telegram.pdf=pdfMarker;
