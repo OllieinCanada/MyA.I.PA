@@ -18,7 +18,26 @@ function rejection(c){
  const r=c.rejection;
  return c.source==='controlled_runtime'&&c.name==='manage_controlled_request'&&!c.result&&r?.version===1
   &&Object.hasOwn(REJECTIONS,r.code)&&c.handlerFailure?.code===r.code&&r.stage==='before_intake_write'
-  &&r.dispatchInvoked===false&&r.httpStatus===409?r:null;
+  &&r.dispatchInvoked===false&&(r.httpStatus===409||r.httpStatus===200&&r.code==='controlled_final_transcript_pending'&&['waiting','stopped_waiting'].includes(r.outcome))?r:null;
+}
+// A timeless model request is linked only by its original full input, one
+// timed provider turn, an earlier timed version and an unchanged scoped save.
+function resolveUntimed(c,answer,question,speech,accepted,captures,frames){
+ if(identity(answer)||!rejection(c)||c.rejection.code!=='controlled_final_transcript_pending')return null;
+ const {extendsAnswer}=require('./controlledTurnEvidence'),matches=[];
+ for(const s of accepted.values()){
+  const prior=captures.find(x=>x.id===s.evidence),h=(prior?.inputHistory||[]).map(id=>frames.get(id)).filter(x=>x?.kind==='speech');
+  const a=h.findLast(x=>x.role==='user'),q=h.slice(0,h.lastIndexOf(a)).findLast(x=>x.role==='assistant');
+  if(!identity(a)||!identity(q)||!extendsAnswer(a.text,answer?.text)||s.revision!==c.database?.revision
+   ||c.database?.source!=='RuntimeStore controlled intake read'||!equal(c.database.fields,prior.database.fields))continue;
+  for(const [i,e]of speech.entries()){
+   const pq=speech.slice(0,i).findLast(x=>x.role==='assistant'),at=Date.parse(c.receivedAt||'');
+   if(e.role==='user'&&e.text===answer.text&&pq?.text===question?.text&&e.providerTime===a.providerTime&&pq.providerTime===q.providerTime
+    &&(pq.text===q.text||extendsAnswer(q.text,pq.text))&&e.providerEndTime>=a.providerEndTime&&at>=e.providerEndTime&&at-e.providerEndTime<=5000)
+    matches.push({answer:e,question:pq,anchor:s,evidence:prior.id});
+  }
+ }
+ return matches.length===1?matches[0]:null;
 }
 function delivery(file,steps,rows){
  const captures=file.captures||[],latest=steps.at(-1),last=rows.at(-1),failed=last?.decision.status==='rejected'?last:null;
@@ -26,7 +45,7 @@ function delivery(file,steps,rows){
  const noSendCaptures=!captures.some(c=>/^send_call_summaries_/i.test(c.name||'')||c.result?.notificationResult);
  const observedNoSend=Boolean(!file.truncated&&noSendCaptures&&latest&&
   (notSentRules.has(latest.rule)&&latest.observedPhase==='closed'
-   ||r&&r.revision===latest.revision&&db?.revision===latest.revision&&db.source==='RuntimeStore controlled intake read'
+   ||r&&(r.revision===latest.revision||last.linkage?.anchorCapture===latest.evidence)&&db?.revision===latest.revision&&db.source==='RuntimeStore controlled intake read'
     &&db.controlState?.phase==='intake'&&!db.prepared&&last.saved.state==='not_saved'&&last.saved.revision===latest.revision
     &&['FAILED','ABANDONED','MISSED'].includes(file.call?.status)));
  const trace=tracker.project(file),notAttempted=observedNoSend&&trace.coverageComplete;
@@ -61,13 +80,16 @@ function project(file={}){
  for(const c of (file.captures||[]).slice(0,320)){
   if(c.source!=='controlled_runtime'||c.name!=='manage_controlled_request')continue;
   const history=(c.inputHistory||[]).map(id=>frames.get(id)).filter(e=>e?.kind==='speech');
-  const answer=history.findLast(e=>e.role==='user'),i=history.lastIndexOf(answer),question=history.slice(0,i).findLast(e=>e.role==='assistant');
+  let answer=history.findLast(e=>e.role==='user');const i=history.lastIndexOf(answer);let question=history.slice(0,i).findLast(e=>e.role==='assistant');
+  const resolved=resolveUntimed(c,answer,question,speech,accepted,file.captures||[],frames);
+  if(resolved){answer=resolved.answer;question=resolved.question;}
   const s=accepted.get(c.id),r=rejection(c),key=identity(answer);if(key)linked.add(key);
-  const anchor=r&&[...accepted.values()].find(s=>s.revision===r.revision),anchorCapture=anchor&&(file.captures||[]).find(c=>c.id===anchor.evidence);
-  const safeDb=r&&anchor&&c.database?.revision===r.revision&&c.database.source==='RuntimeStore controlled intake read'
+  const anchor=r&&(resolved?.anchor||[...accepted.values()].find(s=>s.revision===r.revision)),anchorCapture=anchor&&(file.captures||[]).find(c=>c.id===anchor.evidence);
+  const safeDb=r&&anchor&&c.database?.revision===anchor.revision&&c.database.source==='RuntimeStore controlled intake read'
     &&equal(c.database.fields,anchorCapture?.database.fields);
   const decision=s?{status:s.outcome==='stopped'?'stopped':s.outcome==='stayed'?'stayed':'accepted',rule:s.rule,why:s.why,evidence:c.id,at:s.decisionRecordedAt}
-   :r?{status:'rejected',rule:r.code,why:REJECTIONS[r.code],evidence:c.id,httpStatus:r.httpStatus,at:c.responseCapturedAt}
+   :r?{status:r.outcome==='waiting'?'waiting':r.outcome==='stopped_waiting'?'stopped':'rejected',rule:r.code,
+    why:r.outcome==='waiting'?'Waiting for the completed answer; this attempt did not save or send.':r.outcome==='stopped_waiting'?'The complete answer stayed unverified after three waits, so the call stopped without a new save or send.':REJECTIONS[r.code],evidence:c.id,httpStatus:r.httpStatus,at:c.responseCapturedAt}
     :{status:'unknown',rule:null,why:'No matching recorded decision and saved revision were available.',evidence:c.id};
   const saved=s?{state:s.saveState==='matching_database_revision_observed'?'verified':'unknown',revision:s.revision,changes:s.saved,
     fields:c.database.fields,summary:s.savedSummary,observedAt:s.observedAt,source:c.database.source}
@@ -81,9 +103,17 @@ function project(file={}){
   const following=answerIndex>=0?speech.slice(answerIndex+1):[],end=following.findIndex(e=>e.role==='user');
   const nextSpeech=following.slice(0,end<0?following.length:end).find(e=>e.role==='assistant'&&time(e)>=after&&sameSpokenQuestion(e.text,nextText));
   const differentSpeech=following.slice(0,end<0?following.length:end).find(e=>e.role==='assistant'&&time(e)>=after);
-  const next={step:s?.to||null,question:nextText,state:r?'blocked':nextSpeech?'transcript_observed':nextText&&differentSpeech?'different_transcript':nextText?'planned_not_observed':'unknown',
-   explanation:r?'No next reply was returned by this rejected attempt.':nextSpeech?'The next line appears in the provider transcript.':differentSpeech?'The next agent transcript differs from the planned line.':nextText?'The backend selected this line; later speech is not proven.':'Next-step evidence is missing.',speech:words(nextSpeech||differentSpeech)};
+  const next={step:s?.to||null,question:nextText,state:r?r.outcome==='waiting'?'waiting':r.outcome==='stopped_waiting'?'stopped':'blocked':nextSpeech?'transcript_observed':nextText&&differentSpeech?'different_transcript':nextText?'planned_not_observed':'unknown',
+   explanation:r?r.outcome==='waiting'?'No spoken reply was returned while waiting for completion.':r.outcome==='stopped_waiting'?'A polite closing was selected after the bounded wait; audible playback is not proven.':'No next reply was returned by this rejected attempt.':nextSpeech?'The next line appears in the provider transcript.':differentSpeech?'The next agent transcript differs from the planned line.':nextText?'The backend selected this line; later speech is not proven.':'Next-step evidence is missing.',speech:words(nextSpeech||differentSpeech)};
+  const recordedTurn=c.database?.decision?.turn,computed=require('./controlledTurnEvidence').anchor(history.map(e=>({role:e.role,content:e.text,time:e.providerTime,endTime:e.providerEndTime})));
+  const previous=s&&computed&&recordedTurn?.version===1&&computed.id===recordedTurn.id
+   &&[...accepted.values()].find(p=>p.revision===recordedTurn.refinesRevision&&p.revision<s.revision);
+  const previousCapture=previous&&(file.captures||[]).find(x=>x.id===previous.evidence),previousHistory=(previousCapture?.inputHistory||[]).map(id=>frames.get(id)).filter(e=>e?.kind==='speech');
+  const previousTurn=require('./controlledTurnEvidence').anchor(previousHistory.map(e=>({role:e.role,content:e.text,time:e.providerTime,endTime:e.providerEndTime})));
+  const refined=previous&&previousTurn?.id===computed.id&&require('./controlledTurnEvidence').extendsAnswer(previousHistory.findLast(e=>e.role==='user')?.text,answer?.text);
   turns.push({id:c.id,question:words(question),answer:words(answer),decision,saved,next,
+   ...(refined?{refines:{revision:previous.revision,capture:previous.evidence,source:'recorded_turn_identity_and_matching_saved_revisions'}}:{}),
+   ...(resolved?{linkage:{source:'original_input_timed_provider_turn_and_saved_anchor',anchorCapture:resolved.evidence}}:{}),
    expected:r?{field:r.expectedField,question:full(r.expectedQuestion),revision:r.revision,source:r.expectedQuestionSource}:null,
    receivedAt:c.receivedAt,respondedAt:c.responseCapturedAt,backendRelease:c.backendRelease||null,
    order:Number.isFinite(time(answer))?time(answer):Date.parse(c.receivedAt||'')});
@@ -103,7 +133,7 @@ function project(file={}){
  return result;
 }
 function highlights(timeline){
- const turns=timeline.turns||[],attention=turns.findLast(t=>['rejected','unknown','stopped','stayed'].includes(t.decision.status));
+ const turns=timeline.turns||[],attention=turns.findLast(t=>t.refines||['rejected','unknown','stopped','stayed','waiting'].includes(t.decision.status));
  if(!attention)return turns.slice(-2);
  const at=turns.indexOf(attention),next=turns.slice(at+1).find(t=>t.decision.status==='accepted'),previous=turns.slice(0,at).findLast(t=>t.decision.status==='accepted');
  return [...new Map((next?[attention,next]:previous?[previous,attention]:[attention]).map(t=>[t.id,t])).values()];

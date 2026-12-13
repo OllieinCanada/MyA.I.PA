@@ -2,6 +2,7 @@
 // A bounded, single-page brief. The separate record retains the full evidence.
 const {scrub}=require('./callConversationAudit');
 const LABELS={
+ CONTROLLED_TURN_WAITING:['Waited for the completed answer','The answer was not yet corroborated. The controller waited without saving it or sending texts.','Check the later answer and saved revision in the full record.'],
  CONTROLLED_TURN_REJECTED:['An answer was blocked before saving','The recorded backend guard rejected this attempt. The connected timeline shows its exact question, answer and reason.','Read the blocked step and its full record before another test.'],
  DECISION_TRACKING_UNVERIFIED:['Some step records could not be checked','A recorded rule or a matching saved-value check is missing. We have not guessed why the system moved or stayed.','Open the full record and compare the decision with its saved revision and values.'],
  CONTROLLED_REPLY_FAILED:['The AI stopped after your answer','The call connected, but the provider could not get the next AI reply. This call did not finish successfully.','Inspect the controller error before another test. Saved answers and text delivery must be checked separately.'],
@@ -235,20 +236,21 @@ function renderConnectedPdf(file,timeline,audience){
  line('MY AI PA | '+title,46,749,18,true,title==='CALL PROBLEM'?'0.65 0.12 0.15':'0.12 0.25 0.4');
  line(b.reference,46,728,9);
  if(b.synthetic)line('EXAMPLE ONLY - NO REAL CALL OR TEXT WAS SENT',46,710,9,true);
- const problem=last.decision.status==='rejected'?'The last answer was blocked before saving. Earlier saved details are shown below.'
+ const problem=last.decision.status==='waiting'?'The system waited for the completed answer. This attempt did not save it or send texts.'
+  :last.decision.status==='rejected'?'The last answer was blocked before saving. Earlier saved details are shown below.'
   :last.decision.status==='unknown'?'The last answer is in the transcript, but its save or rejection was not recorded.'
   :b.issues[0]?b.issues[0].title+'. '+b.issues[0].why:'The call steps were recorded. Check the separate delivery results below.';
  wrap(problem,688,2,11);wrap('Worked: '+b.worked[0],645,1);
  heading('CONNECTED TIMELINE / STEP TRACKER',614);
  let y=591;
  for(const [i,turn]of selected.entries()){
-  const label=({accepted:'SAVED',stayed:'WAITED',stopped:'STOPPED',rejected:'BLOCKED',unknown:'NOT RECORDED'})[turn.decision.status];
+  const label=turn.refines?'UPDATED':({accepted:'SAVED',stayed:'WAITED',waiting:'WAITING',stopped:'STOPPED',rejected:'BLOCKED',unknown:'NOT RECORDED'})[turn.decision.status];
   line(`${i+1}. ${label}`,46,y,11,true);y-=17;
   y=wrap('Asked: '+(turn.question?'"'+clipped(turn.question.text,140)+'"':'The earlier question was not retained.'),y,2);
   if(turn.decision.status==='rejected'&&turn.expected?.question)y=wrap('Expected: "'+clipped(turn.expected.question,140)+'"',y,2);
   y=wrap('Answer: '+(turn.answer?'"'+clipped(turn.answer.text,140)+'"':'Caller words were not retained.'),y,2);
   const short={controlled_answer_question_mismatch:'The received question did not match the saved question. This answer was blocked.',controlled_final_transcript_pending:'The required completed-answer event had not arrived, so the answer was not saved yet.',controlled_submission_requires_inspection:'An earlier submission needs checking. A duplicate was blocked.',controlled_turn_limit:'The call reached its step limit.'};
-  y=wrap('Why: '+(short[turn.decision.rule]||turn.decision.why),y,2);
+  y=wrap('Why: '+(turn.decision.httpStatus===200?turn.decision.why:short[turn.decision.rule]||turn.decision.why),y,2);
   let saved=turn.saved.summary;
   if(turn.saved.state==='not_saved'&&turn.saved.fields){
    const names={requestType:'Job',jobDetails:'Work',name:'Name',city:'City',safetyConcern:'Safety'};

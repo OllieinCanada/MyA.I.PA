@@ -83,3 +83,43 @@ node scripts/replay-controlled-voice.js --scenario=decision-tracker --out=/tmp/d
 
 The example includes one unclear city answer followed by Welland and the
 callback assent “Yes, you may.” It is visibly labeled as an example.
+
+
+## Final answer updates and missing completion
+
+A strictly longer final answer can revise the original intake field only when
+an authenticated provider conversation proves the same answer start, prior
+history and nondecreasing end time. Exact final fragments may corroborate that
+conversation; invented, retimed, clipped or merely similar words do not. The
+controller restores the original step's draft before interpreting the completed
+answer. It cannot reuse this path for text permission or a submitted request.
+If the next question has already started speaking, its pending identity stays
+and the update does not speak the question again. An observed interruption
+after that question was selected instead permits one complete retry. Hazard and stop rules still
+run before ordinary intake.
+
+An unverified final answer returns a valid silent completion while waiting,
+rather than an HTTP error that a voice provider may treat as fatal. Three
+unresolved attempts for the same input return a polite native endCall. Neither
+waiting nor stopping authorizes a save or a send. This is a bounded recovery
+contract, not proof of provider scheduling or a successful real call.
+
+Generate the full HTTP rehearsal and one-page PDF without calls or texts:
+
+```sh
+node scripts/replay-controlled-voice.js --scenario=answer-refinement --out=/tmp/answer-refinement
+```
+
+The private QA caller's proposed timing patch lives in
+`scripts/qa-caller-timing.js`: wait for the other party, a two-second speech-start
+delay, and a three-second endpoint wait for a recording notice that does not yet
+contain the opening help question. `assess()` rejects a test when the greeting
+is incomplete, timestamps show overlap, or the inbound first answer lacks the
+ceiling-fan request. Provider timestamps are not independent audio review.
+These settings mitigate the observed greeting overlap; they cannot guarantee
+all pauses. Verify their live readback and the next authorized test separately.
+The helper never changes settings or launches a call by itself.
+
+Timing reference: https://docs.vapi.ai/observability/simulations-configure-ai-tester#configure-the-ai-tester
+API shapes: https://api.vapi.ai/api-json (`StartSpeakingPlan`,
+`CustomerCustomEndpointingRule`, `RegexOption`).

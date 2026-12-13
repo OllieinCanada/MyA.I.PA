@@ -12,7 +12,7 @@ async function main(){
  const out=process.argv.find(x=>x.startsWith('--out='))?.slice(6)||fs.mkdtempSync(path.join(os.tmpdir(),'controlled-voice-'));
  fs.mkdirSync(out,{recursive:true,mode:0o700});
  const scenario=process.argv.find(x=>x.startsWith('--scenario='))?.slice(11)||'bounded-stop';
- if(!['bounded-stop','decision-tracker','timeline-rejection','timeline-success'].includes(scenario))throw Error('Unknown synthetic call scenario.');
+ if(!['bounded-stop','decision-tracker','timeline-rejection','timeline-success','answer-refinement'].includes(scenario))throw Error('Unknown synthetic call scenario.');
  const f=fixture(),app=express();app.use(express.json({limit:'128kb'}));
  const opening=Date.now()-100;
  f.rows.push({role:'bot',message:'How can I help you today?',time:opening,endTime:opening+20});
@@ -21,13 +21,21 @@ async function main(){
  const server=app.listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));
  try{
   const exchanges=[];
-  const inputs=['decision-tracker','timeline-success'].includes(scenario)?[...installation.slice(0,4),'Hi',...installation.slice(4),'Yes, you may.']:scenario==='timeline-rejection'?installation.slice(0,2):[...installation.slice(0,4),'Hi','Hi'];
+  const inputs=scenario==='answer-refinement'?[...installation,'Yes, you may.']:['decision-tracker','timeline-success'].includes(scenario)?[...installation.slice(0,4),'Hi',...installation.slice(4),'Yes, you may.']:scenario==='timeline-rejection'?installation.slice(0,2):[...installation.slice(0,4),'Hi','Hi'];
   for(const input of inputs){
    const body={...await f.prepare(input,scenario==='timeline-rejection'&&exchanges.length===1?{questionTransform:()=> 'Is the ceiling fan already installed?'}:{}),stream:false};
    const response=await fetch('http://127.0.0.1:'+server.address().port+BASE_PATH+'/chat/completions',{
     method:'POST',headers:{'content-type':'application/json','x-vapi-secret':'synthetic-only'},body:JSON.stringify(body)});
    if(!response.ok){if(scenario==='timeline-rejection'&&response.status===409){exchanges.push({input,rejected:await response.json(),httpStatus:409});break;}throw Error('Synthetic HTTP rehearsal failed: '+response.status);}
    const result=await response.json();exchanges.push({input,output:result.choices[0].message});
+   if(scenario==='answer-refinement'&&exchanges.length===1){
+    const a=f.rows.at(-1),suffix='Please use the existing ceiling fan fixture.';a.message+=' '+suffix;a.endTime+=5;
+    await f.observe({type:'transcript',role:'user',transcriptType:'final',transcript:suffix,timestamp:a.endTime});
+    await f.observe({type:'conversation-update',artifact:{messages:f.rows},timestamp:a.endTime});
+    const refined=await fetch('http://127.0.0.1:'+server.address().port+BASE_PATH+'/chat/completions',{method:'POST',headers:{'content-type':'application/json','x-vapi-secret':'synthetic-only'},
+     body:JSON.stringify({call:f.call,messages:f.rows.map(r=>({role:r.role==='bot'?'assistant':r.role,content:r.message})),stream:false})});
+    if(!refined.ok)throw Error('Synthetic answer refinement failed');exchanges.push({input:a.message,output:(await refined.json()).choices[0].message});
+   }
   }
   const row=f.stub.rows.get(runtime.keyFor(f.call.id)).data,journal=f.stub.rows.get(audit.keyFor(f.call.id)).data;
   const endedReason=scenario==='timeline-rejection'?'call.in-progress.error-providerfault-custom-llm-llm-failed':'customer-ended-call';

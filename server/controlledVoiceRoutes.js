@@ -20,7 +20,7 @@ function registerControlledVoice({app, authenticate, prisma, readContext, suppre
         await captureExchange({prisma, authenticated: true, context: result.context, businessId: result.context.businessId,
           message: {...result.message, controllerExchange: true, toolCallList: [tool, ...(submission ? [submission.toolCall] : [])]},
           results: [{toolCallId: id, name: tool.name, result: JSON.stringify({ok: true, revision: result.row.revision,
-            fields: result.row.fields, nextField: result.row.pending?.field, nextQuestion: result.text,
+            fields: result.row.fields, nextField: result.row.pending?.field, nextQuestion: result.plannedQuestion||result.text,
             ready: Boolean(result.receipt?.complete), missingFields: result.row.unresolvedField ? [result.row.unresolvedField] : [],
             callbackNumberConfirmed: result.row.callbackConfirmed === true,
             decisionReason: result.reason, ...(result.receipt ? {notificationResult: result.receipt} : {})})},
@@ -34,17 +34,22 @@ function registerControlledVoice({app, authenticate, prisma, readContext, suppre
       const diagnosticCode = /^(?:controlled_[a-z_]{1,100}|notification_[a-z_]{1,100}|VAPI_BUSINESS_ROUTE_[A-Z_]{1,100})$/.test(error.code || '') ? error.code : 'controlled_runtime_unavailable';
       const callId = req.body?.call?.id;
       const trace=runtime.rejectionEvidence(error);
+      let waiting=null;
+      if(trace&&!submission){
+        try{waiting=await runtime.recoverPending({error,prisma,readContext,env});}catch{/* Unverified recovery cannot bypass the original rejection. */}
+      }
       if(trace&&!submission){
         try{await captureExchange({prisma,authenticated:true,context:trace.context,businessId:trace.context.businessId,
           message:trace.message,results:[],failure:{code:trace.rejection.code},
-          rejection:{...trace.rejection,httpStatus:409,dispatchInvoked:false}});}catch{/* Reporting never changes the rejection or retries a send. */}
+          rejection:{...trace.rejection,httpStatus:waiting?200:409,dispatchInvoked:false}});}catch{/* Reporting never changes the rejection or retries a send. */}
       }
       try { logFailure({code:diagnosticCode,
         callReference:typeof callId === 'string' && callId.length <= 180 ? require('node:crypto').createHash('sha256').update(callId).digest('hex') : null,
         assistantIdPresent:typeof req.body?.call?.assistantId === 'string',
         phoneNumberIdPresent:typeof req.body?.call?.phoneNumberId === 'string',
         timestampKind:req.body?.timestamp == null ? 'absent' : typeof req.body.timestamp,
-        responseStatus:code.includes('auth') || code.includes('route') ? 403 : 409}); } catch { /* Diagnostic failure never changes the response or permits a retry. */ }
+        responseStatus:waiting?200:code.includes('auth') || code.includes('route') ? 403 : 409}); } catch { /* Diagnostic failure never changes the response or permits a retry. */ }
+      if(waiting){const stream=req.body?.stream===true;res.type(stream?'text/event-stream':'application/json');return res.send(runtime.completion(waiting,stream));}
       if (submission) {
         try {
           const context = await readContext(submission.message.call);

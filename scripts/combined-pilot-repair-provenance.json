@@ -257,9 +257,9 @@
     "server/testonePermissionHistory.js": "03e6863e2d678bbb7a47396b1aaf2c3e3864cc50002c8a69134b8f4e0291673b",
     "server/testoneIntakeRecovery.js": "5df5771ba2bdf05c9bf6e22b48e2177be5cdea2ad2a6928a78899ca5981e1511",
     "server/postCallIntakeReport.js": "f7f1f7c7f105cecc800c3c4e6aa54c4424efc44f0b4a13144e89768eb11c48dc",
-    "server/callConversationAudit.js": "a8b04c81e187d84312ce89edad489c3ef33955d1c66efe3eae95882390bbffde",
+    "server/callConversationAudit.js": "0e8b61ee33b7167e8e131521c3f17c2770296a41c1ff6a1ea1f1784d8aa41cd3",
     "server/vapiToolCalls.js": "0be8d79855af5f6b7c8bc568a673e278557df8804a8b16761c57bf28e5549852",
-    "server/callAuditPdf.js": "447257dba9102190374eecf597244bd71e91d14ed1b7157c85997bb2dda39caf",
+    "server/callAuditPdf.js": "3ed8ada4f98b0934daba0f0f58a95d4fcb0ba48ec6ceafe3b01b01fcc6c44806",
     "server/callAuditTelegram.js": "0fc55383015d77b4ee6e5fe108333e349087521e5d5c910c54978bd8c6f9098c",
     "server/telegramOutbox.js": "27b04bcf445fedff1426fa0659f17a981d59e8824d46ce43831dfac10bf5122a",
     "server/telegramOutboxRepository.js": "e8c6634cd69c35e8a8b84bb36092caf1d793bee5ecae7c5c94000b49b4bdeb5e",
@@ -267,12 +267,13 @@
     "server/callAuditVerification.js": "c9962a90c88cf5cdd0dc459894faa969d4e53b9fabb1ed3234f13f9639ff0416",
     "server/callRecordVerification.js": "d25d2a3e9cefbf88e705882dd3c852aa499f35c05dc180c63b7f44bf0d58ff10",
     "scripts/verify-saved-call-record.js": "ad7bcfec67d03450ba82ad24c333cd199e3e202b5c535f84dc8246805ccebfb8",
-    "server/controlledCallRuntime.js": "f71b6b35e62d6e30496ce577b15c4d9763cf3bb9c234a9aebbe1bcdd0c83b4cd",
+    "server/controlledCallRuntime.js": "fa83738011affdd6aac98b52da84be4c67ead84d0b2023242a04ccd1e5508b41",
     "server/controlledConversationPolicy.js": "7e624912dcc44962bbb36970595b632987ba95b6047a24132f31e98f70c4c6f9",
-    "server/controlledVoiceRoutes.js": "3dae93c818118cd1072a9a61745df75afc8e6effb18e4588f90dd5204649c63b",
-    "server/callDecisionTracker.js": "e3431b3fd4500b8267604063a9d804a9efb39fb46ee10a47f24cfd609cfb481b",
+    "server/controlledVoiceRoutes.js": "a49ad6ddbdae591d1ee28a8ec2de7fa80e8d203449e92e21f7028796bf2a38d0",
+    "server/callDecisionTracker.js": "f876cfda811b46f365ba242531614a370be7b17abd3fc975fd92fb484b7b7cae",
     "server/spokenQuestionMatch.js": "23d8b96d6f7566d7d2b09a8059d6d29a2ab36e506fd8041c35ba799b52c9488d",
-    "server/callEventTimeline.js": "f444e778947b90fcb20dcf1e193f6ccd3073f4a004c88221aa19dbcb800fe91c"
+    "server/callEventTimeline.js": "2e79ec67a065206f5de09028a8b592dca240b0787f0f246ec0b996cf988d697a",
+    "server/controlledTurnEvidence.js": "f4e7c34dbc53cd02c105eb0851998d1f16140c374313143989413f77af08e776"
   },
   "scope": "Actual combined runtime, not reconstructed historical code. Synthetic CI only. No release, activation or production correction authorized.",
   "signupReceiptHardeningContinuation": {
@@ -482,5 +483,20 @@
       "server/callEventTimeline.js"
     ],
     "scope": "Connected question/answer/recorded-decision/save/next-step/delivery projection, private bounded runtime guard rejection captures, ELI10 one-page PDF with existing protected full-record link, and one companion TXT for future controlled call reports. Preserves original transcripts, auth/scope, intake validation, consent, dispatch, retries and historical no-backfill fences. Rejections are evidence only; missing data and audio remain explicitly unverified. Candidate bytes need exact-head sealed CI; no deployment or live messaging proof."
+  },
+  "turnCompletionRecoveryContinuation": {
+    "baseRelease": "dabbbc2cc11e552b6611aff0e1481139ee756cbf",
+    "previousRuntimeSha256": {
+      "server/controlledCallRuntime.js": "f71b6b35e62d6e30496ce577b15c4d9763cf3bb9c234a9aebbe1bcdd0c83b4cd",
+      "server/controlledVoiceRoutes.js": "3dae93c818118cd1072a9a61745df75afc8e6effb18e4588f90dd5204649c63b",
+      "server/callConversationAudit.js": "a8b04c81e187d84312ce89edad489c3ef33955d1c66efe3eae95882390bbffde",
+      "server/callDecisionTracker.js": "e3431b3fd4500b8267604063a9d804a9efb39fb46ee10a47f24cfd609cfb481b",
+      "server/callEventTimeline.js": "f444e778947b90fcb20dcf1e193f6ccd3073f4a004c88221aa19dbcb800fe91c",
+      "server/callAuditPdf.js": "447257dba9102190374eecf597244bd71e91d14ed1b7157c85997bb2dda39caf"
+    },
+    "addedFiles": [
+      "server/controlledTurnEvidence.js"
+    ],
+    "scope": "Candidate same-turn final-answer refinement and exact provider-fragment corroboration for ordinary intake only. Verified missing-completion waits return HTTP 200 without saving or sending, then a bounded native closing. Preserve call/tenant authority, timing, fresh consent, submission and no-resend fences. Reports label updates/waits and strictly derived untimed links; no invented audio, saves, delivery or historical replay. Private QA timing configuration is separate and requires live readback. Requires fresh exact-head sealed CI and release authorization; synthetic tests are not live call proof."
   }
 }
