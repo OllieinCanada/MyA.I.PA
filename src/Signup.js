@@ -8,6 +8,7 @@ import { canonicalPhone, readWizardLocation } from "./features/onboarding/onboar
 import "./components/CustomerSetupActions.css";
 import { createFormObservationClient, observedFormSnapshot, observedSignupStep } from './features/signup/formObservationClient';
 import { consumeSignupStart, noteSignupStart } from './features/signup/signupStartIntent';
+import { createVerificationObservation, recordVerificationEvent, safeWidgetCode } from "./signupVerificationObservation";
 import SignupNumberBox from './features/signup/SignupNumberBox';
 import { createSignupNavigation, FIRST_POSITION, previousSignupPosition, signupPositionIndex, signupPositionForIndex } from './features/signup/signupNavigation';
 import { signupMissingRequirement } from './features/signup/signupMissingRequirement';
@@ -1423,25 +1424,31 @@ function TrialButton({ disabled, busy, finalStep = false, label = "Start free tr
   );
 }
 
-function GoogleVerificationCheck({ siteKey, onVerify }) {
+function GoogleVerificationCheck({ siteKey, onVerify, onEvent }) {
   const container = useRef(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
-    if (!siteKey) return undefined;
-    let cancelled = false;
+    const emit = (state, reason) => onEvent?.({ provider: 'recaptcha', state, reason });
+    if (!siteKey) { emit('error', 'configuration_missing'); return undefined; }
+    let cancelled = false, rendered = false, settled = false;
     let widget;
+    emit('loading', 'widget_loading');
+    const timer = setTimeout(() => { if (!cancelled && !rendered) { clear(); setFailed(true); emit('error', 'load_timeout'); } }, 20000);
     const clear = () => { if (!cancelled) onVerify?.(""); };
     const render = () => {
       if (cancelled || widget != null || !container.current || !window.grecaptcha?.render) return;
-      widget = window.grecaptcha.render(container.current, {
+      try { widget = window.grecaptcha.render(container.current, {
         sitekey: siteKey, theme: "light", size: "normal",
-        callback: token => { if (!cancelled) { setFailed(false); onVerify?.(String(token || "")); } },
-        "expired-callback": clear,
-        "error-callback": () => { clear(); if (!cancelled) setFailed(true); },
+        callback: token => { if (!cancelled) { settled = true; setFailed(false); onVerify?.(String(token || "")); emit(token ? 'completed' : 'error', token ? 'proof_received' : 'provider_error'); } },
+        "expired-callback": () => { clear(); if (!cancelled) { settled = true; emit('expired', 'proof_expired'); } },
+        "error-callback": () => { clear(); if (!cancelled) { settled = true; setFailed(true); emit('error', 'provider_error'); } },
       });
+      rendered = true; clearTimeout(timer);
+      if (!settled) { setFailed(false); emit('ready', 'widget_ready'); }
+      } catch (_) { clear(); clearTimeout(timer); settled = true; setFailed(true); emit('error', 'widget_render_error'); }
     };
     const ready = () => window.grecaptcha?.ready ? window.grecaptcha.ready(render) : render();
-    const fail = () => { clear(); if (!cancelled) setFailed(true); };
+    const fail = () => { clear(); if (!cancelled) { clearTimeout(timer); setFailed(true); emit('error', 'script_load_error'); } };
     let script = document.querySelector('script[data-myaipa-recaptcha="true"]');
     if (window.grecaptcha?.render) ready();
     else {
@@ -1455,12 +1462,12 @@ function GoogleVerificationCheck({ siteKey, onVerify }) {
       script.addEventListener("error", fail);
     }
     return () => {
-      cancelled = true;
+      cancelled = true; clearTimeout(timer); emit('reset', 'widget_unmounted');
       script?.removeEventListener("load", ready);
       script?.removeEventListener("error", fail);
       if (widget != null) window.grecaptcha?.reset?.(widget);
     };
-  }, [siteKey, onVerify]);
+  }, [siteKey, onVerify, onEvent]);
   return <section className="mx-auto mt-5 max-w-[920px] rounded-2xl border border-blue-100 bg-white p-5 text-center shadow-sm" aria-label="Google signup verification">
     <p className="mb-3 text-sm font-bold text-slate-700">Please confirm you’re a real person.</p>
     {!siteKey || failed ? <p role="alert">Google verification is unavailable. Please reload and try again.</p> : null}
@@ -1468,23 +1475,23 @@ function GoogleVerificationCheck({ siteKey, onVerify }) {
   </section>;
 }
 
-function CombinedVerificationCheck({ siteKey, googleSiteKey, onVerify }) {
+function CombinedVerificationCheck({ siteKey, googleSiteKey, onVerify, onEvent }) {
   const proofs = useRef({ turnstileToken: "", recaptchaToken: "" });
   const cloudflare = useCallback(token => { proofs.current = { ...proofs.current, turnstileToken: token }; onVerify?.(proofs.current); }, [onVerify]);
   const google = useCallback(token => { proofs.current = { ...proofs.current, recaptchaToken: token }; onVerify?.(proofs.current); }, [onVerify]);
   return <>
-    <GoogleVerificationCheck siteKey={googleSiteKey} onVerify={google} />
-    <TurnstileVerificationCheck provider="turnstile" siteKey={siteKey} onVerify={cloudflare} interactionOnly />
+    <GoogleVerificationCheck siteKey={googleSiteKey} onVerify={google} onEvent={onEvent} />
+    <TurnstileVerificationCheck provider="turnstile" siteKey={siteKey} onVerify={cloudflare} onEvent={onEvent} interactionOnly />
   </>;
 }
 
-export function HumanVerificationCheck({ provider = CAPTCHA_PROVIDER, siteKey = TURNSTILE_SITE_KEY, googleSiteKey = RECAPTCHA_SITE_KEY, onVerify }) {
-  if (provider === "turnstile+recaptcha") return <CombinedVerificationCheck siteKey={siteKey} googleSiteKey={googleSiteKey} onVerify={onVerify} />;
-  if (provider === "recaptcha") return <GoogleVerificationCheck siteKey={googleSiteKey} onVerify={onVerify} />;
-  return <TurnstileVerificationCheck provider={provider} siteKey={siteKey} onVerify={onVerify} />;
+export function HumanVerificationCheck({ provider = CAPTCHA_PROVIDER, siteKey = TURNSTILE_SITE_KEY, googleSiteKey = RECAPTCHA_SITE_KEY, onVerify, onEvent }) {
+  if (provider === "turnstile+recaptcha") return <CombinedVerificationCheck siteKey={siteKey} googleSiteKey={googleSiteKey} onVerify={onVerify} onEvent={onEvent} />;
+  if (provider === "recaptcha") return <GoogleVerificationCheck siteKey={googleSiteKey} onVerify={onVerify} onEvent={onEvent} />;
+  return <TurnstileVerificationCheck provider={provider} siteKey={siteKey} onVerify={onVerify} onEvent={onEvent} />;
 }
 
-function TurnstileVerificationCheck({ provider, siteKey, onVerify, interactionOnly = false }) {
+function TurnstileVerificationCheck({ provider, siteKey, onVerify, onEvent, interactionOnly = false }) {
   const containerRef = useRef(null);
   const widgetIdRef = useRef(null);
   const [needsInteraction, setNeedsInteraction] = useState(false);
@@ -1492,24 +1499,33 @@ function TurnstileVerificationCheck({ provider, siteKey, onVerify, interactionOn
   const normalizedProvider = String(provider || "").trim().toLowerCase();
 
   useEffect(() => {
-    if (normalizedProvider !== "turnstile" || !siteKey || !containerRef.current) return undefined;
-    let cancelled = false;
-    const fail = () => { if (!cancelled) { setFailed(true); onVerify?.(""); } };
+    const emit = (state, reason, code = '') => onEvent?.({ provider: 'turnstile', state, reason, code: safeWidgetCode('turnstile', code) });
+    if (normalizedProvider !== "turnstile") return undefined;
+    if (!siteKey) { emit('error', 'configuration_missing'); return undefined; }
+    if (!containerRef.current) return undefined;
+    let cancelled = false, settled = false;
+    emit('loading', 'widget_loading');
+    const fail = (reason, code) => { if (!cancelled) { settled = true; setFailed(true); onVerify?.(""); emit('error', reason, code); } };
+    const scriptFailure = () => { clearTimeout(timer); fail('script_load_error'); };
+    const timer = setTimeout(() => { if (widgetIdRef.current == null) fail('load_timeout'); }, 20000);
 
     const renderWidget = () => {
       if (cancelled || !containerRef.current || !window.turnstile || widgetIdRef.current != null) return;
-      widgetIdRef.current = window.turnstile.render(containerRef.current, {
+      try { widgetIdRef.current = window.turnstile.render(containerRef.current, {
         sitekey: siteKey,
         theme: "light",
         size: "flexible",
         appearance: interactionOnly ? "interaction-only" : "always",
         execution: "render",
-        "before-interactive-callback": () => { if (!cancelled) setNeedsInteraction(true); },
+        "before-interactive-callback": () => { if (!cancelled) { settled = true; setNeedsInteraction(true); emit('interaction_required', 'interaction_requested'); } },
         "after-interactive-callback": () => { if (!cancelled) setNeedsInteraction(false); },
-        callback: (token) => { if (!cancelled) { setFailed(false); setNeedsInteraction(false); onVerify?.(String(token || "")); } },
-        "expired-callback": () => { if (!cancelled) onVerify?.(""); },
-        "error-callback": fail,
+        callback: (token) => { if (!cancelled) { settled = true; setFailed(false); setNeedsInteraction(false); onVerify?.(String(token || "")); emit(token ? 'completed' : 'error', token ? 'proof_received' : 'provider_error'); } },
+        "expired-callback": () => { if (!cancelled) { settled = true; onVerify?.(""); emit('expired', 'proof_expired'); } },
+        "error-callback": code => fail('provider_error', code),
+        "timeout-callback": () => fail('challenge_timeout'),
       });
+      clearTimeout(timer); if (!settled) { setFailed(false); emit('ready', 'widget_ready'); }
+      } catch (_) { clearTimeout(timer); fail('widget_render_error'); }
     };
 
     const existingScript = document.querySelector('script[data-myaipa-turnstile="true"]');
@@ -1517,7 +1533,7 @@ function TurnstileVerificationCheck({ provider, siteKey, onVerify, interactionOn
       renderWidget();
     } else if (existingScript) {
       existingScript.addEventListener("load", renderWidget, { once: true });
-      existingScript.addEventListener("error", fail);
+      existingScript.addEventListener("error", scriptFailure);
     } else {
       const script = document.createElement("script");
       script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
@@ -1525,21 +1541,21 @@ function TurnstileVerificationCheck({ provider, siteKey, onVerify, interactionOn
       script.defer = true;
       script.dataset.myaipaTurnstile = "true";
       script.addEventListener("load", renderWidget, { once: true });
-      script.addEventListener("error", fail);
+      script.addEventListener("error", scriptFailure);
       document.head.appendChild(script);
     }
 
     return () => {
-      cancelled = true;
+      cancelled = true; clearTimeout(timer); emit('reset', 'widget_unmounted');
       const script = document.querySelector('script[data-myaipa-turnstile="true"]');
       script?.removeEventListener("load", renderWidget);
-      script?.removeEventListener("error", fail);
+      script?.removeEventListener("error", scriptFailure);
       if (widgetIdRef.current != null && window.turnstile?.remove) {
         window.turnstile.remove(widgetIdRef.current);
       }
       widgetIdRef.current = null;
     };
-  }, [normalizedProvider, siteKey, onVerify, interactionOnly]);
+  }, [normalizedProvider, siteKey, onVerify, onEvent, interactionOnly]);
 
   if (!normalizedProvider) return null;
   if (normalizedProvider !== "turnstile" || !siteKey) {
@@ -2140,6 +2156,10 @@ export default function Signup() {
   const [botTrap, setBotTrap] = useState("");
   const [captchaToken, setCaptchaToken] = useState("");
   const [captchaResetKey, setCaptchaResetKey] = useState(0);
+  const [verificationObservation, setVerificationObservation] = useState(() => createVerificationObservation(CAPTCHA_PROVIDER));
+  const handleVerificationEvent = useCallback(event => {
+    setVerificationObservation(previous => recordVerificationEvent(previous, event));
+  }, []);
   const [businessStepAttempted, setBusinessStepAttempted] = useState(false);
   const [touchedDetails, setTouchedDetails] = useState({});
   const [returnToReviewAfterEdit, setReturnToReviewAfterEdit] = useState(false);
@@ -2242,8 +2262,8 @@ export default function Signup() {
     const step = observedSignupStep(currentStep, businessSlide, tradeSetupPanel);
     const humanVerified = CAPTCHA_PROVIDER === 'turnstile+recaptcha' ? Boolean(captchaToken?.turnstileToken && captchaToken?.recaptchaToken) : Boolean(!CAPTCHA_PROVIDER || captchaToken);
     return observedFormSnapshot({ step, details, validation: businessValidation, touched: observationTouched,
-      attemptedAdvance: attempted || Boolean(observationAttempted[step]) || (step === 'business_details' && businessStepAttempted), selectedTradeId, selectedSpecializationIds, selectedAreas, pricing, humanVerified, wide: observationWide });
-  }, [currentStep, businessSlide, tradeSetupPanel, captchaToken, details, businessValidation, observationTouched, observationAttempted, businessStepAttempted, selectedTradeId, selectedSpecializationIds, selectedAreas, pricing, observationWide]);
+      attemptedAdvance: attempted || Boolean(observationAttempted[step]) || (step === 'business_details' && businessStepAttempted), selectedTradeId, selectedSpecializationIds, selectedAreas, pricing, humanVerified, verification: verificationObservation, wide: observationWide });
+  }, [currentStep, businessSlide, tradeSetupPanel, captchaToken, details, businessValidation, observationTouched, observationAttempted, businessStepAttempted, selectedTradeId, selectedSpecializationIds, selectedAreas, pricing, observationWide, verificationObservation]);
   useEffect(() => {
     if (signupResult || isSignupQaTurnstileMode || !consumeSignupStart()) return;
     setObservationEngaged(true);
@@ -2497,6 +2517,7 @@ export default function Signup() {
     try { window.sessionStorage?.removeItem(SIGNUP_RESULT_SESSION_KEY); } catch (_error) { /* ignored */ }
     setBotTrap("");
     setCaptchaToken("");
+    setVerificationObservation(createVerificationObservation(CAPTCHA_PROVIDER));
     setBusinessStepAttempted(false);
     setTouchedDetails({});
     setReturnToReviewAfterEdit(false);
@@ -2724,7 +2745,7 @@ export default function Signup() {
 
   return (
     <main className="signup-senior min-h-screen bg-[linear-gradient(135deg,#f8fbff_0%,#ffffff_45%,#edf4ff_100%)] text-slate-950">
-      <p className="mx-auto max-w-6xl px-5 pt-3 text-xs leading-5 text-slate-600" data-signup-observation-disclosure>To help with a stuck signup, authorized admins can see your entered business and owner names, your selected trade, the setup step you reach, and which fields are complete or invalid. Other typed values—including phone, email, address, payment details and verification codes—are not copied into this progress preview. Unsubmitted progress records expire after 24 hours.</p>
+      <p className="mx-auto max-w-6xl px-5 pt-3 text-xs leading-5 text-slate-600" data-signup-observation-disclosure>To help with a stuck signup, authorized admins can see your entered business and owner names, your selected trade, the setup step you reach, which fields are complete or invalid, and verification widget statuses and safe error codes. Other typed values—including phone, email, address, payment details and verification codes—are not copied into this progress preview. Unsubmitted progress records expire after 24 hours.</p>
       <style>
         {`
           @keyframes businessSlideIn {
@@ -4119,7 +4140,7 @@ export default function Signup() {
         ) : null}
 
         {currentStep === 3 ? (
-          <div id="signup-human-verification" tabIndex={-1}><HumanVerificationCheck key={captchaResetKey} onVerify={handleHumanVerification} /></div>
+          <div id="signup-human-verification" tabIndex={-1}><HumanVerificationCheck key={captchaResetKey} onVerify={handleHumanVerification} onEvent={handleVerificationEvent} /></div>
         ) : null}
 
         {missingShortcut ? <div className="signup-desktop-shortcut">{missingShortcut}</div> : null}
