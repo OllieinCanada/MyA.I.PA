@@ -145,7 +145,9 @@ function createObservationService({ store, authenticateAttempt, now = () => Date
       : ['business_details','final_review'].includes(input.currentStep) ? null : previous.draftNames || null;
     const selectedTradeId=Object.hasOwn(input,'selectedTradeId')?input.selectedTradeId:input.currentStep==='trade'?'':previous.selectedTradeId||'';
     const verification = input.verification ? mergeVerificationObservation(previous.verification, input.verification) : previous.verification || null;
-    const signature = digest(JSON.stringify({ verification, currentStep: input.currentStep, fields: input.fields, draftNames, selectedTradeId }));
+    // Widget retries are diagnostic activity, not customer progress. They
+    // must not keep postponing an otherwise stalled signup warning.
+    const signature = digest(JSON.stringify({ currentStep: input.currentStep, fields: input.fields, draftNames, selectedTradeId }));
     const meaningful = signature !== previous.signature;
     const at = now(), next = { ...previous, sequence: input.sequence, revision: previous.revision + 1, engaged,
       ...(input.started === true && !previous.startedAt ? { startedAt: at, startSource: 'trial_button' } : {}),

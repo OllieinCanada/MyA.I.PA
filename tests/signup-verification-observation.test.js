@@ -117,3 +117,16 @@ test('full journey with maximum histories and draft labels stays inside the exis
   }
   assert.ok(Buffer.byteLength(JSON.stringify([...store.rows.values()][0]))<=MAX_BYTES);
 });
+
+test('background widget retries update diagnostics without postponing the ten-minute stall warning', async () => {
+  let now=1800000000000;
+  const service=createObservationService({store:memory(),now:()=>now,authenticateAttempt:async()=>null}),access=await service.create();
+  let verification=add(createVerificationObservation('turnstile'),event('turnstile','ready','widget_ready'));
+  await service.observe(access.id,access.token,snapshot(verification));
+  const first=(await service.listAdmin()).rows[0]; now+=599000;
+  verification=recordVerificationEvent(verification,event('turnstile','error','provider_error','110200'),now);
+  await service.observe(access.id,access.token,{...snapshot(verification),sequence:2,expectedRevision:1});
+  now+=1001;
+  const row=(await service.listAdmin()).rows[0];assert.equal(row.stalled,true);assert.equal(row.lastProgressAt,first.lastProgressAt);
+  assert.equal(row.verification.providers[0].state,'error');
+});
