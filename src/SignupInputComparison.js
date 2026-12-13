@@ -19,8 +19,8 @@ export function selectInputComparisons(diagnosis,inputs=[],temporary=false){
  }
  return Object.keys(STAGES).filter(stage=>latest.has(stage)).map(stage=>latest.get(stage));
 }
-export default function SignupInputComparison({comparisons=[],executionEvidence}){
- if(executionEvidence?.enabled===true && executionEvidence.events?.length)return <SignupExecutionTimeline evidence={executionEvidence}/>;
+export default function SignupInputComparison({comparisons=[],executionEvidence,exportBase}){
+ if(executionEvidence?.enabled===true)return <SignupExecutionTimeline evidence={executionEvidence} exportBase={exportBase}/>;
  return <section className="signup-input-comparison" aria-label="Signup input comparison">
   <h5>What information reached each step?</h5>
   <p>Actual parsed API inputs compared with the signed signup or existing saved receipts. Keys, tokens, hashes, IDs and URLs stay hidden. Numbers show only their last four digits.</p>

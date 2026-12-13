@@ -22,6 +22,12 @@ test('empty evidence is unknown, not a false missing-field diagnosis',()=>{
  const Component=load('SignupExecutionTimeline.js').default,html=renderToStaticMarkup(React.createElement(Component,{evidence:{events:[]}}));
  assert.match(html,/unknown/);assert.doesNotMatch(html,/execution-check-pass/);
 });
+test('expanded report identifies the provider, variables and signature without exposing credential values',async()=>{
+ const evidence=await require('./helpers/signup-execution-fixture').examples(),Component=load('SignupExecutionTimeline.js').default;
+ const html=renderToStaticMarkup(React.createElement(Component,{evidence,exportBase:'/synthetic/execution-evidence'}));
+ assert.match(html,/Expanded signup error report/);assert.match(html,/another Vapi organization/);assert.match(html,/spf1_/);assert.match(html,/Evidence ID/);assert.match(html,/twilioAuthToken/);assert.match(html,/provider accepted a value/);
+ assert.match(html,/Download one-page PDF/);assert.match(html,/Download full safe error record/);assert.doesNotMatch(html,/12895550123|ACa{32}|b{32}|SYNTHETIC_EXECUTION/);
+});
 
 test('tracker renders the actual observed Make parameter detail with its validation classification',async()=>{
  const f=require('./helpers/signup-execution-fixture').fixture(),{createReportHandler}=require('../server/signupExecutionCapture');

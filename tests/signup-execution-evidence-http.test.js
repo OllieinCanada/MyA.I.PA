@@ -13,6 +13,17 @@ test.before(async()=>{
  guard=require('../scripts/local-staging-egress').install({ports:[server.address().port]});
 });
 test.after(async()=>{assert.equal(guard?.status().unexpectedOutboundAttempts,0);if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}});
+test('error exports require admin access, exact identity and GET, and return private one-page evidence',async()=>{
+ const route=base+'/api/admin/signup-tracker/'+f.attemptId+'/execution-evidence',headers={'x-test-admin':'approved'};
+ for(const format of ['json','pdf']){
+  const before=recordReads;assert.equal((await fetch(route+'/errors.'+format)).status,401);assert.equal(recordReads,before);
+  const response=await fetch(route+'/errors.'+format,{headers});assert.equal(response.status,200);assert.equal(response.headers.get('cache-control'),'no-store');assert.match(response.headers.get('content-disposition'),/attachment/);
+  if(format==='pdf'){assert.match(response.headers.get('content-type'),/application\/pdf/);assert.match(await response.text(),/\/Count 1\b/);}
+  else{const body=await response.json();assert.equal(body.readOnly,true);assert.equal(body.attemptId,f.attemptId);assert.doesNotMatch(JSON.stringify(body),/SYNTHETIC_EXECUTION|proofHash|businessHash/);}
+  assert.equal((await fetch(route+'/errors.'+format,{method:'POST',headers})).status,404);
+ }
+ assert.equal((await fetch(base+'/api/admin/signup-tracker/signup_'+'e'.repeat(32)+'/execution-evidence/errors.json',{headers})).status,404);
+});
 test('real reporting POST links sanitized rows and admin GET returns the same workbook, without provider traffic',async()=>{
  const query=new URLSearchParams({...f.query,evidenceStage:'purchase',evidencePoint:'make_error'});
  const response=await fetch(base+REPORT_ROUTE+'?'+query,{method:'POST',headers:{...f.headers,'content-type':'text/plain'},body:'Validation failed: missing required parameter gzip. SYNTHETIC_EXECUTION_CONNECTION_SECRET'});

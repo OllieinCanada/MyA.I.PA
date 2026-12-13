@@ -1,5 +1,6 @@
 import React from 'react';
 import {inputStatus} from './signupInputStatus';
+import SignupProviderFailures from './SignupProviderFailures';
 const STAGES={purchase:'Number purchase','assistant-create':'Assistant creation','assistant-import':'Number connection'};
 const POINTS={make_prepared:'1. Prepared in Make',backend_received:'2. Received by our backend',provider_request:'3. Provider request prepared',provider_response:'4. Provider response',provider_error:'Provider connection error',make_error:'Make reported an error',backend_error:'Backend reported an error'};
 const labels={match:'✓ Matches',missing:'✕ Missing required input',invalid:'✕ Invalid input',mismatch:'✕ Does not match',present:'Present in outgoing request; receipt not proven',not_checked:'— Not checked',not_echoed:'— Provider did not echo this field'};
@@ -10,10 +11,11 @@ export function executionRows(event){
  });
  return (event.fields||[]).map(r=>({...r,check:labels[r.status]||'— Not checked',tone:r.status==='match'?'pass':['missing','invalid','mismatch'].includes(r.status)?'fail':'unknown'}));
 }
-export default function SignupExecutionTimeline({evidence}){
+export default function SignupExecutionTimeline({evidence,exportBase}){
  const events=Array.isArray(evidence?.events)?evidence.events:[];
  const sessions=[...new Set(events.map(e=>e.sessionId))].reverse();
  return <section className="signup-execution-timeline" aria-label="Linked signup handoff evidence">
+  <SignupProviderFailures report={evidence?.failureReport} exportBase={exportBase}/>
   <h5>Follow the same signup through each handoff</h5>
   <p>Green checks prove only the named check. Prepared inputs are not delivery proof. A provider may not echo every field. Secrets stay hidden.</p>
   {evidence?.coverage==='unavailable'?<p role="status">Saved evidence could not be read. Any temporary rows are labelled below.</p>:null}
