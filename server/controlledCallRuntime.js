@@ -250,7 +250,8 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     if (row.revision >= 80) throw rejectedTurn('controlled_turn_limit',{context,call,history:h,timestamp:broker.final.timestamp,row});
     const proof=turnEvidence.anchor(h),last=row.lastTurn;
     const refinement=proof&&last?.version===1&&last.id===proof.id&&proof.answerEndAt>=last.answerEndAt
-      &&turnEvidence.extendsAnswer(last.input,latest.content)&&last.field!=='permission'&&last.refinements<8;
+      &&turnEvidence.extendsAnswer(last.input,latest.content)&&last.field!=='permission'&&last.refinements<8
+      &&(sameSpokenQuestion(last.question,answerPair(h).question?.content)||last.field==='requestType'&&turnEvidence.extendsAnswer(last.question,answerPair(h).question?.content));
     if (row.pending && !refinement&&!sameSpokenQuestion(answerPair(h).question?.content, row.pending.text)) throw rejectedTurn('controlled_answer_question_mismatch',{context,call,history:h,timestamp:broker.final.timestamp,row});
     const before = structuredClone(row.fields), callbackBefore = row.callbackConfirmed === true, pendingBefore=row.pending;
     const restoreKeys=['fields','callbackConfirmed','pricingDone','additionsDone','attempts','fixtureFlow','unresolvedField'];
@@ -326,7 +327,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       changedFields, clarificationCount:row.attempts[field]||0, recordedAt:new Date().toISOString()};
     row.audit.push({input: text, before, fields: structuredClone(row.fields), revision: row.revision, reason,
       expectedText: output?.text || null, confidence: 'not_measured', permissionProof: shouldSend ? 'provider_history_and_stop' : null, decision});
-    if(proof&&!shouldSend&&row.phase==='intake')row.lastTurn={version:1,...proof,input:text,field:field||'requestType',before:snapshot,revision:row.revision,refinements:refinement?last.refinements+1:0};
+    if(proof&&!shouldSend&&row.phase==='intake')row.lastTurn={version:1,...proof,input:text,question:answerPair(h).question?.content||null,field:field||'requestType',before:snapshot,revision:row.revision,refinements:refinement?last.refinements+1:0};
     // A final version can update the draft after the next question started.
     // Keep that already-spoken pending question instead of asking it twice.
     const alreadySpoken=refinement&&pendingBefore&&output?.field===pendingBefore.field&&!['permission','closed'].includes(output.field)

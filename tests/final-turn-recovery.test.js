@@ -120,3 +120,10 @@ test('silent waiting cannot be forged or recovered after call authority changes'
  await assert.rejects(runtime.recoverPending({error,prisma:f.stub.db,readContext:f.readContext,env:f.env}),/controlled_authority_changed/);
  assert.equal(f.stub.rows.has(runtime.keyFor(f.call.id)),false);assert.equal(f.posts.length,0);
 });
+
+test('an unrelated question with reused provider timestamps cannot refine the earlier job answer',async()=>{
+ const f=fixture();opening(f);await f.input('I need a ceiling fan installed.');
+ f.rows[0].message='What is your name?';
+ await assert.rejects(refine(f,'Please use the existing fixture.'),/controlled_answer_question_mismatch/);
+ assert.equal(f.stub.rows.get(runtime.keyFor(f.call.id)).data.revision,1);assert.equal(f.posts.length,0);
+});
