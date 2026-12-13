@@ -256,10 +256,10 @@
     "server/testoneRequestRecord.js": "715047136046307fde5f8c84f793036ebce70e066dce0cf570cd4f2515603cc3",
     "server/testonePermissionHistory.js": "03e6863e2d678bbb7a47396b1aaf2c3e3864cc50002c8a69134b8f4e0291673b",
     "server/testoneIntakeRecovery.js": "5df5771ba2bdf05c9bf6e22b48e2177be5cdea2ad2a6928a78899ca5981e1511",
-    "server/postCallIntakeReport.js": "9091b788ec400e3ed9c5eed5ac28c42aa06aad62b7867fb11cfcab6dd9b7e2f6",
-    "server/callConversationAudit.js": "05e9525f731d0d5dc9d1b3114e57dfce333c3aa9dcd281d09f8ac47507a062ef",
+    "server/postCallIntakeReport.js": "f7f1f7c7f105cecc800c3c4e6aa54c4424efc44f0b4a13144e89768eb11c48dc",
+    "server/callConversationAudit.js": "a8b04c81e187d84312ce89edad489c3ef33955d1c66efe3eae95882390bbffde",
     "server/vapiToolCalls.js": "0be8d79855af5f6b7c8bc568a673e278557df8804a8b16761c57bf28e5549852",
-    "server/callAuditPdf.js": "ddc8c11774a8b8f0bb57c29302bd0e4d7659e2c6856599ac53dab8ccb7639606",
+    "server/callAuditPdf.js": "447257dba9102190374eecf597244bd71e91d14ed1b7157c85997bb2dda39caf",
     "server/callAuditTelegram.js": "0fc55383015d77b4ee6e5fe108333e349087521e5d5c910c54978bd8c6f9098c",
     "server/telegramOutbox.js": "27b04bcf445fedff1426fa0659f17a981d59e8824d46ce43831dfac10bf5122a",
     "server/telegramOutboxRepository.js": "e8c6634cd69c35e8a8b84bb36092caf1d793bee5ecae7c5c94000b49b4bdeb5e",
@@ -267,11 +267,12 @@
     "server/callAuditVerification.js": "c9962a90c88cf5cdd0dc459894faa969d4e53b9fabb1ed3234f13f9639ff0416",
     "server/callRecordVerification.js": "d25d2a3e9cefbf88e705882dd3c852aa499f35c05dc180c63b7f44bf0d58ff10",
     "scripts/verify-saved-call-record.js": "ad7bcfec67d03450ba82ad24c333cd199e3e202b5c535f84dc8246805ccebfb8",
-    "server/controlledCallRuntime.js": "dc5e8e46a60aedb434751d1a2e1c281f2aa10bd1a25d7dee3ecb08bfa3ec84d3",
+    "server/controlledCallRuntime.js": "f71b6b35e62d6e30496ce577b15c4d9763cf3bb9c234a9aebbe1bcdd0c83b4cd",
     "server/controlledConversationPolicy.js": "7e624912dcc44962bbb36970595b632987ba95b6047a24132f31e98f70c4c6f9",
-    "server/controlledVoiceRoutes.js": "8a664dbae4c0101ec952b1c51555b04315231946605825754aed327aa734ab2c",
-    "server/callDecisionTracker.js": "e24b2e48ec19a9488d5ec17d8f395c933d4180c22a4871986a718e533396e831",
-    "server/spokenQuestionMatch.js": "23d8b96d6f7566d7d2b09a8059d6d29a2ab36e506fd8041c35ba799b52c9488d"
+    "server/controlledVoiceRoutes.js": "3dae93c818118cd1072a9a61745df75afc8e6effb18e4588f90dd5204649c63b",
+    "server/callDecisionTracker.js": "e3431b3fd4500b8267604063a9d804a9efb39fb46ee10a47f24cfd609cfb481b",
+    "server/spokenQuestionMatch.js": "23d8b96d6f7566d7d2b09a8059d6d29a2ab36e506fd8041c35ba799b52c9488d",
+    "server/callEventTimeline.js": "f444e778947b90fcb20dcf1e193f6ccd3073f4a004c88221aa19dbcb800fe91c"
   },
   "scope": "Actual combined runtime, not reconstructed historical code. Synthetic CI only. No release, activation or production correction authorized.",
   "signupReceiptHardeningContinuation": {
@@ -466,5 +467,20 @@
       "server/spokenQuestionMatch.js"
     ],
     "scope": "Candidate shared assistant-question comparison permits only cosmetic punctuation, case and whitespace differences. Preserve raw transcripts, exact word order, numeric notation, caller answers, question/answer timing, completion/interruption evidence, fresh consent, caller/tenant identity and no-resend rules. Dash-free fixture acknowledgement templates. Regressions include Call309 and both synthetic SMS submissions; no live call, message, deployment or release approval inferred."
+  },
+  "connectedCallTimelineContinuation": {
+    "baseRelease": "1ea9f339154c541f14b73b0745057f44e8618ad1",
+    "previousRuntimeSha256": {
+      "server/controlledCallRuntime.js": "dc5e8e46a60aedb434751d1a2e1c281f2aa10bd1a25d7dee3ecb08bfa3ec84d3",
+      "server/controlledVoiceRoutes.js": "8a664dbae4c0101ec952b1c51555b04315231946605825754aed327aa734ab2c",
+      "server/callConversationAudit.js": "05e9525f731d0d5dc9d1b3114e57dfce333c3aa9dcd281d09f8ac47507a062ef",
+      "server/callDecisionTracker.js": "e24b2e48ec19a9488d5ec17d8f395c933d4180c22a4871986a718e533396e831",
+      "server/callAuditPdf.js": "ddc8c11774a8b8f0bb57c29302bd0e4d7659e2c6856599ac53dab8ccb7639606",
+      "server/postCallIntakeReport.js": "9091b788ec400e3ed9c5eed5ac28c42aa06aad62b7867fb11cfcab6dd9b7e2f6"
+    },
+    "addedFiles": [
+      "server/callEventTimeline.js"
+    ],
+    "scope": "Connected question/answer/recorded-decision/save/next-step/delivery projection, private bounded runtime guard rejection captures, ELI10 one-page PDF with existing protected full-record link, and one companion TXT for future controlled call reports. Preserves original transcripts, auth/scope, intake validation, consent, dispatch, retries and historical no-backfill fences. Rejections are evidence only; missing data and audio remain explicitly unverified. Candidate bytes need exact-head sealed CI; no deployment or live messaging proof."
   }
 }

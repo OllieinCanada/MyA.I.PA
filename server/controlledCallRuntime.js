@@ -14,6 +14,23 @@ const keyFor = id => 'controlled-call:v1:' + hash(id);
 const eventKey = id => 'controlled-events:v1:' + hash(id);
 const binding = call => hash([call.id, call.assistantId, call.phoneNumberId, call.customer?.number]);
 const fail = code => Object.assign(new Error(code), {code});
+// Only this module can associate a verified runtime rejection with an Error.
+// Provider/model fields and arbitrary exceptions cannot forge audit authority.
+const rejectedTurns = new WeakMap();
+function rejectedTurn(code, {context, call, history, timestamp, row}) {
+  const error=fail(code),revision=Number.isSafeInteger(row?.revision)?row.revision:null;
+  const rejection={version:1,code,stage:'before_intake_write',revision,
+    expectedField:row?.pending?.field||null,expectedQuestion:row?.pending?.text||null,
+    expectedQuestionSource:row?'runtime_guard':'not_available',
+    timestampSource:Number.isSafeInteger(timestamp)?'provider_event':'server_received',
+    providerTimestamp:Number.isSafeInteger(timestamp)?timestamp:null};
+  const id='controlled-rejected-'+hash([code,words(history),revision]).slice(0,32);
+  rejectedTurns.set(error,{context,rejection,message:{call,timestamp:Number.isSafeInteger(timestamp)?timestamp:Date.now(),
+    artifact:{messages:history},controllerExchange:true,
+    toolCallList:[{id,name:'manage_controlled_request',parameters:{action:'inspect',expectedRevision:revision||0}}]}});
+  return error;
+}
+const rejectionEvidence = error => rejectedTurns.get(error)||null;
 const YES = text => acceptsConfirmation(text, 'Should I send this request to the team now?');
 const NO = text => /^(?:no(?:[, ]+(?:thanks|thank you))?|nope|not now|do not|don't|cancel|stop)[.!\s]*$/i.test(text);
 const UNKNOWN = text => /^(?:hi|hello|hey|yes|yeah|okay|ok|wait|hold on|um|uh|what|not sure|i don['’]?t know)[.!?\s]*$/i.test(text);
@@ -209,7 +226,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     broker = (await prisma.runtimeStore.findUnique({where: {key: eventKey(call.id)}}))?.data;
     const candidate = broker?.history && hash(words(broker.history)) === hash(words(incoming)) ? broker.history : incoming;
     if (broker?.scope === authority(context, call) && corroborated(broker,candidate) && fresh(broker.final.timestamp)) break;
-    if (Date.now() >= end) throw fail('controlled_final_transcript_pending');
+    if (Date.now() >= end) throw rejectedTurn('controlled_final_transcript_pending', {context,call,history:incoming,timestamp:body.timestamp});
     await new Promise(resolve => setTimeout(resolve, 30));
   } while (true);
   const h = broker.history && hash(words(broker.history)) === hash(words(incoming)) ? broker.history : incoming;
@@ -220,10 +237,10 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       revision: 0, expiresAt: Date.now() + 2 * 3600000, fields: {}, operations: [], attempts: {}, audit: [], phase: 'intake'};
     if (row.scope !== authority(context, call) || row.expiresAt < Date.now()) throw fail('controlled_scope_changed');
     if (row.operations.includes(operation)) return {duplicate: true, text: '', row};
-    if (row.phase === 'sending') throw fail('controlled_submission_requires_inspection');
+    if (row.phase === 'sending') throw rejectedTurn('controlled_submission_requires_inspection',{context,call,history:h,timestamp:broker.final.timestamp,row});
     if (row.phase === 'closed') return {duplicate: true, text: '', row};
-    if (row.revision >= 80) throw fail('controlled_turn_limit');
-    if (row.pending && !sameSpokenQuestion(answerPair(h).question?.content, row.pending.text)) throw fail('controlled_answer_question_mismatch');
+    if (row.revision >= 80) throw rejectedTurn('controlled_turn_limit',{context,call,history:h,timestamp:broker.final.timestamp,row});
+    if (row.pending && !sameSpokenQuestion(answerPair(h).question?.content, row.pending.text)) throw rejectedTurn('controlled_answer_question_mismatch',{context,call,history:h,timestamp:broker.final.timestamp,row});
     const before = structuredClone(row.fields), callbackBefore = row.callbackConfirmed === true,
       text = latest.content.trim(), field = row.pending?.field;
     let output, shouldSend = false, endCall = false, reason = 'next_missing_fact', decisionRule = null;
@@ -345,4 +362,4 @@ async function notificationResultFor({prisma,call,businessId}) {
   return {name:row.summaryToolName, toolCallId:'controlled-'+hash([call.id,row.revision]).slice(0,40), source:'controlled_runtime',
     ...require('./callNotificationEvidence').parseToolResult(row.receipt || {status:'unknown',requiresReconciliation:true})};
 }
-module.exports = {keyFor, eventKey, authority, observe, history, work, extract, prices, money, run, hasSession, preparedArguments, completion, cleanupExpired, notificationResultFor};
+module.exports = {keyFor, eventKey, authority, observe, history, work, extract, prices, money, run, hasSession, preparedArguments, completion, cleanupExpired, notificationResultFor,rejectionEvidence};

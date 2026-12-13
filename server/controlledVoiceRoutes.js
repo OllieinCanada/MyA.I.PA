@@ -33,6 +33,12 @@ function registerControlledVoice({app, authenticate, prisma, readContext, suppre
       const code = /^controlled_|^notification_/.test(error.code || '') ? error.code : 'controlled_runtime_unavailable';
       const diagnosticCode = /^(?:controlled_[a-z_]{1,100}|notification_[a-z_]{1,100}|VAPI_BUSINESS_ROUTE_[A-Z_]{1,100})$/.test(error.code || '') ? error.code : 'controlled_runtime_unavailable';
       const callId = req.body?.call?.id;
+      const trace=runtime.rejectionEvidence(error);
+      if(trace&&!submission){
+        try{await captureExchange({prisma,authenticated:true,context:trace.context,businessId:trace.context.businessId,
+          message:trace.message,results:[],failure:{code:trace.rejection.code},
+          rejection:{...trace.rejection,httpStatus:409,dispatchInvoked:false}});}catch{/* Reporting never changes the rejection or retries a send. */}
+      }
       try { logFailure({code:diagnosticCode,
         callReference:typeof callId === 'string' && callId.length <= 180 ? require('node:crypto').createHash('sha256').update(callId).digest('hex') : null,
         assistantIdPresent:typeof req.body?.call?.assistantId === 'string',

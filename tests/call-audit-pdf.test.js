@@ -30,6 +30,38 @@ function fixture({clean=false}={}){
 const accepted=async(_url,request)=>({ok:true,status:200,json:async()=>({ok:true,result:{message_id:92,chat:{id:'synthetic-chat'},...(request.body.has('document')?{document:{file_id:'synthetic-file'}}:{})}})});
 const isPdf=request=>request.body.has('document')&&request.body.get('document').name.endsWith('.pdf');
 const options=f=>({token:'synthetic-token',chatId:'synthetic-chat',now:f.now+1000});
+function connectedDemo(scenario){
+ const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'telegram-connected-'));
+ try{
+  const run=require('node:child_process').spawnSync(process.execPath,['scripts/replay-controlled-voice.js','--scenario='+scenario,'--out='+dir],{cwd:path.resolve(__dirname,'..'),encoding:'utf8',timeout:15000});
+  assert.equal(run.status,0,run.stderr);return JSON.parse(fs.readFileSync(path.join(dir,'full-record.json'))).audit;
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+}
+test('connected rejection PDF and full transcript record are separately attached once through the real outbox serializer',async()=>{
+ const f=fixture(),a=connectedDemo('timeline-rejection');
+ f.call.externalId=a.call.providerCallId;f.call.endedReason=a.call.endedReason;f.call.status='FAILED';f.call.toolCallSummary.intakeReport.audit=a;
+ const queued=await reports.queueReportAlert(f.args());assert.equal(queued.pendingIds.length,3);
+ const sent=[];
+ await processTelegramOutboxDb(f.db,{...options(f),fetchImpl:async(url,request)=>{
+  if(url.endsWith('/sendDocument')){
+   const document=request.body.get('document'),body=Buffer.from(await document.arrayBuffer()).toString();sent.push(document.name);
+   if(isPdf(request)){assert.match(body,/CONNECTED TIMELINE/);assert.match(body,/Expected:/);assert.match(body,/Not attempted/);assert.match(body,/\/Subtype \/Link/);}
+   else{assert.match(body,/Connected event timeline/);assert.match(body,/controlled_answer_question_mismatch/);assert.match(body,/"text": "No\."/);assert.match(body,/"requestType": "installation"/);assert.match(body,/Original input histories/);}
+  }return accepted(url,request);
+ }});
+ assert.deepEqual(sent.sort(),['call-11-issue.pdf','call-11-record.txt']);
+ const timeline=require('../server/callEventTimeline').project(audit.exportAudit(f.call));
+ assert.equal(timeline.delivery.telegram.pdf.documentAcknowledged,true);assert.equal(timeline.delivery.telegram.record.documentAcknowledged,true);
+ await reports.queueReportAlert(f.args());assert.equal(f.rows.size,3);
+});
+test('a clean future controlled call also queues the connected PDF and its full record, without backfilling old markers',async()=>{
+ const f=fixture({clean:true}),a=connectedDemo('timeline-success');
+ f.call.externalId=a.call.providerCallId;f.call.status='COMPLETED';f.call.endedReason='customer-ended-call';f.call.toolCallSummary.intakeReport.audit=a;
+ assert.equal(audit.exportAudit(f.call).findings.filter(f=>f.status!=='pass').length,0);
+ await reports.queueReportAlert(f.args());assert.equal(f.rows.size,3);
+ f.rows.clear();delete f.call.toolCallSummary.intakeReport.telegram.record;
+ await reports.queueReportAlert(f.args());assert.equal(f.rows.size,0);
+});
 test('a problem queues metadata, one PDF and a full record; replay cannot duplicate them',async()=>{
  const f=fixture(),first=await reports.queueReportAlert(f.args());assert.equal(f.rows.size,3);assert.equal(first.pendingIds.length,3);assert.equal(f.call.toolCallSummary.intakeReport.telegram.pdf.deliveryState,'pending');
  f.rows.clear();await reports.queueReportAlert(f.args());assert.equal(f.rows.size,0);
@@ -158,7 +190,8 @@ test('the one-page brief quotes the caller and both permission questions with ti
 });
 test('all permitted input sizes stay on a single valid page with a bounded body and no executable PDF content',()=>{
  const f=fixture(),file=audit.exportAudit(f.call);file.findings=Array.from({length:320},(_,i)=>({code:'FLAG_'+i,status:i%2?'review':'fail',why:'a '.repeat(10000),evidence:[]}));
- const buffer=pdf.renderPdf(file),s=buffer.toString();assert.ok(buffer.length<20000);assert.equal((s.match(/\/Type \/Page\b/g)||[]).length,1);assert.match(s,/\/Count 1/);assert.ok(!/\/JavaScript|\/OpenAction|\/Launch|\/URI/.test(s));
+ const buffer=pdf.renderPdf(file),s=buffer.toString();assert.ok(buffer.length<20000);assert.equal((s.match(/\/Type \/Page\b/g)||[]).length,1);assert.match(s,/\/Count 1/);assert.ok(!/\/JavaScript|\/OpenAction|\/Launch/.test(s));
+ assert.match(s,/\/URI \(https:\/\/api\.myaipa\.ca\/api\/admin\/calls\/11\/audit\?format=markdown\)/);
  const offset=Number(s.match(/startxref\n(\d+)/)[1]);assert.equal(buffer.subarray(offset,offset+4).toString(),'xref');
 });
 test('uncertainty distinguishes recorded counters from speech confidence and a reviewed rule breach',()=>{

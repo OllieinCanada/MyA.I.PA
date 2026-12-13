@@ -2,12 +2,14 @@
 
 Every saved end-of-call report includes a conversation audit. Call details show
 its findings and provide authenticated JSON, Markdown and one-page PDF downloads.
-The configured Telegram channel gets the report-ready alert. When evidence shows
-a failure, a review item or missing evidence, it also gets a downloadable **one-page
-PDF**. The PDF uses simple language: what worked and why, the two most useful
-problems, the relevant caller words/tool fields, saved values, text outcomes and
-the next diagnostic check. It distinguishes a confirmed problem from a review
-item or an unknown outcome. Full records remain in the protected JSON/Markdown.
+The configured Telegram channel gets the report-ready alert. Future controlled
+calls also get a downloadable **one-page PDF and companion full-record TXT**,
+including calls whose recorded steps passed. Other calls get these attachments
+when evidence shows a failure, review item or missing evidence. The PDF connects
+the question, caller answer, acceptance/rejection and recorded rule, saved values,
+next step and separate delivery outcomes. It shows the two most useful steps;
+the TXT and protected JSON/Markdown retain all available steps and exchanges.
+It distinguishes a confirmed problem from a review item or an unknown outcome.
 The attachment deliberately includes only a small diagnostic excerpt; email and
 phone numbers and credentials are hidden. Other transcript details may still be
 private, so send only to the existing configured owner operations chat.
@@ -57,11 +59,25 @@ Add `--pdf-output call-11-issue.pdf` to generate the same one-page brief offline
 The PDF is a fixed single Letter page with bounded 10-point-or-larger body text.
 Long records show a count of additional flags and point to the full audit. It
 uses standard embedded PDF text commands, with no browser, extra dependency,
-JavaScript, external links, model request or network call to render it.
+JavaScript, model request or network call to render it. Its only clickable link
+is the existing authenticated exact-call record endpoint. Customer downloads
+link to the customer route; operations reports link to the admin route. Signing
+in and the existing tenant authorization are still required.
+
+For synthetic success and rejection examples, use the existing loopback replay:
+
+```sh
+npm run rehearse:controlled-voice -- --scenario=timeline-rejection --out=/tmp/call-timeline-rejection
+npm run rehearse:controlled-voice -- --scenario=timeline-success --out=/tmp/call-timeline-success
+```
+
+Each writes `call-check.pdf`, `full-record.txt` and `full-record.json`, clearly
+marked as examples. No real call, SMS or Telegram transmission is made. Keep the
+PDF and TXT beside one another so the example's relative record link works.
 
 ## Telegram PDF delivery
 
-Live end-of-call ingestion queues the normal alert and conditional PDF atomically
+Live end-of-call ingestion queues the normal alert and selected attachments atomically
 with permanent Call markers. It starts a background drain of only those new
 outbox IDs, without waiting for the minute timer or delaying the saved call on a
 Telegram network request. The existing scheduled outbox remains the recovery
@@ -104,6 +120,11 @@ already verified route context where available. It has a separate advisory lock,
 the tool response or retry authority. Wire-format refusals stay ahead of tenant
 routing; if no capture scope was proven, later reports flag the missing input.
 Unexpected handler failures retain an unknown outcome rather than fake success.
+Four known pre-write controller guards additionally capture their verified
+question/answer, rejection code, expected question and unchanged runtime snapshot
+when available. This capture does not save the answer, retry, dispatch a text or
+change the error response. Unverified authority and arbitrary exceptions cannot
+create this rejection evidence. If capture fails, the report still says unknown.
 
 The per-call journal holds at most 320 exchanges and 1 MiB, expires after 24 hours,
 and is copied into the Call report at ingestion. Event/string/depth limits and
@@ -119,9 +140,23 @@ This collection code does not merge/deploy its PR, publish an assistant, initiat
 a live call/message or repair a conversation automatically. Speech behavior and
 carrier delivery remain separate verification steps.
 
-### Uncertainty in the one-page PDF
+### Connected timeline and uncertainty
 
-The brief now reserves five lines for recognition-confidence availability, the
+`eventTimeline` connects retained original input histories to matching controller
+decisions and independently observed saved revisions. A later transcript answer
+without a matching backend attempt stays unlinked/unknown. A selected next line
+is labelled planned until the matching subsequent agent transcript is present;
+transcript words are not proof of audible playback. Reasons are recorded rules
+and fixed guard explanations, not reconstructed private model reasoning.
+
+The connected PDF shows a success beside the last blocked, unclear or unlinked
+step, including the expected question when a mismatch was rejected. Owner and
+caller SMS acceptance, carrier delivery and Telegram document acknowledgements
+remain separate. A PDF cannot include its own future Telegram receipt; inspect
+the current download or Calls for that later outcome. Existing alert markers
+prevent attachment backfills and duplicate sends for old calls.
+
+For calls without a connected controller trace, the legacy brief reserves lines for recognition-confidence availability, the
 uncertainty found by recorded rules, the latest recorded clarification counters
 and pause state, a conservative rule-check verdict, and the expected bounded
 clarification behaviour. Numeric speech confidence is not retained by this audit
@@ -133,5 +168,6 @@ review; absence of flags does not verify a complete clarification sequence.
 
 To preserve one page at readable type sizes, the brief displays the two strongest
 issues, with the remaining count and full evidence in the existing audit download.
-This reporting change does not enforce new conversation behaviour, change alert
-selection, or replay messages.
+This reporting change does not enforce new conversation behaviour or replay
+messages. Recognition confidence is not recorded by this audit; no numeric score
+is manufactured in either layout. Truncation and retention expiry remain visible.

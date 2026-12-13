@@ -41,7 +41,7 @@ test('legacy transcripts and an unknown rule never receive a reconstructed expla
 });
 test('the sample is one readable page with excerpts and a companion record containing every retained step',()=>{
  const b=bytes.toString('latin1');assert.equal((b.match(/\/Type \/Page\b/g)||[]).length,1);
- for(const s of ['EXAMPLE ONLY','STEP TRACKER','STAYED:','MOVED:','Heard:','Saved:','Why:','WHAT WE KNOW AND WHAT IS MISSING'])assert.ok(b.includes(s),s);
+ for(const s of ['EXAMPLE ONLY','CONNECTED TIMELINE','WAITED','SAVED','Asked:','Answer:','Saved:','Why:','Next:','WHAT WE KNOW AND WHAT IS MISSING'])assert.ok(b.includes(s),s);
  assert.doesNotMatch(b,/callbackNumber|preferredStartDate|nextField/);
  const record=fs.readFileSync(path.join(folder,'full-record.txt'),'utf8');assert.match(record,/Step-by-step decision tracker/);
  assert.match(record,/callback_assent_accepted/);assert.match(record,/Yes, you may/);
