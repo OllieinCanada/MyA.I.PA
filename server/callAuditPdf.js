@@ -265,7 +265,10 @@ function renderConnectedPdf(file,timeline,audience){
  dy=wrap('Owner text: '+timeline.delivery.owner.label,dy,2);
  dy=wrap('Caller text: '+timeline.delivery.customer.label,dy,2);
  const docs=timeline.delivery.telegram;
- dy=wrap('Telegram PDF / full record: '+(docs.pdf.documentAcknowledged&&docs.record.documentAcknowledged?'both acknowledged; opening is not proven.':docs.pdf.state==='pending'||docs.record.state==='pending'?'queued; acceptance is not yet proven.':'check their separate attachment receipts in Calls.'),dy,2);
+ for(const [kind,label]of [['pdf','Telegram PDF'],['record','Telegram full record']]){
+  const doc=docs[kind],outcome=doc.documentAcknowledged?'acknowledged; opening is not proven.':doc.state==='pending'?'queued; acceptance is not yet proven.':doc.state==='attempting'?'being sent; acceptance is not yet proven.':'unconfirmed; check its receipt in Calls.';
+  dy=wrap(label+': '+outcome,dy,1);
+ }
  const evidenceY=Math.min(dy-8,133);heading('WHAT WE KNOW AND WHAT IS MISSING',evidenceY);
  wrap(`${selected.length}/${timeline.turns.length} steps shown; ${timeline.coverage.unlinkedAnswers} unlinked, ${timeline.coverage.missingReasons||0} reasons missing; no decisions were guessed.`,evidenceY-22,1,10);
  wrap('Words are from transcripts. Audio was not independently reviewed. Save times are observations.',evidenceY-36,2,10);

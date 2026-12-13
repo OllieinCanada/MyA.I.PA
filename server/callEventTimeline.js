@@ -38,7 +38,8 @@ function delivery(file,steps,rows){
   if(state==='delivered'&&n.receiptStatus!=='delivered')state='unconfirmed';
   if(['unconfirmed','pending'].includes(state)&&value?.sent===true&&/^(?:SM|MM)[a-f0-9]{32}$/i.test(value.messageId||'')){state='accepted';source='recorded_backend_send_result';}
   if(state==='unconfirmed'&&notAttempted){state='not_attempted';source='verified_controller_stop_before_submission';}
-  legs[leg]={state,source,label:({delivered:'Delivered: carrier receipt confirms it.',failed:'Failed: inspect the send result or carrier error.',accepted:'Accepted by messaging provider; delivery not yet proven.',pending:'Delivery is pending.',not_attempted:'Not attempted: the call stopped before submission.',not_submitted:'No submission recorded for this recipient.',disabled:'Disabled by policy.',needs_number:'A confirmed number is missing.',unconfirmed:'Unknown: matching send or delivery evidence is missing.'})[state],
+  const error=/^[a-z0-9_-]{1,80}$/i.test(String(n?.errorCode||''))?String(n.errorCode):null;
+  legs[leg]={state,source,label:({delivered:'Delivered: carrier receipt confirms it.',failed:error?'Failed: reported error '+error+'. See the full record.':'Failed: no detailed error code was retained.',accepted:'Accepted by messaging provider; delivery not yet proven.',pending:'Delivery is pending.',not_attempted:'Not attempted: the call stopped before submission.',not_submitted:'No submission recorded for this recipient.',disabled:'Disabled by policy.',needs_number:'A confirmed number is missing.',unconfirmed:'Unknown: matching send or delivery evidence is missing.'})[state],
    receiptStatus:n?.receiptStatus||null,errorCode:n?.errorCode||null,receiptAt:n?.receiptAt||null};
  }
  const documents={};

@@ -59,8 +59,11 @@ test('receipt evidence keeps provider acceptance, delivery failure and attachmen
  const f=structuredClone(successful);f.notifications={owner:{state:'delivered',receiptStatus:'delivered'},customer:{state:'failed',receiptStatus:'undelivered',errorCode:'30003'}};
  f.reportDelivery={pdf:{state:'accepted',documentAcknowledged:true,providerMessageId:123},record:{state:'accepted',documentAcknowledged:false,providerMessageId:124}};
  const t=timeline.project(f);assert.equal(t.delivery.owner.state,'delivered');assert.equal(t.delivery.customer.state,'failed');
+ assert.match(t.delivery.customer.label,/reported error 30003/);
  assert.equal(t.delivery.telegram.pdf.state,'accepted');assert.equal(t.delivery.telegram.record.state,'unconfirmed');
  assert.match(t.delivery.telegram.pdf.label,/opening is not proven/);
+ const body=pdf.renderPdf(f).toString();assert.match(body,/Caller text: Failed: reported error 30003/);
+ assert.match(body,/Telegram PDF: acknowledged/);assert.match(body,/Telegram full record: unconfirmed/);
 });
 test('the readable one-page report has a safe full-record link, expected/actual quotes and no hidden executable action',()=>{
  const s=fs.readFileSync(path.join(folder,'timeline-rejection/call-check.pdf'),'latin1');
