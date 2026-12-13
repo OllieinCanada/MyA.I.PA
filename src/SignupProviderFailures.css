@@ -1,0 +1,10 @@
+.signup-provider-failures{background:#f6f9fc;border:1px solid #b9cadb;border-radius:12px;padding:16px;margin:16px 0;color:#182e46;min-width:0}
+.signup-provider-failures h5,.signup-provider-failures h6{font-size:17px;margin:12px 0}
+.signup-provider-failures p,.signup-provider-failures li,.signup-provider-failures dl,.signup-provider-failures summary{font-size:16px;line-height:1.5}
+.signup-provider-failures details{margin:12px 0;padding:12px;border:1px solid #b9cadb;border-radius:8px;background:#fff;min-width:0}
+.signup-provider-failures summary{font-weight:700;cursor:pointer}
+.signup-provider-failures dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px}
+.signup-provider-failures dt{font-weight:700}.signup-provider-failures dd{margin:3px 0 0}
+.signup-provider-failures :is(dd,code,p,summary){overflow-wrap:anywhere;word-break:normal}
+.signup-error-downloads{display:flex;gap:10px;flex-wrap:wrap}.signup-error-downloads button{min-height:48px;font-size:16px;padding:10px 16px;background:#173f70;color:white;border-radius:8px;border:0;cursor:pointer}.signup-error-downloads button:disabled{opacity:.65;cursor:wait}
+.myai-admin .signup-provider-failures .signup-error-downloads button{color:#fff!important;background:#173f70!important;font-weight:700}

@@ -38,6 +38,13 @@ async function examples(){
  f.evidence.recordInputs(assistantCtx,compare(assistantReq),{point:'make_prepared'});f.evidence.recordInputs(assistantCtx,compare(assistantReq));
  const assistant=await f.evidence.run(assistantCtx,()=>f.evidence.observedFetch('https://api.vapi.ai/assistant',{method:'POST',body:JSON.stringify({name:'SYNTHETIC PRIVATE BUSINESS',firstMessage:'PRIVATE PROMPT'})},async()=>new Response(JSON.stringify({id:crypto.randomUUID()}),{status:201})));
  f.evidence.responseBody(assistant,await assistant.json());
+ // A sealed example of the real-world organization-conflict response shape.
+ const importCtx=f.context('assistant-import'),importPayload={twilioPhoneNumber:'+12895550123',twilioAccountSid:'AC'+'a'.repeat(32),twilioAuthToken:'b'.repeat(32),assistantId:crypto.randomUUID(),name:'Synthetic phone',smsEnabled:false};
+ const importReq={...f.req,path:ROUTES['assistant-import'],query:{idempotencyKey:f.proof.idempotencyKey,contextHash:f.proof.contextHash,twilioPhoneNumber:importPayload.twilioPhoneNumber,assistantId:importPayload.assistantId}};
+ f.evidence.bindRequest(importReq,{attemptId:f.attemptId,payload:f.payload,traceId:importCtx.traceId,comparison:compare(importReq)});
+ const refused=await f.evidence.run(importCtx,()=>f.evidence.observedFetch('https://api.vapi.ai/phone-number/import/twilio',{method:'POST',body:JSON.stringify(importPayload)},async()=>new Response(JSON.stringify({message:'Phone number +12895550123 already in use by another org.'}),{status:400})));
+ f.evidence.responseBody(refused,await refused.json());
+ f.evidence.recordFailure(importReq,{providerCode:'VAPI_TWILIO_IMPORT_FAILED',providerStatus:400,providerDetail:'Phone number +12895550123 already in use by another org.'});
  // A separate synthetic missing-field example. It never dispatches a provider.
  const missingReq={...f.req,path:ROUTES['assistant-import'],query:{idempotencyKey:f.proof.idempotencyKey,contextHash:f.proof.contextHash,twilioPhoneNumber:'+12895550123'}};
  f.evidence.recordInputs(f.context('assistant-import'),compare(missingReq),{point:'make_error',error:{code:'PROVISIONING_REQUIRED_INPUT_INVALID',message:'Required input assistantId is missing. No provider request was made by this synthetic example.'}});

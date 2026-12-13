@@ -90,9 +90,9 @@
     "server/index.js": "4464231870ae6dd8a59e5993d2d64ea5d12cd26bfd57985aafc791e068ae3098",
     "server/provisioningRequestTrace.js": "4b417465c2ea5898a9b868b95921e0b07f54cd7de593fc72c39d13e7685b3c4a",
     "server/signupFailureDiagnosis.js": "1894fb8efeeccbeb999923d4430944466dd21e23105a358af8e8007b2d1c7f75",
-    "server/signupExecutionEvidence.js": "dc367c0a76623b15cfcca94f609a38445be3e15b23ee65efe58483778b18a25f",
-    "server/signupExecutionCapture.js": "b04bea50ce30760dd8312cf86762a00fdf779d32752ce05f53d29879318d785f",
-    "server/signupExecutionWorkbook.js": "9d2a5d09c0a1b20a7b756ad5e4c168b820d0f8d5c6c17548a67bdf1b70977522",
+    "server/signupExecutionEvidence.js": "341b1f57e0ee5df59fa83e2c68a8d87cf3894f287e949d3d5e40a8c25a8d1ccc",
+    "server/signupExecutionCapture.js": "d08a1cf77fbade1333b45f978c9faa32654272b520d17a9a8fb880c1dc62a25b",
+    "server/signupExecutionWorkbook.js": "f8f891f973ad5ffaa6f139a68fc987f50ee970744c480a2623e7b7b4b39813cf",
     "server/makeExecutionError.js": "44c6d8c18c803b094d07dc05207b169833fe34654e68abdae04893c9eeb9617d",
     "server/signupInputComparison.js": "e85dd5a993fd3b778f45adfbc6938208932590c990e6b6f59dafa068dd27abb5",
     "server/signupProvisioningContext.js": "99b58dcfd7a0f51c8ad5cc4a7c7a6c1e1fffa11e758c7eaf8c3a2bd8d318d617",
@@ -183,7 +183,10 @@
     "server/controlledVoiceRoutes.js": "3dae93c818118cd1072a9a61745df75afc8e6effb18e4588f90dd5204649c63b",
     "server/callDecisionTracker.js": "e3431b3fd4500b8267604063a9d804a9efb39fb46ee10a47f24cfd609cfb481b",
     "server/spokenQuestionMatch.js": "23d8b96d6f7566d7d2b09a8059d6d29a2ab36e506fd8041c35ba799b52c9488d",
-    "server/callEventTimeline.js": "f444e778947b90fcb20dcf1e193f6ccd3073f4a004c88221aa19dbcb800fe91c"
+    "server/callEventTimeline.js": "f444e778947b90fcb20dcf1e193f6ccd3073f4a004c88221aa19dbcb800fe91c",
+    "server/signupProviderFailures.js": "26152b8895ce330e3ccddef5f751d653975e596317dc5a55e92362380f8f61b0",
+    "server/signupProviderFailurePdf.js": "5ebac116b7ba55b41d0f45f9ece0e8d02bba732899f194d42ff1063ae5ad4a7d",
+    "server/signupEvidencePdfDocument.js": "01148e57c8cce31286e39f3bd045411d92f0bc96806703304ca1d0a41e45015e"
   },
   "signupReceiptHardeningContinuation": {
     "baseRelease": "ab5d61a7d7403205a93eb34e146cd74e49635fbe",
@@ -392,5 +395,19 @@
       "server/callEventTimeline.js"
     ],
     "scope": "Connected question/answer/recorded-decision/save/next-step/delivery projection, private bounded runtime guard rejection captures, ELI10 one-page PDF with existing protected full-record link, and one companion TXT for future controlled call reports. Preserves original transcripts, auth/scope, intake validation, consent, dispatch, retries and historical no-backfill fences. Rejections are evidence only; missing data and audio remain explicitly unverified. Candidate bytes need exact-head sealed CI; no deployment or live messaging proof."
+  },
+  "signupProviderErrorReportContinuation": {
+    "baseRelease": "41eaa82ea4468ed9dcba2365ca27bd8545878fec",
+    "previousRuntimeSha256": {
+      "server/signupExecutionEvidence.js": "dc367c0a76623b15cfcca94f609a38445be3e15b23ee65efe58483778b18a25f",
+      "server/signupExecutionCapture.js": "b04bea50ce30760dd8312cf86762a00fdf779d32752ce05f53d29879318d785f",
+      "server/signupExecutionWorkbook.js": "9d2a5d09c0a1b20a7b756ad5e4c168b820d0f8d5c6c17548a67bdf1b70977522"
+    },
+    "addedFiles": [
+      "server/signupProviderFailures.js",
+      "server/signupProviderFailurePdf.js",
+      "server/signupEvidencePdfDocument.js"
+    ],
+    "scope": "Candidate read-only error projection, exact-request correlation, safe variable checks and pattern signatures, authenticated JSON and one-page PDF exports. No provider actions, signup replay, external outreach, replacement purchases or release authorization. These pins require fresh exact-head sealed CI; historical evidence is unchanged."
   }
 }

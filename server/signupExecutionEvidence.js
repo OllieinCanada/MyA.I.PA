@@ -76,7 +76,8 @@ function readEvent(value) {
   httpStatus:Number.isInteger(value.httpStatus)&&value.httpStatus>=100&&value.httpStatus<=599?value.httpStatus:null,
   elapsedMs:Number.isFinite(value.elapsedMs)?Math.max(0,Math.min(3600000,Math.round(value.elapsedMs))):null,
   code:signupDiagnosticError({code:value.code}).code || null,
-  detail:typeof value.detail==='string'?redactDetail(value.detail):null,
+  codeReference:/^[a-f0-9]{12}$/.test(value.codeReference||'')?value.codeReference:null,
+  detail:typeof value.detail==='string'?redactDetail(value.detail,signupDiagnosticError({code:value.code}).code?[]:[value.code]):null,
   outcome:['prepared_not_sent_proof','received_by_backend','dispatch_attempted_not_receipt','response_received','uncertain','make_reported_failure'].includes(value.outcome)?value.outcome:'uncertain',
   ...(comparison?{comparison}:{}),fields:rows,
   extraFields:Number.isSafeInteger(value.extraFields)?Math.max(0,Math.min(1000,value.extraFields)):0,
@@ -124,7 +125,7 @@ function createExecutionEvidence({enabled=()=>false,getSecret=()=>'',getPrisma=(
   const safe=readInputComparison(comparison);if(!safe || safe.stage!==ctx?.stage)return null;
   const diagnostic=signupDiagnosticError(error || {});
   return event(ctx,point,{comparison:safe,makeExecutionId,outcome:point==='backend_received'?'received_by_backend':point==='make_error'?'make_reported_failure':'prepared_not_sent_proof',
-   code:diagnostic.code,detail:error?redactDetail(error.message,ctx.privateValues):null});
+   code:diagnostic.code,codeReference:diagnostic.reference,detail:error?redactDetail(error.message,[...ctx.privateValues,...(!diagnostic.code?[error.code,error.providerCode]:[])]):null});
  }
  function run(ctx,work){return active() && ctx?scope.run(ctx,work):work();}
  function bindRequest(req,{attemptId,payload,traceId,comparison}) {
@@ -137,8 +138,9 @@ function createExecutionEvidence({enabled=()=>false,getSecret=()=>'',getPrisma=(
  function updateRequest(req,comparison){try{return recordInputs(requests.get(req),comparison);}catch{return null;}}
  function recordFailure(req,error){
   try{const ctx=requests.get(req);if(!ctx||failedRequests.has(req))return null;
-   failedRequests.add(req);return event(ctx,'backend_error',{outcome:'uncertain',code:signupDiagnosticError(error).code,
-    detail:redactDetail(error?.providerDetail||error?.message,ctx.privateValues)});
+   const diagnostic=signupDiagnosticError(error);
+   failedRequests.add(req);return event(ctx,'backend_error',{outcome:'uncertain',code:diagnostic.code,codeReference:diagnostic.reference,
+    detail:redactDetail(error?.providerDetail||error?.message,[...ctx.privateValues,...(!diagnostic.code?[error.code,error.providerCode]:[])])});
   }catch{return null;}
  }
  function providerRoute(url,method) {
@@ -162,7 +164,7 @@ function createExecutionEvidence({enabled=()=>false,getSecret=()=>'',getPrisma=(
   try { event(ctx,'provider_request',{requestId,fields:providerFields(stage,body),extraFields:Object.keys(body || {}).filter(k=>!FIELDS[stage].includes(k)).length,outcome:'dispatch_attempted_not_receipt'}); } catch {}
   let response;
   try { response=await fetchImpl(url,options); }
-  catch(error){try{event(ctx,'provider_error',{requestId,outcome:'uncertain',elapsedMs:performance.now()-began,code:signupDiagnosticError(error).code,detail:redactDetail(error.message,privateValues)});}catch{}throw error;}
+  catch(error){try{const diagnostic=signupDiagnosticError(error);event(ctx,'provider_error',{requestId,outcome:'uncertain',elapsedMs:performance.now()-began,code:diagnostic.code,codeReference:diagnostic.reference,detail:redactDetail(error.message,[...privateValues,...(!diagnostic.code?[error.code,error.providerCode]:[])])});}catch{}throw error;}
   try {const providerRequestId=response.headers?.get('x-request-id')||response.headers?.get('twilio-request-id')||null;
    responses.set(response,{ctx,requestId,body,privateValues,began,providerRequestId});event(ctx,'provider_response',{requestId,providerRequestId,httpStatus:response.status,elapsedMs:performance.now()-began,outcome:'response_received'});}catch{}
   return response;
@@ -170,28 +172,31 @@ function createExecutionEvidence({enabled=()=>false,getSecret=()=>'',getPrisma=(
  function responseBody(response,data) {
   try {const state=responses.get(response);if(!state)return;responses.delete(response);
    const {ctx,requestId,body,privateValues,began,providerRequestId}=state;
+   const diagnostic=signupDiagnosticError({code:String(data?.code || ''),httpStatus:response.status});
    event(ctx,'provider_response',{requestId,providerRequestId,httpStatus:response.status,elapsedMs:performance.now()-began,outcome:'response_received',fields:providerFields(ctx.stage,body,data),
-    code:signupDiagnosticError({code:String(data?.code || ''),httpStatus:response.status}).code,
-    detail:response.ok?null:redactDetail(data?.message || data?.error?.message,privateValues)});
+    code:diagnostic.code,codeReference:diagnostic.reference,
+    detail:response.ok?null:redactDetail(data?.message || data?.error?.message,[...privateValues,...(!diagnostic.code?[String(data?.code||'')]:[])])});
   } catch {} // Never consume, replace, retry or change a provider response.
  }
  async function read(attemptId,businessKey) {
-  if(!active())return {enabled:false,events:[],coverage:'disabled'};
+  if(!active())return {enabled:false,events:[],coverage:'disabled',failureReport:require('./signupProviderFailures').buildReport({enabled:false,events:[]},{attemptId})};
   if(!validAttempt(attemptId) || !HASH.test(businessKey || ''))throw Error('EXECUTION_EVIDENCE_IDENTITY_REQUIRED');
   const businessHash=digest('execution-business-v1\0'+businessKey),events=new Map();let durableRead='available';
-  let timer;
+  let timer,hasMore=false;
   try {
    // Bound waiting AND outstanding reads. A timed-out query is not cancelled or
    // retried; its admission slot stays occupied until the original query settles.
    if(reading>=2)throw Error('EVIDENCE_READ_BUSY');
    reading++;
-   const query=Promise.resolve().then(()=>getPrisma().runtimeStore.findMany({where:{key:{startsWith:PREFIX},AND:[{data:{path:['attemptId'],equals:attemptId}},{data:{path:['businessHash'],equals:businessHash}}]},orderBy:{createdAt:'desc'},take:300})).finally(()=>reading--);
+   const query=Promise.resolve().then(()=>getPrisma().runtimeStore.findMany({where:{key:{startsWith:PREFIX},AND:[{data:{path:['attemptId'],equals:attemptId}},{data:{path:['businessHash'],equals:businessHash}}]},orderBy:{createdAt:'desc'},take:301})).finally(()=>reading--);
    const rows=await Promise.race([query,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('EVIDENCE_READ_TIMEOUT')),Math.max(10,Math.min(5000,readTimeoutMs)));})]);
-   for(const row of rows){const safe=readEvent(row.data);if(safe && safe.attemptId===attemptId && safe.businessHash===businessHash)events.set(safe.id,{...safe,persistence:'saved'});}
+   hasMore=rows.length>300;
+   for(const row of rows.slice(0,300)){const safe=readEvent(row.data);if(safe && safe.attemptId===attemptId && safe.businessHash===businessHash)events.set(safe.id,{...safe,persistence:'saved'});}
   } catch {durableRead='unavailable';}finally{clearTimeout(timer);}
   for(const value of memory.values())if(value.attemptId===attemptId && value.businessHash===businessHash && !events.has(value.id))events.set(value.id,{...readEvent(value),persistence:value.persistence});
-  return {enabled:true,events:[...events.values()].sort((a,b)=>a.capturedAt.localeCompare(b.capturedAt)),coverage:durableRead,dropped,
+  const result={enabled:true,events:[...events.values()].sort((a,b)=>a.capturedAt.localeCompare(b.capturedAt)),coverage:durableRead,dropped,hasMore,
    limitation:'A prepared snapshot is not transmission proof. A response proves an HTTP reply, not full setup. Non-echoed provider fields remain unknown. Missing evidence is not a missing-field diagnosis. No automatic retry.'};
+  return {...result,failureReport:require('./signupProviderFailures').buildReport(result,{attemptId})};
  }
  return {active,issue,verify,context,recordInputs,run,bindRequest,updateRequest,recordFailure,runRequest:(req,work)=>run(requests.get(req),work),observedFetch,responseBody,read,flush:()=>Promise.all([...pending])};
 }

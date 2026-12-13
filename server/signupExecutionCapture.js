@@ -44,17 +44,27 @@ function createReportHandler({evidence,prisma,connectionValid,getSigningSecret,p
 function registerRoutes({app,express,rateLimit,requireAdmin,readRecords,evidence,...deps}) {
  const limiter=rateLimit({windowMs:60000,limit:60,standardHeaders:true,legacyHeaders:false,message:{reportOnly:true,code:'EVIDENCE_REPORT_RATE_LIMITED'}});
  app.post(REPORT_ROUTE,limiter,express.text({type:'text/plain',limit:'8kb'}),createReportHandler({evidence,...deps}));
- const readHandler=asWorkbook=>async(req,res)=>{
+ const readHandler=format=>async(req,res)=>{
   res.set('Cache-Control','no-store');
   const id=req.params.attemptId;if(!/^signup_[a-f0-9]{32}$/.test(id || ''))return res.status(400).json({error:'Exact signup required.'});
   try{const records=readRecords().filter(r=>r?.signupAttemptId===id);
    if(records.length!==1)return res.status(404).json({error:'Exact signup unavailable or ambiguous.'});
    const key=require('./signupBusinessIdentity').signupBusinessKey(records[0]);
    const result={readOnly:true,...await evidence.read(id,key)};
-   return res.json(asWorkbook?{readOnly:true,...require('./signupExecutionWorkbook').workbookRows(result)}:result);
+   if(format==='pdf'){
+    res.set('Content-Type','application/pdf');res.set('Content-Disposition',`attachment; filename="${id}-errors.pdf"`);
+    return res.send(require('./signupProviderFailurePdf').render(result.failureReport));
+   }
+   if(format==='json'){
+    res.set('Content-Disposition',`attachment; filename="${id}-errors.json"`);
+    return res.json(result.failureReport);
+   }
+   return res.json(format==='workbook'?{readOnly:true,...require('./signupExecutionWorkbook').workbookRows(result)}:result);
   }catch{return res.status(503).json({readOnly:true,error:'Execution evidence unavailable. No all-clear is implied.'});}
  };
- app.get('/api/admin/signup-tracker/:attemptId/execution-evidence',requireAdmin,readHandler(false));
- app.get('/api/admin/signup-tracker/:attemptId/execution-evidence/workbook',requireAdmin,readHandler(true));
+ app.get('/api/admin/signup-tracker/:attemptId/execution-evidence',requireAdmin,readHandler('events'));
+ app.get('/api/admin/signup-tracker/:attemptId/execution-evidence/workbook',requireAdmin,readHandler('workbook'));
+ app.get('/api/admin/signup-tracker/:attemptId/execution-evidence/errors.json',requireAdmin,readHandler('json'));
+ app.get('/api/admin/signup-tracker/:attemptId/execution-evidence/errors.pdf',requireAdmin,readHandler('pdf'));
 }
 module.exports={REPORT_ROUTE,createReportHandler,registerRoutes};

@@ -48,6 +48,7 @@ proofSources.push('server/signupProvisioningError.js');
 proofSources.push('server/signupFailureDiagnosis.js','src/SignupFailureDiagnosis.js','src/SignupFailureDiagnosis.css');
 proofSources.push('server/signupInputComparison.js','src/SignupInputComparison.js','src/SignupInputComparison.css');
 proofSources.push('server/signupExecutionEvidence.js','server/signupExecutionWorkbook.js','src/SignupExecutionTimeline.js','src/signupInputStatus.js');
+proofSources.push('server/signupProviderFailures.js','server/signupProviderFailurePdf.js','server/signupEvidencePdfDocument.js','src/SignupProviderFailures.js','src/SignupProviderFailures.css');
 proofSources.push('scripts/admin-signup-tracker-preview-entry.js');
 proofSources.push('src/AdminSignupTracker.js','src/useSavedEvidence.js','src/features/admin/savedEvidencePolling.js','src/SavedEvidenceStatus.js','src/SavedEvidenceStatus.css','server/adminSignupTracker.js');
 proofSources.push('src/SignupTrackerCompact.css','src/SignupNowOverview.js','src/SignupNowOverview.css','src/features/admin/signupNowModel.js');
@@ -108,10 +109,14 @@ async function main() {
   await build(); const app = express(); app.use(express.json());
   app.use((req,res,next)=>{const started=Date.now();res.on('finish',()=>{httpTrace.push({method:req.method,path:req.path,status:res.statusCode,elapsedMs:Date.now()-started});if(httpTrace.length>100)httpTrace.shift();});next();});
   let fixtureSaves = 0, audits = 0, requests = 0, base, failReads = false, failSetupReads = false, failLiveReads = false, liveReads = 0;
-  let failStatusReads=false;
+  let failStatusReads=false,failErrorExports=false;
   registerFailureDiagnosisRoutes({app,requireAdmin:(_req,_res,next)=>next(),readRecords:()=>rows,
    ...(syntheticExecution?{executionEvidence:{read:async()=>syntheticExecution}}:{}),
    trace:{recentDiagnosis:()=>sourceDiagnosisProof?[sourceDiagnosis]:[],recentInputs:()=>inputComparisonProof?[{traceId:'22345678-1234-4234-8234-123456789abc',stage:'purchase',capturedAt:new Date().toISOString(),comparison:purchaseInputs}]:[]}});
+  if(syntheticExecution){
+   app.get('/api/admin/signup-tracker/:attemptId/execution-evidence/errors.json',(_req,res)=>failErrorExports?res.status(503).json({error:'Synthetic export unavailable'}):res.set('Cache-Control','no-store').json(syntheticExecution.failureReport));
+   app.get('/api/admin/signup-tracker/:attemptId/execution-evidence/errors.pdf',(_req,res)=>res.type('pdf').set('Cache-Control','no-store').send(require('../server/signupProviderFailurePdf').render(syntheticExecution.failureReport)));
+  }
   const publicStatus=normalizeFeed('render',{page:{url:'https://status.render.com'},status:{indicator:'none'},components:[{id:'fixture-component',name:'Administration',status:'operational'}],incidents:[],scheduled_maintenances:[{id:'fixture-maintenance',name:'Synthetic administration maintenance',status:'scheduled',scheduled_for:'2026-11-18T02:00:00Z',scheduled_until:'2026-11-18T03:00:00Z',components:[{name:'Administration'}],incident_updates:[{created_at:stamp(1),body:'Synthetic provider report only. No application uptime is verified.'}]}]},at);
   registerProviderStatusRoutes({app,requireAdmin:(_req,_res,next)=>next(),prisma:{runtimeStore:{
     findMany:async({where})=>{if(failStatusReads)throw Error('Synthetic outage');return where.key.startsWith===STATUS_PREFIX?[{key:STATUS_PREFIX+'render',data:{...publicStatus,lastGood:publicStatus}}]:[];},
@@ -223,7 +228,20 @@ async function main() {
             assert.match(await linked.innerText(),/Provider did not echo this field/);
             assert.match(await linked.innerText(),/Reported by Make; not independent proof/);
             assert.doesNotMatch(await linked.innerText(),/SYNTHETIC_EXECUTION|synthetic@example|12895550123|PRIVATE PROMPT|PRIVATE BUSINESS/);
-            assert.equal(await linked.getByRole('button').count(),0);
+            const expanded=linked.getByRole('region',{name:'Expanded signup error report'});
+            await expanded.getByText('Vapi says this number is already registered to another Vapi organization.',{exact:true}).waitFor();
+            assert.match(await expanded.innerText(),/spf1_/);
+            assert.match(await expanded.innerText(),/VAPI_TWILIO_IMPORT_FAILED/);
+            assert.match(await expanded.innerText(),/Present does not prove|does not prove the provider accepted|does not mean accepted/);
+            assert.equal(await linked.getByRole('button').count(),2,'Only the two read-only exports are available');
+            failErrorExports=true;await expanded.getByRole('button',{name:'Download full safe error record',exact:true}).click();
+            await expanded.getByRole('alert').waitFor();assert.match(await expanded.innerText(),/another Vapi organization/);failErrorExports=false;
+            const recordDownload=page.waitForEvent('download');await expanded.getByRole('button',{name:'Download full safe error record',exact:true}).click();
+            const record=await recordDownload,recordPath=path.join(output,`provider-error-${width}.json`);await record.saveAs(recordPath);
+            const exported=JSON.parse(fs.readFileSync(recordPath,'utf8'));assert.equal(exported.readOnly,true);assert.match(JSON.stringify(exported),/VAPI_TWILIO_IMPORT_FAILED/);assert.doesNotMatch(JSON.stringify(exported),/SYNTHETIC_EXECUTION|12895550123|PRIVATE PROMPT/);
+            const download=page.waitForEvent('download');await expanded.getByRole('button',{name:'Download one-page PDF',exact:true}).click();
+            const pdf=await download;await pdf.saveAs(path.join(output,`provider-error-${width}.pdf`));
+            await expanded.screenshot({path:path.join(output,`provider-error-${width}.png`),animations:'disabled'});
             await linked.screenshot({path:path.join(output,`execution-evidence-detail-${width}.png`),animations:'disabled'});
             await page.addScriptTag({path:require.resolve('axe-core/axe.min.js')});
             const violations=await page.evaluate(async()=> (await window.axe.run('.signup-execution-timeline',{runOnly:{type:'tag',values:['wcag2a','wcag2aa']}})).violations.map(v=>v.id));

@@ -2,7 +2,7 @@
 // Fixed-schema, redacted rows for the tracker and optional Google Sheets mirror.
 // No credentials, customer labels, network client or automatic sender here.
 const {readEvent,fieldStatus}=require('./signupExecutionEvidence');
-const TABS=['Overview','Make prepared','Backend received','Twilio','Vapi','Errors'];
+const TABS=['Overview','Make prepared','Backend received','Twilio','Vapi','Errors','Error signatures'];
 const HEADERS=['Field','Expected','Observed','Check','Step','Saved','Observed at (UTC)','Run reference'];
 const checks={match:'✓ Matches',missing:'✕ Missing',invalid:'✕ Invalid',mismatch:'✕ Does not match',present:'Present; receipt not proven',not_checked:'— Not checked',not_echoed:'— Not echoed by provider'};
 function workbookRows(input) {
@@ -25,6 +25,11 @@ function workbookRows(input) {
   for(const f of e.comparison?.rows || [])if(['missing','invalid','mismatch'].includes(fieldStatus(f)))g.issues.add(f.label);
   for(const f of e.fields)if(['missing','invalid','mismatch'].includes(f.status))g.issues.add(f.name);groups.set(key,g);}
  for(const g of groups.values())sheets.Overview.push([g.session,g.stage,g.count,g.issues.size?[...g.issues].join(', '):'No captured field issue; completeness not proven']);
+ const failures=require('./signupProviderFailures').buildReport(input);
+ sheets['Error signatures']=[['Signature','Provider','Failed action','Recorded code','HTTP status','Safe explanation','Request ID','Backend request ID','Provider request ID','Evidence ID','Saved','Variables and check results','Captured at']];
+ for(const f of failures.failures)sheets['Error signatures'].push([f.signature,f.provider,f.operation,f.code||'Not captured',f.httpStatus||'Not captured',f.explanation,
+  f.requestId||'Not captured',f.backendRequestId||'Not captured',f.providerRequestId||'Not captured',f.evidenceId,f.persistence,
+  f.inputChecks.map(c=>c.name+': '+c.status).join('; ')||'Not captured',f.capturedAt]);
  return {version:1,syntheticOnly:input?.syntheticOnly===true,liveConnected:input?.liveConnected===true,sheets};
 }
 module.exports={TABS,HEADERS,workbookRows};

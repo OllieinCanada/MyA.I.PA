@@ -19,7 +19,8 @@ test('partial restored HTTP evidence cannot clear live or full recovery predicat
 });
 test('canonical pinned dependencies are exact; corruption refused',()=>{
  const pins=require('../scripts/restored-http-pins.json'),sha=require('../scripts/composite-recovery-fixture').sha;
- assert.equal(pins.reviewedHead,BASE_HEAD);assert.equal(Object.keys(pins.sha256).length,99);
+ assert.equal(pins.reviewedHead,BASE_HEAD);assert.equal(Object.keys(pins.sha256).length,102);
+ for(const file of ['server/signupProviderFailures.js','server/signupProviderFailurePdf.js','server/signupEvidencePdfDocument.js'])assert.ok(pins.sha256[file],'Signup report dependencies must remain source pinned');
  assert.ok(pins.sha256['server/callEventTimeline.js'],'The connected timeline dependency must remain source pinned');
  assert.ok(pins.sha256['server/spokenQuestionMatch.js'],'Speech comparison must remain exact-source pinned');
  assert.ok(pins.sha256['server/callDecisionTracker.js'],'The report decision projection must remain exact-source pinned');
@@ -66,7 +67,7 @@ test('restored HTTP pins reject tampering with every confirmation prompt depende
  // Local canonical-LF contract only; sealed Linux CI verifies raw checkout bytes.
  const read=file=>Buffer.from(fs.readFileSync(path.join(__dirname,'..',file),'utf8').replace(/\r\n/g,'\n'));
  assert.equal(verifyPins(read),true);
- for(const file of ['server/testoneTimingHistory.js','server/confirmationDecisionDiagnostics.js','server/callConfirmation.js','server/signupExecutionEvidence.js','server/signupExecutionCapture.js','server/signupExecutionWorkbook.js','server/makeExecutionError.js','server/provisioningRequestTrace.js','server/signupFailureDiagnosis.js','server/signupInputComparison.js','server/signupProvisioningContext.js','server/callSyncWorkload.js','server/signupSetupJobs.js','server/automaticAssistantConnectionPlan.js','server/automaticCallbackConfirmation.js','server/runtimeIncidentStore.js','server/compositeCallNotifications.js',
+ for(const file of ['server/signupProviderFailures.js','server/signupProviderFailurePdf.js','server/signupEvidencePdfDocument.js','server/testoneTimingHistory.js','server/confirmationDecisionDiagnostics.js','server/callConfirmation.js','server/signupExecutionEvidence.js','server/signupExecutionCapture.js','server/signupExecutionWorkbook.js','server/makeExecutionError.js','server/provisioningRequestTrace.js','server/signupFailureDiagnosis.js','server/signupInputComparison.js','server/signupProvisioningContext.js','server/callSyncWorkload.js','server/signupSetupJobs.js','server/automaticAssistantConnectionPlan.js','server/automaticCallbackConfirmation.js','server/runtimeIncidentStore.js','server/compositeCallNotifications.js',
     'server/serviceIntakePrompt.js','server/confirmationConversationPolicy.js','server/signupAssistantError.js','server/signupProvisioningError.js',
     'server/signupBusinessRegistry.js','server/signupBindingTransaction.js','server/signupSavedDiagnosis.js','server/signupAlerts.js','server/incidentAlerts.js',
     'server/signupConnectionControl.js','server/signupConnectionEvidence.js','server/signupConnectionPreparation.js','server/signupConnectionTransport.js',
