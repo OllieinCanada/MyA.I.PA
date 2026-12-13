@@ -9,7 +9,7 @@ const output=path.resolve('diagnostics/signup-form-observation-phase-b'),publicD
 const sourceFiles=['server/signupFormObservation.js','src/Signup.js','src/features/signup/formObservationClient.js','src/features/signup/signupStartIntent.js','src/IntuitiveLandingPage.js','src/AdminSignupTracker.js','src/SignupTrackerCompact.css','src/SignupNowOverview.js','src/SignupNowOverview.css','src/features/admin/signupNowModel.js','src/useSavedEvidence.js','src/features/admin/savedEvidencePolling.js','scripts/signup-observation-preview-entry.js','scripts/test-signup-form-observation-browser.js'];
 const sourceHashes=()=>Object.fromEntries(sourceFiles.map(file=>[file,require('node:crypto').createHash('sha256').update(fs.readFileSync(path.resolve(file))).digest('hex')]));
 sourceFiles.push('src/AdminDashboard.css');
-sourceFiles.push('src/signupTradeDisplay.js');
+sourceFiles.push('src/signupTradeDisplay.js','src/signupVerificationObservation.js');
 sourceFiles.push('src/SavedEvidenceStatus.js','src/SavedEvidenceStatus.css');
 sourceFiles.push('src/features/signup/signupNavigation.js','src/features/signup/signupNumberState.js','src/features/signup/signupMissingRequirement.js','src/features/signup/SignupNumberBox.js','src/features/signup/SignupSenior.css');
 async function main(){
@@ -202,6 +202,13 @@ async function main(){
   await pricing.getByPlaceholder('Enter price').fill('-7');await wait(async()=> (await row()).fields.find(f=>f.id==='visit_fee').reason==='validation_failed');
   await pricing.getByPlaceholder('Enter price').fill(synthetic.amount);await wait(async()=> (await row()).fields.find(f=>f.id==='visit_fee').validation==='valid');
   await pricing.getByRole('checkbox',{name:'Share minimum service visit fee',exact:true}).uncheck();await wait(async()=> (await row()).fields.find(f=>f.id==='visit_fee').visibleAtObservation==='hidden');assert.equal((await row()).blockers.length,0);
+  // Inert local provider widgets: exercise the real Signup callbacks and HTTP
+  // observations without a real CAPTCHA, signup, text or provider request.
+  await page.evaluate(()=>{
+    window.__verificationFixture={};
+    window.grecaptcha={render:(_el,options)=>{window.__verificationFixture.google=options;return 0;},reset:()=>{}};
+    window.turnstile={render:(_el,options)=>{window.__verificationFixture.cloudflare=options;return 'inert-local';},remove:()=>{}};
+  });
   await pricing.getByRole('button',{name:'Review and confirm',exact:true}).first().click();await page.getByRole('heading',{name:'Final review',exact:true}).waitFor();
   await page.getByRole('button',{name:'Start free trial',exact:true}).first().click();await wait(async()=> (await row()).blockers.some(f=>f.id==='human_verification'));
   assert.equal((await row()).coverage.checkout,'not_observed_use_trusted_backend_receipts');assert.equal((await row()).coverage.termsAgreement,'not_collected_by_this_form');
@@ -209,10 +216,38 @@ async function main(){
   await page.setViewportSize({width:1440,height:1100});await wait(async()=> (await row()).fields.find(f=>f.id==='business_name').visibleAtObservation==='visible');
   assert.equal((await row()).draftNames.businessName,rawName);assert.equal((await row()).draftNames.ownerName,synthetic.owner);
   for(const marker of [rawAddress,rawPostal,synthetic.phone,synthetic.email,synthetic.city,synthetic.postal,synthetic.amount,'Electrician','Residential']){assert.ok(!JSON.stringify(payloads).includes(marker));assert.ok(!JSON.stringify([...store.rows.values()]).includes(marker));}
+  const provider=async id=>(await row()).verification.providers.find(p=>p.provider===id);
+  await wait(async()=> (await provider('recaptcha'))?.state==='ready' && (await provider('turnstile'))?.state==='ready');
+  await page.evaluate(()=>window.__verificationFixture.google.callback('PRIVATE_SYNTHETIC_GOOGLE_PROOF'));
+  await wait(async()=> (await provider('recaptcha')).state==='completed');
+  assert.equal((await provider('turnstile')).state,'ready','One unfinished check is identified separately');
+  await page.evaluate(()=>window.__verificationFixture.cloudflare.callback('PRIVATE_SYNTHETIC_CLOUDFLARE_PROOF'));
+  await wait(async()=> (await provider('turnstile')).state==='completed' && !(await row()).blockers.some(f=>f.id==='human_verification'));
+  assert.match((await provider('recaptcha')).explanation,/server acceptance is separate/);
+  await page.evaluate(()=>window.__verificationFixture.google['expired-callback']());
+  await wait(async()=> (await provider('recaptcha')).state==='expired');
+  assert.equal((await provider('turnstile')).state,'completed');
+  await page.evaluate(()=>{window.__verificationFixture.google.callback('PRIVATE_RENEWED_GOOGLE');window.__verificationFixture.cloudflare['expired-callback']();});
+  await wait(async()=> (await provider('turnstile')).state==='expired' && (await provider('recaptcha')).state==='completed');
+  await page.evaluate(()=>window.__verificationFixture.google['error-callback']('PRIVATE_ERROR_MESSAGE'));
+  await wait(async()=> (await provider('recaptcha')).state==='error');
+  await page.evaluate(()=>window.__verificationFixture.cloudflare['error-callback']('110200'));
+  await wait(async()=> (await provider('turnstile')).events.at(-1).code==='110200');
+  const verificationEvidence=(await row()).verification;
+  for(const marker of ['PRIVATE_SYNTHETIC_GOOGLE_PROOF','PRIVATE_SYNTHETIC_CLOUDFLARE_PROOF','PRIVATE_RENEWED_GOOGLE','PRIVATE_ERROR_MESSAGE']) {
+    assert.ok(!JSON.stringify(payloads).includes(marker)); assert.ok(!JSON.stringify([...store.rows.values()]).includes(marker));
+  }
+  fs.writeFileSync(path.join(output,'verification-provider-browser-report.json'),JSON.stringify({passed:true,
+    scope:'Synthetic widget callbacks through actual Signup, local HTTP observation service and saved admin report',
+    scenarios:['one unfinished provider','both checks completed','Google expired','Cloudflare expired','Google widget error','Cloudflare widget error with safe code'],
+    verification:verificationEvidence,signupSubmissions:0,realProviderRequests:0,realMessages:0},null,2));
+  console.log('PASS separate Google/Cloudflare completion, expiry, errors and private-proof exclusion through real form observations.');
   console.log('Phase B: pricing conditional fields and final-review/mobile visibility passed.');
   await page.getByRole('button',{name:'Open admin report',exact:true}).click();await page.getByText('All browser field observations',{exact:true}).click();const report=page.getByRole('region',{name:'Unlinked signup observations'});await report.getByRole('button',{name:'View field status'}).click();await report.getByText('Business name',{exact:true}).waitFor();assert.ok((await report.textContent()).includes('not proof that signup failed or was never submitted'));
   for(const marker of [rawName,synthetic.owner])assert.ok((await report.textContent()).includes(marker));
   for(const marker of [rawAddress,rawPostal,synthetic.phone,synthetic.email,synthetic.amount])assert.ok(!(await report.textContent()).includes(marker));assert.ok((await report.textContent()).includes('Human verification'));assert.ok((await page.locator('.signup-tracker-policy').textContent()).includes('not proof of agreement'));
+  assert.ok((await report.textContent()).includes('Which human check needs attention?'));
+  assert.ok((await report.textContent()).includes('110200'));
   await report.screenshot({path:path.join(output,'1440-phase-b-field-report.png')});
   await page.setViewportSize({width:390,height:1000});await report.screenshot({path:path.join(output,'390-phase-b-field-report.png')});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   // Restore only a synthetic status capability, never submit a signup. This

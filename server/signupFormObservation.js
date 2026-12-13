@@ -1,6 +1,7 @@
 // Progress metadata, a catalog trade ID and two unverified draft display names. Other
 // form values, security proofs and provider secrets are never accepted here.
 const crypto = require('node:crypto');
+const { validVerificationObservation, mergeVerificationObservation, verificationReport, verificationReportLines } = require('../src/signupVerificationObservation');
 const {tradeDisplay}=require('../src/signupTradeDisplay');
 const TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_SLOTS = 2000;
@@ -25,12 +26,13 @@ function slotFor(id, slots = MAX_SLOTS) { return parseInt(digest(id).slice(0, 8)
 function keyFor(id, slots) { return PREFIX + String(slotFor(id, slots)).padStart(4, '0'); }
 function safeEqual(a, b) { const x = Buffer.from(String(a || '')), y = Buffer.from(String(b || '')); return x.length === y.length && crypto.timingSafeEqual(x, y); }
 function validateSnapshot(input) {
-  if (!keysOnly(input, ['schemaVersion', 'sequence', 'expectedRevision', 'currentStep', 'attemptedAdvance', 'fields', 'started', 'draftNames', 'selectedTradeId']) || input.schemaVersion !== 1
+  if (!keysOnly(input, ['schemaVersion', 'sequence', 'expectedRevision', 'currentStep', 'attemptedAdvance', 'fields', 'started', 'draftNames', 'selectedTradeId', 'verification']) || input.schemaVersion !== 1
     || (Object.hasOwn(input, 'started') && typeof input.started !== 'boolean')
     || !Number.isSafeInteger(input.sequence) || input.sequence < 1 || input.sequence > 10000
     || !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0 || input.expectedRevision > 10000
     || !Object.hasOwn(STEPS, input.currentStep) || typeof input.attemptedAdvance !== 'boolean'
     || !Array.isArray(input.fields) || input.fields.length > Object.keys(FIELDS).length || Buffer.byteLength(JSON.stringify(input)) > MAX_BYTES) throw fail('FORM_OBSERVATION_INVALID');
+  if (Object.hasOwn(input, 'verification') && !validVerificationObservation(input.verification)) throw fail('FORM_OBSERVATION_INVALID');
   if(Object.hasOwn(input,'selectedTradeId') && input.selectedTradeId!=='' && !tradeDisplay(input.selectedTradeId)) throw fail('FORM_OBSERVATION_INVALID');
   if(input.currentStep==='trade' && tradeDisplay(input.selectedTradeId) && !input.fields.some(f=>f?.id==='trade_choice' && f.presence==='present' && f.visible==='visible')) throw fail('FORM_OBSERVATION_INVALID');
   const seen = new Set(), allowed = STEPS[input.currentStep].fields;
@@ -86,6 +88,7 @@ function projectObservation(record, now = Date.now()) {
     lastProgressAt: record.lastProgressAt || null, observedAgeMs: record.lastObservedAt ? Math.max(0, now - record.lastObservedAt) : null,
     coverage: { source: 'client_reported_metadata', instrumentedSteps: Object.keys(STEPS), observedFields: fields.filter(f => f.observedAt).length, totalFields: fields.length, notObservedIsNotBlank: true,
       termsAgreement: 'not_collected_by_this_form', checkout: 'not_observed_use_trusted_backend_receipts', verificationCodes: 'never_collected', setupCheckpoints: 'trusted_backend_evidence_only' },
+    verification: { ...verificationReport(record.verification), receivedAt: record.verificationReceivedAt || null },
     fields, blockers, blockerLabels: blockers.map(f => `${f.label}: ${f.reasonLabel}`),
     stalled: Boolean(record.engaged && !record.completed && !record.linkedAttemptId && now - (record.lastProgressAt || record.createdAt) >= 600000),
     alertQueuedAt: record.alertedRevision === record.progressRevision ? record.alertQueuedAt || null : null };
@@ -94,7 +97,7 @@ function formObservationLines(row) {
   if (!row?.engaged) return ['Field-level coverage: not observed.'];
   const visible = row.fields.filter(f => f.currentStepVisible && f.required === true && (f.presence === 'blank' || f.validation === 'invalid'));
   const lines = visible.slice(0, 8).map(f => `${f.label}: ${f.presence === 'blank' ? 'visible blank' : 'invalid'}; ${f.interacted ? f.reasonLabel : 'untouched; reason unknown'}.`);
-  return [...lines, `Field snapshot age: ${row.observedAgeMs == null ? 'unknown' : Math.floor(row.observedAgeMs / 60000) + ' min'}; ${row.coverage.observedFields}/${row.coverage.totalFields} instrumented fields observed. Unvisited/hidden fields are not assumed blank.`];
+  return [...lines, ...verificationReportLines(row.verification), `Field snapshot age: ${row.observedAgeMs == null ? 'unknown' : Math.floor(row.observedAgeMs / 60000) + ' min'}; ${row.coverage.observedFields}/${row.coverage.totalFields} instrumented fields observed. Unvisited/hidden fields are not assumed blank.`];
 }
 function createPrismaObservationStore(prisma) {
   return {
@@ -141,11 +144,13 @@ function createObservationService({ store, authenticateAttempt, now = () => Date
     const draftNames = Object.hasOwn(input,'draftNames') ? input.draftNames
       : ['business_details','final_review'].includes(input.currentStep) ? null : previous.draftNames || null;
     const selectedTradeId=Object.hasOwn(input,'selectedTradeId')?input.selectedTradeId:input.currentStep==='trade'?'':previous.selectedTradeId||'';
-    const signature = digest(JSON.stringify({ currentStep: input.currentStep, fields: input.fields, draftNames, selectedTradeId }));
+    const verification = input.verification ? mergeVerificationObservation(previous.verification, input.verification) : previous.verification || null;
+    const signature = digest(JSON.stringify({ verification, currentStep: input.currentStep, fields: input.fields, draftNames, selectedTradeId }));
     const meaningful = signature !== previous.signature;
     const at = now(), next = { ...previous, sequence: input.sequence, revision: previous.revision + 1, engaged,
       ...(input.started === true && !previous.startedAt ? { startedAt: at, startSource: 'trial_button' } : {}),
       currentStep: input.currentStep, lastObservedAt: at, signature, draftNames, selectedTradeId,
+      ...(verification ? { verification, verificationReceivedAt: input.verification ? at : previous.verificationReceivedAt } : {}),
       lastProgressAt: meaningful ? at : previous.lastProgressAt, progressRevision: meaningful ? previous.progressRevision + 1 : previous.progressRevision,
       steps: { ...previous.steps, [input.currentStep]: { observedAt: at, revision: previous.revision + 1, attemptedAdvance: input.attemptedAdvance, fields: input.fields } } };
     if (Buffer.byteLength(JSON.stringify(next)) > MAX_BYTES) throw fail('FORM_OBSERVATION_INVALID');

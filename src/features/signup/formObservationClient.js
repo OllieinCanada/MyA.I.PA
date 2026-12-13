@@ -17,7 +17,7 @@ function observedField(id, present, { required = true, visible = true, interacte
   return { id, presence: visible ? present ? 'present' : 'blank' : 'unknown', visible: visible ? 'visible' : 'hidden', required, interacted,
     validation: visible && interacted ? invalid ? 'invalid' : 'valid' : 'not_observed', reason: !visible || !interacted ? 'not_observed' : invalid ? present ? 'validation_failed' : 'required_missing' : 'none' };
 }
-export function observedFormSnapshot({ step, details, validation, touched = {}, attemptedAdvance = false, selectedTradeId, selectedSpecializationIds = [], selectedAreas = [], pricing = {}, humanVerified = false, wide = true }) {
+export function observedFormSnapshot({ step, details, validation, touched = {}, attemptedAdvance = false, selectedTradeId, selectedSpecializationIds = [], selectedAreas = [], pricing = {}, humanVerified = false, verification, wide = true }) {
   let fields = [];
   if (step === 'trade') fields = [observedField('trade_choice', Boolean(selectedTradeId), { interacted: Boolean(touched.trade_choice || attemptedAdvance) })];
   if (step === 'property_types') fields = [observedField('property_types', selectedSpecializationIds.length > 0, { interacted: Boolean(touched.property_types || attemptedAdvance) })];
@@ -32,7 +32,7 @@ export function observedFormSnapshot({ step, details, validation, touched = {}, 
       })];
   }
   if (step === 'final_review') fields.push(observedField('human_verification', Boolean(humanVerified), { interacted: Boolean(touched.human_verification || attemptedAdvance) }));
-  return { currentStep: step, attemptedAdvance, fields, selectedTradeId:tradeDisplay(selectedTradeId)?selectedTradeId:'',
+  return { currentStep: step, attemptedAdvance, fields, ...(verification ? { verification } : {}), selectedTradeId:tradeDisplay(selectedTradeId)?selectedTradeId:'',
     ...(['business_details','final_review'].includes(step) ? {draftNames:{businessName:draftName(details?.businessName,120),ownerName:draftName(details?.ownerName,80)}} : {}) };
 }
 export function observedSignupStep(currentStep, businessSlide, tradePanel) {
