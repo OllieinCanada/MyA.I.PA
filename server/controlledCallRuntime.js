@@ -9,6 +9,7 @@ const {acceptsConfirmation} = require('./callConfirmation');
 const {QUESTIONS: TEXT_QUESTIONS} = require('./testoneTextConsent');
 const {FAN_ACK} = require('./testoneIntakeRecovery');
 const policy = require('./controlledConversationPolicy');
+const {sameSpokenQuestion} = require('./spokenQuestionMatch');
 const keyFor = id => 'controlled-call:v1:' + hash(id);
 const eventKey = id => 'controlled-events:v1:' + hash(id);
 const binding = call => hash([call.id, call.assistantId, call.phoneNumberId, call.customer?.number]);
@@ -179,9 +180,9 @@ function next(row, context) {
 function permissionProof(row, broker, h) {
   if (!broker || broker.clipped || !row.pending || row.pending.field !== 'permission') return false;
   const pair = answerPair(h), q = pair.question, answer = pair.answers[0], events = broker.events.filter(e => e.timestamp >= row.pending.at);
-  const speech = events.findLast(e => e.type === 'assistant.speechStarted' && e.text === row.pending.text);
+  const speech = events.findLast(e => e.type === 'assistant.speechStarted' && sameSpokenQuestion(e.text, row.pending.text));
   const stop = speech && events.find(e => e.type === 'speech-update' && e.role === 'assistant' && e.status === 'stopped' && e.turn === speech.turn && e.timestamp >= speech.timestamp);
-  return Boolean(pair.valid && pair.answers.every(r=>YES(r.content)) && q?.role === 'assistant' && q.content === row.pending.text && answer?.role === 'user'
+  return Boolean(pair.valid && pair.answers.every(r=>YES(r.content)) && q?.role === 'assistant' && sameSpokenQuestion(q.content, row.pending.text) && answer?.role === 'user'
     && [q.time, q.endTime, answer.time, answer.endTime].every(Number.isFinite) && q.time < q.endTime
     && q.endTime <= answer.time && answer.time < answer.endTime && speech && stop
     && !events.some(e => ['user-interrupted', 'provider.failed'].includes(e.type)));
@@ -222,7 +223,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     if (row.phase === 'sending') throw fail('controlled_submission_requires_inspection');
     if (row.phase === 'closed') return {duplicate: true, text: '', row};
     if (row.revision >= 80) throw fail('controlled_turn_limit');
-    if (row.pending && answerPair(h).question?.content !== row.pending.text) throw fail('controlled_answer_question_mismatch');
+    if (row.pending && !sameSpokenQuestion(answerPair(h).question?.content, row.pending.text)) throw fail('controlled_answer_question_mismatch');
     const before = structuredClone(row.fields), callbackBefore = row.callbackConfirmed === true,
       text = latest.content.trim(), field = row.pending?.field;
     let output, shouldSend = false, endCall = false, reason = 'next_missing_fact', decisionRule = null;

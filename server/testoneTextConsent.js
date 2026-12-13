@@ -1,6 +1,7 @@
 'use strict';
 const {assessConfirmationHistory,acceptsConfirmation}=require('./callConfirmation');
 const {matchesCombinedQuestion}=require('./combinedCallConfirmation');
+const {sameSpokenQuestion}=require('./spokenQuestionMatch');
 const MARKER='TESTONE CONVERSATION V2';
 const MODE='testone_explicit_texts_v2';
 const TARGET={businessId:57,assistantId:'9ff7159f-3b58-4ba7-99c4-8a9d263d4b96',phoneNumberId:'d958504c-0d34-46e7-ab1a-e39287cad7b2'};
@@ -8,11 +9,16 @@ const QUESTIONS=Object.freeze(['May I text the business these details and send y
   'Can I text the business these details and send you a confirmation?',
   'Would you like me to text the business these details and send you a confirmation?']);
 function textQuestion(text){
-  const spoken=text.trim().toLowerCase().replace(/[?.]$/,'');
-  return QUESTIONS.some(q=>{
-    const complete=q.toLowerCase().slice(0,-1);
-    return spoken===complete||['. ',', ','? '].some(boundary=>spoken.endsWith(boundary+complete));
-  });
+  if(typeof text!=='string'||text.length>5000)return false;
+  // Keep the complete terminal permission clause, including every word. Recap
+  // boundaries are the same sentence/comma boundaries accepted previously.
+  // This is only a comparison; original rows and timing evidence stay intact.
+  // Only these three literal clauses are recognized. Inspect the last possible
+  // clause start once instead of repeatedly normalizing every recap suffix.
+  const spoken=text.trim(),starts=[...spoken.matchAll(/(?:^|[.,?]\s+)(?=(?:may|can|would)\b)/giu)];
+  const last=starts.at(-1);
+  const candidate=last?spoken.slice(last.index+last[0].length):spoken;
+  return QUESTIONS.some(q=>sameSpokenQuestion(candidate,q));
 }
 const isTargetCall=call=>call?.assistantId===TARGET.assistantId&&call?.phoneNumberId===TARGET.phoneNumberId;
 function snapshotMode(gate){

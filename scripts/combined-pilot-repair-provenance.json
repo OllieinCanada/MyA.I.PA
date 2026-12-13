@@ -252,10 +252,10 @@
     "server/runtimeIncidentStore.js": "43e4285733d1254f3b3f731357b3a85192654371c36632aa384d000ae2777f7e",
     "server/confirmationDecisionDiagnostics.js": "508bbe26f33e1f4a7cb69b06bc2e9dcf9bb2251f7e47d04d2a608abbc1296b19",
     "server/callConfirmation.js": "898d34b4c47b03e89698d27670ddba60cc9574399a6ca6a3e01b32fb098c9d95",
-    "server/testoneTextConsent.js": "c84e9d06510777b3913d8023a3c0617cf2dcb0ea637ee945b3c111320ad2bac8",
+    "server/testoneTextConsent.js": "a89daaadc2d6c939df407ea0f3a19c2e77d1e55833771c729ddc3032eb9490a0",
     "server/testoneRequestRecord.js": "715047136046307fde5f8c84f793036ebce70e066dce0cf570cd4f2515603cc3",
     "server/testonePermissionHistory.js": "03e6863e2d678bbb7a47396b1aaf2c3e3864cc50002c8a69134b8f4e0291673b",
-    "server/testoneIntakeRecovery.js": "fc8e315b41c1eed1ebaf485e10a9c867f108ef4471b0191adc0cdfde41c299b4",
+    "server/testoneIntakeRecovery.js": "5df5771ba2bdf05c9bf6e22b48e2177be5cdea2ad2a6928a78899ca5981e1511",
     "server/postCallIntakeReport.js": "9091b788ec400e3ed9c5eed5ac28c42aa06aad62b7867fb11cfcab6dd9b7e2f6",
     "server/callConversationAudit.js": "05e9525f731d0d5dc9d1b3114e57dfce333c3aa9dcd281d09f8ac47507a062ef",
     "server/vapiToolCalls.js": "0be8d79855af5f6b7c8bc568a673e278557df8804a8b16761c57bf28e5549852",
@@ -267,10 +267,11 @@
     "server/callAuditVerification.js": "c9962a90c88cf5cdd0dc459894faa969d4e53b9fabb1ed3234f13f9639ff0416",
     "server/callRecordVerification.js": "d25d2a3e9cefbf88e705882dd3c852aa499f35c05dc180c63b7f44bf0d58ff10",
     "scripts/verify-saved-call-record.js": "ad7bcfec67d03450ba82ad24c333cd199e3e202b5c535f84dc8246805ccebfb8",
-    "server/controlledCallRuntime.js": "6bdffa17483dedf02cb7ed1406ee1dd1ac637cc5ffdc9c0c542f44eb53e60747",
+    "server/controlledCallRuntime.js": "dc5e8e46a60aedb434751d1a2e1c281f2aa10bd1a25d7dee3ecb08bfa3ec84d3",
     "server/controlledConversationPolicy.js": "7e624912dcc44962bbb36970595b632987ba95b6047a24132f31e98f70c4c6f9",
     "server/controlledVoiceRoutes.js": "8a664dbae4c0101ec952b1c51555b04315231946605825754aed327aa734ab2c",
-    "server/callDecisionTracker.js": "e24b2e48ec19a9488d5ec17d8f395c933d4180c22a4871986a718e533396e831"
+    "server/callDecisionTracker.js": "e24b2e48ec19a9488d5ec17d8f395c933d4180c22a4871986a718e533396e831",
+    "server/spokenQuestionMatch.js": "23d8b96d6f7566d7d2b09a8059d6d29a2ab36e506fd8041c35ba799b52c9488d"
   },
   "scope": "Actual combined runtime, not reconstructed historical code. Synthetic CI only. No release, activation or production correction authorized.",
   "signupReceiptHardeningContinuation": {
@@ -453,5 +454,17 @@
       "server/callDecisionTracker.js"
     ],
     "scope": "Passive rule-coded step decisions, matching separately observed saved values and an ELI10 one-page PDF. Prompt hashes, code/rule versions and full retained trace remain in the companion record. No conversation selection, consent, send authorization, retry, routing or live provider changes."
+  },
+  "spokenQuestionPunctuationContinuation": {
+    "baseRelease": "87189e8e264fe68749ed2274b06798233234f313",
+    "previousRuntimeSha256": {
+      "server/controlledCallRuntime.js": "6bdffa17483dedf02cb7ed1406ee1dd1ac637cc5ffdc9c0c542f44eb53e60747",
+      "server/testoneTextConsent.js": "c84e9d06510777b3913d8023a3c0617cf2dcb0ea637ee945b3c111320ad2bac8",
+      "server/testoneIntakeRecovery.js": "fc8e315b41c1eed1ebaf485e10a9c867f108ef4471b0191adc0cdfde41c299b4"
+    },
+    "addedFiles": [
+      "server/spokenQuestionMatch.js"
+    ],
+    "scope": "Candidate shared assistant-question comparison permits only cosmetic punctuation, case and whitespace differences. Preserve raw transcripts, exact word order, numeric notation, caller answers, question/answer timing, completion/interruption evidence, fresh consent, caller/tenant identity and no-resend rules. Dash-free fixture acknowledgement templates. Regressions include Call309 and both synthetic SMS submissions; no live call, message, deployment or release approval inferred."
   }
 }
