@@ -13,6 +13,11 @@ test('routing-blocked sync is a known quarantine cause, not an unknown provider 
   assert.match(classified.reason, /provider identifiers/);
   assert.match(classified.nextAction, /never guess a business/);
   assert.notEqual(classifyOperationalError(error).category, 'call_sync_routing');
+  const {humanizeIncidentReason,buildIncidentTelegramAlert}=require('../server/incidentAlerts');
+  assert.doesNotMatch(humanizeIncidentReason(classified.reasonCode,classified.reason), /Cause not confirmed/);
+  const alert=buildIncidentTelegramAlert(buildRuntimeIncident(error,{area:'Vapi call sync background job'}));
+  assert.match(alert,/business-routing safety check/);
+  assert.doesNotMatch(alert,/Cause not confirmed/);
 });
 
 test('post-call save failures distinguish CRM persistence from conversation and SMS delivery', () => {
