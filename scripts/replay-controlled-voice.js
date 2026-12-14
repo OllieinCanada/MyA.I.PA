@@ -12,7 +12,7 @@ async function main(){
  const out=process.argv.find(x=>x.startsWith('--out='))?.slice(6)||fs.mkdtempSync(path.join(os.tmpdir(),'controlled-voice-'));
  fs.mkdirSync(out,{recursive:true,mode:0o700});
  const scenario=process.argv.find(x=>x.startsWith('--scenario='))?.slice(11)||'bounded-stop';
- if(!['bounded-stop','decision-tracker','timeline-rejection','timeline-success'].includes(scenario))throw Error('Unknown synthetic call scenario.');
+ if(!['bounded-stop','decision-tracker','timeline-rejection','timeline-success','safety-explanation'].includes(scenario))throw Error('Unknown synthetic call scenario.');
  const f=fixture(),app=express();app.use(express.json({limit:'128kb'}));
  const opening=Date.now()-100;
  f.rows.push({role:'bot',message:'How can I help you today?',time:opening,endTime:opening+20});
@@ -21,7 +21,7 @@ async function main(){
  const server=app.listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));
  try{
   const exchanges=[];
-  const inputs=['decision-tracker','timeline-success'].includes(scenario)?[...installation.slice(0,4),'Hi',...installation.slice(4),'Yes, you may.']:scenario==='timeline-rejection'?installation.slice(0,2):[...installation.slice(0,4),'Hi','Hi'];
+  const inputs=scenario==='safety-explanation'?[installation[0],'Like what?',"No. No. There's no",...installation.slice(2)]:['decision-tracker','timeline-success'].includes(scenario)?[...installation.slice(0,4),'Hi',...installation.slice(4),'Yes, you may.']:scenario==='timeline-rejection'?installation.slice(0,2):[...installation.slice(0,4),'Hi','Hi'];
   for(const input of inputs){
    const body={...await f.prepare(input,scenario==='timeline-rejection'&&exchanges.length===1?{questionTransform:()=> 'Is the ceiling fan already installed?'}:{}),stream:false};
    const response=await fetch('http://127.0.0.1:'+server.address().port+BASE_PATH+'/chat/completions',{

@@ -257,7 +257,7 @@
     "server/testonePermissionHistory.js": "03e6863e2d678bbb7a47396b1aaf2c3e3864cc50002c8a69134b8f4e0291673b",
     "server/testoneIntakeRecovery.js": "5df5771ba2bdf05c9bf6e22b48e2177be5cdea2ad2a6928a78899ca5981e1511",
     "server/postCallIntakeReport.js": "f7f1f7c7f105cecc800c3c4e6aa54c4424efc44f0b4a13144e89768eb11c48dc",
-    "server/callConversationAudit.js": "a8b04c81e187d84312ce89edad489c3ef33955d1c66efe3eae95882390bbffde",
+    "server/callConversationAudit.js": "3bcfdac7d32bb3119b20a170bdca6d5161ef6cbcad0014372b26c7703eac1ca0",
     "server/vapiToolCalls.js": "0be8d79855af5f6b7c8bc568a673e278557df8804a8b16761c57bf28e5549852",
     "server/callAuditPdf.js": "447257dba9102190374eecf597244bd71e91d14ed1b7157c85997bb2dda39caf",
     "server/callAuditTelegram.js": "0fc55383015d77b4ee6e5fe108333e349087521e5d5c910c54978bd8c6f9098c",
@@ -267,12 +267,12 @@
     "server/callAuditVerification.js": "c9962a90c88cf5cdd0dc459894faa969d4e53b9fabb1ed3234f13f9639ff0416",
     "server/callRecordVerification.js": "d25d2a3e9cefbf88e705882dd3c852aa499f35c05dc180c63b7f44bf0d58ff10",
     "scripts/verify-saved-call-record.js": "ad7bcfec67d03450ba82ad24c333cd199e3e202b5c535f84dc8246805ccebfb8",
-    "server/controlledCallRuntime.js": "f71b6b35e62d6e30496ce577b15c4d9763cf3bb9c234a9aebbe1bcdd0c83b4cd",
+    "server/controlledCallRuntime.js": "febd734f509b52c29c204b90574428eeba7b2895b7c5a249835d87d60c1fd5eb",
     "server/controlledConversationPolicy.js": "7e624912dcc44962bbb36970595b632987ba95b6047a24132f31e98f70c4c6f9",
-    "server/controlledVoiceRoutes.js": "3dae93c818118cd1072a9a61745df75afc8e6effb18e4588f90dd5204649c63b",
-    "server/callDecisionTracker.js": "e3431b3fd4500b8267604063a9d804a9efb39fb46ee10a47f24cfd609cfb481b",
+    "server/controlledVoiceRoutes.js": "0b9ec080ab14b708763ea8f9b27fd7ab88b01443d1bd58dcaa526f3bf3bdc5e7",
+    "server/callDecisionTracker.js": "2e9975bcfff32e2600d1ff7f53df214c32edf6ef71335c6f96bb53473c7d2384",
     "server/spokenQuestionMatch.js": "23d8b96d6f7566d7d2b09a8059d6d29a2ab36e506fd8041c35ba799b52c9488d",
-    "server/callEventTimeline.js": "f444e778947b90fcb20dcf1e193f6ccd3073f4a004c88221aa19dbcb800fe91c",
+    "server/callEventTimeline.js": "b00423a94822cffb368b8bd80a4b4201420f7d2380bfe185d4b854ed7920a01b",
     "server/signupProviderFailures.js": "26152b8895ce330e3ccddef5f751d653975e596317dc5a55e92362380f8f61b0",
     "server/signupProviderFailurePdf.js": "5ebac116b7ba55b41d0f45f9ece0e8d02bba732899f194d42ff1063ae5ad4a7d",
     "server/signupEvidencePdfDocument.js": "01148e57c8cce31286e39f3bd045411d92f0bc96806703304ca1d0a41e45015e"
@@ -517,5 +517,15 @@
     "baseRelease": "833aa4d5da8fb5b43a9afe6f2517efb032c812cc",
     "previousIncidentAlertsSha256": "64992410ec955b727f446e178632f157e5f4572a0e7cfff384e6719f50f09e1d",
     "scope": "Keep detailed and Telegram brief wording consistent with the known routing-blocked classification; no routing or recovery authorization."
+  },
+  "clarificationSafetyContinuation": {
+    "baseRelease": "7eef268fe21fcb5c4adfa09d07399246f19ec496",
+    "previousRuntimeSha256": {
+      "server/controlledCallRuntime.js": "f71b6b35e62d6e30496ce577b15c4d9763cf3bb9c234a9aebbe1bcdd0c83b4cd",
+      "server/controlledVoiceRoutes.js": "3dae93c818118cd1072a9a61745df75afc8e6effb18e4588f90dd5204649c63b",
+      "server/callDecisionTracker.js": "e3431b3fd4500b8267604063a9d804a9efb39fb46ee10a47f24cfd609cfb481b",
+      "server/callConversationAudit.js": "a8b04c81e187d84312ce89edad489c3ef33955d1c66efe3eae95882390bbffde"
+    },
+    "scope": "Explanation requests are not failed answers; safety denials and pending-transcript transport stay bounded and do not authorize submission. Historical fixture pins unchanged."
   }
 }

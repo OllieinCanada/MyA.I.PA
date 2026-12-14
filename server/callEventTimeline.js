@@ -18,7 +18,7 @@ function rejection(c){
  const r=c.rejection;
  return c.source==='controlled_runtime'&&c.name==='manage_controlled_request'&&!c.result&&r?.version===1
   &&Object.hasOwn(REJECTIONS,r.code)&&c.handlerFailure?.code===r.code&&r.stage==='before_intake_write'
-  &&r.dispatchInvoked===false&&r.httpStatus===409?r:null;
+  &&r.dispatchInvoked===false&&(r.httpStatus===409 || r.httpStatus===200&&r.code==='controlled_final_transcript_pending')?r:null;
 }
 function delivery(file,steps,rows){
  const captures=file.captures||[],latest=steps.at(-1),last=rows.at(-1),failed=last?.decision.status==='rejected'?last:null;

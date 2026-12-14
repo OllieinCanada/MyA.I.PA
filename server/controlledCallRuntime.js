@@ -33,6 +33,8 @@ function rejectedTurn(code, {context, call, history, timestamp, row}) {
 const rejectionEvidence = error => rejectedTurns.get(error)||null;
 const YES = text => acceptsConfirmation(text, 'Should I send this request to the team now?');
 const NO = text => /^(?:no(?:[, ]+(?:thanks|thank you))?|nope|not now|do not|don't|cancel|stop)[.!\s]*$/i.test(text);
+const EXPLAIN = text => /^(?:like what|what do you mean|what does that mean|can you explain(?: that)?|please explain(?: that)?|such as|for example)[.!?\s]*$/i.test(text);
+const SAFETY_NO = text => /^(?:no[.,!\s]*)+(?:(?:there(?:'s| is| are| isn't| is not)?\s+)?(?:no|none|not any)(?:\s+(?:safety concerns?|danger|problem|issues?))?[.!\s]*)?$/i.test(text) || /^(?:no safety concerns?|none)[.!\s]*$/i.test(text);
 const UNKNOWN = text => /^(?:hi|hello|hey|yes|yeah|okay|ok|wait|hold on|um|uh|what|not sure|i don['’]?t know)[.!?\s]*$/i.test(text);
 const DECLINE = text => /^(?:no(?: preference)?|anytime|any time|whenever|not sure|i don['’]?t know|skip(?: it)?)[.!\s]*$/i.test(text);
 const SAY = value => String(value || '').replace(/[?\r\n\t]/g, ' ').replace(/\b(?:callbackNumber|nextField|preferredStartDate|bestCallbackTime|pricingDiscussed)\b/g, '').replace(/\s+/g, ' ').trim().slice(0, 150);
@@ -249,7 +251,11 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     else if (/\b(?:smoke|sparking|fire|electric shock|burning smell)\b/i.test(text.replace(/\bno (?:smoke|sparking|fire|burning smell)\b/ig, '')) || field === 'safetyConcern' && YES(text)) {
       row.fields.safetyConcern = 'reported_hazard'; close('Move away from the electrical hazard. If anyone is in immediate danger, call 911. Do not touch damaged or energized equipment. No technician has been dispatched.', 'safety_stop');
     } else if (/^(?:cancel|stop|never mind|do not send|don't send)[.!\s]*$/i.test(text)) close('I have stopped the request. No new texts have been sent. Goodbye.', 'caller_cancelled');
-    else {
+    else if (field && EXPLAIN(text)) {
+      const explanations = {safetyConcern:'For example, sparks, smoke, a burning smell, or exposed live wires. Is there any danger like that right now?', requestType:'Please tell me whether you need something installed, repaired, or a message passed to the team. What work would you like done?', callbackNumber:'This means letting the team phone you back using the number you are calling from. Can they call you on this number?', permission:'This sends your request details by text to the business and a confirmation to you. '+row.pending.text, pricingApproval:'These are the prices just described; the team confirms the final work and price before starting. '+row.pending.text};
+      output = {field, text: explanations[field] || 'I am asking for '+({name:'the name to put on your request',streetAddress:'the street address where the work is needed',city:'the city or town where the work is needed',preferredStartDate:'when you would like the work to start',bestCallbackTime:'when the team should phone you',jobDetails:'what you want done to the fixture',additions:'any other details you want the team to know',additionText:'the extra details you want to include',message:'the message you want passed to the team'}[field] || 'the requested detail')+'. '+row.pending.text};
+      reason = 'explanation_requested';
+    } else {
       const correction = text.match(/^(?:actually[, ]+|change (?:the )?)(city|name|street address|callback (?:time|preference)|work start(?: date)?) (?:is |to )?(.+)$/i);
       const workCorrection = /\b(?:actually|instead|i meant|change the work)\b/i.test(text) ? work(text, row.fields) : {};
       if (workCorrection.requestType) {
@@ -279,7 +285,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       } else if (field === 'callbackNumber') {
         if (YES(text) || /^(?:of course|course|(?:you can |please )?use this number)[.!\s]*$/i.test(text)) {row.callbackConfirmed = true; decisionRule = 'callback_assent_accepted';}
         else if (NO(text)) close('I cannot confirm a callback on this number. Please contact the business directly. No texts have been sent. Goodbye.', 'callback_declined');
-      } else if (field === 'safetyConcern' && NO(text)) {row.fields.safetyConcern = 'none'; decisionRule = 'safety_answer_accepted';}
+      } else if (field === 'safetyConcern' && SAFETY_NO(text)) {row.fields.safetyConcern = 'none'; decisionRule = 'safety_answer_accepted';}
       else if (field === 'additions') {
         if (NO(text)) {row.additionsDone = true; decisionRule = 'no_additions';}
         else if (YES(text)) {output = {field: 'additionText', text: Q.additionText}; decisionRule = 'more_details_requested';}

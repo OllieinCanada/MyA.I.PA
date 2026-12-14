@@ -148,3 +148,24 @@ test('a late correction invalidates a prepared send even after the first permiss
     }});
   assert.equal(rejected.complete,false);assert.equal(f.posts.length,0);assert.match(result.text,/could not submit/);
 });
+
+ test('explanation is not a failed safety answer; repeated clear no advances without closing', async()=>{
+ for(const no of ['No.','No. No. There’s no'.replace('’',"'"),'No, no safety concerns.']) {
+ const f=fixture(); await f.input('I need a ceiling fan installed.');
+ const explanation=await f.input('Like what?');assert.match(explanation.text,/sparks, smoke/);assert.equal(explanation.reason,'explanation_requested');assert.equal(explanation.endCall,false);
+ const row=f.stub.rows.get(runtime.keyFor(f.call.id)).data;assert.equal(row.attempts.safetyConcern,undefined);
+ const answer=await f.input(no);assert.equal(answer.row.fields.safetyConcern,'none');assert.equal(answer.endCall,false);assert.equal(f.posts.length,0);
+ }
+});
+ test('explanation requests do not become caller names and hazards still stop intake',async()=>{
+ const f=fixture();await f.input('I need a ceiling fan installed.');await f.input('No.');
+ const e=await f.input('What do you mean?');assert.equal(e.reason,'explanation_requested');assert.equal(e.row.fields.name,undefined);
+ const hazard=fixture();await hazard.input('I need a ceiling fan installed.');const result=await hazard.input('No, but there is smoke.');assert.equal(result.reason,'safety_stop');assert.equal(result.endCall,true);
+ });
+
+test('explanation requests at each intake question never become saved values or failed attempts',async()=>{
+ const f=fixture();for(const answer of installation){
+ if(f.last()){const field=f.last().row.pending.field;const prior=structuredClone(f.last().row.fields);const e=await f.input('Can you explain that?');assert.equal(e.reason,'explanation_requested');assert.deepEqual(e.row.fields,prior);assert.equal(e.row.attempts[field],undefined);assert.equal(e.endCall,false);}
+ await f.input(answer);
+ }assert.equal(f.posts.length,0);
+});

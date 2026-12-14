@@ -111,3 +111,12 @@ test('failed controller requests expose only safe diagnostic codes and hashed ca
     assert.equal(f.posts.length,0);
   } finally {await new Promise(resolve=>f.server.close(resolve));}
 });
+
+test('uncorroborated answer returns an empty successful stream without saving, sending or hanging up',async()=>{
+ const f=await serverFixture();try {
+ const body=await f.prepare('I need a ceiling fan installed.',{observed:false});
+ const r=await f.request(body);assert.equal(r.status,200);const text=await r.text();assert.match(text,/\[DONE\]/);assert.doesNotMatch(text,/endCall|Please clarify/);assert.equal(f.posts.length,0);assert.equal(f.stub.rows.has(runtime.keyFor(f.call.id)),false);
+ const latest=f.rows.at(-1);await f.observe({type:'transcript',role:'user',transcriptType:'final',transcript:latest.message,timestamp:latest.endTime});await f.observe({type:'conversation-update',artifact:{messages:structuredClone(f.rows)},timestamp:latest.endTime});
+ const resumed=await f.request(body);assert.equal(resumed.status,200);await resumed.text();assert.equal(f.stub.rows.get(runtime.keyFor(f.call.id)).data.fields.requestType,'installation');assert.equal(f.posts.length,0);
+ }finally{f.server.close();}
+});

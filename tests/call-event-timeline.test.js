@@ -109,8 +109,8 @@ test('unverified authority and forged error metadata never create a rejection ca
 test('an uncorroborated final answer records the guard without inventing a provider time or a save',async()=>{
  const captures=[],f=await httpFixture({captureExchange:args=>{captures.push(args);return audit.captureExchange(args);}});
  try{
-  const response=await f.request(await f.prepare('I need a ceiling fan installed.',{observed:false}));
-  assert.equal(response.status,409);assert.equal((await response.json()).error.code,'controlled_final_transcript_pending');
+  const body=await f.prepare('I need a ceiling fan installed.',{observed:false});body.stream=false;const response=await f.request(body);
+  assert.equal(response.status,200);const completion=await response.json();assert.equal(completion.choices[0].message.content,'');assert.equal(completion.choices[0].message.tool_calls,undefined);assert.equal(captures[0].rejection.code,'controlled_final_transcript_pending');
   assert.equal(captures.length,1);assert.equal(captures[0].rejection.timestampSource,'server_received');
   assert.equal(captures[0].rejection.providerTimestamp,null);assert.equal(captures[0].rejection.expectedQuestion,null);
   assert.equal(f.stub.rows.has(runtime.keyFor(f.call.id)),false);assert.equal(f.posts.length,0);
