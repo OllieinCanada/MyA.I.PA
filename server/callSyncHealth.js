@@ -64,7 +64,7 @@ function accountedNonCustomerSync(result) {
   for (const row of result.routingErrors) {
     const category = verifiedNonCustomerExclusion(row);
     if (!category) return null;
-    counts[category]++;
+    counts[category] = (counts[category] || 0) + 1;
   }
   return { status: 'verified_non_customer_exclusions', fetched: result.fetched, synced: result.synced,
     excluded: result.routingErrors.length, counts, completionEvidence: false, grantsRouting: false };

@@ -197,7 +197,7 @@
     "server/signupBindingTransaction.js": "909bd8800a2b8c7c81678b13746def69f3481ee0e8182553480091c8842fd010",
     "server/signupSavedDiagnosis.js": "8ebe5b93529e000a69aa7f0d44112df0da4bf89ee7457351b050cedefd9d7138",
     "server/signupAlerts.js": "d3a477afca35674d0f000120ab15bffc4d5ddf92c317e6b2e019ecf1c87ee94f",
-    "server/incidentAlerts.js": "64992410ec955b727f446e178632f157e5f4572a0e7cfff384e6719f50f09e1d",
+    "server/incidentAlerts.js": "5b6a1c87fe3416f0f0969fd0ef504f5f25ce378db79498f546f0dcf402ef12d7",
     "server/signupSetupJobs.js": "9f5a51124b9481f271af107629fcbce76f2d6b11f7d063e25712f62b09472236",
     "server/signupActivationControl.js": "858d2dd3eb13a380f7583a00d9bf450f794869e10f38a960a6ef4fdd6c3246f0",
     "server/signupActivationPreparation.js": "17d495125a32fb598d7ae1d334e9431743bda9ddc5bbae3ac27df967be1a7d30",
@@ -235,8 +235,8 @@
     "server/notificationOutcomes.js": "f076cbf603264e58aa076f72fa797f6b8b9e760919ea1ce37f2598a03fd08eff",
     "server/compositeCallNotifications.js": "746f8c3395480278e209304eef194f7b423472c68ca0b0da6602a479aeea23be",
     "server/callNotificationEvidence.js": "46cf7c754098c568679433b99d5c0ea9b397bf6f6711282dd897e410e4f3f757",
-    "server/callSyncReporting.js": "d0114112140f33a8937c3b6a4066fc33d5a27f293eb52fee1a6fb934d241f300",
-    "server/callSyncHealth.js": "3742054dc588a565107c1d4514f897336a20a6e52dc21c54074b99da19d02a1e",
+    "server/callSyncReporting.js": "bb792810f5e44ea87ef1369d2056432bfa3ca5e8bfd253651862c7e2111b044a",
+    "server/callSyncHealth.js": "0385d6a07a8760408db68212e763aac5d04497ae1d933919c666b8ab3ee83d69",
     "server/telegramBotApi.js": "ef6c99b197e6251945213d5c42af03d50bf4c6d1dadf4c98c2a9915a72e478c7",
     "server/telegramWebhookState.js": "e0a178d73a2b5a8b8484d7c4c151fad11ff6e984139420b35cf59fc11474ac8c",
     "server/provisioningResultEvidence.js": "b829b0685b30d5a6a3fcd5645566bd2779e074dbcb51389cdae2397b40e917e0",
@@ -504,5 +504,18 @@
     "baseRelease": "4ce82836135b2e08d88abbbb69ee547a9e359ac7",
     "previousClassifierSha256": "198553dfc0679b1bb1293a01099124706b1069923a0643651173b49c82fb5365",
     "scope": "Classify proven routing-blocked background sync without bypassing routing, replaying calls or claiming recovery. Add privacy-safe monitor delivery outcome aggregates."
+  },
+  "verifiedQaExclusionContinuation": {
+    "baseRelease": "833aa4d5da8fb5b43a9afe6f2517efb032c812cc",
+    "previousRuntimeSha256": {
+      "server/callSyncReporting.js": "d0114112140f33a8937c3b6a4066fc33d5a27f293eb52fee1a6fb934d241f300",
+      "server/callSyncHealth.js": "3742054dc588a565107c1d4514f897336a20a6e52dc21c54074b99da19d02a1e"
+    },
+    "scope": "Reporting-only exact outbound QA tuple attestations from five original test records; three unproven calls remain quarantined. No business routing, completion or historical recovery granted."
+  },
+  "knownRoutingWordingContinuation": {
+    "baseRelease": "833aa4d5da8fb5b43a9afe6f2517efb032c812cc",
+    "previousIncidentAlertsSha256": "64992410ec955b727f446e178632f157e5f4572a0e7cfff384e6719f50f09e1d",
+    "scope": "Keep detailed and Telegram brief wording consistent with the known routing-blocked classification; no routing or recovery authorization."
   }
 }

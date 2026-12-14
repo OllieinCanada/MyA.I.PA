@@ -113,7 +113,7 @@
     "server/signupBindingTransaction.js": "909bd8800a2b8c7c81678b13746def69f3481ee0e8182553480091c8842fd010",
     "server/signupSavedDiagnosis.js": "8ebe5b93529e000a69aa7f0d44112df0da4bf89ee7457351b050cedefd9d7138",
     "server/signupAlerts.js": "d3a477afca35674d0f000120ab15bffc4d5ddf92c317e6b2e019ecf1c87ee94f",
-    "server/incidentAlerts.js": "64992410ec955b727f446e178632f157e5f4572a0e7cfff384e6719f50f09e1d",
+    "server/incidentAlerts.js": "5b6a1c87fe3416f0f0969fd0ef504f5f25ce378db79498f546f0dcf402ef12d7",
     "server/signupSetupJobs.js": "9f5a51124b9481f271af107629fcbce76f2d6b11f7d063e25712f62b09472236",
     "server/signupActivationControl.js": "858d2dd3eb13a380f7583a00d9bf450f794869e10f38a960a6ef4fdd6c3246f0",
     "server/signupActivationPreparation.js": "17d495125a32fb598d7ae1d334e9431743bda9ddc5bbae3ac27df967be1a7d30",
@@ -414,5 +414,10 @@
     "baseRelease": "4ce82836135b2e08d88abbbb69ee547a9e359ac7",
     "previousClassifierSha256": "198553dfc0679b1bb1293a01099124706b1069923a0643651173b49c82fb5365",
     "scope": "Classify proven routing-blocked background sync without bypassing routing, replaying calls or claiming recovery. Add privacy-safe monitor delivery outcome aggregates."
+  },
+  "knownRoutingWordingContinuation": {
+    "baseRelease": "833aa4d5da8fb5b43a9afe6f2517efb032c812cc",
+    "previousIncidentAlertsSha256": "64992410ec955b727f446e178632f157e5f4572a0e7cfff384e6719f50f09e1d",
+    "scope": "Keep detailed and Telegram brief wording consistent with the known routing-blocked classification; no routing or recovery authorization."
   }
 }

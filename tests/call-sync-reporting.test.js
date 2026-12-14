@@ -1,12 +1,53 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {parseSimulationEvidence,readSimulationEvidence,classifyCallSyncExclusion:classify,summarizeCallSyncReporting:summarize}=require('../server/callSyncReporting');
 const {prepare}=require('../scripts/prepare-call-sync-simulation-evidence');
+const {parseQaEvidence,qaFingerprint,attestCallSyncExclusion,verifiedNonCustomerExclusion}=require('../server/callSyncReporting');
+const {createCallSyncMonitor,completeSync}=require('../server/callSyncHealth');
 const callId='00000000-0000-4000-8000-000000000001',otherId='00000000-0000-4000-8000-000000000002';
 const REQUIRED='VAPI_BUSINESS_ROUTE_REQUIRED',UNKNOWN='VAPI_BUSINESS_ROUTE_UNKNOWN_IDENTIFIER';
 const intake={assistantId:'intake-a',phoneNumberId:'intake-p'};
 const call={id:callId,type:'vapi.websocketCall'};
 function data(){return{schemaVersion:1,reportingOnly:true,sources:[{sha256:'a'.repeat(64)}],calls:[{callId,type:call.type,role:'tester',sourceSha256:'a'.repeat(64)}]};}
 function dir(t){const d=fs.mkdtempSync(path.join(os.tmpdir(),'call-sync-report-'));t.after(()=>fs.rmSync(d,{recursive:true,force:true}));return d;}
+
+function qaFixture() {
+  const call={id:'10000000-0000-4000-8000-000000000001',type:'outboundPhoneCall',
+    assistantId:'20000000-0000-4000-8000-000000000001',phoneNumberId:'30000000-0000-4000-8000-000000000001'};
+  const record={schemaVersion:1,reportingOnly:true,sources:[{sha256:'d'.repeat(64)}],calls:[{
+    fingerprint:qaFingerprint(call,call.assistantId,call.phoneNumberId),type:call.type,role:'tester',sourceSha256:'d'.repeat(64)}]};
+  return {call,record,qaEvidence:parseQaEvidence(record)};
+}
+
+test('reviewed outbound proof matches exact tuple, never names, metadata, changed IDs or inbound customer legs',()=>{
+  const {call,record,qaEvidence}=qaFixture();
+  assert.equal(classify(call,UNKNOWN,{qaEvidence}),'verified_qa_caller');
+  for(const changed of [{...call,id:otherId},{...call,type:'inboundPhoneCall'},
+    {...call,assistantId:otherId},{...call,phoneNumberId:otherId},{...call,assistant:{id:otherId}},
+    {...call,phoneNumber:{id:otherId}},{...call,assistantId:undefined}])
+    assert.equal(classify(changed,UNKNOWN,{qaEvidence}),'unresolved_routing');
+  assert.equal(classify({...call,metadata:{qa:true},assistant:{name:'QA Test Caller'}},UNKNOWN,{qaEvidence:record}),'unresolved_routing');
+  for(const code of ['VAPI_BUSINESS_ROUTE_CONFLICT','VAPI_BUSINESS_ROUTE_INCOMPLETE','VAPI_BUSINESS_ROUTE_INVALID_IDENTIFIER'])
+    assert.equal(classify(call,code,{qaEvidence}),'unresolved_routing');
+  assert.throws(()=>parseQaEvidence({...record,calls:[{...record.calls[0],role:'target'}]}));
+  assert.throws(()=>parseQaEvidence({...record,calls:[record.calls[0],record.calls[0]]}));
+  assert.throws(()=>parseQaEvidence({...record,calls:[{...record.calls[0],sourceSha256:'e'.repeat(64)}]}));
+});
+
+test('QA reporting cannot grant sync completion, recover history or hide another unresolved call',async()=>{
+  const {call,qaEvidence}=qaFixture(),rows=[],failures=[],accounting=[];
+  const verified=attestCallSyncExclusion({vapiCallId:call.id,code:UNKNOWN},call,{qaEvidence});
+  assert.equal(verifiedNonCustomerExclusion(verified),'verified_qa_caller');
+  assert.equal(verifiedNonCustomerExclusion({...verified}),null,'serialized labels are not authority');
+  const monitor=createCallSyncMonitor({listIncidents:async()=>[],notifyFailure:async e=>failures.push(e),
+    reportAccounting:r=>accounting.push(r),recordCompletion:async()=>rows.push('completion'),recoverIncident:async()=>rows.push('recovery')});
+  const result={fetched:1,synced:0,detailErrors:[],routingErrors:[verified]};
+  assert.equal(completeSync(result),false);
+  await monitor(async()=>result);
+  assert.equal(accounting[0].counts.verified_qa_caller,1);assert.deepEqual(rows,[]);assert.equal(failures.length,0);
+  const unknown=attestCallSyncExclusion({vapiCallId:otherId,code:UNKNOWN},{...call,id:otherId},{qaEvidence});
+  await monitor(async()=>({...result,fetched:2,routingErrors:[verified,unknown]}));
+  assert.equal(failures.length,1);assert.deepEqual(rows,[]);
+});
 
 test('only exact operator-attested simulation IDs classify; caller tags, type and unparsed attestations are not proof',()=>{
   const simulationEvidence=parseSimulationEvidence(data());
