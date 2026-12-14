@@ -247,6 +247,25 @@ function publicMonitorReport(report) {
     accepted: delivery?.accepted === true,
     status: publicInteger(delivery?.status),
   });
+  // Finite aggregate evidence only: never export Telegram descriptions, chat IDs,
+  // bot URLs, customer identifiers, or per-incident delivery records.
+  const deliveryEvidence = { acceptedCount: 0, unconfirmedCount: 0, statusCounts: {}, failureCounts: {} };
+  for (const delivery of deliveries) {
+    if (delivery.accepted === true) deliveryEvidence.acceptedCount++;
+    else if (delivery.attempted === true) deliveryEvidence.unconfirmedCount++;
+    const status = publicInteger(delivery.status);
+    const key = status >= 100 && status <= 599 ? String(status) : 'not_captured';
+    deliveryEvidence.statusCounts[key] = (deliveryEvidence.statusCounts[key] || 0) + 1;
+    if (delivery.accepted === true || delivery.attempted !== true) continue;
+    const reason = ['telegram_timeout', 'telegram_request_failed'].includes(delivery.reason) ? delivery.reason
+      : status === 401 ? 'telegram_authentication_rejected'
+        : status === 403 ? 'telegram_access_rejected'
+          : status === 429 ? 'telegram_rate_limited'
+            : status >= 500 ? 'telegram_service_error'
+              : status >= 400 ? 'telegram_request_rejected'
+                : status === 200 ? 'telegram_receipt_unconfirmed' : 'telegram_cause_not_captured';
+    deliveryEvidence.failureCounts[reason] = (deliveryEvidence.failureCounts[reason] || 0) + 1;
+  }
   const checkedAt = new Date(report?.checkedAt || 0);
   return {
     schemaVersion: 2,
@@ -260,6 +279,7 @@ function publicMonitorReport(report) {
       ...publicDelivery(report?.alert),
       transitionCount: deliveries.length,
       deliveryCounts,
+      ...deliveryEvidence,
       activeCount: Number.isFinite(Number(report?.alert?.active))
         ? Math.max(0, Number(report.alert.active))
         : null,

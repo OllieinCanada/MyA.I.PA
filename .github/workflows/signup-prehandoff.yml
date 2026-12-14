@@ -67,7 +67,7 @@ jobs:
         run: |
           node <<'NODE'
           const fs = require('node:fs'), assert = require('node:assert/strict');
-          for (const [file, count] of [['postgres.tap', 5], ['regressions.tap', 151]]) {
+          for (const [file, count] of [['postgres.tap', 5], ['regressions.tap', 152]]) {
             const text = fs.readFileSync('diagnostics/signup-prehandoff-ci/' + file, 'utf8');
             assert.match(text, new RegExp('# tests ' + count + '\\r?\\n'));
             assert.match(text, new RegExp('# pass ' + count + '\\r?\\n'));

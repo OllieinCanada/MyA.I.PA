@@ -200,6 +200,15 @@ function result(details, category, overrides = {}) {
 
 function classifyOperationalError(error = {}, context = {}) {
   const details = providerDetails(error, context);
+  if (details.code === 'VAPI_CALL_SYNC_ROUTING_BLOCKED' && context.area === 'Vapi call sync background job') {
+    return result({...details, provider:'VAPI'}, 'call_sync_routing', {
+      reasonCode:'VAPI_CALL_SYNC_ROUTING_BLOCKED', retryable:false,
+      reason:'Call sync refused records whose supplied provider identifiers could not be safely assigned to a business.',
+      whatFailed:'Call sync is blocked by unresolved business routing',
+      impact:'Some call records remain quarantined. This does not establish a failed conversation, text delivery, or provider outage.',
+      nextAction:'Inspect the exact quarantined calls and registered identifiers. Verify customer ownership or independent test-call evidence before reconciliation; never guess a business, bypass routing, or replay calls and texts.',
+    });
+  }
   if (error.provisioningReceiptSaveFailed === true || details.code === 'PROVISIONING_RECEIPT_SAVE_FAILED') {
     return result({...details, provider:'DATABASE'}, 'provisioning_receipt_save', {
       reasonCode:'PROVISIONING_RECEIPT_SAVE_FAILED', retryable:false,
