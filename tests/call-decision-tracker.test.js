@@ -14,7 +14,7 @@ test.after(()=>{if(folder)fs.rmSync(folder,{recursive:true,force:true});});
 test('real loopback controller decisions explain a stay, an advance and callback assent using matching saved revisions',()=>{
  const t=tracker.project(file);assert.equal(t.status,'recorded');assert.equal(t.coverageComplete,true);assert.equal(t.steps.length,11);
  const stayed=t.steps.find(s=>s.input==='Hi');assert.equal(stayed.from,'Get work city');assert.equal(stayed.to,'Get work city');
- assert.equal(stayed.outcome,'stayed');assert.match(stayed.why,/one clarification/);assert.equal(stayed.saved.length,0);
+ assert.equal(stayed.outcome,'stayed');assert.match(stayed.why,/simpler words/);assert.equal(stayed.saved.length,0);
  const city=t.steps.find(s=>s.input==='Welland');assert.equal(city.outcome,'advanced');assert.equal(city.to,'Confirm callback number');
  assert.equal(city.saved[0].value,'Welland');assert.equal(city.saveState,'matching_database_revision_observed');
  const callback=t.steps.find(s=>s.stepBefore==='callbackNumber');assert.equal(callback.input,'Yes, you may.');

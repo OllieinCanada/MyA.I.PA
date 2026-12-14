@@ -111,3 +111,69 @@ test('failed controller requests expose only safe diagnostic codes and hashed ca
     assert.equal(f.posts.length,0);
   } finally {await new Promise(resolve=>f.server.close(resolve));}
 });
+
+test('uncorroborated answer returns an empty successful stream without saving, sending or hanging up',async()=>{
+ const f=await serverFixture();try {
+ const body=await f.prepare('I need a ceiling fan installed.',{observed:false});
+ const r=await f.request(body);assert.equal(r.status,200);const text=await r.text();assert.match(text,/\[DONE\]/);assert.doesNotMatch(text,/endCall|Please clarify/);assert.equal(f.posts.length,0);assert.equal(f.stub.rows.has(runtime.keyFor(f.call.id)),false);
+ const latest=f.rows.at(-1);await f.observe({type:'transcript',role:'user',transcriptType:'final',transcript:latest.message,timestamp:latest.endTime});await f.observe({type:'conversation-update',artifact:{messages:structuredClone(f.rows)},timestamp:latest.endTime});
+ const resumed=await f.request(body);assert.equal(resumed.status,200);await resumed.text();assert.equal(f.stub.rows.get(runtime.keyFor(f.call.id)).data.fields.requestType,'installation');assert.equal(f.posts.length,0);
+ }finally{f.server.close();}
+});
+
+test('clipped question recovers in JSON and SSE without saving the mismatched answer; a fresh answer advances',async()=>{
+ for(const stream of [false,true]){
+  const f=await serverFixture();try{
+   const start=await f.request(await f.prepare('I need a ceiling fan installed.'));assert.equal(start.status,200);await start.text();
+   const before=structuredClone(f.stub.rows.get(runtime.keyFor(f.call.id)).data);
+   const body={...await f.prepare('No.',{questionTransform:()=> 'Please clarify your Please clarify your'}),stream};
+   for(let retry=0;retry<2;retry++){
+    const response=await f.request(body);assert.equal(response.status,200);
+    const text=await response.text();assert.ok(text.includes(before.pending.text));assert.doesNotMatch(text,/endCall|tool_calls/);
+    assert.deepEqual(f.stub.rows.get(runtime.keyFor(f.call.id)).data,before);
+   }
+   const fresh=await f.request(await f.prepare('No.'));assert.equal(fresh.status,200);assert.match(await fresh.text(),/What is your name/);
+   const row=f.stub.rows.get(runtime.keyFor(f.call.id)).data;assert.equal(row.revision,before.revision+1);assert.equal(row.fields.requestType,'installation');assert.equal(f.posts.length,0);
+  }finally{f.server.closeAllConnections();await new Promise(resolve=>f.server.close(resolve));}
+ }
+});
+
+test('question recovery cannot turn a mismatched yes into text permission or dispatch',async()=>{
+ const f=await serverFixture();try{
+  for(const answer of ['I need a ceiling fan installed.','No.','Synthetic Caller','1 Synthetic Street','Welland']){
+   const r=await f.request(await f.prepare(answer));assert.equal(r.status,200);await r.text();
+  }
+  const before=structuredClone(f.stub.rows.get(runtime.keyFor(f.call.id)).data);
+  const body={...await f.prepare('Yes, you may.',{questionTransform:()=> 'A different question?'}),stream:false};
+  const r=await f.request(body);assert.equal(r.status,200);const result=await r.json();assert.equal(result.choices[0].message.content,before.pending.text);assert.equal(result.choices[0].message.tool_calls,undefined);
+  assert.deepEqual(f.stub.rows.get(runtime.keyFor(f.call.id)).data,before);assert.equal(f.posts.length,0);
+ }finally{f.server.closeAllConnections();await new Promise(resolve=>f.server.close(resolve));}
+});
+
+test('confusion help is returned through HTTP without an endCall tool and fresh retry continues',async()=>{
+ const f=await serverFixture();try{
+  for(const input of ['I need a ceiling fan installed.','Maybe.','Maybe.']){
+   const r=await f.request({...await f.prepare(input),stream:false});assert.equal(r.status,200);const m=(await r.json()).choices[0].message;assert.equal(m.tool_calls,undefined);
+  }
+  assert.equal(f.stub.rows.get(runtime.keyFor(f.call.id)).data.pending.field,'recoveryChoice');
+  for(const input of ['Try again.','No.']){const r=await f.request({...await f.prepare(input),stream:false});assert.equal(r.status,200);assert.equal((await r.json()).choices[0].message.tool_calls,undefined);}
+  assert.equal(f.stub.rows.get(runtime.keyFor(f.call.id)).data.fields.safetyConcern,'none');assert.equal(f.posts.length,0);
+ }finally{f.server.closeAllConnections();await new Promise(r=>f.server.close(r));}
+});
+
+test('verified turn budget returns help without automatic hangup or a write',async()=>{
+ const f=await serverFixture();try{
+  const start=await f.request(await f.prepare('I need a ceiling fan installed.'));await start.text();
+  const row=f.stub.rows.get(runtime.keyFor(f.call.id)).data;row.revision=80;
+  const before=structuredClone(row);const r=await f.request({...await f.prepare('No.'),stream:false});assert.equal(r.status,200);const m=(await r.json()).choices[0].message;assert.match(m.content,/cannot safely continue/);assert.equal(m.tool_calls,undefined);assert.deepEqual(f.stub.rows.get(runtime.keyFor(f.call.id)).data,before);assert.equal(f.posts.length,0);
+ }finally{f.server.closeAllConnections();await new Promise(r=>f.server.close(r));}
+});
+
+test('pending submission help never dispatches again or claims success',async()=>{
+ const f=await serverFixture();try{
+  const start=await f.request(await f.prepare('I need a ceiling fan installed.'));await start.text();
+  f.stub.rows.get(runtime.keyFor(f.call.id)).data.phase='sending';
+  const before=structuredClone(f.stub.rows.get(runtime.keyFor(f.call.id)).data);
+  const r=await f.request({...await f.prepare('Yes.'),stream:false});assert.equal(r.status,200);const m=(await r.json()).choices[0].message;assert.match(m.content,/cannot confirm its outcome/);assert.equal(m.tool_calls,undefined);assert.deepEqual(f.stub.rows.get(runtime.keyFor(f.call.id)).data,before);assert.equal(f.posts.length,0);
+ }finally{f.server.closeAllConnections();await new Promise(r=>f.server.close(r));}
+});

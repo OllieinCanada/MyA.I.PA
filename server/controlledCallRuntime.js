@@ -33,6 +33,8 @@ function rejectedTurn(code, {context, call, history, timestamp, row}) {
 const rejectionEvidence = error => rejectedTurns.get(error)||null;
 const YES = text => acceptsConfirmation(text, 'Should I send this request to the team now?');
 const NO = text => /^(?:no(?:[, ]+(?:thanks|thank you))?|nope|not now|do not|don't|cancel|stop)[.!\s]*$/i.test(text);
+const EXPLAIN = text => /^(?:like what|what[’']s that|what is that|what do you mean(?: by that)?|what does that mean|can you explain(?: that)?|please explain(?: that)?|i (?:do not|don[’']t) understand|i[’']?m confused|i (?:did not|didn[’']t) (?:catch|get) that|can you (?:say that again|repeat that|say it (?:another way|more simply))|pardon|sorry|huh|such as|for example)[.!?\s]*$/i.test(text);
+const SAFETY_NO = text => /^(?:no[.,!\s]*)+(?:(?:there(?:'s| is| are| isn't| is not)?\s+)?(?:no|none|not any)(?:\s+(?:safety concerns?|danger|problem|issues?))?[.!\s]*)?$/i.test(text) || /^(?:no safety concerns?|none)[.!\s]*$/i.test(text);
 const UNKNOWN = text => /^(?:hi|hello|hey|yes|yeah|okay|ok|wait|hold on|um|uh|what|not sure|i don['’]?t know)[.!?\s]*$/i.test(text);
 const DECLINE = text => /^(?:no(?: preference)?|anytime|any time|whenever|not sure|i don['’]?t know|skip(?: it)?)[.!\s]*$/i.test(text);
 const SAY = value => String(value || '').replace(/[?\r\n\t]/g, ' ').replace(/\b(?:callbackNumber|nextField|preferredStartDate|bestCallbackTime|pricingDiscussed)\b/g, '').replace(/\s+/g, ' ').trim().slice(0, 150);
@@ -43,6 +45,35 @@ const Q = Object.freeze({requestType: 'What work would you like done?', jobDetai
   pricingApproval: 'Would you like to continue with those prices?',
   additions: 'I have collected all the information we need. Is there anything else you would like to add?',
   additionText: 'What would you like me to add?', message: 'What message would you like me to pass on?'});
+// Deterministic help keeps one pending field; it never supplies a caller value.
+function explain(field, row) {
+  let question=row.pending.text;
+  for(const prefix of ['This sends your request to the business by text and a confirmation to you. ', 'These are the prices just described; the team confirms the final work and price before starting. ']) {
+    while(question.startsWith(prefix))question=question.slice(prefix.length);
+  }
+  const simple = {
+    requestType:'What electrical work do you need, such as installing or fixing something?',
+    jobDetails:'What would you like us to do with it?',
+    safetyConcern:'Is there danger right now, such as sparks, smoke, a burning smell, or exposed live wires?',
+    name:'What name should we put on your request?',
+    streetAddress:'What is the house number and street where the work is needed?',
+    city:'Please tell me the city or town for the work.',
+    callbackNumber:'Can the team phone you back using the number you are calling from?',
+    preferredStartDate:'What day would you like the work to start? You can say not sure.',
+    bestCallbackTime:'What time is good for the team to phone you? You can say anytime.',
+    pricingApproval:'These are the prices just described; the team confirms the final work and price before starting. '+question,
+    permission:'This sends your request to the business by text and a confirmation to you. '+question,
+    additions:'Is there anything else the team should know?',
+    additionText:'What extra detail should I add?', message:'What message should I give the team?',
+    recoveryChoice:'Nothing has been submitted by this intake. Say try again to return to the question, or stop to finish. Would you like to try again?'
+  };
+  return simple[field] || row.pending.text;
+}
+function offerRecovery(row, field) {
+  row.recovery = {field, text:row.pending.text};
+  row.prepared = null;
+  return {field:'recoveryChoice',text:'We can take our time. I have kept your earlier details, but have not submitted this request. You can say try again or stop. Would you like to try the question again?'};
+}
 function authority(context, call) {
   return hash([context.businessId, context.assistantId, context.phoneNumberId, context.from, context.owner,
     context.signupAttemptId, context.controlledPolicy, context.controlledSummaryToolName, call.customer?.number]);
@@ -122,7 +153,7 @@ function work(text, current) {
   const s = text.toLowerCase().replaceAll('’', "'");
   if (/\b(?:maybe|perhaps|don't want|do not want|not a repair|or)\b/.test(s)) return {};
   const fixture = /\bceiling fan\b/.test(s) || /\bceiling fan\b/i.test(current.jobDetails || '');
-  const types = [['installation', /\binstall(?:ed|ation|ing)?\b/], ['repair', /\b(?:fix(?:ed|ing)?|repair(?:ed|ing)?|broken|not working|isn't working|doesn't work|no power)\b/],
+  const types = [['installation', /\binstall(?:ed|ation|ing)?\b/], ['repair', /\b(?:fix(?:ed|ing)?|repair(?:ed|ing)?|rewir(?:e|ed|ing)|broken|not working|isn't working|doesn't work|no power)\b/],
     ['maintenance', /\bmaintenance\b/], ['service', /\bservic(?:e|ed|ing)\b/], ['message', /^(?:i (?:want|need|would like) to )?(?:leave|take) (?:a )?message\b/]].filter(([, re]) => re.test(s));
   const result = types.length === 1 ? {requestType: types[0][0]} : {};
   if (fixture) result.jobDetails = /ceiling fan/i.test(text) ? text : 'Ceiling fan: ' + text;
@@ -249,7 +280,17 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     else if (/\b(?:smoke|sparking|fire|electric shock|burning smell)\b/i.test(text.replace(/\bno (?:smoke|sparking|fire|burning smell)\b/ig, '')) || field === 'safetyConcern' && YES(text)) {
       row.fields.safetyConcern = 'reported_hazard'; close('Move away from the electrical hazard. If anyone is in immediate danger, call 911. Do not touch damaged or energized equipment. No technician has been dispatched.', 'safety_stop');
     } else if (/^(?:cancel|stop|never mind|do not send|don't send)[.!\s]*$/i.test(text)) close('I have stopped the request. No new texts have been sent. Goodbye.', 'caller_cancelled');
-    else {
+    else if (field && EXPLAIN(text)) {
+      output = {field, text:explain(field, row)};
+      reason = 'explanation_requested';
+    } else if (field === 'recoveryChoice') {
+      if (NO(text)) close('I have kept the earlier details, but have not submitted this request. Please contact the business directly when you are ready. Goodbye.', 'recovery_declined');
+      else if (YES(text) || /^(?:try again|retry|go back)[.!\s]*$/i.test(text)) {
+        const target=row.recovery.field;
+        output={field:target,text:explain(target,{...row,pending:row.recovery})};
+        row.attempts[target]=0; row.recovery=null; reason='recovery_resumed';
+      } else {output={field,text:explain(field,row)};reason='recovery_choice_needed';}
+    } else {
       const correction = text.match(/^(?:actually[, ]+|change (?:the )?)(city|name|street address|callback (?:time|preference)|work start(?: date)?) (?:is |to )?(.+)$/i);
       const workCorrection = /\b(?:actually|instead|i meant|change the work)\b/i.test(text) ? work(text, row.fields) : {};
       if (workCorrection.requestType) {
@@ -259,8 +300,8 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
         decisionRule = 'caller_correction_saved';
         const target = {city: 'city', name: 'name', 'street address': 'streetAddress', 'callback time': 'bestCallbackTime', 'callback preference': 'bestCallbackTime', 'work start': 'preferredStartDate', 'work start date': 'preferredStartDate'}[correction[1].toLowerCase()];
         const patch = extract(correction[2], target, row.fields);
-        if (!patch[target]) throw fail('controlled_correction_unclear');
-        Object.assign(row.fields, patch); row.prepared = null;
+        if (!patch[target]) {output={field:field||'requestType',text:'I could not confirm that correction. Your earlier details are unchanged. '+(row.pending?.text||Q.requestType)};reason='correction_clarification';}
+        else {Object.assign(row.fields, patch); row.prepared = null;}
       } else if (field === 'permission') {
         if (NO(text)) close('I will not submit or send those texts. Goodbye.', 'text_permission_declined');
         else if (YES(text) && permissionProof(row, broker, h)) {
@@ -270,7 +311,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
           require('./confirmedCallRequest').requestFields(row.prepared.args, context, call);
         } else {
           const attempts = row.attempts.permission || 0; row.attempts.permission = attempts + 1;
-          if (attempts) close('I could not confirm permission to submit. Nothing new has been sent. Please contact the business directly. Goodbye.', 'permission_unconfirmed');
+          if (attempts) {output=offerRecovery(row,field);reason='recovery_offered';}
           else { output = {field: 'permission', text: row.pending.text}; reason = 'permission_completion_unproven'; }
         }
       } else if (field === 'pricingApproval') {
@@ -279,17 +320,17 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       } else if (field === 'callbackNumber') {
         if (YES(text) || /^(?:of course|course|(?:you can |please )?use this number)[.!\s]*$/i.test(text)) {row.callbackConfirmed = true; decisionRule = 'callback_assent_accepted';}
         else if (NO(text)) close('I cannot confirm a callback on this number. Please contact the business directly. No texts have been sent. Goodbye.', 'callback_declined');
-      } else if (field === 'safetyConcern' && NO(text)) {row.fields.safetyConcern = 'none'; decisionRule = 'safety_answer_accepted';}
+      } else if (field === 'safetyConcern' && SAFETY_NO(text)) {row.fields.safetyConcern = 'none'; decisionRule = 'safety_answer_accepted';}
       else if (field === 'additions') {
         if (NO(text)) {row.additionsDone = true; decisionRule = 'no_additions';}
         else if (YES(text)) {output = {field: 'additionText', text: Q.additionText}; decisionRule = 'more_details_requested';}
-        else { Object.assign(row.fields, extract(text, 'additionText', row.fields)); row.additionsDone = true; decisionRule = 'addition_saved'; }
-      } else { Object.assign(row.fields, extract(text, field, row.fields)); if (field === 'additionText') row.additionsDone = true; }
+        else { const patch=extract(text,'additionText',row.fields);Object.assign(row.fields,patch);if(patch.message){row.additionsDone=true;decisionRule='addition_saved';} }
+      } else { const patch=extract(text,field,row.fields);Object.assign(row.fields,patch);if(field==='additionText'){if(patch.message)row.additionsDone=true;else output={field,text:explain(field,row)};} }
       if (!output && !shouldSend) output = next(row, context);
-      if (!shouldSend && output && output.field === field && hash(before) === hash(row.fields) && !['permission', 'additionText'].includes(field)) {
+      if (reason === 'next_missing_fact' && !shouldSend && output && output.field === field && hash(before) === hash(row.fields) && field !== 'permission') {
         const attempts = row.attempts[field] || 0; row.attempts[field] = attempts + 1;
-        if (attempts) {row.unresolvedField = field; close('I cannot confirm that answer. I have kept the earlier details, but have not submitted the request. Please contact the business directly. Goodbye.', 'clarification_limit');}
-        else { output = {field, text: field === 'city' ? 'Please tell me the city or town for the work.' : 'Please clarify your answer. ' + Q[field]}; reason = 'bounded_clarification'; }
+        if (attempts) {output=offerRecovery(row,field);reason='recovery_offered';}
+        else { output = {field, text: explain(field,row)}; reason = 'bounded_clarification'; }
       }
       if (!shouldSend && output && row.phase !== 'closed' && before.requestType !== row.fields.requestType && /ceiling fan/i.test(row.fields.jobDetails || '') && FAN_ACK[row.fields.requestType]) output.text = FAN_ACK[row.fields.requestType] + ' ' + output.text;
     }

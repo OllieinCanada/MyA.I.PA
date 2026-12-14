@@ -57,7 +57,7 @@ test('refusal prevents sending; interrupted permission cannot authorize either t
 test('unknown greeting gets bounded clarification, retains known facts and never becomes city', async () => {
   const f = fixture(); for (const text of installation.slice(0, 4)) await f.input(text);
   assert.equal((await f.input('Hi')).text, 'Please tell me the city or town for the work.');
-  assert.equal((await f.input('Hi')).endCall, true);
+  const help=await f.input('Hi');assert.equal(help.endCall, false);assert.equal(help.reason,'recovery_offered');assert.equal(help.row.pending.field,'recoveryChoice');
   const row = f.stub.rows.get(runtime.keyFor(f.call.id)).data;
   assert.equal(row.fields.city, undefined); assert.equal(row.fields.name, 'Synthetic Caller'); assert.equal(f.posts.length, 0);
 });
@@ -147,4 +147,86 @@ test('a late correction invalidates a prepared send even after the first permiss
       rejected=await f.sender(input); return rejected;
     }});
   assert.equal(rejected.complete,false);assert.equal(f.posts.length,0);assert.match(result.text,/could not submit/);
+});
+
+ test('explanation is not a failed safety answer; repeated clear no advances without closing', async()=>{
+ for(const no of ['No.','No. No. There’s no'.replace('’',"'"),'No, no safety concerns.']) {
+ const f=fixture(); await f.input('I need a ceiling fan installed.');
+ const explanation=await f.input('Like what?');assert.match(explanation.text,/sparks, smoke/);assert.equal(explanation.reason,'explanation_requested');assert.equal(explanation.endCall,false);
+ const row=f.stub.rows.get(runtime.keyFor(f.call.id)).data;assert.equal(row.attempts.safetyConcern,undefined);
+ const answer=await f.input(no);assert.equal(answer.row.fields.safetyConcern,'none');assert.equal(answer.endCall,false);assert.equal(f.posts.length,0);
+ }
+});
+ test('explanation requests do not become caller names and hazards still stop intake',async()=>{
+ const f=fixture();await f.input('I need a ceiling fan installed.');await f.input('No.');
+ const e=await f.input("What's that?");assert.equal(e.reason,'explanation_requested');assert.equal(e.row.fields.name,undefined);
+ const hazard=fixture();await hazard.input('I need a ceiling fan installed.');const result=await hazard.input('No, but there is smoke.');assert.equal(result.reason,'safety_stop');assert.equal(result.endCall,true);
+ });
+
+test('explanation requests at each intake question never become saved values or failed attempts',async()=>{
+ const f=fixture();for(const answer of installation){
+ if(f.last()){const field=f.last().row.pending.field;const prior=structuredClone(f.last().row.fields);const e=await f.input('Can you explain that?');assert.equal(e.reason,'explanation_requested');assert.deepEqual(e.row.fields,prior);assert.equal(e.row.attempts[field],undefined);assert.equal(e.endCall,false);}
+ await f.input(answer);
+ }assert.equal(f.posts.length,0);
+});
+
+test('confusion phrases across required fields explain without saving or consuming attempts',async()=>{
+ const phrases=["I don't understand",'Can you say it another way?',"I'm confused",'Pardon?','Huh?'];
+ const f=fixture();
+ for(const answer of installation){
+  if(f.last())for(const phrase of phrases){
+   const before=structuredClone(f.last().row.fields);const field=f.last().row.pending.field;
+   const r=await f.input(phrase);assert.equal(r.reason,'explanation_requested');assert.equal(r.endCall,false);assert.deepEqual(r.row.fields,before);assert.equal(r.row.pending.field,field);assert.equal(r.row.attempts[field],undefined);assert.equal(f.posts.length,0);
+  }
+  await f.input(answer);
+ }
+});
+test('unclear safety answer offers help, retry choice is not a safety answer, fresh no advances',async()=>{
+ const f=fixture();await f.input(installation[0]);const fields=structuredClone(f.last().row.fields);
+ assert.equal((await f.input('Maybe.')).reason,'bounded_clarification');
+ let r=await f.input('Maybe.');assert.equal(r.reason,'recovery_offered');assert.equal(r.endCall,false);assert.deepEqual(r.row.fields,fields);
+ r=await f.input('I need my garage rewired.');assert.equal(r.reason,'recovery_choice_needed');assert.deepEqual(r.row.fields,fields);
+ r=await f.input('Yes.');assert.equal(r.reason,'recovery_resumed');assert.equal(r.row.fields.safetyConcern,undefined);assert.equal(r.row.pending.field,'safetyConcern');
+ r=await f.input('No.');assert.equal(r.row.fields.safetyConcern,'none');assert.equal(r.row.pending.field,'name');assert.equal(f.posts.length,0);
+});
+test('permission recovery requires a fresh complete question and separate assent, never retries a send',async()=>{
+ const f=fixture();for(const answer of installation)await f.input(answer);
+ await f.input('Maybe.');let r=await f.input('Maybe.');assert.equal(r.reason,'recovery_offered');assert.equal(r.endCall,false);
+ r=await f.input('Yes.');assert.equal(r.reason,'recovery_resumed');assert.equal(r.row.phase,'intake');assert.equal(r.row.prepared,null);assert.match(r.text,/May I text/);assert.equal(f.posts.length,0);
+ r=await f.input('Yes.',{interrupted:true});assert.equal(r.shouldSend,false);assert.equal(f.posts.length,0);
+});
+test('recovery can be declined explicitly; a reported hazard still takes priority',async()=>{
+ for(const answer of ['No.','There is smoke.']){
+  const f=fixture();await f.input(installation[0]);await f.input('Maybe.');await f.input('Maybe.');
+  const r=await f.input(answer);assert.equal(r.endCall,true);assert.equal(r.reason,answer==='No.'?'recovery_declined':'safety_stop');assert.equal(f.posts.length,0);
+ }
+});
+test('rewiring intent advances and unclear corrections keep saved values',async()=>{
+ const first=await fixture(9).input('Actually, city is ?');assert.equal(first.reason,'correction_clarification');assert.equal(first.endCall,false);assert.equal(first.row.pending.field,'requestType');
+ const f=fixture();let r=await f.input('I need my swimming pool pump rewired.');assert.equal(r.row.fields.requestType,'repair');assert.equal(r.row.pending.field,'safetyConcern');
+ r=await f.input('Actually, city is ?');assert.equal(r.reason,'correction_clarification');assert.equal(r.row.fields.city,undefined);assert.equal(r.endCall,false);assert.equal(f.posts.length,0);
+});
+
+test('repeated permission explanations stay bounded and fresh assent can still submit once',async()=>{
+ const f=fixture();for(const input of installation)await f.input(input);
+ const e=await f.input('Like what?');for(let i=0;i<4;i++){const r=await f.input('Like what?');assert.equal(r.text,e.text);assert.equal(r.endCall,false);assert.equal(f.posts.length,0);}
+ const sent=await f.input('Yes.');assert.equal(sent.receipt.complete,true);assert.equal(f.posts.length,2);
+});
+
+test('every installation step can recover from unknown words without dropping the call or corrupting saved answers',async()=>{
+ const f=fixture();
+ for(const answer of installation){
+  if(f.last()){
+   const prior=structuredClone(f.last().row.fields),field=f.last().row.pending.field;
+   let r=await f.input('Hi');assert.equal(r.endCall,false);assert.deepEqual(r.row.fields,prior);
+   r=await f.input('Hi');assert.equal(r.reason,'recovery_offered');assert.equal(r.endCall,false);assert.deepEqual(r.row.fields,prior);
+   r=await f.input('Try again');assert.equal(r.reason,'recovery_resumed');assert.equal(r.row.pending.field,field);assert.deepEqual(r.row.fields,prior);assert.equal(f.posts.length,0);
+  }
+  await f.input(answer);
+ }
+});
+test('unknown extra detail never finishes additions or becomes a saved message',async()=>{
+ const f=fixture();for(const input of installation.slice(0,-1))await f.input(input);
+ await f.input('Yes.');let r=await f.input('Hi');assert.equal(r.row.fields.message,undefined);assert.equal(r.row.additionsDone,undefined);assert.equal(r.endCall,false);
+ r=await f.input('Hi');assert.equal(r.reason,'recovery_offered');assert.equal(f.posts.length,0);
 });

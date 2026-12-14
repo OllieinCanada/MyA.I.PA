@@ -215,7 +215,7 @@ function findings(audit,notifications){
   if(c.inputEnvelopesDiffer)add('INPUT_ENVELOPES_DISAGREE','evidence_coverage','review','The webhook supplied different artifact.messages and messages arrays. Both available histories are retained; they must not be treated as interchangeable proof.',[c.id]);
   if(r.ok===false||r.complete===false||r.errorCode)add('TOOL_REJECTED','correct_variables','review',REASONS[error]||'The backend reported a refusal or failure. Inspect the exact response; its internal reasoning is not available.',[c.id]);
   if(intakeName(c.name)){
-   if(c.source==='controlled_runtime'&&r.decisionReason==='clarification_limit')add('CONTROLLED_INTAKE_PAUSED','preserve_answers','review','The required answer remained unclear after the configured clarification. Earlier fields were kept and submission stopped.',[c.id]);
+   if(c.source==='controlled_runtime'&&r.decisionReason==='clarification_limit')add('CONTROLLED_INTAKE_PAUSED','preserve_answers','review','The system could not confirm the required answer and stopped at its clarification limit. Earlier fields were kept; no request was submitted.',[c.id]);
    if(c.source==='controlled_runtime'&&r.decisionReason==='permission_completion_unproven')add('CONTROLLED_PERMISSION_UNPROVEN','permission_and_delivery','unknown','The available provider events did not establish a complete current permission exchange. No send was authorized by this turn.',[c.id]);
    const spoken=input.filter(e=>e.kind==='speech'),answer=spoken.at(-1),question=spoken.at(-2);
    const assent=answer?.text?.trim().toLowerCase().replace(/[’]/g,"'").replace(/[,.!?;]/g,' ').replace(/\s+/g,' ').trim();

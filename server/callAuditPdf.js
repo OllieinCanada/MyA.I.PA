@@ -132,7 +132,7 @@ function brief(file){
   :submitted?`Submitted values; database read-back unavailable: ${format(submitted)}`:'Saved-value evidence is unavailable; no successful save is assumed.';
  const controlledStop=(file.captures||[]).findLast(c=>c.source==='controlled_runtime'&&c.name==='manage_controlled_request');
  const noSubmission=controlledStop?.database?.controlState?.phase==='closed'&&!controlledStop.database.prepared
-  &&['clarification_limit','caller_cancelled','text_permission_declined','recording_objection','pricing_declined','callback_declined','safety_stop'].includes(controlledStop.result?.decisionReason);
+  &&['recovery_declined','clarification_limit','caller_cancelled','text_permission_declined','recording_objection','pricing_declined','callback_declined','safety_stop'].includes(controlledStop.result?.decisionReason);
  const delivery=leg=>({delivered:'delivered (carrier receipt)',failed:file.notifications?.[leg]?.receiptStatus?'failed (carrier receipt)':'send failed (saved result)',accepted:'accepted; delivery not confirmed',pending:'pending',not_submitted:'not submitted',unconfirmed:'not confirmed',disabled:'disabled by policy',needs_number:'waiting for a confirmed number'})[file.notifications?.[leg]?.state]||(noSubmission?'not submitted (controller stopped before permission)':'unknown');
  return{title:failed?'CALL PROBLEM':unique.length?'CALL NEEDS CHECKING':'CALL CHECKS PASSED',
   summary:failed?`${failed} confirmed problem${failed===1?'':'s'}. ${review} item${review===1?'':'s'} need review; ${unknown} lack evidence.`:unique.length?'We cannot give this call an all-clear yet. The items below need checking.':'No recorded rule found a problem. This does not prove every spoken detail was correct.',
@@ -237,12 +237,14 @@ function renderConnectedPdf(file,timeline,audience){
  if(b.synthetic)line('EXAMPLE ONLY - NO REAL CALL OR TEXT WAS SENT',46,710,9,true);
  const problem=last.decision.status==='rejected'?'The last answer was blocked before saving. Earlier saved details are shown below.'
   :last.decision.status==='unknown'?'The last answer is in the transcript, but its save or rejection was not recorded.'
+  :b.issues[0]?.code==='REPEATED_QUESTION_AFTER_REPLY'&&timeline.turns.some(t=>t.decision.rule==='recovery_offered')?'Help was offered without ending the call. Repeated questions are retained for review in the full record.'
   :b.issues[0]?b.issues[0].title+'. '+b.issues[0].why:'The call steps were recorded. Check the separate delivery results below.';
  wrap(problem,688,2,11);wrap('Worked: '+b.worked[0],645,1);
  heading('CONNECTED TIMELINE / STEP TRACKER',614);
  let y=591;
  for(const [i,turn]of selected.entries()){
-  const label=({accepted:'SAVED',stayed:'WAITED',stopped:'STOPPED',rejected:'BLOCKED',unknown:'NOT RECORDED'})[turn.decision.status];
+  const label=({recovery_offered:'HELP OFFERED',recovery_resumed:'TRYING AGAIN',recovery_choice_needed:'WAITING FOR CHOICE'})[turn.decision.rule]
+    || (turn.next.state==='recovery_question_returned'?'QUESTION REPEATED':({accepted:'SAVED',stayed:'WAITED',stopped:'STOPPED',rejected:'BLOCKED',unknown:'NOT RECORDED'})[turn.decision.status]);
   line(`${i+1}. ${label}`,46,y,11,true);y-=17;
   y=wrap('Asked: '+(turn.question?'"'+clipped(turn.question.text,140)+'"':'The earlier question was not retained.'),y,2);
   if(turn.decision.status==='rejected'&&turn.expected?.question)y=wrap('Expected: "'+clipped(turn.expected.question,140)+'"',y,2);
@@ -256,7 +258,7 @@ function renderConnectedPdf(file,timeline,audience){
    saved='No new save.'+(kept?' Kept '+kept.replace(/[.!?]+$/,'')+'.':' Earlier details were kept.');
   }
   y=wrap('Saved: '+saved,y,2);
-  const next=turn.next.state==='blocked'?'No next reply from this attempt.'
+  const next=turn.next.state==='guarded_help_returned'?'Help returned; no automatic hangup or submission retry.':turn.next.state==='recovery_question_returned'?'Correct question returned; speech not yet proven.':turn.next.state==='blocked'?'No next reply from this attempt.'
    :turn.next.step?turn.next.step+'. '+(turn.next.state==='transcript_observed'?'Next line is in the transcript.':turn.next.state==='different_transcript'?'A different next line was recorded.':'Planned; next speech was not recorded.')
     :'Next step was not recorded.';
   y=wrap('Next: '+next,y,1)-11;
