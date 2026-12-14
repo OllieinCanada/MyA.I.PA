@@ -4,6 +4,17 @@ const test = require("node:test");
 const { classifyOperationalError } = require("../server/operationalErrorClassifier");
 const { buildRuntimeIncident } = require("../server/runtimeAlerts");
 
+test('routing-blocked sync is a known quarantine cause, not an unknown provider outage', () => {
+  const error = Object.assign(new Error('unresolved coverage'), {code:'VAPI_CALL_SYNC_ROUTING_BLOCKED'});
+  const classified = classifyOperationalError(error, {area:'Vapi call sync background job'});
+  assert.equal(classified.reasonCode, 'VAPI_CALL_SYNC_ROUTING_BLOCKED');
+  assert.equal(classified.known, true);
+  assert.equal(classified.retryable, false);
+  assert.match(classified.reason, /provider identifiers/);
+  assert.match(classified.nextAction, /never guess a business/);
+  assert.notEqual(classifyOperationalError(error).category, 'call_sync_routing');
+});
+
 test('post-call save failures distinguish CRM persistence from conversation and SMS delivery', () => {
   const error = Object.assign(new Error('expired transaction'), { code: 'P2028', callPersistenceFailure: true });
   const classified = classifyOperationalError(error);

@@ -1,0 +1,31 @@
+name: Read-only monitor delivery diagnosis
+on:
+  push:
+    branches: [codex/operations-routing-diagnosis]
+    paths: [.github/workflows/monitor-read-diagnostic.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  register:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo 'Registered read-only diagnostic; no provider requests.'
+  diagnose:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/operations-routing-diagnosis'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - name: Inspect configuration and read access without sending
+        env:
+          MONITOR_API_KEY: ${{ secrets.MONITOR_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: node scripts/read-monitor-delivery-diagnostic.js

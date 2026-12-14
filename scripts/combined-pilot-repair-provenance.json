@@ -208,7 +208,7 @@
     "server/serviceIntakePrompt.js": "1804a159f38e2745c3089dd80502534ef3f9e26c2586f7eb90424f781d8702eb",
     "server/confirmationConversationPolicy.js": "6557fd419e057b0d57e98c061a3d911ab51c75acb65722b621855ee7a24f66dd",
     "server/incidentInvestigationBridge.js": "06b9d43752e95c2bccedefd78350a662c5483ef107a9eb5e041eefbbdfd0eb3b",
-    "server/operationalErrorClassifier.js": "198553dfc0679b1bb1293a01099124706b1069923a0643651173b49c82fb5365",
+    "server/operationalErrorClassifier.js": "67f0a0d18f4ef4629f45298b52d1969c0d1033e0154406766d8ed478f5b93a60",
     "server/providerMaintenance.js": "f3b0fedbf566fd3305696483c8b320bea548af756b5c8cb46681b041d5491dfa",
     "server/signupBugHistory.js": "c2123b79664517cf5d3a092c6fccd54cbd996068c75ff6d80e22039bef771686",
     "server/signupAssistantError.js": "d09f209068b22aea1c782df3d4689af58a597c7feb16d8a056822dd6b05c2a30",
@@ -499,5 +499,10 @@
       "server/signupEvidencePdfDocument.js"
     ],
     "scope": "Candidate read-only projection of existing exact-signup execution evidence, correlated provider errors, safe input-check results, stable pattern signatures, authenticated JSON and one-page PDF exports. Unknown or incomplete evidence is explicit. No provider actions, signup replay, number replacement, external outreach or release authorization. Pins bind candidate bytes for fresh focused/backend/browser/exact-head sealed CI; historical evidence remains unchanged."
+  },
+  "operationsRoutingDiagnosisContinuation": {
+    "baseRelease": "4ce82836135b2e08d88abbbb69ee547a9e359ac7",
+    "previousClassifierSha256": "198553dfc0679b1bb1293a01099124706b1069923a0643651173b49c82fb5365",
+    "scope": "Classify proven routing-blocked background sync without bypassing routing, replaying calls or claiming recovery. Add privacy-safe monitor delivery outcome aggregates."
   }
 }

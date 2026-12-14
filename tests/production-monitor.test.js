@@ -158,6 +158,20 @@ test("public GitHub report is aggregate-only while private Telegram data stays a
   assert.match(privateAlert, /Open the exact incident|Incident: abcdef1234567890abcdef12/);
 });
 
+test('public monitor preserves Telegram delivery outcomes without raw rejection text', () => {
+  const report = publicMonitorReport({checks:[], alert:{attempted:true, accepted:false, deliveries:[
+    {attempted:true, accepted:false, status:400, reason:'private chat / bot-token / customer@example.com'},
+    {attempted:true, accepted:false, status:null, reason:'telegram_timeout'},
+    {attempted:true, accepted:true, status:200},
+    {attempted:true, accepted:false, status:200, reason:'raw private receipt'},
+  ]}});
+  assert.equal(report.alert.acceptedCount, 1);
+  assert.equal(report.alert.unconfirmedCount, 3);
+  assert.deepEqual(report.alert.statusCounts, {'200':2,'400':1,not_captured:1});
+  assert.deepEqual(report.alert.failureCounts, {telegram_request_rejected:1,telegram_timeout:1,telegram_receipt_unconfirmed:1});
+  assert.doesNotMatch(JSON.stringify(report), /private|bot-token|customer@|raw/);
+});
+
 test("production monitor builds a useful redacted Telegram checklist", () => {
   const checklist = buildTelegramChecklist({
     checkedAt: "2026-08-21T12:00:00.000Z",
