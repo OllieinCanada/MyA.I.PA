@@ -25,8 +25,22 @@ async function main() {
   if (process.env.MONITOR_API_KEY) {
     const response = await read('https://api.myaipa.ca/api/internal/operations/health', {'x-monitor-api-key':process.env.MONITOR_API_KEY});
     const issues = Array.isArray(response.data?.issues) ? response.data.issues : [];
+    const knownKinds = new Set(['runtime_incident','business_mapping_incomplete','call_missing_handoff','high_priority_support',
+      'owner_text_failed','payment_failed','signup_duplicate','signup_failed','signup_review_required','signup_stuck',
+      'stripe_trial_creation_failed','subscription_past_due','subscription_paused','subscription_unpaid']);
+    const criticalGroups = {};
+    for (const issue of issues.filter(i => i.severity === 'critical')) {
+      const kind = knownKinds.has(issue.kind) ? issue.kind : 'other';
+      const group = criticalGroups[kind] ||= {count:0, seenLast24Hours:0, lastDetectedAt:null};
+      group.count++;
+      const timestamp = Date.parse(issue.diagnostics?.lastDetectedAt || issue.detectedAt);
+      if (Number.isFinite(timestamp)) {
+        if (timestamp >= Date.now()-86400000) group.seenLast24Hours++;
+        if (!group.lastDetectedAt || timestamp > Date.parse(group.lastDetectedAt)) group.lastDetectedAt = new Date(timestamp).toISOString();
+      }
+    }
     report.operations = {httpStatus:response.status, ok:response.data?.ok === true,
-      returnedIssues:issues.length, critical:issues.filter(i => i.severity === 'critical').length};
+      returnedIssues:issues.length, critical:issues.filter(i => i.severity === 'critical').length, criticalGroups};
   }
   report.limit = 'Successful GET checks do not prove sending permission, photo acceptance, or delivery. No test notification was sent.';
   const output = JSON.stringify(report,null,2);
