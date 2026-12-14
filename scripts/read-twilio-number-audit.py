@@ -38,6 +38,20 @@ def main():
                             day=min(end.day, calendar.monthrange(year, month_index + 1)[1]))
     events, scans = [], []
     opener = urllib.request.build_opener(NoRedirect())
+    if inputs.get('compare_account_sid'):
+        expected = inputs['compare_account_sid']
+        resource = inputs.get('current_resource_sid', '')
+        if not re.fullmatch(r'AC[a-fA-F0-9]{32}', expected) or not re.fullmatch(r'PN[a-fA-F0-9]{32}', resource):
+            raise ValueError('Exact nonsecret account context required.')
+        query = urllib.parse.urlencode({'ResourceSid':resource, 'PageSize':1})
+        request = urllib.request.Request('https://monitor.twilio.com/v1/Events?'+query, headers={'Authorization':auth,'Accept':'application/json'})
+        with opener.open(request,timeout=25) as response:
+            context = json.load(response)
+        events = context.get('events', [])
+        account = events[0].get('account_sid', '') if events and events[0].get('resource_sid') == resource else ''
+        known = bool(re.fullmatch(r'AC[a-fA-F0-9]{32}', account))
+        print(json.dumps({'status':'account_context_comparison','readOnly':True,'contextConfirmed':known,'sameCarrierAccount':account == expected if known else None,'carrierCallRequests':0,'messagesSent':0}))
+        return 0
     if inputs.get('call_status_sids'):
         calls = inputs['call_status_sids'].split(',')
         resource = inputs.get('current_resource_sid', '')

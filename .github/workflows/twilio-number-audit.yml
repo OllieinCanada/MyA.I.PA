@@ -29,6 +29,10 @@ on:
         description: Up to four exact carrier call references for GET-only parent linkage checks
         required: false
         type: string
+      compare_account_sid:
+        description: Compare the carrier account from an exact provider phone record without reading calls
+        required: false
+        type: string
 permissions:
   contents: read
 jobs:
