@@ -26,13 +26,13 @@ async function main(){
    const body={...await f.prepare(input,scenario==='timeline-rejection'&&exchanges.length===1?{questionTransform:()=> 'Is the ceiling fan already installed?'}:{}),stream:false};
    const response=await fetch('http://127.0.0.1:'+server.address().port+BASE_PATH+'/chat/completions',{
     method:'POST',headers:{'content-type':'application/json','x-vapi-secret':'synthetic-only'},body:JSON.stringify(body)});
-   if(!response.ok){if(scenario==='timeline-rejection'&&response.status===409){exchanges.push({input,rejected:await response.json(),httpStatus:409});break;}throw Error('Synthetic HTTP rehearsal failed: '+response.status);}
+   if(!response.ok)throw Error('Synthetic HTTP rehearsal failed: '+response.status);
    const result=await response.json();exchanges.push({input,output:result.choices[0].message});
   }
   const row=f.stub.rows.get(runtime.keyFor(f.call.id)).data,journal=f.stub.rows.get(audit.keyFor(f.call.id)).data;
-  const endedReason=scenario==='timeline-rejection'?'call.in-progress.error-providerfault-custom-llm-llm-failed':'customer-ended-call';
+  const endedReason='customer-ended-call';
   const retained=audit.buildAudit({...f.call,endedReason,artifact:{messages:[{role:'system',message:'MYAIPA_AGENT_VERSION: synthetic-tracker-demo-v1'},...f.rows]}},{journal,businessId:f.context.businessId});
-  const report={...audit.exportAudit({id:1,businessId:f.context.businessId,externalId:f.call.id,endedReason,endedAt:new Date().toISOString(),status:scenario==='timeline-rejection'?'FAILED':'COMPLETED',
+  const report={...audit.exportAudit({id:1,businessId:f.context.businessId,externalId:f.call.id,endedReason,endedAt:new Date().toISOString(),status:scenario==='timeline-rejection'?'ABANDONED':'COMPLETED',
     toolCallSummary:{intakeReport:{version:1,audit:retained}}}),demonstration:true};
   const pdfPath=path.resolve(out,'call-check.pdf'),recordPath=path.resolve(out,'full-record.json');
   const bytes=pdf.renderPdf(report);

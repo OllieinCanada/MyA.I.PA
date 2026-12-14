@@ -24,13 +24,13 @@ test('actual HTTP rejection connects original question, answer, guard, unchanged
  assert.equal(a.saved.fields.requestType,'installation');assert.equal(a.next.state,'different_transcript');
  assert.equal(r.question.text,'Is the ceiling fan already installed?');assert.equal(r.answer.text,'No.');
  assert.match(r.expected.question,/electrical safety concern right now/);
- assert.equal(r.decision.status,'rejected');assert.equal(r.decision.httpStatus,409);assert.equal(r.decision.rule,'controlled_answer_question_mismatch');
+ assert.equal(r.decision.status,'rejected');assert.equal(r.decision.httpStatus,200);assert.equal(r.decision.rule,'controlled_answer_question_mismatch');
  assert.equal(r.saved.state,'not_saved');assert.equal(r.saved.revision,1);assert.equal(r.saved.fields.safetyConcern,undefined);
- assert.equal(r.saved.fields.jobDetails,'I need a ceiling fan installed.');assert.equal(r.next.state,'blocked');
+ assert.equal(r.saved.fields.jobDetails,'I need a ceiling fan installed.');assert.equal(r.next.state,'recovery_question_returned');
  assert.equal(t.delivery.owner.state,'not_attempted');assert.equal(t.delivery.customer.state,'not_attempted');
  assert.equal(t.coverage.unlinkedAnswers,0);assert.equal(t.coverage.completeForRetainedEvidence,true);
  assert.equal(failed.findings.some(f=>f.code==='CONTROLLED_FAILURE_DETAIL_UNAVAILABLE'),false);
- assert.ok(failed.findings.some(f=>f.code==='CONTROLLED_TURN_REJECTED'&&f.status==='fail'));
+ assert.ok(failed.findings.some(f=>f.code==='CONTROLLED_TURN_REJECTED'&&f.status==='review'));
 });
 test('complete flow links the saved decisions and labels send acceptance separately from delivery',()=>{
  const t=timeline.project(successful);assert.equal(t.turns.length,11);assert.equal(t.coverage.unlinkedAnswers,0);
@@ -67,7 +67,7 @@ test('receipt evidence keeps provider acceptance, delivery failure and attachmen
 });
 test('the readable one-page report has a safe full-record link, expected/actual quotes and no hidden executable action',()=>{
  const s=fs.readFileSync(path.join(folder,'timeline-rejection/call-check.pdf'),'latin1');
- for(const term of ['CONNECTED TIMELINE','Asked:','Expected:','Answer:','Why:','Saved:','Next:','Not attempted','full-record.txt'])assert.ok(s.includes(term),term);
+ for(const term of ['QUESTION REPEATED','Correct question returned','CONNECTED TIMELINE','Asked:','Expected:','Answer:','Why:','Saved:','Next:','Not attempted','full-record.txt'])assert.ok(s.includes(term),term);
  assert.equal((s.match(/\/Type \/Page\b/g)||[]).length,1);assert.ok(!/\/JavaScript|\/OpenAction|\/Launch/.test(s));
  const f={...failed,demonstration:false,call:{...failed.call,id:309},recordLinks:{fullRecord:'javascript:evil'}};
  assert.match(pdf.renderPdf(f).toString(),/https:\/\/api.myaipa.ca\/api\/admin\/calls\/309\/audit\?format=markdown/);
@@ -95,7 +95,7 @@ test('reporting failure preserves the exact rejection and never retries the save
  try{
   let response=await f.request(await f.prepare('I need a ceiling fan installed.'));assert.equal(response.status,200);await response.text();broken=true;
   response=await f.request(await f.prepare('No.',{questionTransform:()=> 'A different question?'}));
-  assert.equal(response.status,409);assert.equal((await response.json()).error.code,'controlled_answer_question_mismatch');
+  assert.equal(response.status,200);assert.match(await response.text(),/electrical safety concern right now/);
   assert.equal(f.stub.rows.get(runtime.keyFor(f.call.id)).data.revision,1);assert.equal(f.posts.length,0);
  }finally{await f.close();}
 });

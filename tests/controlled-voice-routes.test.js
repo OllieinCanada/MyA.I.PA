@@ -120,3 +120,32 @@ test('uncorroborated answer returns an empty successful stream without saving, s
  const resumed=await f.request(body);assert.equal(resumed.status,200);await resumed.text();assert.equal(f.stub.rows.get(runtime.keyFor(f.call.id)).data.fields.requestType,'installation');assert.equal(f.posts.length,0);
  }finally{f.server.close();}
 });
+
+test('clipped question recovers in JSON and SSE without saving the mismatched answer; a fresh answer advances',async()=>{
+ for(const stream of [false,true]){
+  const f=await serverFixture();try{
+   const start=await f.request(await f.prepare('I need my swimming pool pump rewired.'));assert.equal(start.status,200);await start.text();
+   const before=structuredClone(f.stub.rows.get(runtime.keyFor(f.call.id)).data);
+   const body={...await f.prepare('No.',{questionTransform:()=> 'Please clarify your Please clarify your'}),stream};
+   for(let retry=0;retry<2;retry++){
+    const response=await f.request(body);assert.equal(response.status,200);
+    const text=await response.text();assert.ok(text.includes(before.pending.text));assert.doesNotMatch(text,/endCall|tool_calls/);
+    assert.deepEqual(f.stub.rows.get(runtime.keyFor(f.call.id)).data,before);
+   }
+   const fresh=await f.request(await f.prepare('I need a ceiling fan installed.'));assert.equal(fresh.status,200);assert.match(await fresh.text(),/electrical safety concern/);
+   const row=f.stub.rows.get(runtime.keyFor(f.call.id)).data;assert.equal(row.revision,before.revision+1);assert.equal(row.fields.requestType,'installation');assert.equal(f.posts.length,0);
+  }finally{f.server.closeAllConnections();await new Promise(resolve=>f.server.close(resolve));}
+ }
+});
+
+test('question recovery cannot turn a mismatched yes into text permission or dispatch',async()=>{
+ const f=await serverFixture();try{
+  for(const answer of ['I need a ceiling fan installed.','No.','Synthetic Caller','1 Synthetic Street','Welland']){
+   const r=await f.request(await f.prepare(answer));assert.equal(r.status,200);await r.text();
+  }
+  const before=structuredClone(f.stub.rows.get(runtime.keyFor(f.call.id)).data);
+  const body={...await f.prepare('Yes, you may.',{questionTransform:()=> 'A different question?'}),stream:false};
+  const r=await f.request(body);assert.equal(r.status,200);const result=await r.json();assert.equal(result.choices[0].message.content,before.pending.text);assert.equal(result.choices[0].message.tool_calls,undefined);
+  assert.deepEqual(f.stub.rows.get(runtime.keyFor(f.call.id)).data,before);assert.equal(f.posts.length,0);
+ }finally{f.server.closeAllConnections();await new Promise(resolve=>f.server.close(resolve));}
+});

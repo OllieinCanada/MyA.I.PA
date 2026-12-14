@@ -159,7 +159,7 @@ test('a late correction invalidates a prepared send even after the first permiss
 });
  test('explanation requests do not become caller names and hazards still stop intake',async()=>{
  const f=fixture();await f.input('I need a ceiling fan installed.');await f.input('No.');
- const e=await f.input('What do you mean?');assert.equal(e.reason,'explanation_requested');assert.equal(e.row.fields.name,undefined);
+ const e=await f.input("What's that?");assert.equal(e.reason,'explanation_requested');assert.equal(e.row.fields.name,undefined);
  const hazard=fixture();await hazard.input('I need a ceiling fan installed.');const result=await hazard.input('No, but there is smoke.');assert.equal(result.reason,'safety_stop');assert.equal(result.endCall,true);
  });
 

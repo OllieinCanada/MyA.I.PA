@@ -33,7 +33,7 @@ function rejectedTurn(code, {context, call, history, timestamp, row}) {
 const rejectionEvidence = error => rejectedTurns.get(error)||null;
 const YES = text => acceptsConfirmation(text, 'Should I send this request to the team now?');
 const NO = text => /^(?:no(?:[, ]+(?:thanks|thank you))?|nope|not now|do not|don't|cancel|stop)[.!\s]*$/i.test(text);
-const EXPLAIN = text => /^(?:like what|what do you mean|what does that mean|can you explain(?: that)?|please explain(?: that)?|such as|for example)[.!?\s]*$/i.test(text);
+const EXPLAIN = text => /^(?:like what|what[’']s that|what is that|what do you mean|what does that mean|can you explain(?: that)?|please explain(?: that)?|such as|for example)[.!?\s]*$/i.test(text);
 const SAFETY_NO = text => /^(?:no[.,!\s]*)+(?:(?:there(?:'s| is| are| isn't| is not)?\s+)?(?:no|none|not any)(?:\s+(?:safety concerns?|danger|problem|issues?))?[.!\s]*)?$/i.test(text) || /^(?:no safety concerns?|none)[.!\s]*$/i.test(text);
 const UNKNOWN = text => /^(?:hi|hello|hey|yes|yeah|okay|ok|wait|hold on|um|uh|what|not sure|i don['’]?t know)[.!?\s]*$/i.test(text);
 const DECLINE = text => /^(?:no(?: preference)?|anytime|any time|whenever|not sure|i don['’]?t know|skip(?: it)?)[.!\s]*$/i.test(text);

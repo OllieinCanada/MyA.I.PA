@@ -18,7 +18,7 @@ function rejection(c){
  const r=c.rejection;
  return c.source==='controlled_runtime'&&c.name==='manage_controlled_request'&&!c.result&&r?.version===1
   &&Object.hasOwn(REJECTIONS,r.code)&&c.handlerFailure?.code===r.code&&r.stage==='before_intake_write'
-  &&r.dispatchInvoked===false&&(r.httpStatus===409 || r.httpStatus===200&&r.code==='controlled_final_transcript_pending')?r:null;
+  &&r.dispatchInvoked===false&&(r.httpStatus===409 || r.httpStatus===200&&['controlled_final_transcript_pending','controlled_answer_question_mismatch'].includes(r.code))?r:null;
 }
 function delivery(file,steps,rows){
  const captures=file.captures||[],latest=steps.at(-1),last=rows.at(-1),failed=last?.decision.status==='rejected'?last:null;
@@ -81,8 +81,9 @@ function project(file={}){
   const following=answerIndex>=0?speech.slice(answerIndex+1):[],end=following.findIndex(e=>e.role==='user');
   const nextSpeech=following.slice(0,end<0?following.length:end).find(e=>e.role==='assistant'&&time(e)>=after&&sameSpokenQuestion(e.text,nextText));
   const differentSpeech=following.slice(0,end<0?following.length:end).find(e=>e.role==='assistant'&&time(e)>=after);
-  const next={step:s?.to||null,question:nextText,state:r?'blocked':nextSpeech?'transcript_observed':nextText&&differentSpeech?'different_transcript':nextText?'planned_not_observed':'unknown',
-   explanation:r?'No next reply was returned by this rejected attempt.':nextSpeech?'The next line appears in the provider transcript.':differentSpeech?'The next agent transcript differs from the planned line.':nextText?'The backend selected this line; later speech is not proven.':'Next-step evidence is missing.',speech:words(nextSpeech||differentSpeech)};
+  const recovering=r?.httpStatus===200&&r.code==='controlled_answer_question_mismatch';
+  const next={step:s?.to||null,question:nextText,state:recovering?'recovery_question_returned':r?'blocked':nextSpeech?'transcript_observed':nextText&&differentSpeech?'different_transcript':nextText?'planned_not_observed':'unknown',
+   explanation:recovering?'The saved question was returned again without saving this answer or ending the call; actual speech is not proven.':r?'No next reply was returned by this rejected attempt.':nextSpeech?'The next line appears in the provider transcript.':differentSpeech?'The next agent transcript differs from the planned line.':nextText?'The backend selected this line; later speech is not proven.':'Next-step evidence is missing.',speech:words(nextSpeech||differentSpeech)};
   turns.push({id:c.id,question:words(question),answer:words(answer),decision,saved,next,
    expected:r?{field:r.expectedField,question:full(r.expectedQuestion),revision:r.revision,source:r.expectedQuestionSource}:null,
    receivedAt:c.receivedAt,respondedAt:c.responseCapturedAt,backendRelease:c.backendRelease||null,

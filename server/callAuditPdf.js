@@ -242,7 +242,7 @@ function renderConnectedPdf(file,timeline,audience){
  heading('CONNECTED TIMELINE / STEP TRACKER',614);
  let y=591;
  for(const [i,turn]of selected.entries()){
-  const label=({accepted:'SAVED',stayed:'WAITED',stopped:'STOPPED',rejected:'BLOCKED',unknown:'NOT RECORDED'})[turn.decision.status];
+  const label=turn.next.state==='recovery_question_returned'?'QUESTION REPEATED':({accepted:'SAVED',stayed:'WAITED',stopped:'STOPPED',rejected:'BLOCKED',unknown:'NOT RECORDED'})[turn.decision.status];
   line(`${i+1}. ${label}`,46,y,11,true);y-=17;
   y=wrap('Asked: '+(turn.question?'"'+clipped(turn.question.text,140)+'"':'The earlier question was not retained.'),y,2);
   if(turn.decision.status==='rejected'&&turn.expected?.question)y=wrap('Expected: "'+clipped(turn.expected.question,140)+'"',y,2);
@@ -256,7 +256,7 @@ function renderConnectedPdf(file,timeline,audience){
    saved='No new save.'+(kept?' Kept '+kept.replace(/[.!?]+$/,'')+'.':' Earlier details were kept.');
   }
   y=wrap('Saved: '+saved,y,2);
-  const next=turn.next.state==='blocked'?'No next reply from this attempt.'
+  const next=turn.next.state==='recovery_question_returned'?'Correct question returned; speech not yet proven.':turn.next.state==='blocked'?'No next reply from this attempt.'
    :turn.next.step?turn.next.step+'. '+(turn.next.state==='transcript_observed'?'Next line is in the transcript.':turn.next.state==='different_transcript'?'A different next line was recorded.':'Planned; next speech was not recorded.')
     :'Next step was not recorded.';
   y=wrap('Next: '+next,y,1)-11;
