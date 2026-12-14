@@ -21,6 +21,10 @@ on:
         description: Compare recent and older-only audit availability, all event types
         type: boolean
         default: false
+      message_status_sid:
+        description: Optional exact saved message reference for GET-only status verification
+        required: false
+        type: string
 permissions:
   contents: read
 jobs:

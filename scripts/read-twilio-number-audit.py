@@ -38,6 +38,35 @@ def main():
                             day=min(end.day, calendar.monthrange(year, month_index + 1)[1]))
     events, scans = [], []
     opener = urllib.request.build_opener(NoRedirect())
+    if inputs.get('message_status_sid'):
+        message = inputs['message_status_sid']
+        resource = inputs.get('current_resource_sid', '')
+        if not re.fullmatch(r'SM[a-fA-F0-9]{32}', message) or not re.fullmatch(r'PN[a-fA-F0-9]{32}', resource):
+            raise ValueError('Exact saved references required.')
+        query = urllib.parse.urlencode({'ResourceSid':resource, 'PageSize':1})
+        request = urllib.request.Request('https://monitor.twilio.com/v1/Events?'+query, headers={'Authorization':auth,'Accept':'application/json'})
+        with opener.open(request,timeout=25) as response:
+            context = json.load(response)
+        events = context.get('events', [])
+        account = events[0].get('account_sid', '') if events and events[0].get('resource_sid') == resource else ''
+        if not re.fullmatch(r'AC[a-fA-F0-9]{32}', account):
+            print(json.dumps({'status':'account_context_not_confirmed','readOnly':True,'messagesSent':0}))
+            return 1
+        request = urllib.request.Request('https://api.twilio.com/2010-04-01/Accounts/'+account+'/Messages/'+message+'.json',
+            headers={'Authorization':auth,'Accept':'application/json'})
+        try:
+            with opener.open(request,timeout=25) as response:
+                body=json.load(response)
+                exact=body.get('sid') == message and body.get('account_sid') == account
+                state=body.get('status') if body.get('status') in ['accepted','scheduled','queued','sending','sent','delivered','undelivered','failed','canceled','received','read'] else 'unrecognized'
+                report={'status':'message_read_completed','readOnly':True,'httpStatus':response.status,'exactRecordVerified':exact,
+                    'deliveryStatus':state if exact else 'unconfirmed','providerErrorCode':body.get('error_code') if isinstance(body.get('error_code'),int) else None,'messagesSent':0,'replayed':False}
+        except urllib.error.HTTPError as error:
+            report={'status':'message_read_unavailable','readOnly':True,'httpStatus':error.code,'exactRecordVerified':False,'messagesSent':0,'replayed':False}
+        print(json.dumps(report,indent=2))
+        with open(os.environ.get('GITHUB_STEP_SUMMARY', os.devnull), 'a') as f:
+            f.write('```json\n'+json.dumps(report,indent=2)+'\n```\n')
+        return 0
     if inputs.get('retention_probe') == 'true':
         results = []
         for label, lower, upper in [('recent', end - dt.timedelta(days=30), end),
