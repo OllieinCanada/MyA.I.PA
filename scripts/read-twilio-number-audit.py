@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """GET-only audit scan. Never emit credentials, raw events or phone values."""
 import base64
+import calendar
 import datetime as dt
 import hashlib
 import json
@@ -30,6 +31,11 @@ def main():
     auth = 'Basic ' + base64.b64encode((key + ':' + secret).encode()).decode()
     end = dt.datetime.now(dt.timezone.utc)
     start = end - dt.timedelta(days=30)
+    extended = inputs.get('extended_history') == 'true'
+    if extended:
+        year, month_index = divmod(end.year * 12 + end.month - 1 - 13, 12)
+        start = end.replace(year=year, month=month_index + 1,
+                            day=min(end.day, calendar.monthrange(year, month_index + 1)[1]))
     events, scans = [], []
     opener = urllib.request.build_opener(NoRedirect())
     for kind in ('phone-number.created', 'phone-number.deleted'):
@@ -74,7 +80,7 @@ def main():
               'matching_events': [{'type': e.get('event_type'), 'date': e.get('event_date'),
                  'resource_reference': hashlib.sha256(str(e.get('resource_sid')).encode()).hexdigest()[:16],
                  'source': e.get('source')} for e in matched],
-              'limits': ['Only the authenticated account and last 30 days were searched.',
+              'limits': ['Only the authenticated account and requested date window were searched; older availability depends on Twilio retention.',
                         'Events without a phone value or a linked known resource cannot establish earlier ownership.',
                         'No matching event does not prove no earlier purchase or release.']}
     print(json.dumps(report, indent=2))

@@ -13,6 +13,10 @@ on:
         description: Known current Twilio resource reference for cross-checking
         required: false
         type: string
+      extended_history:
+        description: Request up to thirteen months, subject to existing retention
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
