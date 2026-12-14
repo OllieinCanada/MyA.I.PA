@@ -25,7 +25,7 @@ async function main() {
   if (process.env.MONITOR_API_KEY) {
     const response = await read('https://api.myaipa.ca/api/internal/operations/health', {'x-monitor-api-key':process.env.MONITOR_API_KEY});
     const issues = Array.isArray(response.data?.issues) ? response.data.issues : [];
-    const knownKinds = new Set(['runtime_incident','business_mapping_incomplete','call_missing_handoff','high_priority_support',
+    const knownKinds = new Set(['runtime_incident','twilio_receipt_worker','business_mapping_incomplete','call_missing_handoff','high_priority_support',
       'owner_text_failed','payment_failed','signup_duplicate','signup_failed','signup_review_required','signup_stuck',
       'stripe_trial_creation_failed','subscription_past_due','subscription_paused','subscription_unpaid']);
     const criticalGroups = {};
