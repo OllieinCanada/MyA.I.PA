@@ -17,6 +17,10 @@ on:
         description: Request up to thirteen months, subject to existing retention
         type: boolean
         default: false
+      retention_probe:
+        description: Compare recent and older-only audit availability, all event types
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:

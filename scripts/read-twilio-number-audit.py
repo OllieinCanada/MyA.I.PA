@@ -38,6 +38,48 @@ def main():
                             day=min(end.day, calendar.monthrange(year, month_index + 1)[1]))
     events, scans = [], []
     opener = urllib.request.build_opener(NoRedirect())
+    if inputs.get('retention_probe') == 'true':
+        results = []
+        for label, lower, upper in [('recent', end - dt.timedelta(days=30), end),
+                                     ('older_only', end - dt.timedelta(days=395), end - dt.timedelta(days=31))]:
+            query = urllib.parse.urlencode({'StartDate': lower.isoformat(), 'EndDate': upper.isoformat(), 'PageSize': 100})
+            url = 'https://monitor.twilio.com/v1/Events?' + query
+            pages = total = outside = 0
+            oldest = newest = None
+            types = {}
+            error_status = None
+            while url and pages < 100:
+                parsed = urllib.parse.urlsplit(url)
+                if parsed.scheme != 'https' or parsed.netloc != 'monitor.twilio.com' or parsed.path != '/v1/Events':
+                    raise ValueError('Unexpected pagination destination.')
+                req = urllib.request.Request(url, headers={'Authorization': auth, 'Accept': 'application/json'})
+                try:
+                    with opener.open(req, timeout=25) as response:
+                        payload = json.load(response)
+                except urllib.error.HTTPError as error:
+                    error_status = error.code
+                    break
+                pages += 1
+                for event in payload.get('events', []):
+                    when = dt.datetime.fromisoformat(event['event_date'].replace('Z', '+00:00'))
+                    total += 1
+                    outside += not (lower <= when <= upper)
+                    oldest = min(oldest, when) if oldest else when
+                    newest = max(newest, when) if newest else when
+                    kind = event.get('event_type', 'unknown')
+                    types[kind] = types.get(kind, 0) + 1
+                url = payload.get('meta', {}).get('next_page_url')
+            results.append({'window': label, 'start': lower.isoformat(), 'end': upper.isoformat(),
+                'pages': pages, 'events': total, 'outside_requested_window': outside,
+                'oldest_returned': oldest.isoformat() if oldest else None,
+                'newest_returned': newest.isoformat() if newest else None, 'event_types': types,
+                'http_error': error_status, 'pagination_complete': not bool(url)})
+        report = {'status': 'retention_probe_completed', 'windows': results,
+                  'limitation': 'Availability test only; no subscription entitlement was read. Empty old results alone cannot prove a configured retention limit.'}
+        print(json.dumps(report, indent=2))
+        with open(os.environ.get('GITHUB_STEP_SUMMARY', os.devnull), 'a') as f:
+            f.write('### Audit availability probe\n```json\n' + json.dumps(report, indent=2) + '\n```\n')
+        return 0
     for kind in ('phone-number.created', 'phone-number.deleted'):
         query = urllib.parse.urlencode({'EventType': kind, 'StartDate': start.isoformat(),
                                        'EndDate': end.isoformat(), 'PageSize': 100})
