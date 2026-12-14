@@ -9,6 +9,10 @@ on:
         description: Exact E.164 phone number to inspect (not printed)
         required: true
         type: string
+      current_resource_sid:
+        description: Known current Twilio resource reference for cross-checking
+        required: false
+        type: string
 permissions:
   contents: read
 jobs:

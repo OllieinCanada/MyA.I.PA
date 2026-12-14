@@ -61,10 +61,17 @@ def main():
         # Match whole phone strings, including common display punctuation.
         pattern = r'(?<!\d)\+?' + r'[\s().-]*'.join(target[1:]) + r'(?!\d)'
         return bool(re.search(pattern, json.dumps(event.get('event_data', {})) + ' ' + str(event.get('description') or '')))
+    current_sid = inputs.get('current_resource_sid', '')
+    if current_sid and not re.fullmatch(r'PN[a-fA-F0-9]{32}', current_sid):
+        raise ValueError('Invalid resource reference.')
     known = {e.get('resource_sid') for e in events if contains_number(e)} - {None}
+    if current_sid:
+        known.add(current_sid)
     matched = [e for e in events if contains_number(e) or e.get('resource_sid') in known]
     report = {'status': 'read_completed', 'window_start': start.isoformat(), 'window_end': end.isoformat(),
-              'scans': scans, 'matching_events': [{'type': e.get('event_type'), 'date': e.get('event_date'),
+              'scans': scans, 'known_purchase_found': any(e.get('resource_sid') == current_sid for e in events) if current_sid else None,
+              'events_with_phone_value': sum(contains_number(e) for e in events),
+              'matching_events': [{'type': e.get('event_type'), 'date': e.get('event_date'),
                  'resource_reference': hashlib.sha256(str(e.get('resource_sid')).encode()).hexdigest()[:16],
                  'source': e.get('source')} for e in matched],
               'limits': ['Only the authenticated account and last 30 days were searched.',
