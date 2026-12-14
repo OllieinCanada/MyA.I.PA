@@ -25,6 +25,10 @@ on:
         description: Optional exact saved message reference for GET-only status verification
         required: false
         type: string
+      call_status_sids:
+        description: Up to four exact carrier call references for GET-only parent linkage checks
+        required: false
+        type: string
 permissions:
   contents: read
 jobs:

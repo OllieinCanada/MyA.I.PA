@@ -38,6 +38,42 @@ def main():
                             day=min(end.day, calendar.monthrange(year, month_index + 1)[1]))
     events, scans = [], []
     opener = urllib.request.build_opener(NoRedirect())
+    if inputs.get('call_status_sids'):
+        calls = inputs['call_status_sids'].split(',')
+        resource = inputs.get('current_resource_sid', '')
+        if not 1 <= len(calls) <= 4 or len(set(calls)) != len(calls) or any(not re.fullmatch(r'CA[a-fA-F0-9]{32}', s) for s in calls) or not re.fullmatch(r'PN[a-fA-F0-9]{32}', resource):
+            raise ValueError('Exact bounded carrier references required.')
+        query = urllib.parse.urlencode({'ResourceSid':resource, 'PageSize':1})
+        request = urllib.request.Request('https://monitor.twilio.com/v1/Events?'+query, headers={'Authorization':auth,'Accept':'application/json'})
+        with opener.open(request,timeout=25) as response:
+            context = json.load(response)
+        events = context.get('events', [])
+        account = events[0].get('account_sid', '') if events and events[0].get('resource_sid') == resource else ''
+        if not re.fullmatch(r'AC[a-fA-F0-9]{32}', account):
+            print(json.dumps({'status':'account_context_not_confirmed','readOnly':True,'callsPlaced':0}))
+            return 1
+        rows = []
+        for index, sid in enumerate(calls):
+            request = urllib.request.Request('https://api.twilio.com/2010-04-01/Accounts/'+account+'/Calls/'+sid+'.json',
+                headers={'Authorization':auth,'Accept':'application/json'})
+            try:
+                with opener.open(request,timeout=25) as response:
+                    body = json.load(response)
+                    exact = body.get('sid') == sid and body.get('account_sid') == account
+                    state = body.get('status') if body.get('status') in ['queued','ringing','in-progress','completed','busy','failed','no-answer','canceled'] else 'unrecognized'
+                    parent = body.get('parent_call_sid')
+                    rows.append({'inputIndex':index,'httpStatus':response.status,'exactRecordVerified':exact,
+                        'status':state if exact else 'unconfirmed','parentInputIndex':calls.index(parent) if exact and parent in calls else None,
+                        'otherParentPresent':bool(parent) if exact else None})
+            except urllib.error.HTTPError as error:
+                rows.append({'inputIndex':index,'httpStatus':error.code,'exactRecordVerified':False})
+                if error.code in [401,403]:
+                    break  # One denied request is enough; no repeated authentication attempts.
+        report = {'status':'call_read_completed','readOnly':True,'requestedCount':len(calls),'attemptedCount':len(rows),'rows':rows,'callsPlaced':0,'messagesSent':0,'automaticRetry':False}
+        print(json.dumps(report,indent=2))
+        with open(os.environ.get('GITHUB_STEP_SUMMARY', os.devnull), 'a') as f:
+            f.write('```json\n'+json.dumps(report,indent=2)+'\n```\n')
+        return 0
     if inputs.get('message_status_sid'):
         message = inputs['message_status_sid']
         resource = inputs.get('current_resource_sid', '')
