@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""GET-only audit scan. Never emit credentials, raw events or phone values."""
+import base64
+import datetime as dt
+import hashlib
+import json
+import os
+import re
+import urllib.error
+import urllib.parse
+import urllib.request
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def main():
+    with open(os.environ['GITHUB_EVENT_PATH']) as f:
+        inputs = json.load(f).get('inputs', {})
+    target = inputs.get('number', '')
+    if not re.fullmatch(r'\+1[2-9]\d{9}', target):
+        raise ValueError('A North American E.164 number is required.')
+    key = os.environ.get('TWILIO_AUDIT_API_KEY', '')
+    secret = os.environ.get('TWILIO_AUDIT_API_SECRET', '')
+    if not re.fullmatch(r'SK[a-fA-F0-9]{32}', key) or not secret:
+        print(json.dumps({'status': 'credentials_missing_or_key_sid_invalid'}))
+        return 1
+    auth = 'Basic ' + base64.b64encode((key + ':' + secret).encode()).decode()
+    end = dt.datetime.now(dt.timezone.utc)
+    start = end - dt.timedelta(days=30)
+    events, scans = [], []
+    opener = urllib.request.build_opener(NoRedirect())
+    for kind in ('phone-number.created', 'phone-number.deleted'):
+        query = urllib.parse.urlencode({'EventType': kind, 'StartDate': start.isoformat(),
+                                       'EndDate': end.isoformat(), 'PageSize': 100})
+        url = 'https://monitor.twilio.com/v1/Events?' + query
+        pages = count = 0
+        while url and pages < 100:
+            parsed = urllib.parse.urlsplit(url)
+            if parsed.scheme != 'https' or parsed.netloc != 'monitor.twilio.com' or parsed.path != '/v1/Events':
+                raise ValueError('Unexpected pagination destination; stopped.')
+            req = urllib.request.Request(url, headers={'Authorization': auth, 'Accept': 'application/json'})
+            try:
+                with opener.open(req, timeout=25) as response:
+                    payload = json.load(response)
+            except urllib.error.HTTPError as error:
+                print(json.dumps({'status': 'access_failed', 'http_status': error.code,
+                                  'scan_complete': False}))
+                return 1
+            pages += 1
+            for event in payload.get('events', []):
+                count += 1
+                if event.get('event_type') != kind:
+                    raise ValueError('Unexpected event type; stopped.')
+                events.append(event)
+            url = payload.get('meta', {}).get('next_page_url')
+        scans.append({'type': kind, 'pages': pages, 'events_scanned': count, 'pagination_complete': not bool(url)})
+    def contains_number(event):
+        # Match whole phone strings, including common display punctuation.
+        pattern = r'(?<!\d)\+?' + r'[\s().-]*'.join(target[1:]) + r'(?!\d)'
+        return bool(re.search(pattern, json.dumps(event.get('event_data', {})) + ' ' + str(event.get('description') or '')))
+    known = {e.get('resource_sid') for e in events if contains_number(e)} - {None}
+    matched = [e for e in events if contains_number(e) or e.get('resource_sid') in known]
+    report = {'status': 'read_completed', 'window_start': start.isoformat(), 'window_end': end.isoformat(),
+              'scans': scans, 'matching_events': [{'type': e.get('event_type'), 'date': e.get('event_date'),
+                 'resource_reference': hashlib.sha256(str(e.get('resource_sid')).encode()).hexdigest()[:16],
+                 'source': e.get('source')} for e in matched],
+              'limits': ['Only the authenticated account and last 30 days were searched.',
+                        'Events without a phone value or a linked known resource cannot establish earlier ownership.',
+                        'No matching event does not prove no earlier purchase or release.']}
+    print(json.dumps(report, indent=2))
+    with open(os.environ.get('GITHUB_STEP_SUMMARY', os.devnull), 'a') as f:
+        f.write('### Read-only phone audit\n```json\n' + json.dumps(report, indent=2) + '\n```\n')
+    return 0 if all(s['pagination_complete'] for s in scans) else 1
+
+
+if __name__ == '__main__':
+    try:
+        raise SystemExit(main())
+    except Exception:
+        print(json.dumps({'status': 'audit_read_failed', 'scan_complete': False}))
+        raise SystemExit(1)

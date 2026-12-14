@@ -1,0 +1,32 @@
+name: Read-only Twilio number audit
+on:
+  push:
+    branches: [codex/twilio-audit-history-check]
+    paths: [.github/workflows/twilio-number-audit.yml, scripts/read-twilio-number-audit.py]
+  workflow_dispatch:
+    inputs:
+      number:
+        description: Exact E.164 phone number to inspect (not printed)
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  register:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo 'Audit registered. No credentials used or provider requests made.'
+  audit:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/twilio-audit-history-check'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Read phone creation and deletion audit events
+        env:
+          TWILIO_AUDIT_API_KEY: ${{ secrets.TWILIO_AUDIT_API_KEY }}
+          TWILIO_AUDIT_API_SECRET: ${{ secrets.TWILIO_AUDIT_API_SECRET }}
+        run: python3 scripts/read-twilio-number-audit.py
