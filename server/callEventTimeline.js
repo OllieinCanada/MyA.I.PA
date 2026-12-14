@@ -13,12 +13,12 @@ const full=text=>typeof text==='string'?text.slice(0,5000):null;
 const iso=n=>Number.isFinite(n)&&n>1e12&&n<1e13?new Date(n).toISOString():null;
 const time=e=>e?.providerTime??Date.parse(e?.at||'');
 const identity=e=>Number.isFinite(time(e))?JSON.stringify([time(e),e.role,e.text]):null;
-const notSentRules=new Set(['clarification_limit','caller_cancelled','text_permission_declined','recording_objection','pricing_declined','callback_declined','safety_stop']);
+const notSentRules=new Set(['recovery_declined','clarification_limit','caller_cancelled','text_permission_declined','recording_objection','pricing_declined','callback_declined','safety_stop']);
 function rejection(c){
  const r=c.rejection;
  return c.source==='controlled_runtime'&&c.name==='manage_controlled_request'&&!c.result&&r?.version===1
   &&Object.hasOwn(REJECTIONS,r.code)&&c.handlerFailure?.code===r.code&&r.stage==='before_intake_write'
-  &&r.dispatchInvoked===false&&(r.httpStatus===409 || r.httpStatus===200&&['controlled_final_transcript_pending','controlled_answer_question_mismatch'].includes(r.code))?r:null;
+  &&r.dispatchInvoked===false&&(r.httpStatus===409 || r.httpStatus===200&&Object.hasOwn(REJECTIONS,r.code))?r:null;
 }
 function delivery(file,steps,rows){
  const captures=file.captures||[],latest=steps.at(-1),last=rows.at(-1),failed=last?.decision.status==='rejected'?last:null;
@@ -81,9 +81,10 @@ function project(file={}){
   const following=answerIndex>=0?speech.slice(answerIndex+1):[],end=following.findIndex(e=>e.role==='user');
   const nextSpeech=following.slice(0,end<0?following.length:end).find(e=>e.role==='assistant'&&time(e)>=after&&sameSpokenQuestion(e.text,nextText));
   const differentSpeech=following.slice(0,end<0?following.length:end).find(e=>e.role==='assistant'&&time(e)>=after);
+  const guardedHelp=r?.httpStatus===200&&['controlled_turn_limit','controlled_submission_requires_inspection'].includes(r.code);
   const recovering=r?.httpStatus===200&&r.code==='controlled_answer_question_mismatch';
-  const next={step:s?.to||null,question:nextText,state:recovering?'recovery_question_returned':r?'blocked':nextSpeech?'transcript_observed':nextText&&differentSpeech?'different_transcript':nextText?'planned_not_observed':'unknown',
-   explanation:recovering?'The saved question was returned again without saving this answer or ending the call; actual speech is not proven.':r?'No next reply was returned by this rejected attempt.':nextSpeech?'The next line appears in the provider transcript.':differentSpeech?'The next agent transcript differs from the planned line.':nextText?'The backend selected this line; later speech is not proven.':'Next-step evidence is missing.',speech:words(nextSpeech||differentSpeech)};
+  const next={step:s?.to||null,question:nextText,state:guardedHelp?'guarded_help_returned':recovering?'recovery_question_returned':r?'blocked':nextSpeech?'transcript_observed':nextText&&differentSpeech?'different_transcript':nextText?'planned_not_observed':'unknown',
+   explanation:guardedHelp?'A help message was returned without ending the call or retrying a submission; speech is not proven.':recovering?'The saved question was returned again without saving this answer or ending the call; actual speech is not proven.':r?'No next reply was returned by this rejected attempt.':nextSpeech?'The next line appears in the provider transcript.':differentSpeech?'The next agent transcript differs from the planned line.':nextText?'The backend selected this line; later speech is not proven.':'Next-step evidence is missing.',speech:words(nextSpeech||differentSpeech)};
   turns.push({id:c.id,question:words(question),answer:words(answer),decision,saved,next,
    expected:r?{field:r.expectedField,question:full(r.expectedQuestion),revision:r.revision,source:r.expectedQuestionSource}:null,
    receivedAt:c.receivedAt,respondedAt:c.responseCapturedAt,backendRelease:c.backendRelease||null,
@@ -104,9 +105,9 @@ function project(file={}){
  return result;
 }
 function highlights(timeline){
- const turns=timeline.turns||[],attention=turns.findLast(t=>['rejected','unknown','stopped','stayed'].includes(t.decision.status));
+ const turns=timeline.turns||[],attention=turns.findLast(t=>['rejected','unknown','stopped','stayed'].includes(t.decision.status)||t.decision.rule==='recovery_offered');
  if(!attention)return turns.slice(-2);
- const at=turns.indexOf(attention),next=turns.slice(at+1).find(t=>t.decision.status==='accepted'),previous=turns.slice(0,at).findLast(t=>t.decision.status==='accepted');
+ const at=turns.indexOf(attention),next=turns.slice(at+1).find(t=>t.decision.status==='accepted'&&t.saved.changes.length),previous=turns.slice(0,at).findLast(t=>t.decision.status==='accepted');
  return [...new Map((next?[attention,next]:previous?[previous,attention]:[attention]).map(t=>[t.id,t])).values()];
 }
 function recordLink(file,audience='admin'){

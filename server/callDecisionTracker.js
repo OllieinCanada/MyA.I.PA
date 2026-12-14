@@ -8,7 +8,7 @@ const STEPS=Object.freeze({requestType:'Understand the job',jobDetails:'Clarify 
  pricingApproval:'Explain prices',name:'Get caller name',streetAddress:'Get work address',city:'Get work city',
  callbackNumber:'Confirm callback number',preferredStartDate:'Get work-start time',bestCallbackTime:'Get callback time',
  additions:'Check for extra details',additionText:'Collect extra details',message:'Take a message',permission:'Ask permission for both texts',
- submission:'Submit the request',closed:'End the call'});
+ recoveryChoice:'Offer help or stop',submission:'Submit the request',closed:'End the call'});
 const FIELDS=Object.freeze({requestType:'Job type',jobDetails:'Work',name:'Name',streetAddress:'Address',city:'City',
  preferredStartDate:'Work start',bestCallbackTime:'Callback time',safetyConcern:'Safety answer',pricingDiscussed:'Prices discussed',
  message:'Message',callbackNumberConfirmed:'Callback number approved'});
@@ -17,8 +17,13 @@ const RULES=Object.freeze({callback_assent_accepted:'The caller agreed to use th
  caller_correction_saved:'The caller gave a correction, so the recap needs confirmation.',work_correction_saved:'The caller corrected the job, so prices and the recap need another check.',
  safety_answer_accepted:'The caller reported no current hazard.',pricing_accepted:'The caller agreed to continue after hearing the prices.',
  no_additions:'The caller had nothing else to add.',more_details_requested:'The caller wanted to add another detail.',addition_saved:'The extra detail was recorded.',
+ recovery_offered:'The system offered another try without submitting or ending the call.',
+ recovery_resumed:'The caller chose to retry; the original question was asked again without saving that choice as an answer.',
+ recovery_choice_needed:'The system is waiting for a choice to retry or stop; no detail or permission was assumed.',
+ recovery_declined:'The caller chose to finish without submitting the request.',
+ correction_clarification:'The correction was unclear; earlier details were kept and clarification was requested.',
  explanation_requested:'The caller asked what the question meant; the system explained it without counting a failed answer.',
- bounded_clarification:'The answer did not fill this step; one clarification was allowed.',
+ bounded_clarification:'The system could not confirm this detail, so it asked in simpler words.',
  clarification_limit:'The system could not confirm the required answer and stopped at its clarification limit; no request was submitted.',
  permission_completion_unproven:'A complete permission question and clear answer were not proven.',
  permission_unconfirmed:'Permission was still unproven after clarification, so submission stopped.',

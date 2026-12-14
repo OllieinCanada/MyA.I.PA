@@ -126,3 +126,11 @@ test('a changed runtime scope cannot attach caller values as an authenticated re
   assert.equal(captures,1);assert.equal(f.posts.length,0);
  }finally{await f.close();}
 });
+
+test('ELI10 rehearsal links recovery choice to a later saved safety answer without claiming it hung up',()=>{
+ const out=path.join(folder,'confusion-recovery');const r=spawnSync(process.execPath,['scripts/replay-controlled-voice.js','--scenario=confusion-recovery','--out='+out],{cwd:path.resolve(__dirname,'..'),encoding:'utf8',timeout:15000});assert.equal(r.status,0,r.stderr);
+ const f=JSON.parse(fs.readFileSync(path.join(out,'full-record.json'))).audit,t=timeline.project(f);
+ assert.equal(t.coverage.completeForRetainedEvidence,true);assert.equal(t.coverage.unlinkedAnswers,0);
+ const selected=timeline.highlights(t);assert.equal(selected[0].decision.rule,'recovery_offered');assert.equal(selected[1].saved.fields.safetyConcern,'none');
+ const text=pdf.renderPdf(f).toString();assert.match(text,/HELP OFFERED/);assert.match(text,/without submitting or ending the call/);assert.equal((text.match(/\/Type \/Page\b/g)||[]).length,1);
+});

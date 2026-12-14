@@ -38,7 +38,11 @@ function registerControlledVoice({app, authenticate, prisma, readContext, suppre
       const questionRecovery = code === 'controlled_answer_question_mismatch' && trace && !submission
         && trace.rejection.expectedQuestionSource === 'runtime_guard'
         && typeof trace.rejection.expectedQuestion === 'string' && trace.rejection.expectedQuestion.length > 0;
-      const responseStatus = pendingFinal || questionRecovery ? 200 : code.includes('auth') || code.includes('route') ? 403 : 409;
+      const guardedHelp = trace && !submission && ({
+        controlled_turn_limit:'I cannot safely continue this intake. Your earlier details are kept, but I have not submitted this request. Please contact the business directly. You can end the call when you are ready.',
+        controlled_submission_requires_inspection:'An earlier submission needs checking. I cannot confirm its outcome and will not send it again. Please contact the business to check the request.'
+      })[code];
+      const responseStatus = pendingFinal || questionRecovery || guardedHelp ? 200 : code.includes('auth') || code.includes('route') ? 403 : 409;
       if(trace&&!submission){
         try{await captureExchange({prisma,authenticated:true,context:trace.context,businessId:trace.context.businessId,
           message:trace.message,results:[],failure:{code:trace.rejection.code},
@@ -57,10 +61,10 @@ function registerControlledVoice({app, authenticate, prisma, readContext, suppre
             message: {...submission.message, controllerExchange: true, toolCallList: [submission.toolCall]}, results: [], failure: {code}});
         } catch { /* The durable sending claim still prevents a retry. */ }
       }
-      if (pendingFinal || questionRecovery) {
+      if (pendingFinal || questionRecovery || guardedHelp) {
         const streaming = req.body?.stream === true;
         res.type(streaming ? 'text/event-stream' : 'application/json');
-        return res.status(200).send(runtime.completion({text:questionRecovery ? trace.rejection.expectedQuestion : '', endCall:false}, streaming));
+        return res.status(200).send(runtime.completion({text:questionRecovery ? trace.rejection.expectedQuestion : guardedHelp || '', endCall:false}, streaming));
       }
       return res.status(code.includes('auth') || code.includes('route') ? 403 : 409).json({error: {code, message: 'The call state needs verification. No fallback model response was generated.'}});
     }
