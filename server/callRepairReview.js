@@ -1,0 +1,156 @@
+'use strict';
+// Read-only incident triage. No caller text, identifiers, arbitrary audit codes or
+// model-generated values can become instructions to another tool.
+const {createHash}=require('node:crypto');
+const {spokenQuestionKey}=require('./spokenQuestionMatch');
+const PREFIX='call-repair-review:v1:';
+const runtime='server/controlledCallRuntime.js';
+const timeline='server/callEventTimeline.js';
+const routes='server/controlledVoiceRoutes.js';
+const rules={
+ cancellation_loop:[runtime,'Repeated cancellation language without a confirmed cancellation.',
+  'Check whether speech fragments or recovery prompts mask a stop request. Handle clear cancellation before retrying a field. Clarify ambiguous intent.',
+  'Replay a fragmented cancellation during recovery. Verify one close, no further questions and no SMS. Also test “do not cancel”.'],
+ safety_short_reply:[runtime,'A short negative answer was rejected at the safety step. The linked prompt text lacks the expected question ending.',
+  'Compare the live question fragment with the final transcript. If the intended question cannot be verified, ask it again in full.',
+  'Split the safety prompt before its final question. Verify “No” stays pending until a complete matching prompt and fresh reply are observed.'],
+ safety_mismatch:[runtime,'A reply was rejected because the recorded question did not match the pending safety check.',
+  'Compare the completed question with the prompt fragment received by the backend. Bind the reply to the same completed turn or ask the safety question again.',
+  'Replay an acknowledgement followed by a safety question and “No”. Only a verified matching question may clear the safety check.'],
+ question_mismatch:[runtime,'The backend rejected a reply against a different question.',
+  'Check the pending turn identifier and the previous spoken prompt. Re-ask the same field in plain language when the match is uncertain.',
+  'Replay a stale question and a current reply. Verify no wrong field is saved and a matched retry can advance.'],
+ pending_transcript:[routes,'The last recorded decision was still waiting for a final transcript.',
+  'Inspect final speech arrival and the clarification timeout. Preserve the current question while waiting for a complete answer.',
+  'Replay delayed and missing final speech. Verify a single clarification, no duplicate write and no inferred consent.'],
+ controlled_reply_failed:[routes,'The audit recorded a failure while producing a controlled reply.',
+  'Trace the last confirmed incoming turn through response generation and delivery. Distinguish a missing response from a missing playback event.',
+  'Simulate a response error after a valid turn. Verify a bounded clarification and no duplicate writes or SMS.'],
+ setup_failed:[routes,'The audit recorded an assistant setup failure.',
+  'Check the assistant selection and provider setup evidence before investigating speech recognition.',
+  'Replay a failed setup with no turns. Verify the report identifies setup as the failing phase.'],
+ retry_limit:[runtime,'The controller reached a turn or clarification limit.',
+  'Check whether a request for explanation, duplicate event or missing fragment consumed an answer attempt.',
+  'Replay a clarification, a repeated event and a valid answer. Verify the valid answer advances once while the overall limit stays bounded.'],
+ greeting_only:[timeline,'Only one assistant speech event was recorded. There is no evidence of a caller reply.',
+  'Compare end reason, audio availability and first caller event before attributing silence to either side.',
+  'Replay a greeting followed by disconnect. Mark the outcome inconclusive even with zero rejected turns.'],
+ receipt_failure:['server/twilioStatusInbox.js','A linked delivery receipt reported a failure.',
+  'Inspect the original receipt and recipient leg. Distinguish carrier failure from successful submission.',
+  'Replay the failed receipt twice. Verify one failure report and zero message resends.'],
+ repeated_prompt:[runtime,'The audit flagged repeated questions after replies.',
+  'Distinguish a requested explanation from a repeated prompt after a valid answer. Inspect the next pending field.',
+  'Replay a clarification followed by a clear answer. Verify progression without consuming an extra attempt.'],
+ unsupported_field:['server/testoneRequestRecord.js','The audit flagged a field outside the intake schema.',
+  'Compare tool field mapping with the supported schema. Preserve rejection of unknown fields.',
+  'Replay an unsupported field and then its supported counterpart. Only the valid field should persist.'],
+ audit_flag:['server/callConversationAudit.js','The report contains an unresolved audit finding.',
+  'Inspect the flagged exchange against the saved record and locate the first divergence before changing logic.',
+  'Reproduce the flagged exchange with synthetic values and assert saved fields and notification state.'],
+ incomplete:[timeline,'Some evidence is truncated or missing.',
+  'Check event ordering and coverage before drawing conclusions about missing speech or actions.',
+  'Replay incomplete events. Keep unobserved outcomes unknown.']
+};
+function plans(signals){
+ return signals.map(code=>{
+  const [module,observation,proposedFix,regressionTest]=rules[code];
+  return {code,module,observation,proposedFix,regressionTest};
+ });
+}
+function inspect(file,{receipt=false,now=Date.now()}={}){
+ if(!file||file.valuesExpired)return null;
+ const turns=file.eventTimeline?.turns||[],speech=(file.providerEvents||[]).filter(e=>e.kind==='speech');
+ const has=rule=>turns.some(t=>t.decision?.rule===rule);
+ const signals=[];
+ if(receipt)signals.push('receipt_failure');
+ const cancellations=speech.filter(e=>e.role==='user'&&/(?:^|[.!?]\s*)\s*(?:please\s+)?cancel\b/i.test(e.text));
+ if(cancellations.length>=2&&!has('caller_cancelled'))signals.push('cancellation_loop');
+ const safety=turns.findLast(t=>t.decision?.rule==='controlled_answer_question_mismatch'&&t.expected?.field==='safetyConcern');
+ if(safety){
+  const end=spokenQuestionKey(safety.expected.question)?.split(' ').slice(-4).join(' ');
+  const fragment=spokenQuestionKey(safety.question?.text);
+  signals.push(end&&fragment&&!(' '+fragment+' ').includes(' '+end+' ')&&/^no[.!]?$/i.test(safety.answer?.text?.trim())?'safety_short_reply':'safety_mismatch');
+ }
+ else if(has('controlled_answer_question_mismatch'))signals.push('question_mismatch');
+ if(turns.findLast(t=>t.decision?.rule)?.decision.rule==='controlled_final_transcript_pending')signals.push('pending_transcript');
+ if(!turns.length&&!file.captures?.length&&speech.length===1&&speech[0].role==='assistant')signals.push('greeting_only');
+ const flags=(file.findings||[]).filter(f=>['fail','review','unknown'].includes(f.status));
+ if(has('controlled_turn_limit')||has('clarification_limit'))signals.push('retry_limit');
+ if(flags.some(f=>f.code==='ASSISTANT_SETUP_FAILED'))signals.push('setup_failed');
+ if(flags.some(f=>f.code==='CONTROLLED_REPLY_FAILED'))signals.push('controlled_reply_failed');
+ if(flags.some(f=>f.code==='UNSUPPORTED_INTAKE_FIELD'))signals.push('unsupported_field');
+ if(!signals.length&&flags.some(f=>f.code==='REPEATED_QUESTION_AFTER_REPLY')&&!has('caller_cancelled'))signals.push('repeated_prompt');
+ if(!signals.length&&flags.some(f=>f.code!=='REPEATED_QUESTION_AFTER_REPLY'))signals.push('audit_flag');
+ if(file.truncated||file.eventTimeline?.coverage?.truncated)signals.push('incomplete');
+ return signals.length?{version:1,day:new Date(now).toISOString().slice(0,10),signals}:null;
+}
+function valid(review){
+ return review?.version===1&&typeof review.day==='string'&&/^\d{4}-\d\d-\d\d$/.test(review.day)&&
+  Array.isArray(review.signals)&&review.signals.length>0&&review.signals.length<=Object.keys(rules).length&&
+  review.signals.every(code=>typeof code==='string'&&Object.hasOwn(rules,code));
+}
+function keyFor(businessId,review){
+ return PREFIX+createHash('sha256').update(JSON.stringify([businessId,review.day,review.signals])).digest('hex');
+}
+const fields=['hypothesis','proposedFix','regressionTest'];
+function safeDraft(value){
+ if(!value||typeof value!=='object'||Object.keys(value).length!==fields.length||
+  !fields.every(k=>typeof value[k]==='string'&&value[k].trim()&&value[k].length<=600&&
+   !/[\p{C}<>@\x60]|https?:|www\.|\d{7}/iu.test(value[k])))return null;
+ return Object.fromEntries(fields.map(k=>[k,value[k].trim()]));
+}
+async function requestDraft(review,env,fetchImpl){
+ const response=await fetchImpl('https://api.openai.com/v1/responses',{
+  method:'POST',redirect:'error',signal:AbortSignal.timeout(12000),
+  headers:{'Content-Type':'application/json',Authorization:'Bearer '+env.OPENAI_API_KEY},
+  body:JSON.stringify({model:env.OPENAI_SUPPORT_MODEL||'gpt-4o-mini',store:false,max_output_tokens:500,
+   instructions:'Review these automatic call-audit findings as an engineer. Give one falsifiable hypothesis, a minimal candidate fix and a synthetic test that distinguishes it from another cause. No code, URLs, identifiers or claims of confirmed cause. Never bypass safety, question matching or explicit SMS consent. No messages or retries. Each answer under 500 characters in plain text.',
+   input:JSON.stringify(plans(review.signals)),
+   text:{format:{type:'json_schema',name:'call_repair',strict:true,schema:{type:'object',additionalProperties:false,
+    required:fields,properties:Object.fromEntries(fields.map(k=>[k,{type:'string'}]))}}}})
+ });
+ if(!response.ok)return null;
+ const body=await response.json();
+ const text=body.output?.flatMap(o=>o.content||[]).find(c=>c.type==='output_text')?.text;
+ return text?safeDraft(JSON.parse(text)):null;
+}
+// Startup diagnostics are fixed labels, never credentials or request data.
+function configuration(env=process.env){
+ if(env.CALL_REPAIR_AI_ENABLED!=='true')return 'disabled';
+ return env.OPENAI_API_KEY?.trim()?'configured':'missing_key';
+}
+// Only after the alert transaction commits. Reserve once per business, UTC day
+// and exact evidence signature. Never retry a request of uncertain outcome.
+async function start(prisma,businessId,review,{env=process.env,fetchImpl=fetch}={}){
+ if(!valid(review)||!Number.isSafeInteger(businessId)||businessId<=0||configuration(env)!=='configured')return;
+ const key=keyFor(businessId,review);
+ const claim=await prisma.runtimeStore.createMany({data:[{key,data:{state:'started'}}],skipDuplicates:true});
+ if(claim.count!==1)return;
+ let draft=null;
+ try{draft=await requestDraft(review,env,fetchImpl);}catch{/* No raw error bodies or retry. */}
+ await prisma.runtimeStore.update({where:{key},data:{data:draft?{state:'ready',draft}:{state:'unavailable'}}});
+}
+function appendix(review){
+ if(!valid(review))return '';
+ return readable(plans(review.signals));
+}
+function readable(proposals){
+ const lines=['','## Automatic engineering review','Possible fixes for investigation only. No change has been applied.'];
+ for(const plan of proposals)lines.push('',plan.observation,'Inspect '+plan.module,plan.proposedFix,'Test — '+plan.regressionTest);
+ return lines.join('\n')+'\n';
+}
+async function read(prisma,call){
+ const marker=call.toolCallSummary?.intakeReport?.telegram;
+ const reviews=[marker?.repairReview,...Object.values(marker?.pdfReceipts||{}).filter(m=>m?.businessId===call.businessId&&m.format==='call-audit-pdf:v1').slice(0,2).map(m=>m.repairReview)].filter(valid);
+ return Promise.all(reviews.map(async review=>{
+  let data;
+  try{data=(await prisma.runtimeStore.findUnique({where:{key:keyFor(call.businessId,review)}}))?.data;}catch{/* Retain local proposals. */}
+  const draft=data?.state==='ready'?safeDraft(data.draft):null;
+  const aiState=draft?'ready':data?.state==='started'?'started':data?'unavailable':'no_draft';
+  return {day:review.day,proposals:plans(review.signals),aiState,aiDraft:draft,verified:false};
+ }));
+}
+async function cleanup(prisma,now){
+ await prisma.runtimeStore?.deleteMany?.({where:{key:{startsWith:PREFIX},createdAt:{lt:new Date(now-7*86400000)}}});
+}
+module.exports={configuration,inspect,start,appendix,readable,read,cleanup};

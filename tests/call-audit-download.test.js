@@ -59,3 +59,22 @@ test('ordinary call lists expose assessment metadata and download paths without 
   const sanitize=vm.runInNewContext('('+section(from,to)+')',context),out=sanitize(call);assert.ok(!JSON.stringify(out).includes('Private audit value'));assert.match(out.auditPaths.json,/\/audit\?format=json$/);assert.equal(out.intakeReport.audit.spokenEvents,1);
  }
 });
+test('automatic repair proposals appear only in unexpired admin JSON and Markdown',async()=>{
+ const f=await fixture();
+ try{
+  const report=f.rows.get(11).toolCallSummary.intakeReport;
+  report.telegram={repairReview:{version:1,day:'2026-12-15',signals:['cancellation_loop']}};
+  const get=async(customer,format)=>{
+   const route=customer?'customer/dashboard':'admin';
+   const r=await fetch(f.base+'/api/'+route+'/calls/11/audit?format='+format,{headers:{cookie:(customer?'customer':'admin')+'=synthetic'}});
+   assert.equal(r.status,200);return r.text();
+  };
+  assert.equal(JSON.parse(await get(false,'json')).repairReviews[0].verified,false);
+  assert.match(await get(false,'markdown'),/Automatic engineering review/);
+  for(const format of ['json','markdown']){
+   assert.doesNotMatch(await get(true,format),/cancellation_loop|repairReview|Automatic engineering review/);
+  }
+  report.valuesExpired=true;
+  assert.doesNotMatch(await get(false,'json'),/repairReview/);
+ }finally{await f.close();}
+});

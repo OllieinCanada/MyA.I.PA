@@ -1,6 +1,7 @@
 'use strict';
 const crypto=require('node:crypto');
 const audit=require('./callConversationAudit');
+const repair=require('./callRepairReview');
 const {renderPdf}=require('./callAuditPdf');
 const {enrichNotificationEvidence}=require('./callNotificationEvidence');
 const HEADER='CALL ISSUE PDF',FORMAT='call-audit-pdf:v1';
@@ -27,7 +28,11 @@ async function prepareDocument(prisma,item,{claimToken,now=Date.now()}={}){
  if(marker.deliveryState!=='pending')return failure('call_pdf_outcome_unconfirmed');
  const enriched=(await enrichNotificationEvidence(prisma,[call]))[0],record=audit.exportAudit(enriched,{now});
  if(!record)return failure('call_pdf_record_unavailable');
- const buffer=kind==='pdf'?renderPdf(record):Buffer.from(audit.markdown(record),'utf8');
+ const telegram=summary.intakeReport.telegram;
+ const review=receiptHash?telegram.pdfReceipts?.[receiptHash]?.repairReview:telegram.repairReview;
+ const appendix=kind==='record'&&!record.valuesExpired?repair.appendix(review):'';
+ let buffer=kind==='pdf'?renderPdf(record):Buffer.from(audit.markdown(record)+appendix,'utf8');
+ if(appendix&&buffer.length>4*1024*1024)buffer=Buffer.from(audit.markdown(record),'utf8');
  if(buffer.length>(kind==='pdf'?256*1024:4*1024*1024))return failure('call_record_size_limit');
  const nextMarker={...marker,deliveryState:'attempting',attemptToken:claimToken,attemptedAt:new Date(now).toISOString(),
   ...(kind==='pdf'?{pageCount:1}:{}),byteCount:buffer.length,contentSha256:crypto.createHash('sha256').update(buffer).digest('hex')};

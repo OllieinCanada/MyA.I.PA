@@ -18039,7 +18039,7 @@ app.get(
     const id=Number(req.params.id);if(!Number.isSafeInteger(id)||id<1)return res.status(404).json({error:'Call audit not found.'});
     const call=await prisma.call.findUnique({where:{id},include:{caller:true,lead:true}});
     if(!call)return res.status(404).json({error:'Call audit not found.'});
-    return postCallIntakeReport.sendAuditDownload(req,res,(await enrichNotificationEvidence(prisma,[call]))[0]);
+    return postCallIntakeReport.sendAuditDownload(req,res,(await enrichNotificationEvidence(prisma,[call]))[0],prisma);
   })
 );
 
@@ -19984,6 +19984,7 @@ function startServer(port = PORT, host) {
 }
 
 if (require.main === module) {
+  console.log("[call-repair-review] AI configuration", require("./callRepairReview").configuration());
   startServer();
 }
 
