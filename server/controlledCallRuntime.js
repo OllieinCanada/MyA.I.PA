@@ -9,7 +9,7 @@ const {acceptsConfirmation} = require('./callConfirmation');
 const {QUESTIONS: TEXT_QUESTIONS} = require('./testoneTextConsent');
 const {FAN_ACK} = require('./testoneIntakeRecovery');
 const policy = require('./controlledConversationPolicy');
-const {sameSpokenQuestion} = require('./spokenQuestionMatch');
+const {sameSpokenQuestion, spokenQuestionKey} = require('./spokenQuestionMatch');
 const keyFor = id => 'controlled-call:v1:' + hash(id);
 const eventKey = id => 'controlled-events:v1:' + hash(id);
 const binding = call => hash([call.id, call.assistantId, call.phoneNumberId, call.customer?.number]);
@@ -172,6 +172,11 @@ async function observe({prisma, authenticated, message, readContext, env = proce
     } else if (message.type === 'assistant.speechStarted') {
       if (typeof message.text !== 'string' || message.text.length > 5000 || !Number.isSafeInteger(message.turn)) return {captured: false};
       Object.assign(event, {text: message.text, turn: message.turn, source: message.source || 'unknown'});
+      const timing = message.timing;
+      if (timing?.type === 'word-progress') {
+        event.completeWords = Number.isSafeInteger(timing.totalWords) && timing.totalWords > 0
+          && timing.wordsSpoken === timing.totalWords;
+      }
     } else if (message.type === 'speech-update') Object.assign(event, {role: message.role, status: message.status, turn: message.turn});
     else if (message.type === 'user-interrupted') event.turnId = String(message.turnId || '').slice(0, 120);
     if (!row.events.some(e => hash(e) === hash(event))) {
@@ -260,6 +265,67 @@ function matchesPending(spoken, pending) {
     && sameSpokenQuestion(spoken, SIMPLE_SAFETY);
 }
 
+// A clipped prefix is a reason to look for evidence, never an answer by itself.
+// Keep callback, pricing, choices and final text consent on their original path.
+function clippedPrompt(h, row) {
+  const {field, text} = row.pending;
+  const {question, answers} = answerPair(h);
+  if (!question || answers.length !== 1 || question.content.includes('?')) return null;
+  const answer = answers[0].content.trim();
+  if (field === 'safetyConcern') {
+    if (!SAFETY_NO(answer) && !YES(answer)) return null;
+  } else if (!['requestType','jobDetails','name','streetAddress','city','preferredStartDate','bestCallbackTime','message','additionText'].includes(field)
+    || EXPLAIN(answer) || !extract(answer, field, row.fields)[field]) return null;
+  const prefix = spokenQuestionKey(question.content);
+  if (!prefix || !prefix.includes(' ')) return null;
+  return [text, HEARING + text, REPEAT + text].find(q => spokenQuestionKey(q)?.startsWith(prefix + ' ')) || null;
+}
+
+// Re-read under the call lock. Only the assistant's current line may differ.
+// Earlier questions, generated text, and a speech start alone cannot fill a gap.
+function questionEvidence(current, row, h, expected, finalAt) {
+  if (!current || current.scope !== row.scope || current.expiresAt <= Date.now() || current.clipped
+    || !fresh(finalAt) || current.final?.timestamp !== finalAt || current.final.text !== h.at(-1).content
+    || !fresh(current.historyAt) || !Number.isSafeInteger(row.pending.at)) return null;
+  const observed = current.history;
+  if (!observed || observed.length !== h.length || observed.at(-2)?.role !== 'assistant'
+    || observed.at(-1)?.role !== 'user' || observed.at(-1).content !== current.final.text
+    || !h.slice(0,-2).every((r,i) => r.role === observed[i].role && r.content === observed[i].content)) return null;
+  const q = observed.at(-2), a = observed.at(-1);
+  if (![q.time,q.endTime,a.time,a.endTime].every(Number.isFinite)
+    || q.time < row.pending.at || q.time >= q.endTime || q.endTime > a.time || a.time >= a.endTime
+    || finalAt < q.endTime || finalAt < a.time - 1200 || finalAt > a.endTime + 1200
+    || current.historyAt < q.endTime || !fresh(Math.trunc(q.time)) || (observed.at(-3)?.endTime ?? 0) > q.time
+    || (h.at(-2).endTime != null && h.at(-2).endTime > q.endTime) || (h.at(-2).time != null && h.at(-2).time !== q.time)
+    || (h.at(-1).time != null && h.at(-1).time !== a.time)
+    || (h.at(-1).endTime != null && h.at(-1).endTime !== a.endTime)) return null;
+  const entire = sameSpokenQuestion(q.content, expected);
+  if (!entire && !sameSpokenQuestion(q.content, h.at(-2).content)) return null;
+
+  const events = current.events.filter(e => e.timestamp >= q.time).sort((a,b) => a.timestamp-b.timestamp);
+  const finals = events.filter(e => e.type.startsWith('transcript'));
+  if (finals.length !== 1 || finals[0].timestamp !== finalAt || finals[0].text !== a.content
+    || events.some(e => e.type === 'user-interrupted' || e.type === 'provider.failed')) return null;
+  const speech = events.filter(e => e.type === 'assistant.speechStarted');
+  const stops = events.filter(e => e.type === 'speech-update' && e.role === 'assistant' && e.status === 'stopped');
+  const start = events.filter(e => e.type === 'speech-update' && e.role === 'user' && e.status === 'started');
+  const last = speech.at(-1), stop = stops[0];
+  if (start.length > 1 || start.some(e => e.timestamp < q.endTime || stop && e.timestamp <= stop.timestamp)
+    || stops.length > 1 || (stop && (stop.timestamp < q.endTime || stop.timestamp > a.time || stop.timestamp >= finalAt))
+    || events.some(e => e.role === 'assistant' && (e.timestamp >= a.time || stop && e.turn !== stop.turn))) return null;
+  if (last) {
+    const key = spokenQuestionKey(expected);
+    if (!stop || last.completeWords === false || !Number.isSafeInteger(stop.turn) || stop.turn < 0 || last.timestamp > stop.timestamp
+      || speech.some((e,i) => {
+        const part = spokenQuestionKey(e.text);
+        return e.source !== 'model' || e.turn !== stop.turn || !part || !(key+' ').startsWith(part+' ')
+          || (i > 0 && (e.timestamp <= speech[i-1].timestamp || !(part+' ').startsWith(spokenQuestionKey(speech[i-1].text)+' ')));
+      })) return null;
+  }
+  if (entire) return 'conversation_update';
+  return last?.completeWords && sameSpokenQuestion(last.text, expected) ? 'speech_progress' : null;
+}
+
 function next(row, context) {
   const f = row.fields;
   if (!f.requestType) return {field: 'requestType', text: /ceiling fan/i.test(f.jobDetails || '') ? Q.jobDetails : Q.requestType};
@@ -324,7 +390,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
   } while (true);
   const h = joined || (broker?.history && hash(words(broker.history)) === hash(words(incoming)) ? broker.history : incoming);
   const operation = hash(words(h));
-  const result = await locked(prisma, call.id, async tx => {
+  const applyTurn = async (tx, retryId) => {
     const key = keyFor(call.id), saved = await tx.runtimeStore.findUnique({where: {key}});
     let row = saved?.data || {version: 1, scope: authority(context, call), binding: binding(call), businessId: context.businessId, summaryToolName: context.controlledSummaryToolName,
       revision: 0, expiresAt: Date.now() + 2 * 3600000, fields: {}, operations: [], attempts: {}, audit: [], phase: 'intake'};
@@ -346,7 +412,22 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       }
     }
     if (row.revision >= 80) throw rejectedTurn('controlled_turn_limit',{context,call,history:h,timestamp:broker?.final?.timestamp,row});
-    if (row.pending && !matchesPending(answerPair(h).question?.content, row.pending)) throw rejectedTurn('controlled_answer_question_mismatch',{context,call,history:h,timestamp:broker?.final?.timestamp,row});
+    if (retryId && retryId !== row.pending?.id) return {duplicate:true, text:'', row};
+    let evidence = null;
+    if (row.pending && !matchesPending(answerPair(h).question?.content, row.pending)) {
+      const expected = !joined && clippedPrompt(h, row);
+      if (expected) {
+        const current = (await tx.runtimeStore.findUnique({where:{key:eventKey(call.id)}}))?.data;
+        evidence = questionEvidence(current, row, incoming, expected, broker.final.timestamp);
+        if (!evidence && !retryId && Date.now() < end) return {waitForPrompt:row.pending.id};
+      }
+      if (!evidence) {
+        const error = rejectedTurn('controlled_answer_question_mismatch',{context,call,history:h,timestamp:broker.final.timestamp,row});
+        if (row.pending.field === 'safetyConcern' && row.pending.text.endsWith(SIMPLE_SAFETY))
+          rejectedTurns.get(error).rejection.recoveryText = SIMPLE_SAFETY;
+        throw error;
+      }
+    }
     const before = structuredClone(row.fields), callbackBefore = row.callbackConfirmed === true,
       text = h.at(-1).content.trim(), field = row.pending?.field;
     let output, shouldSend = false, endCall = false, reason = 'next_missing_fact', decisionRule = null;
@@ -420,7 +501,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     const stepBefore = field || 'requestType', stepAfter = shouldSend ? 'submission' : output?.field || stepBefore;
     const decision = {version:1, rulesVersion:'controlled-intake-v1', policyVersion:context.controlledPolicy.version,
       policySha256:hash(context.controlledPolicy), backendRelease:/^[a-f0-9]{40}$/.test(env.RENDER_GIT_COMMIT||'')?env.RENDER_GIT_COMMIT:null,
-      revision:row.revision, stepBefore, stepAfter,
+      revision:row.revision, stepBefore, stepAfter, ...(evidence ? {questionEvidence:evidence} : {}),
       outcome:endCall?'stopped':stepBefore===stepAfter?'stayed':'advanced',
       rule:reason!=='next_missing_fact'?reason:decisionRule||(before.requestType!==row.fields.requestType&&row.fields.requestType?'work_intent_identified':changedFields.length?'answer_saved':'next_missing_fact'),
       inputHash:hash(text),fieldsSha256:hash(row.fields),callbackNumberConfirmed:row.callbackConfirmed===true,
@@ -431,7 +512,14 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     if (authority(freshContext, call) !== row.scope) throw fail('controlled_authority_changed');
     if (saved) await tx.runtimeStore.update({where: {key}, data: {data: row}}); else await tx.runtimeStore.create({data: {key, data: row}});
     return {text: output?.text || '', endCall, shouldSend, row, reason};
-  });
+  };
+  let result = await locked(prisma, call.id, tx => applyTurn(tx));
+  if (result.waitForPrompt) {
+    // Give delayed webhook evidence one chance outside the advisory lock.
+    const retryId = result.waitForPrompt;
+    await new Promise(resolve => setTimeout(resolve, Math.min(250, Math.max(0, end - Date.now()))));
+    result = await locked(prisma, call.id, tx => applyTurn(tx, retryId));
+  }
   const message = {call, timestamp: broker.final.timestamp, artifact: {messages: h}, toolCallList: [{}]};
   if (result.shouldSend) {
     const toolCall = {id: 'controlled-' + hash([call.id, result.row.revision]).slice(0, 40), name: context.controlledSummaryToolName, parameters: {}};

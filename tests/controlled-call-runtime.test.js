@@ -335,3 +335,108 @@ test('a fresh complete permission question with the connection acknowledgement c
   assert.equal(result.receipt.complete,true);
   assert.equal(f.posts.length,2);
 });
+
+const panelRequest = 'I need a new electrical panel installed in my garage.';
+const panelPrefix = "I'm here. Got it. A panel installation in the garage.";
+async function clippedSafety({answer='No.',progress=true,change=()=>{},extra=[],interrupted=false}={}) {
+  const f=fixture();
+  const first=await f.input(panelRequest);
+  const expected="I'm here. "+first.text;
+  await assert.rejects(f.input('Hello?'),/controlled_final_transcript_pending/);
+  const base=Date.now()+100;
+  const q={role:'assistant',content:panelPrefix,time:base,endTime:base+300};
+  const user={role:'user',content:answer,time:base+1000,endTime:base+1200};
+  const messages=[...f.rows,q,user];
+  const events=[
+    {type:'assistant.speechStarted',source:'model',turn:4,text:expected,timestamp:base+100,
+     ...(progress?{timing:{type:'word-progress',wordsSpoken:15,totalWords:15}}:{})},
+    {type:'speech-update',role:'assistant',status:'stopped',turn:4,timestamp:base+800},
+    {type:'speech-update',role:'user',status:'started',turn:3,timestamp:base+950},
+    {type:'transcript',role:'user',transcriptType:'final',transcript:answer,timestamp:base+1100},
+    {type:'conversation-update',messages:structuredClone(messages),timestamp:base+1210},
+    ...extra.map(p=>({...p,timestamp:base+500})),
+  ];
+  if(interrupted)events.push({type:'user-interrupted',timestamp:base+450});
+  change(events,messages,expected);
+  for(const event of events)await f.observe(event);
+  const run=(waitMs=0)=>runtime.run({prisma:f.stub.db,authenticated:true,body:{call:f.call,messages},readContext:f.readContext,env:f.env,send:f.sender,waitMs});
+  const state=()=>f.stub.rows.get(runtime.keyFor(f.call.id)).data;
+  const complete=async()=>{const full=structuredClone(messages);full.at(-2).content=expected;full.at(-2).endTime=base+760;
+    await f.observe({type:'conversation-update',messages:full,timestamp:base+1250});};
+  return {f,run,state,complete,expected,base};
+}
+
+test('326: scoped full speech progress and matching stop reconcile a clipped connection reply only once',async()=>{
+  const {f,run,state}=await clippedSafety({change(events){events.reverse();}});
+  const result=await run();
+  assert.equal(state().fields.safetyConcern,'none');
+  assert.equal(state().pending.field,'name');
+  assert.equal(state().audit.at(-1).decision.questionEvidence,'speech_progress');
+  assert.equal(result.message.artifact.messages.at(-2).content,panelPrefix);
+  assert.equal(result.endCall,false);assert.equal(result.shouldSend,false);
+  assert.equal((await run()).duplicate,true);
+  assert.equal(state().revision,2);assert.equal(f.posts.length,0);
+});
+
+test('326: timed conversation update may arrive after the clipped request, before the bounded recheck',async()=>{
+  const {run,complete,state}=await clippedSafety({progress:false});
+  const pending=run(500);
+  await new Promise(resolve=>setTimeout(resolve,30));
+  await complete();
+  assert.equal((await pending).row.pending.field,'name');
+  assert.equal(state().audit.at(-1).decision.questionEvidence,'conversation_update');
+});
+
+test('326: failed, conflicting, stale or incomplete speech evidence cannot clear a safety check',async t=>{
+  for(const [name,options] of Object.entries({
+    'text only with a stop':{progress:false},
+    'partial playback':{change:e=>{e[0].timing.wordsSpoken=8;}},
+    'zero sentinel':{change:e=>{e[0].timing.wordsSpoken=e[0].timing.totalWords=0;}},
+    'force say':{change:e=>{e[0].source='force-say';}},
+    'missing stop':{change:e=>e.splice(1,1)},
+    'other turn':{change:e=>{e[1].turn=3;}},
+    'changed words':{change:e=>{e[0].text=e[0].text.replace('unsafe','safe');}},
+    'crossed speech':{change:e=>{e[1].timestamp=e[2].timestamp+100;}},
+    'no evidence for this turn':{change:e=>{e[0].timestamp-=200;e[1].timestamp-=900;}},
+    'caller interruption':{interrupted:true},
+    'provider failure':{extra:[{type:'provider.failed'}]},
+    'another final':{extra:[{type:'transcript',role:'user',transcriptType:'final',transcript:'Maybe.'}]},
+    'different question':{change:(e,h)=>{h.at(-2).content='Is the panel already installed?';}},
+    'ambiguous answer':{answer:'Maybe.'},
+    'different conversation':{change:e=>{e[4].messages[0].message='I need an outlet.';}},
+    'same words from an earlier answer':{change:e=>{e[4].messages.at(-1).time-=30;}},
+    'missing timestamps':{change:e=>{e[4].messages.at(-2).time=null;}},
+  })) await t.test(name,async()=>{
+    const {run,state,f}=await clippedSafety(options),before=structuredClone(state());
+    await assert.rejects(run(),/controlled_answer_question_mismatch/);
+    assert.deepEqual(state(),before);assert.equal(f.posts.length,0);
+  });
+});
+
+test('326: conflicting speech overrides a seemingly complete transcript and a hazard still stops intake',async()=>{
+  const blocked=await clippedSafety({interrupted:true});
+  await blocked.complete();
+  await assert.rejects(blocked.run(),/controlled_answer_question_mismatch/);
+  const hazard=await clippedSafety({answer:'Yes.'});
+  assert.equal((await hazard.run()).reason,'safety_stop');
+  assert.equal(hazard.state().fields.safetyConcern,'reported_hazard');
+  assert.equal(hazard.f.posts.length,0);
+});
+
+test('a richer transcript can resolve a clipped name question but never grant callback, pricing or SMS authority',async()=>{
+  for(const [field,inputs,answer] of [
+    ['name',installation.slice(0,2),'Synthetic Caller'],
+    ['callbackNumber',installation.slice(0,5),'Yes.'],
+    ['pricingApproval',['I need a ceiling fan repaired.','No.'],'Yes.'],
+    ['permission',installation,'Yes, please.']
+  ]){
+    const f=fixture();for(const input of inputs)await f.input(input);
+    assert.equal(f.last().row.pending.field,field);
+    const body=await f.prepare(answer,{after:f.rows.at(-1).endTime});
+    body.messages.at(-2).message=body.messages.at(-2).message.split(' ').slice(0,3).join(' ');
+    const attempt=runtime.run({prisma:f.stub.db,authenticated:true,body,readContext:f.readContext,env:f.env,send:f.sender,waitMs:0});
+    if(field==='name')assert.equal((await attempt).row.fields.name,answer);
+    else await assert.rejects(attempt,/controlled_answer_question_mismatch/);
+    assert.equal(f.posts.length,0);
+  }
+});

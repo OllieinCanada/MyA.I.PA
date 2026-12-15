@@ -226,3 +226,54 @@ test('a connection check during consent requires the full prompt to be spoken an
     assert.equal(f.posts.length,2);
   } finally { f.server.close(); }
 });
+
+test('326: a timed full question recovers the clipped HTTP prompt and preserves the original input in the audit', async()=>{
+ for(const stream of [true,false]){
+  const f=await serverFixture({logFailure:()=>{}});
+  try{
+   const ask=async text=>{
+    const body=await f.prepare(text,{after:f.rows.at(-1)?.endTime||0});
+    const response=await f.request({...body,stream:false});
+    return (await response.json()).choices[0].message.content;
+   };
+   const original=await ask('I need a new electrical panel installed in my garage.');
+   const repeated=await ask('Hello?');
+   assert.equal(repeated,"I'm here. "+original);
+   const body=await f.prepare('No.',{questionTransform:()=>repeated,speechTransform:()=>repeated,after:f.rows.at(-1).endTime});
+   const prefix="I'm here. Got it. A panel installation in the garage.";
+   body.messages.at(-2).message=prefix;
+   const response=await f.request({...body,stream});
+   const text=await response.text();
+   assert.equal(response.status,200);assert.match(text,/What is your name/);assert.doesNotMatch(text,/endCall|tool_calls/);
+   const journal=f.stub.rows.get(audit.keyFor(f.call.id)).data;
+   const report=audit.buildAudit({...f.call,artifact:{messages:f.rows}},{journal,businessId:7});
+   const turn=require('../server/callEventTimeline').project(report).turns.at(-1);
+   assert.equal(turn.question.text,prefix);assert.equal(turn.answer.text,'No.');
+   assert.match(turn.decision.why,/timed transcript/);assert.equal(turn.saved.fields.safetyConcern,'none');
+   assert.equal(turn.decision.questionEvidence,'conversation_update');
+   const page=pdf.renderPdf(report).toString();
+   assert.match(page,/The caller checked the connection/);assert.match(page,/Clipped transcript/);
+   assert.doesNotMatch(page,/A question may have been repeated/);
+   assert.equal(turn.next.step,'Get caller name');assert.equal(f.posts.length,0);
+  }finally{f.server.closeAllConnections();f.server.close();}
+ }
+});
+
+test('326: without complete evidence ask just the safety question and wait for a fresh reply',async()=>{
+ const f=await serverFixture({logFailure:()=>{}});
+ try{
+  await f.input('I need a new panel installed in my garage.');
+  const before=structuredClone(f.last().row);
+  const body=await f.prepare('No.',{questionTransform:()=> 'Got it, a panel installation in the garage.',after:f.rows.at(-1).endTime});
+  const response=await f.request({...body,stream:false});
+  const message=(await response.json()).choices[0].message;
+  assert.equal(message.content,'Is anything unsafe right now?');assert.equal(message.tool_calls,undefined);
+  assert.deepEqual(f.stub.rows.get(runtime.keyFor(f.call.id)).data,before);
+  const journal=f.stub.rows.get(audit.keyFor(f.call.id)).data;
+  const report=audit.buildAudit({...f.call,artifact:{messages:f.rows}},{journal,businessId:7});
+  const turn=require('../server/callEventTimeline').project(report).turns.at(-1);
+  assert.equal(turn.next.question,message.content);assert.equal(turn.saved.state,'not_saved');
+  const fresh=await f.input('No.',{questionTransform:()=>message.content,speechTransform:()=>message.content});
+  assert.equal(fresh.row.pending.field,'name');assert.equal(f.posts.length,0);
+ }finally{f.server.closeAllConnections();f.server.close();}
+});

@@ -26,10 +26,10 @@ function fixture(businessId = 7) {
   const observe = patch => runtime.observe({prisma: stub.db, authenticated: true, message: {call, timestamp: Date.now(), ...patch}, readContext, env});
   let previous;
   async function prepare(text, {interrupted = false, final = true, observed = true,
-    questionTransform = value => value, speechTransform = value => value} = {}) {
+    questionTransform = value => value, speechTransform = value => value, after = 0} = {}) {
     const stored = stub.rows.get(runtime.keyFor(call.id))?.data;
     const prior = stored?.pending;
-    const at = Math.max(Date.now(), prior?.at || 0) + 10;
+    const at = Math.max(Date.now(), prior?.at || 0, after) + 10;
     if (prior?.text) {
       rows.push({role: 'bot', message: questionTransform(prior.text), time: at, endTime: at + 3});
       await observe({type: 'assistant.speechStarted', text: speechTransform(prior.text), turn: rows.length, source: 'model', timestamp: at});

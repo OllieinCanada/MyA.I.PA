@@ -55,9 +55,11 @@ function project(file){
    .map(x=>({...x,value:typeof x.value==='string'?clean(x.value):x.value}));
   const completeSave=saved.length===d.changedFields.length;
   const backendRelease=/^[a-f0-9]{40}$/.test(d.backendRelease||'')?d.backendRelease:null;
-  steps.push({revision:d.revision,evidence:c.id,input:clean(input),inputTruncated:input.trim().length>180,stepBefore:d.stepBefore,stepAfter:d.stepAfter,
+  const proof=d.questionEvidence==='conversation_update'?'A timed transcript confirmed the clipped question. '
+   :d.questionEvidence==='speech_progress'?'Speech progress confirmed the clipped question. ':'';
+  steps.push({revision:d.revision,evidence:c.id,...(proof?{questionEvidence:d.questionEvidence}:{}),input:clean(input),inputTruncated:input.trim().length>180,stepBefore:d.stepBefore,stepAfter:d.stepAfter,
    from:STEPS[d.stepBefore],to:STEPS[d.stepAfter],outcome:d.outcome,rule:typeof d.rule==='string'&&Object.hasOwn(RULES,d.rule)?d.rule:null,
-   why:Object.hasOwn(RULES,d.rule)?RULES[d.rule]:'The reason was not recorded.',saved,saveState:completeSave?'matching_database_revision_observed':'incomplete_saved_values',
+   why:Object.hasOwn(RULES,d.rule)?proof+RULES[d.rule]:'The reason was not recorded.',saved,saveState:completeSave?'matching_database_revision_observed':'incomplete_saved_values',
    savedSummary:!completeSave?'The saved change was not fully recorded.':saved.length?saved.map(x=>x.label+': '+(x.value===true?'yes':x.value===false?'no':x.value)).join('; '):'No caller detail changed.',
    observedAt:c.database.observedAt||null,decisionRecordedAt:d.recordedAt||null,backendRelease,
    captureRelease:/^[a-f0-9]{40}$/.test(c.backendRelease||'')?c.backendRelease:null,
