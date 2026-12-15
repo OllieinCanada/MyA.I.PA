@@ -171,3 +171,37 @@ issues, with the remaining count and full evidence in the existing audit downloa
 This reporting change does not enforce new conversation behaviour or replay
 messages. Recognition confidence is not recorded by this audit; no numeric score
 is manufactured in either layout. Truncation and retention expiry remain visible.
+
+## Automatic engineering review
+
+The existing configured report queue checks each new terminal audit and each
+verified failed delivery receipt before committing its Telegram marker. It reads
+the same structured evidence as the PDF, including turns that would be clipped
+from one page. It also flags a single assistant utterance with no observed reply
+or tool activity, even when there is no PDF. A missing reply alone cannot establish
+a hangup cause. Replaying old webhooks does not start a new review.
+
+For an eligible finding, the existing Telegram notice points to the admin
+download. Where a companion TXT is already due, it includes local proposed fixes
+and regression tests. No new Telegram destination or separate message is added.
+The admin Calls JSON and Markdown downloads show the local plans and any available
+AI draft. These are investigation suggestions. They cannot execute code, change
+call handling, resume intake, send a text or release software.
+
+The local review needs no AI key. For optional, billable model analysis, enable
+`CALL_REPAIR_AI_ENABLED=true` on the backend with its server-side `OPENAI_API_KEY`.
+The model uses `OPENAI_SUPPORT_MODEL` or defaults to `gpt-4o-mini`. Set the flag
+to false to stop new requests. Only fixed descriptions selected by allowlisted
+signals go to the Responses API with storage disabled. Audio, transcript text,
+PDFs, IDs and raw errors stay out of the model request. The model cannot inspect
+source code or verify a root cause. Review its suggestions before acting.
+
+After commit the service attempts one asynchronous request per business, UTC day
+and signal combination. RuntimeStore reserves the signature before the request.
+Timeouts, invalid model output and interrupted attempts leave the local proposal
+available. There is no automatic retry or backfill. Admin JSON reports `aiState`
+as `no_draft`, `started`, `unavailable` or `ready`. The cleanup job removes AI
+cache entries older than seven days. Expired audit downloads omit reviews.
+
+Run the offline checks with
+`node --test tests/call-repair-review.test.js tests/call-audit-pdf.test.js tests/call-audit-download.test.js`.

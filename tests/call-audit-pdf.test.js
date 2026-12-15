@@ -215,3 +215,33 @@ test('the one-page PDF reserves uncertainty space without covering the two stron
  const b=pdf.brief(file),body=pdf.renderPdf(file).toString();assert.equal(b.issues.length,2);assert.equal(b.issues[0].code,'TEXT_DELIVERY_FAILED');assert.equal(b.remaining,1);
  assert.match(body,/EVIDENCE AND UNCERTAINTY/);assert.match(body,/Speech confidence: not recorded/);assert.equal((body.match(/\/Type \/Page\b/g)||[]).length,1);
 });
+test('review starts after alert commit once and remains separate from Telegram delivery and customer projections',async t=>{
+ const repair=require('../server/callRepairReview'),f=fixture(),requests=[];
+ t.mock.method(repair,'start',async(db,businessId,review)=>{
+  requests.push({businessId,review,committed:f.call.toolCallSummary.intakeReport.telegram?.state});
+  throw Error('synthetic review outage');
+ });
+ await reports.queueReportAlert(f.args());await reports.queueReportAlert(f.args());
+ assert.equal(requests.length,1);assert.equal(requests[0].committed,'queued');assert.equal(requests[0].businessId,7);
+ assert.ok(requests[0].review.signals.includes('unsupported_field'));
+ assert.doesNotMatch(JSON.stringify(reports.projectIntakeReport(f.call.toolCallSummary.intakeReport)),/repairReview/);
+ let companion;
+ await processTelegramOutboxDb(f.db,{...options(f),fetchImpl:async(url,request)=>{
+  if(url.endsWith('/sendDocument')&&!isPdf(request))companion=await request.body.get('document').text();
+  return accepted(url,request);
+ }});
+ assert.match(companion,/Automatic engineering review/);assert.match(companion,/supported schema/);
+ assert.equal(f.call.toolCallSummary.intakeReport.telegram.pdf.deliveryState,'accepted');
+ const conflict=fixture();conflict.conflict();await assert.rejects(reports.queueReportAlert(conflict.args()));
+ const clean=fixture({clean:true});await reports.queueReportAlert(clean.args());
+ assert.equal(requests.length,1);
+});
+test('greeting-only review begins at the report event without a new Telegram attachment',async t=>{
+ const f=fixture({clean:true}),requests=[];
+ t.mock.method(require('../server/callRepairReview'),'start',async(_db,_businessId,review)=>requests.push(review));
+ const provider={id:'synthetic-pdf-call',artifact:{messages:[{role:'assistant',message:'Hello, how can I help?'}]}};
+ f.call.toolCallSummary.intakeReport.audit=audit.buildAudit(provider,{businessId:7});
+ await reports.queueReportAlert(f.args());
+ assert.ok(requests[0].signals.includes('greeting_only'));
+ assert.equal(f.rows.size,1);assert.match([...f.rows.values()][0].text,/Automatic review/);
+});

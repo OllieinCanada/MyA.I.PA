@@ -2,6 +2,7 @@
 // Read-only evidence projection. Never authorizes intake writes or SMS replay.
 const {enqueueTelegramMessageDb}=require('./telegramOutboxRepository');
 const audit=require('./callConversationAudit');
+const repair=require('./callRepairReview');
 const pdf=require('./callAuditPdf');
 const pdfTelegram=require('./callAuditTelegram');
 const FIELDS=Object.freeze({name:'Name',requestType:'Request type',jobDetails:'Job description',streetAddress:'Street address',city:'City',message:'Message',preferredStartDate:'Preferred work start',bestCallbackTime:'Callback time',pricingDiscussed:'Pricing discussed',safetyConcern:'Safety concern',callbackNumber:'Callback number'});
@@ -62,13 +63,24 @@ async function buildReport(call,options={}){
  }
  return{...report,containsValues:report.containsValues||record.containsValues,audit:record};
 }
-function sendAuditDownload(req,res,call){
+async function sendAuditDownload(req,res,call,adminDb){
  const format=String(req.query.format||'json');if(!['json','markdown','pdf'].includes(format))return res.status(400).json({error:'Choose JSON, Markdown or PDF.'});
  const audience=String(req.originalUrl||req.path||'').startsWith('/api/customer/dashboard/calls/')?'customer':'admin';
  const record=audit.exportAudit(call,{audience});if(!record)return res.status(404).json({error:'The call audit is not available yet.'});
+ let appendix='';
+ if(adminDb&&audience==='admin'&&format!=='pdf'&&!record.valuesExpired){
+  const reviews=await repair.read(adminDb,call);
+  if(reviews.length){
+   record.repairReviews=reviews;
+   for(const review of reviews){
+    appendix+=repair.readable(review.proposals);
+    if(review.aiDraft)appendix+='\n### AI draft for investigation only\n'+Object.entries(review.aiDraft).map(([key,value])=>'    '+key+' — '+value).join('\n')+'\n';
+   }
+  }
+ }
  res.setHeader('Cache-Control','private, no-store');res.setHeader('X-Content-Type-Options','nosniff');
  res.setHeader('Content-Disposition',`attachment; filename="call-${Number(call.id)}-audit.${format==='json'?'json':format==='pdf'?'pdf':'md'}"`);
- res.type(format==='json'?'application/json':format==='pdf'?'application/pdf':'text/markdown');return res.send(format==='json'?JSON.stringify(record,null,2):format==='pdf'?pdf.renderPdf(record,{audience}):audit.markdown(record));
+ res.type(format==='json'?'application/json':format==='pdf'?'application/pdf':'text/markdown');return res.send(format==='json'?JSON.stringify(record,null,2):format==='pdf'?pdf.renderPdf(record,{audience}):audit.markdown(record)+appendix);
 }
 function stripValues(report){return {...report,containsValues:false,valuesExpired:true,events:(report.events||[]).map(({requested,confirmed,...e})=>e),...(report.audit?{audit:audit.stripAudit(report.audit)}:{})};}
 function mergeIntakeReports(old,next,now=Date.now()){
@@ -83,6 +95,15 @@ function mergeIntakeReports(old,next,now=Date.now()){
  if(old.audit||next.audit)result.audit=audit.mergeAudits(old.audit,next.audit);
  result.containsValues=result.events.some(e=>Object.keys(e.requested||{}).length||Object.keys(e.confirmed||{}).length)||Boolean(result.audit?.containsValues);
  return old.valuesExpired||expiry&&Date.parse(expiry)<=now?stripValues(result):result;
+}
+function deliveryOnly(telegram){
+ if(!telegram)return {state:'not_queued'};
+ const {repairReview,pdfReceipts,...delivery}=telegram;
+ if(pdfReceipts)delivery.pdfReceipts=Object.fromEntries(Object.entries(pdfReceipts).map(([hash,m])=>{
+  const {repairReview,...receipt}=m||{};
+  return [hash,receipt];
+ }));
+ return delivery;
 }
 function projectIntakeReport(report,{now=Date.now(),showValues=true,notifications}={}){
  if(report?.version!==1)return null;
@@ -102,7 +123,7 @@ function projectIntakeReport(report,{now=Date.now(),showValues=true,notification
  return {version:1,generatedAt:report.generatedAt,updatedAt:report.updatedAt||report.generatedAt,
   valuesExpired:expired,valuesProtected:!showValues,truncated:report.truncated,fields,
   events:safe.events.map(e=>({id:e.id,action:e.action,state:e.state,at:e.at,secondsFromStart:e.secondsFromStart,revision:e.revision,errorCode:e.errorCode})),
-  telegram:report.telegram||{state:'not_queued'},
+  telegram:deliveryOnly(report.telegram),
   ...(safe.audit?{audit:audit.summary(notifications&&!expired?audit.reviewAudit({...safe.audit,notifications}):safe.audit)}:{}),
   coverage:fields.some(f=>f.state==='database_observed')?'Includes separate scoped intake database observations. Response acknowledgements alone do not prove a write.':safe.events.length?'Intake tool responses only. Save acknowledgements are not an independent database audit.':'No matched intake tool evidence. Saved fields cannot be verified from this report.',
   timing:fields.some(f=>f.state==='database_observed')?'Times are provider events or labelled database observations, not database commit timestamps.':'Times come from provider tool events, not database commit timestamps.'};
@@ -120,7 +141,8 @@ function telegramNotice(call,adminUrl){
 // terminal webhooks cannot resend even after old outbox receipts are pruned.
 async function queueReportAlert({prisma,callId,businessId,adminUrl,configured,failureReceipt}){
  if(!configured)return {state:'not_configured'};
- return prisma.$transaction(async tx=>{
+ let review;
+ const alert=await prisma.$transaction(async tx=>{
   const call=await tx.call.findFirst({where:{id:callId,businessId,externalProvider:'vapi'}});
   if(!call?.toolCallSummary?.intakeReport)return {state:'unavailable'};
   const marker=call.toolCallSummary.intakeReport.telegram||{},pendingIds=[];
@@ -131,7 +153,11 @@ async function queueReportAlert({prisma,callId,businessId,adminUrl,configured,fa
   const enriched=(await require('./callNotificationEvidence').enrichNotificationEvidence(tx,[call]))[0];
   const record=audit.exportAudit(enriched),needsPdf=Boolean(record&&(receiptHash||record.captures?.some(c=>c.source==='controlled_runtime')||record.findings.some(f=>['fail','review','unknown'].includes(f.status))));
   if(receiptHash&&!needsPdf)return marker;
+  // Review the same structured evidence that drives PDF selection. A greeting
+  // without a caller turn may never produce a PDF and still needs investigation.
+  try{review=repair.inspect(record,{receipt:Boolean(receiptHash)});}catch{review=null;}
   const notice=telegramNotice(call,adminUrl);
+  if(review)notice.text+='\nAutomatic review available in the admin audit download.';
   if(!marker.state){const queued=await enqueueTelegramMessageDb(tx,notice);
    if(!queued.queued&&!queued.duplicate)throw Object.assign(Error('Post-call Telegram report could not be queued.'),{code:'POSTCALL_REPORT_QUEUE_FULL'});
    if(queued.queued)pendingIds.push(queued.id);
@@ -155,11 +181,17 @@ async function queueReportAlert({prisma,callId,businessId,adminUrl,configured,fa
     if(companion.queued)pendingIds.push(companion.id);
    }
   }
+  if(review){
+   if(receiptHash)telegram.pdfReceipts[receiptHash].repairReview=review;
+   else telegram.repairReview=review;
+  }
   const summary={...call.toolCallSummary,intakeReport:{...call.toolCallSummary.intakeReport,telegram}};
   const changed=await tx.call.updateMany({where:{id:callId,businessId,toolCallSummary:{equals:call.toolCallSummary}},data:{toolCallSummary:summary}});
   if(changed.count!==1)throw Object.assign(Error('Post-call report changed before alert could be queued.'),{code:'POSTCALL_REPORT_CONFLICT'});
   return {state:'queued',pendingIds};
  },{maxWait:1000,timeout:5000});
+ if(review)void repair.start(prisma,businessId,review).catch(()=>{});
+ return alert;
 }
 async function queueReceiptFailureReports({prisma,receipt,configured,adminUrl}){
  if(!configured||!['failed','undelivered'].includes(String(receipt?.MessageStatus||'').toLowerCase())||!/^(?:SM|MM)[a-f0-9]{32}$/i.test(receipt?.MessageSid||''))return[];
@@ -174,6 +206,7 @@ async function deliverQueuedReports({prisma,alert,token,chatId,fetchImpl}){
 }
 async function redactExpiredReports({prisma,now=Date.now()}){
  await audit.cleanupJournals({prisma,now});
+ await repair.cleanup(prisma,now).catch(()=>{});
  const rows=await prisma.call.findMany({where:{toolCallSummary:{path:['intakeReport','containsValues'],equals:true},
   AND:{toolCallSummary:{path:['intakeReport','expiresAt'],gt:'',lte:new Date(now).toISOString()}}},select:{id:true,toolCallSummary:true},take:100});
  let count=0;

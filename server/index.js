@@ -18039,7 +18039,7 @@ app.get(
     const id=Number(req.params.id);if(!Number.isSafeInteger(id)||id<1)return res.status(404).json({error:'Call audit not found.'});
     const call=await prisma.call.findUnique({where:{id},include:{caller:true,lead:true}});
     if(!call)return res.status(404).json({error:'Call audit not found.'});
-    return postCallIntakeReport.sendAuditDownload(req,res,(await enrichNotificationEvidence(prisma,[call]))[0]);
+    return postCallIntakeReport.sendAuditDownload(req,res,(await enrichNotificationEvidence(prisma,[call]))[0],prisma);
   })
 );
 
@@ -19969,6 +19969,7 @@ function startServer(port = PORT, host) {
   });
   const server = app.listen(port, host, () => {
     console.log(`My AI PA API listening on http://localhost:${port}`);
+    console.log("[call-repair-review] AI configuration", require("./callRepairReview").configuration());
     if (TELEGRAM_GUARDED_ACTIONS_ENABLED) {
       void Promise.resolve().then(() => ensureTelegramActionWebhook({
         webhookUrl: TELEGRAM_WEBHOOK_URL,
