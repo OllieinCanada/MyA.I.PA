@@ -19969,7 +19969,6 @@ function startServer(port = PORT, host) {
   });
   const server = app.listen(port, host, () => {
     console.log(`My AI PA API listening on http://localhost:${port}`);
-    console.log("[call-repair-review] AI configuration", require("./callRepairReview").configuration());
     if (TELEGRAM_GUARDED_ACTIONS_ENABLED) {
       void Promise.resolve().then(() => ensureTelegramActionWebhook({
         webhookUrl: TELEGRAM_WEBHOOK_URL,
@@ -19985,6 +19984,7 @@ function startServer(port = PORT, host) {
 }
 
 if (require.main === module) {
+  console.log("[call-repair-review] AI configuration", require("./callRepairReview").configuration());
   startServer();
 }
 
