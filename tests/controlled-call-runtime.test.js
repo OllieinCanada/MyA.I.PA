@@ -230,3 +230,35 @@ test('unknown extra detail never finishes additions or becomes a saved message',
  await f.input('Yes.');let r=await f.input('Hi');assert.equal(r.row.fields.message,undefined);assert.equal(r.row.additionsDone,undefined);assert.equal(r.endCall,false);
  r=await f.input('Hi');assert.equal(r.reason,'recovery_offered');assert.equal(f.posts.length,0);
 });
+
+test('320: garage panel retry accepts a complete short safety question and natural negative', async () => {
+  for (const short of [true, false]) {
+    const f = fixture();
+    const start = await f.input('Well, I need a a a new panel installed in my garage.');
+    assert.match(start.text, /panel installation in the garage\. Is anything unsafe right now\?/);
+    const help = await f.input('Like what?');
+    assert.match(help.text, /sparks.*Is anything unsafe right now\?/);
+    await f.input('Maybe.', short ? {questionTransform: () => 'Is anything unsafe right now?'} : {});
+    const retry = await f.input('Maybe.');
+    assert.doesNotMatch(retry.text, /kept|saved|submitted|details/i);
+    assert.equal(retry.reason, 'recovery_offered');
+    assert.equal((await f.input('Try again.')).text, 'Is anything unsafe right now?');
+    const answer = await f.input('No. No. There’s not.');
+    assert.equal(answer.row.fields.safetyConcern, 'none');
+    assert.equal(answer.row.pending.field, 'name');
+    assert.equal(answer.endCall, false);
+    assert.equal(f.posts.length, 0);
+  }
+});
+
+test('safety clarification still protects against mismatches and explicit hazards', async () => {
+  for (const hazard of ['No, but I see sparks.', 'There are exposed live wires.']) {
+    const f = fixture();
+    await f.input('I need a panel installed.');
+    await f.input('Like what?');
+    assert.equal((await f.input(hazard)).reason, 'safety_stop');
+  }
+  const f = fixture();
+  await f.input('I need a panel installed.');
+  await assert.rejects(f.input('No.', {questionTransform: () => 'Is anything safe right now?'}), /controlled_answer_question_mismatch/);
+});

@@ -39,7 +39,7 @@ function registerControlledVoice({app, authenticate, prisma, readContext, suppre
         && trace.rejection.expectedQuestionSource === 'runtime_guard'
         && typeof trace.rejection.expectedQuestion === 'string' && trace.rejection.expectedQuestion.length > 0;
       const guardedHelp = trace && !submission && ({
-        controlled_turn_limit:'I cannot safely continue this intake. Your earlier details are kept, but I have not submitted this request. Please contact the business directly. You can end the call when you are ready.',
+        controlled_turn_limit:'I cannot safely continue this intake. I have not submitted this request. Please contact the business directly. You can end the call when you are ready.',
         controlled_submission_requires_inspection:'An earlier submission needs checking. I cannot confirm its outcome and will not send it again. Please contact the business to check the request.'
       })[code];
       const responseStatus = pendingFinal || questionRecovery || guardedHelp ? 200 : code.includes('auth') || code.includes('route') ? 403 : 409;

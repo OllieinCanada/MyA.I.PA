@@ -34,7 +34,7 @@ const rejectionEvidence = error => rejectedTurns.get(error)||null;
 const YES = text => acceptsConfirmation(text, 'Should I send this request to the team now?');
 const NO = text => /^(?:no(?:[, ]+(?:thanks|thank you))?|nope|not now|do not|don't|cancel|stop)[.!\s]*$/i.test(text);
 const EXPLAIN = text => /^(?:like what|what[’']s that|what is that|what do you mean(?: by that)?|what does that mean|can you explain(?: that)?|please explain(?: that)?|i (?:do not|don[’']t) understand|i[’']?m confused|i (?:did not|didn[’']t) (?:catch|get) that|can you (?:say that again|repeat that|say it (?:another way|more simply))|pardon|sorry|huh|such as|for example)[.!?\s]*$/i.test(text);
-const SAFETY_NO = text => /^(?:no[.,!\s]*)+(?:(?:there(?:'s| is| are| isn't| is not)?\s+)?(?:no|none|not any)(?:\s+(?:safety concerns?|danger|problem|issues?))?[.!\s]*)?$/i.test(text) || /^(?:no safety concerns?|none)[.!\s]*$/i.test(text);
+const SAFETY_NO = text => /^(?:(?:no[.,!\s]+)*there(?:[’']s not| isn[’']t| is not)|nope|nothing unsafe|no danger|no,? (?:it[’']s )?just (?:a |an )?(?:planned )?(?:upgrade|installation))[.!\s]*$/i.test(text) || /^(?:no[.,!\s]*)+(?:(?:there(?:'s| is| are| isn't| is not)?\s+)?(?:no|none|not any)(?:\s+(?:safety concerns?|danger|problem|issues?))?[.!\s]*)?$/i.test(text) || /^(?:no safety concerns?|none)[.!\s]*$/i.test(text);
 const UNKNOWN = text => /^(?:hi|hello|hey|yes|yeah|okay|ok|wait|hold on|um|uh|what|not sure|i don['’]?t know)[.!?\s]*$/i.test(text);
 const DECLINE = text => /^(?:no(?: preference)?|anytime|any time|whenever|not sure|i don['’]?t know|skip(?: it)?)[.!\s]*$/i.test(text);
 const SAY = value => String(value || '').replace(/[?\r\n\t]/g, ' ').replace(/\b(?:callbackNumber|nextField|preferredStartDate|bestCallbackTime|pricingDiscussed)\b/g, '').replace(/\s+/g, ' ').trim().slice(0, 150);
@@ -54,7 +54,7 @@ function explain(field, row) {
   const simple = {
     requestType:'What electrical work do you need, such as installing or fixing something?',
     jobDetails:'What would you like us to do with it?',
-    safetyConcern:'Is there danger right now, such as sparks, smoke, a burning smell, or exposed live wires?',
+    safetyConcern:'I mean things like sparks, smoke, a burning smell or exposed wires. ' + SIMPLE_SAFETY,
     name:'What name should we put on your request?',
     streetAddress:'What is the house number and street where the work is needed?',
     city:'Please tell me the city or town for the work.',
@@ -65,14 +65,14 @@ function explain(field, row) {
     permission:'This sends your request to the business by text and a confirmation to you. '+question,
     additions:'Is there anything else the team should know?',
     additionText:'What extra detail should I add?', message:'What message should I give the team?',
-    recoveryChoice:'Nothing has been submitted by this intake. Say try again to return to the question, or stop to finish. Would you like to try again?'
+    recoveryChoice:'You can say try again or stop. Would you like to try again?'
   };
   return simple[field] || row.pending.text;
 }
 function offerRecovery(row, field) {
   row.recovery = {field, text:row.pending.text};
   row.prepared = null;
-  return {field:'recoveryChoice',text:'We can take our time. I have kept your earlier details, but have not submitted this request. You can say try again or stop. Would you like to try the question again?'};
+  return {field:'recoveryChoice',text:'Let me put it another way. Would you like to try again?'};
 }
 function authority(context, call) {
   return hash([context.businessId, context.assistantId, context.phoneNumberId, context.from, context.owner,
@@ -203,11 +203,30 @@ function prices(pricing, requestType) {
     pricing.includePartsExtra ? 'Parts are extra.' : '',
     pricing.includeAssessment ? 'The technician will assess the work and confirm the final price before starting.' : ''].filter(Boolean).join(' ');
 }
+const SIMPLE_SAFETY = 'Is anything unsafe right now?';
+function safetyPrompt(f) {
+  if (/\bceiling fan\b/i.test(f.jobDetails)) return Q.safetyConcern; // FAN_ACK is added on intent selection.
+  const panel = /\bpanel\b/i.test(f.jobDetails);
+  const garage = /\b(?:in|for) (?:my |the |our )?garage\b/i.test(f.jobDetails);
+  const job = panel && f.requestType === 'installation'
+    ? 'a panel installation' + (garage ? ' in the garage' : '')
+    : ({installation:'an installation', repair:'a repair', maintenance:'maintenance', service:'a service call', quote:'a quote'})[f.requestType];
+  return (job ? 'Got it, ' + job + '. ' : 'Thanks for explaining. ') + SIMPLE_SAFETY;
+}
+
+function matchesPending(spoken, pending) {
+  if (sameSpokenQuestion(spoken, pending.text)) return true;
+  // The transcript may omit an acknowledgement or examples. Require the
+  // entire standalone safety question; never relax consent or pricing.
+  return pending.field === 'safetyConcern' && pending.text.endsWith(SIMPLE_SAFETY)
+    && sameSpokenQuestion(spoken, SIMPLE_SAFETY);
+}
+
 function next(row, context) {
   const f = row.fields;
   if (!f.requestType) return {field: 'requestType', text: /ceiling fan/i.test(f.jobDetails || '') ? Q.jobDetails : Q.requestType};
   if (f.requestType !== 'message' && !f.jobDetails) return {field: 'jobDetails', text: 'What needs work?'};
-  if (f.requestType !== 'message' && !f.safetyConcern) return {field: 'safetyConcern', text: Q.safetyConcern};
+  if (f.requestType !== 'message' && !f.safetyConcern) return {field: 'safetyConcern', text: safetyPrompt(f)};
   if (!row.pricingDone && f.requestType !== 'message') {
     const line = prices(context.controlledPolicy.pricing, f.requestType);
     if (!['installation', 'quote'].includes(f.requestType) && line) return {field: 'pricingApproval', text: line + ' Would you like to continue?'};
@@ -271,23 +290,23 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     if (row.phase === 'sending') throw rejectedTurn('controlled_submission_requires_inspection',{context,call,history:h,timestamp:broker.final.timestamp,row});
     if (row.phase === 'closed') return {duplicate: true, text: '', row};
     if (row.revision >= 80) throw rejectedTurn('controlled_turn_limit',{context,call,history:h,timestamp:broker.final.timestamp,row});
-    if (row.pending && !sameSpokenQuestion(answerPair(h).question?.content, row.pending.text)) throw rejectedTurn('controlled_answer_question_mismatch',{context,call,history:h,timestamp:broker.final.timestamp,row});
+    if (row.pending && !matchesPending(answerPair(h).question?.content, row.pending)) throw rejectedTurn('controlled_answer_question_mismatch',{context,call,history:h,timestamp:broker.final.timestamp,row});
     const before = structuredClone(row.fields), callbackBefore = row.callbackConfirmed === true,
       text = latest.content.trim(), field = row.pending?.field;
     let output, shouldSend = false, endCall = false, reason = 'next_missing_fact', decisionRule = null;
     const close = (sentence, why) => { output = {field: 'closed', text: sentence.replace(/(?:Thank you for calling\.\s*)?Goodbye\.$/i, '').trim() + ' ' + policy.CLOSING}; reason = why; row.phase = 'closed'; endCall = true; };
     if (/\b(?:do not|don't|stop|not comfortable with).{0,35}\b(?:record|recording|recorded)\b/i.test(text)) close('I understand. I will end the call without collecting any more details. Goodbye.', 'recording_objection');
-    else if (/\b(?:smoke|sparking|fire|electric shock|burning smell)\b/i.test(text.replace(/\bno (?:smoke|sparking|fire|burning smell)\b/ig, '')) || field === 'safetyConcern' && YES(text)) {
+    else if (/\b(?:smoke|sparks?|sparking|fire|electric shock|burning smell|exposed (?:live )?wires?)\b/i.test(text.replace(/\bno (?:smoke|sparks?|sparking|fire|burning smell|exposed (?:live )?wires?)\b/ig, '')) || field === 'safetyConcern' && YES(text)) {
       row.fields.safetyConcern = 'reported_hazard'; close('Move away from the electrical hazard. If anyone is in immediate danger, call 911. Do not touch damaged or energized equipment. No technician has been dispatched.', 'safety_stop');
     } else if (/^(?:cancel|stop|never mind|do not send|don't send)[.!\s]*$/i.test(text)) close('I have stopped the request. No new texts have been sent. Goodbye.', 'caller_cancelled');
     else if (field && EXPLAIN(text)) {
       output = {field, text:explain(field, row)};
       reason = 'explanation_requested';
     } else if (field === 'recoveryChoice') {
-      if (NO(text)) close('I have kept the earlier details, but have not submitted this request. Please contact the business directly when you are ready. Goodbye.', 'recovery_declined');
+      if (NO(text)) close('Okay, we can stop here. You can call back anytime. Goodbye.', 'recovery_declined');
       else if (YES(text) || /^(?:try again|retry|go back)[.!\s]*$/i.test(text)) {
         const target=row.recovery.field;
-        output={field:target,text:explain(target,{...row,pending:row.recovery})};
+        output={field:target,text:target === 'safetyConcern' ? SIMPLE_SAFETY : explain(target,{...row,pending:row.recovery})};
         row.attempts[target]=0; row.recovery=null; reason='recovery_resumed';
       } else {output={field,text:explain(field,row)};reason='recovery_choice_needed';}
     } else {
@@ -300,7 +319,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
         decisionRule = 'caller_correction_saved';
         const target = {city: 'city', name: 'name', 'street address': 'streetAddress', 'callback time': 'bestCallbackTime', 'callback preference': 'bestCallbackTime', 'work start': 'preferredStartDate', 'work start date': 'preferredStartDate'}[correction[1].toLowerCase()];
         const patch = extract(correction[2], target, row.fields);
-        if (!patch[target]) {output={field:field||'requestType',text:'I could not confirm that correction. Your earlier details are unchanged. '+(row.pending?.text||Q.requestType)};reason='correction_clarification';}
+        if (!patch[target]) {output={field:field||'requestType',text:'Sorry, I missed that correction. '+(row.pending?.text||Q.requestType)};reason='correction_clarification';}
         else {Object.assign(row.fields, patch); row.prepared = null;}
       } else if (field === 'permission') {
         if (NO(text)) close('I will not submit or send those texts. Goodbye.', 'text_permission_declined');
