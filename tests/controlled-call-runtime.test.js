@@ -262,3 +262,76 @@ test('safety clarification still protects against mismatches and explicit hazard
   await f.input('I need a panel installed.');
   await assert.rejects(f.input('No.', {questionTransform: () => 'Is anything safe right now?'}), /controlled_answer_question_mismatch/);
 });
+
+async function fragmented(f, parts, {split=false, change, question, extra=[]}={}) {
+  const at = Date.now() + 50;
+  const speech = (role,status,turn,offset) => ({type:'speech-update',role,status,turn,timestamp:at+offset});
+  const events = [speech('assistant','stopped',2,0),speech('user','started',1,100),
+    ...parts.map((transcript,i)=>({type:'transcript',role:'user',transcriptType:'final',transcript,timestamp:at+1200+i*1100})),
+    speech('user','stopped',1,2100),...extra.map(e=>({...e,timestamp:at+1600}))];
+  for (const event of events) await f.observe(event);
+  const messages = [{role:'assistant',content:question || f.last().text},
+    ...(split ? parts : [change || parts.join(' ')]).map(content=>({role:'user',content}))];
+  return runtime.run({prisma:f.stub.db,authenticated:true,body:{call:f.call,messages},readContext:f.readContext,env:f.env,send:f.sender,waitMs:0});
+}
+
+const panelParts = ['Well, I I wanna put an electrical panel in and maybe a few outlets','around the workbench.'];
+test('321: two finals in one speaking turn match combined and separate history, including late final after stop', async () => {
+  for (const split of [true,false]) {
+    const f=fixture();
+    await f.input('Hi. I need help with my garage.');
+    assert.equal(f.last().row.pending.field,'requestType');
+    const answer=await fragmented(f,panelParts,{split});
+    assert.equal(answer.row.fields.requestType,'installation');
+    assert.equal(answer.row.fields.jobDetails,panelParts.join(' '));
+    assert.equal(answer.row.pending.field,'safetyConcern');
+    assert.match(answer.text,/panel installation.*unsafe/);
+    assert.equal(answer.endCall,false);
+    assert.equal(f.posts.length,0);
+  }
+});
+
+test('a partial match, interruption, or new turn cannot corroborate an aggregate', async()=>{
+  for(const options of [{change:panelParts[0]+' somewhere else.'},{extra:[{type:'user-interrupted'}]},
+    {extra:[{type:'speech-update',role:'user',status:'started',turn:2}]},
+    {extra:[{type:'speech-update',role:'assistant',status:'started',turn:3}]}]){
+    const f=fixture();
+    await assert.rejects(fragmented(f,panelParts,{...options,question:'What work would you like done?'}),/controlled_final_transcript_pending/);
+    assert.equal(f.stub.rows.has(runtime.keyFor(f.call.id)),false);
+    assert.equal(f.posts.length,0);
+  }
+});
+
+test('fragmented yes never authorizes notification dispatch',async()=>{
+  const f=fixture();
+  for(const text of installation) await f.input(text);
+  const revision=f.last().row.revision;
+  await assert.rejects(fragmented(f,['Yes,','please.']),/controlled_final_transcript_pending/);
+  assert.equal(f.stub.rows.get(runtime.keyFor(f.call.id)).data.revision,revision);
+  assert.equal(f.posts.length,0);
+});
+
+test('joining is unavailable for safety decisions and callback approval', async () => {
+  for (const [index,parts] of [[1,['No,','no danger.']], [5,['Yes,','please.']]]) {
+    const f=fixture();
+    for (const text of installation.slice(0,index)) await f.input(text);
+    const before=structuredClone(f.last().row);
+    await assert.rejects(fragmented(f,parts),/controlled_final_transcript_pending/);
+    assert.deepEqual(f.stub.rows.get(runtime.keyFor(f.call.id)).data,before);
+    assert.equal(f.posts.length,0);
+  }
+});
+
+test('a fresh complete permission question with the connection acknowledgement can advance', async () => {
+  const f=fixture();
+  for (const text of installation) await f.input(text);
+  let prompt;
+  await assert.rejects(f.input('Can you hear me?',{observed:false}), error => {
+    prompt=runtime.rejectionEvidence(error).rejection.recoveryText;
+    return prompt==="I'm here. "+f.last().text;
+  });
+  assert.equal(f.posts.length,0);
+  const result=await f.input('Yes, please.',{questionTransform:()=>prompt,speechTransform:()=>prompt});
+  assert.equal(result.receipt.complete,true);
+  assert.equal(f.posts.length,2);
+});

@@ -110,7 +110,7 @@ test('an uncorroborated final answer records the guard without inventing a provi
  const captures=[],f=await httpFixture({captureExchange:args=>{captures.push(args);return audit.captureExchange(args);}});
  try{
   const body=await f.prepare('I need a ceiling fan installed.',{observed:false});body.stream=false;const response=await f.request(body);
-  assert.equal(response.status,200);const completion=await response.json();assert.equal(completion.choices[0].message.content,'');assert.equal(completion.choices[0].message.tool_calls,undefined);assert.equal(captures[0].rejection.code,'controlled_final_transcript_pending');
+  assert.equal(response.status,200);const completion=await response.json();assert.match(completion.choices[0].message.content,/missed part of that.*What work/);assert.equal(captures[0].rejection.recoveryText,completion.choices[0].message.content);assert.equal(completion.choices[0].message.tool_calls,undefined);assert.equal(captures[0].rejection.code,'controlled_final_transcript_pending');
   assert.equal(captures.length,1);assert.equal(captures[0].rejection.timestampSource,'server_received');
   assert.equal(captures[0].rejection.providerTimestamp,null);assert.equal(captures[0].rejection.expectedQuestion,null);
   assert.equal(f.stub.rows.has(runtime.keyFor(f.call.id)),false);assert.equal(f.posts.length,0);

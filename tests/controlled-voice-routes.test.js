@@ -112,10 +112,10 @@ test('failed controller requests expose only safe diagnostic codes and hashed ca
   } finally {await new Promise(resolve=>f.server.close(resolve));}
 });
 
-test('uncorroborated answer returns an empty successful stream without saving, sending or hanging up',async()=>{
+test('uncorroborated answer returns a spoken clarification without saving, sending or hanging up',async()=>{
  const f=await serverFixture();try {
  const body=await f.prepare('I need a ceiling fan installed.',{observed:false});
- const r=await f.request(body);assert.equal(r.status,200);const text=await r.text();assert.match(text,/\[DONE\]/);assert.doesNotMatch(text,/endCall|Please clarify/);assert.equal(f.posts.length,0);assert.equal(f.stub.rows.has(runtime.keyFor(f.call.id)),false);
+ const r=await f.request(body);assert.equal(r.status,200);const text=await r.text();assert.match(text,/\[DONE\]/);assert.match(text,/missed part of that/);assert.doesNotMatch(text,/endCall|Please clarify/);assert.equal(f.posts.length,0);assert.equal(f.stub.rows.has(runtime.keyFor(f.call.id)),false);
  const latest=f.rows.at(-1);await f.observe({type:'transcript',role:'user',transcriptType:'final',transcript:latest.message,timestamp:latest.endTime});await f.observe({type:'conversation-update',artifact:{messages:structuredClone(f.rows)},timestamp:latest.endTime});
  const resumed=await f.request(body);assert.equal(resumed.status,200);await resumed.text();assert.equal(f.stub.rows.get(runtime.keyFor(f.call.id)).data.fields.requestType,'installation');assert.equal(f.posts.length,0);
  }finally{f.server.close();}
@@ -176,4 +176,53 @@ test('pending submission help never dispatches again or claims success',async()=
   const before=structuredClone(f.stub.rows.get(runtime.keyFor(f.call.id)).data);
   const r=await f.request({...await f.prepare('Yes.'),stream:false});assert.equal(r.status,200);const m=(await r.json()).choices[0].message;assert.match(m.content,/cannot confirm its outcome/);assert.equal(m.tool_calls,undefined);assert.deepEqual(f.stub.rows.get(runtime.keyFor(f.call.id)).data,before);assert.equal(f.posts.length,0);
  }finally{f.server.closeAllConnections();await new Promise(r=>f.server.close(r));}
+});
+
+test('connection checks reply immediately without a final, consuming an attempt or changing the pending field', async () => {
+  const f = await serverFixture();
+  try {
+    const start = await f.input(installation[0]);
+    const before = structuredClone(start.row);
+    let reply;
+    for (const text of ['Hello?', 'Do you hear me? Did you hear me?', 'My answer. Can you hear me?']) {
+      const body = await f.prepare(text, {observed:false});
+      const response = await f.request({...body, stream:false});
+      assert.equal(response.status, 200);
+      const message = (await response.json()).choices[0].message;
+      assert.equal(message.tool_calls, undefined);
+      reply = message.content;
+      assert.equal(reply, "I'm here. " + before.pending.text);
+      assert.deepEqual(f.stub.rows.get(runtime.keyFor(f.call.id)).data, before);
+    }
+    const journal = f.stub.rows.get(audit.keyFor(f.call.id)).data;
+    const report = audit.buildAudit({...f.call, artifact:{messages:f.rows}}, {journal,businessId:7});
+    const last = require('../server/callEventTimeline').project(report).turns.at(-1);
+    assert.equal(last.next.state,'clarification_returned');
+    assert.equal(last.next.question,reply);
+    assert.match(last.decision.why,/checked the connection/);
+    const page = pdf.renderPdf(report).toString();
+    assert.match(page,/ASKED AGAIN/);
+    assert.doesNotMatch(page,/No next reply from this attempt/);
+    const resumed = await f.input('No.', {questionTransform:()=>reply});
+    assert.equal(resumed.row.pending.field, 'name');
+    assert.equal(f.posts.length, 0);
+  } finally { f.server.close(); }
+});
+
+test('a connection check during consent requires the full prompt to be spoken and fresh consent', async () => {
+  const f = await serverFixture();
+  try {
+    for (const text of installation) await f.input(text);
+    const body = await f.prepare('Yes. Hello?', {observed:false});
+    const response = await f.request({...body,stream:false});
+    const prompt = (await response.json()).choices[0].message.content;
+    assert.match(prompt,/^I'm here.*May I text/);
+    assert.equal(f.posts.length,0);
+    const clipped = await f.input('Yes.', {questionTransform:()=>prompt,speechTransform:()=> "I'm here."});
+    assert.equal(clipped.shouldSend,false);
+    assert.equal(f.posts.length,0);
+    const sent = await f.input('Yes, please.');
+    assert.equal(sent.receipt.complete,true);
+    assert.equal(f.posts.length,2);
+  } finally { f.server.close(); }
 });
