@@ -235,7 +235,8 @@ function renderConnectedPdf(file,timeline,audience){
  line('MY AI PA | '+title,46,749,18,true,title==='CALL PROBLEM'?'0.65 0.12 0.15':'0.12 0.25 0.4');
  line(b.reference,46,728,9);
  if(b.synthetic)line('EXAMPLE ONLY - NO REAL CALL OR TEXT WAS SENT',46,710,9,true);
- const problem=last.decision.status==='rejected'?'The last answer was blocked before saving. Earlier saved details are shown below.'
+ const problem=last.next.state==='clarification_returned'?'The assistant asked again without saving a new answer. Audio playback is unverified.'
+  :last.decision.status==='rejected'?'The last answer was blocked before saving. Earlier saved details are shown below.'
   :last.decision.status==='unknown'?'The last answer is in the transcript, but its save or rejection was not recorded.'
   :b.issues[0]?.code==='REPEATED_QUESTION_AFTER_REPLY'&&timeline.turns.some(t=>t.decision.rule==='recovery_offered')?'Help was offered without ending the call. Repeated questions are retained for review in the full record.'
   :b.issues[0]?b.issues[0].title+'. '+b.issues[0].why:'The call steps were recorded. Check the separate delivery results below.';
@@ -244,13 +245,13 @@ function renderConnectedPdf(file,timeline,audience){
  let y=591;
  for(const [i,turn]of selected.entries()){
   const label=({recovery_offered:'HELP OFFERED',recovery_resumed:'TRYING AGAIN',recovery_choice_needed:'WAITING FOR CHOICE'})[turn.decision.rule]
-    || (turn.next.state==='recovery_question_returned'?'QUESTION REPEATED':({accepted:'SAVED',stayed:'WAITED',stopped:'STOPPED',rejected:'BLOCKED',unknown:'NOT RECORDED'})[turn.decision.status]);
+    || (turn.next.state==='clarification_returned'?'ASKED AGAIN':turn.next.state==='recovery_question_returned'?'QUESTION REPEATED':({accepted:'SAVED',stayed:'WAITED',stopped:'STOPPED',rejected:'BLOCKED',unknown:'NOT RECORDED'})[turn.decision.status]);
   line(`${i+1}. ${label}`,46,y,11,true);y-=17;
   y=wrap('Asked: '+(turn.question?'"'+clipped(turn.question.text,140)+'"':'The earlier question was not retained.'),y,2);
   if(turn.decision.status==='rejected'&&turn.expected?.question)y=wrap('Expected: "'+clipped(turn.expected.question,140)+'"',y,2);
   y=wrap('Answer: '+(turn.answer?'"'+clipped(turn.answer.text,140)+'"':'Caller words were not retained.'),y,2);
-  const short={controlled_answer_question_mismatch:'The received question did not match the saved question. This answer was blocked.',controlled_final_transcript_pending:'The required completed-answer event had not arrived, so the answer was not saved yet.',controlled_submission_requires_inspection:'An earlier submission needs checking. A duplicate was blocked.',controlled_turn_limit:'The call reached its step limit.'};
-  y=wrap('Why: '+(short[turn.decision.rule]||turn.decision.why),y,2);
+  const short={controlled_answer_question_mismatch:'The received question did not match the saved question. This answer was blocked.',controlled_final_transcript_pending:'The complete answer could not be matched to final speech evidence.',controlled_submission_requires_inspection:'An earlier submission needs checking. A duplicate was blocked.',controlled_turn_limit:'The call reached its step limit.'};
+  y=wrap('Why: '+(turn.next.state==='clarification_returned'?turn.decision.why:short[turn.decision.rule]||turn.decision.why),y,2);
   let saved=turn.saved.summary;
   if(turn.saved.state==='not_saved'&&turn.saved.fields){
    const names={requestType:'Job',jobDetails:'Work',name:'Name',city:'City',safetyConcern:'Safety'};
@@ -258,7 +259,7 @@ function renderConnectedPdf(file,timeline,audience){
    saved='No new save.'+(kept?' Kept '+kept.replace(/[.!?]+$/,'')+'.':' Earlier details were kept.');
   }
   y=wrap('Saved: '+saved,y,2);
-  const next=turn.next.state==='guarded_help_returned'?'Help returned; no automatic hangup or submission retry.':turn.next.state==='recovery_question_returned'?'Correct question returned; speech not yet proven.':turn.next.state==='blocked'?'No next reply from this attempt.'
+  const next=turn.next.state==='clarification_returned'?'Prompt returned. Audible playback unverified.':turn.next.state==='guarded_help_returned'?'Help returned; no automatic hangup or submission retry.':turn.next.state==='recovery_question_returned'?'Correct question returned; speech not yet proven.':turn.next.state==='blocked'?'No next reply from this attempt.'
    :turn.next.step?turn.next.step+'. '+(turn.next.state==='transcript_observed'?'Next line is in the transcript.':turn.next.state==='different_transcript'?'A different next line was recorded.':'Planned; next speech was not recorded.')
     :'Next step was not recorded.';
   y=wrap('Next: '+next,y,1)-11;

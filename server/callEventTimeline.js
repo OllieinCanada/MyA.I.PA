@@ -66,8 +66,10 @@ function project(file={}){
   const anchor=r&&[...accepted.values()].find(s=>s.revision===r.revision),anchorCapture=anchor&&(file.captures||[]).find(c=>c.id===anchor.evidence);
   const safeDb=r&&anchor&&c.database?.revision===r.revision&&c.database.source==='RuntimeStore controlled intake read'
     &&equal(c.database.fields,anchorCapture?.database.fields);
+  const clarification = r?.httpStatus===200 && r.code==='controlled_final_transcript_pending' && typeof r.recoveryText==='string' && r.recoveryText.length>0;
+  const connectionCheck = clarification && r.recoveryKind==='connection_check';
   const decision=s?{status:s.outcome==='stopped'?'stopped':s.outcome==='stayed'?'stayed':'accepted',rule:s.rule,why:s.why,evidence:c.id,at:s.decisionRecordedAt}
-   :r?{status:'rejected',rule:r.code,why:REJECTIONS[r.code],evidence:c.id,httpStatus:r.httpStatus,at:c.responseCapturedAt}
+   :r?{status:'rejected',rule:r.code,why:connectionCheck?'The caller checked the connection. No answer was inferred.':REJECTIONS[r.code],evidence:c.id,httpStatus:r.httpStatus,at:c.responseCapturedAt}
     :{status:'unknown',rule:null,why:'No matching recorded decision and saved revision were available.',evidence:c.id};
   const saved=s?{state:s.saveState==='matching_database_revision_observed'?'verified':'unknown',revision:s.revision,changes:s.saved,
     fields:c.database.fields,summary:s.savedSummary,observedAt:s.observedAt,source:c.database.source}
@@ -75,7 +77,7 @@ function project(file={}){
     summary:safeDb?'This answer was not saved. Earlier details match the saved record.':'This attempt did not save the answer; earlier saved values could not be independently matched.',observedAt:safeDb?c.database.observedAt:null,
     source:safeDb?c.database.source:'No independent saved snapshot for this rejection.'}
     :{state:'unknown',changes:[],summary:'Saving this answer could not be verified.'};
-  const nextText=s?full(c.result.nextQuestion):safeDb?full(c.database.controlState?.pendingQuestion):null;
+  const nextText=clarification?full(r.recoveryText):s?full(c.result.nextQuestion):safeDb?full(c.database.controlState?.pendingQuestion):null;
   const after=Number.isFinite(answer?.providerEndTime)?answer.providerEndTime:time(answer);
   const answerIndex=key?speech.findIndex(e=>identity(e)===key):-1;
   const following=answerIndex>=0?speech.slice(answerIndex+1):[],end=following.findIndex(e=>e.role==='user');
@@ -83,8 +85,8 @@ function project(file={}){
   const differentSpeech=following.slice(0,end<0?following.length:end).find(e=>e.role==='assistant'&&time(e)>=after);
   const guardedHelp=r?.httpStatus===200&&['controlled_turn_limit','controlled_submission_requires_inspection'].includes(r.code);
   const recovering=r?.httpStatus===200&&r.code==='controlled_answer_question_mismatch';
-  const next={step:s?.to||null,question:nextText,state:guardedHelp?'guarded_help_returned':recovering?'recovery_question_returned':r?'blocked':nextSpeech?'transcript_observed':nextText&&differentSpeech?'different_transcript':nextText?'planned_not_observed':'unknown',
-   explanation:guardedHelp?'A help message was returned without ending the call or retrying a submission; speech is not proven.':recovering?'The saved question was returned again without saving this answer or ending the call; actual speech is not proven.':r?'No next reply was returned by this rejected attempt.':nextSpeech?'The next line appears in the provider transcript.':differentSpeech?'The next agent transcript differs from the planned line.':nextText?'The backend selected this line; later speech is not proven.':'Next-step evidence is missing.',speech:words(nextSpeech||differentSpeech)};
+  const next={step:s?.to||null,question:nextText,state:clarification?'clarification_returned':guardedHelp?'guarded_help_returned':recovering?'recovery_question_returned':r?'blocked':nextSpeech?'transcript_observed':nextText&&differentSpeech?'different_transcript':nextText?'planned_not_observed':'unknown',
+   explanation:clarification?'The backend returned a prompt to continue. Audible playback is unverified.':guardedHelp?'A help message was returned without ending the call or retrying a submission; speech is not proven.':recovering?'The saved question was returned again without saving this answer or ending the call; actual speech is not proven.':r?'No next reply was returned by this rejected attempt.':nextSpeech?'The next line appears in the provider transcript.':differentSpeech?'The next agent transcript differs from the planned line.':nextText?'The backend selected this line; later speech is not proven.':'Next-step evidence is missing.',speech:words(nextSpeech||differentSpeech)};
   turns.push({id:c.id,question:words(question),answer:words(answer),decision,saved,next,
    expected:r?{field:r.expectedField,question:full(r.expectedQuestion),revision:r.revision,source:r.expectedQuestionSource}:null,
    receivedAt:c.receivedAt,respondedAt:c.responseCapturedAt,backendRelease:c.backendRelease||null,

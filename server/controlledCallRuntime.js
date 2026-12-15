@@ -116,6 +116,40 @@ function corroborated(broker, h) {
     || pair.answers.length === 2 && pair.answers.some(r => r.content === broker?.final?.text)));
 }
 const fresh = timestamp => Number.isSafeInteger(timestamp) && Date.now() - timestamp <= 60000 && timestamp <= Date.now() + 5000;
+// A call may deliver one answer as several final events, including a last
+// fragment just after speech stopped. Never infer a missing word or combine
+// across another speaker, interruption, or caller turn.
+function joinedAnswer(broker, incoming, pendingAt = 0) {
+  if (!broker?.final || broker.clipped || !fresh(broker.final.timestamp)) return null;
+  const {question, answers} = answerPair(incoming);
+  if (!question || !answers.length || answers.length > 6 || answers.some(a => !a.content.trim())) return null;
+  const events = [...broker.events].sort((a,b) => a.timestamp - b.timestamp);
+  const boundary = events.findLastIndex(e => e.type === 'speech-update' && e.role === 'assistant' && e.status === 'stopped');
+  if (boundary < 0 || events[boundary].timestamp < pendingAt) return null;
+  const turn = events.slice(boundary + 1);
+  const starts = turn.filter(e => e.type === 'speech-update' && e.role === 'user' && e.status === 'started');
+  const stops = turn.filter(e => e.type === 'speech-update' && e.role === 'user' && e.status === 'stopped');
+  if (starts.length !== 1 || stops.length !== 1 || !Number.isSafeInteger(starts[0].turn)
+    || starts[0].timestamp <= events[boundary].timestamp || starts[0].turn !== stops[0].turn || starts[0].timestamp >= stops[0].timestamp
+    || turn.some(e => e.role === 'assistant' || ['assistant.speechStarted','user-interrupted','provider.failed'].includes(e.type))) return null;
+  const parts = turn.filter(e => e.type.startsWith('transcript'));
+  if (parts.length < 2 || parts.length > 6 || parts.at(-1).timestamp !== broker.final.timestamp
+    || parts.at(-1).text !== broker.final.text || parts.at(-1).timestamp > stops[0].timestamp + 1200
+    || parts.some((e,i) => !fresh(e.timestamp) || !e.text.trim() || e.timestamp < starts[0].timestamp
+      || i && e.timestamp <= parts[i-1].timestamp)) return null;
+  const join = values => values.join(' ').trim().replace(/\s+/g,' ');
+  const content = join(parts.map(e => e.text));
+  if (content.length > 1600 || content !== join(answers.map(a => a.content))) return null;
+  return [...incoming.slice(0,-answers.length), {role:'user', content, time:answers[0].time, endTime:answers.at(-1).endTime}];
+}
+
+const HEARING = "I'm here. ";
+const REPEAT = "Sorry, I missed part of that. ";
+const contactCheck = text => /(?:^|[.!?,]\s*|\s)(?:hello|are you (?:still )?there|(?:can|did|do|could) you (?:still )?hear me)(?: now)?[.!?\s]*$/i.test(text);
+function promptMatches(actual, expected) {
+  return [expected, HEARING + expected, REPEAT + expected].some(q => sameSpokenQuestion(actual,q));
+}
+
 async function observe({prisma, authenticated, message, readContext, env = process.env}) {
   if (authenticated !== true || !fresh(message?.timestamp)) return {captured: false};
   if (!['conversation-update', 'transcript', 'transcript[transcriptType="final"]', 'assistant.speechStarted', 'speech-update', 'user-interrupted', 'provider.failed'].includes(message.type)) return {captured: false};
@@ -151,6 +185,10 @@ async function observe({prisma, authenticated, message, readContext, env = proce
 }
 function work(text, current) {
   const s = text.toLowerCase().replaceAll('’', "'");
+  // A tentative extra does not make an explicit installation request tentative.
+  const primary = s.split(/ and (?:maybe|perhaps) /, 1)[0];
+  const installation = /^(?:well[, ]+)?(?:i\s+)+(?:want to|wanna|need to|would like to) (?:put in|install|put) (?:an? |a new )?(?:electrical )?(?:panel|outlet|light fixture|breaker)(?: in)?[.! ]*$/.test(primary);
+  if (installation && !/\b(?:or|instead|actually|not|cancel|forget|stop|change|never mind)\b/.test(s)) return {requestType:'installation', jobDetails:text};
   if (/\b(?:maybe|perhaps|don't want|do not want|not a repair|or)\b/.test(s)) return {};
   const fixture = /\bceiling fan\b/.test(s) || /\bceiling fan\b/i.test(current.jobDetails || '');
   const types = [['installation', /\binstall(?:ed|ation|ing)?\b/], ['repair', /\b(?:fix(?:ed|ing)?|repair(?:ed|ing)?|rewir(?:e|ed|ing)|broken|not working|isn't working|doesn't work|no power)\b/],
@@ -215,7 +253,7 @@ function safetyPrompt(f) {
 }
 
 function matchesPending(spoken, pending) {
-  if (sameSpokenQuestion(spoken, pending.text)) return true;
+  if (promptMatches(spoken, pending.text)) return true;
   // The transcript may omit an acknowledgement or examples. Require the
   // entire standalone safety question; never relax consent or pricing.
   return pending.field === 'safetyConcern' && pending.text.endsWith(SIMPLE_SAFETY)
@@ -247,9 +285,9 @@ function next(row, context) {
 function permissionProof(row, broker, h) {
   if (!broker || broker.clipped || !row.pending || row.pending.field !== 'permission') return false;
   const pair = answerPair(h), q = pair.question, answer = pair.answers[0], events = broker.events.filter(e => e.timestamp >= row.pending.at);
-  const speech = events.findLast(e => e.type === 'assistant.speechStarted' && sameSpokenQuestion(e.text, row.pending.text));
+  const speech = events.findLast(e => e.type === 'assistant.speechStarted' && sameSpokenQuestion(e.text, q?.content));
   const stop = speech && events.find(e => e.type === 'speech-update' && e.role === 'assistant' && e.status === 'stopped' && e.turn === speech.turn && e.timestamp >= speech.timestamp);
-  return Boolean(pair.valid && pair.answers.every(r=>YES(r.content)) && q?.role === 'assistant' && sameSpokenQuestion(q.content, row.pending.text) && answer?.role === 'user'
+  return Boolean(pair.valid && pair.answers.every(r=>YES(r.content)) && q?.role === 'assistant' && promptMatches(q.content, row.pending.text) && answer?.role === 'user'
     && [q.time, q.endTime, answer.time, answer.endTime].every(Number.isFinite) && q.time < q.endTime
     && q.endTime <= answer.time && answer.time < answer.endTime && speech && stop
     && !events.some(e => ['user-interrupted', 'provider.failed'].includes(e.type)));
@@ -270,16 +308,21 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
   const call = body.call, context = await readContext(call); assertContext(context, call, env);
   const incoming = history(body.messages), latest = incoming.at(-1);
   if (latest?.role !== 'user' || !latest.content.trim() || latest.content.length > 1600) throw fail('controlled_final_answer_required');
-  let broker;
+  let broker, joined, pending = false;
+  const checking = contactCheck(latest.content) && !/\b(?:smoke|sparks?|sparking|fire|shock|burning|exposed|cancel|stop|recording|record)\b/i.test(latest.content);
   const end = Date.now() + waitMs;
   do {
     broker = (await prisma.runtimeStore.findUnique({where: {key: eventKey(call.id)}}))?.data;
     const candidate = broker?.history && hash(words(broker.history)) === hash(words(incoming)) ? broker.history : incoming;
-    if (broker?.scope === authority(context, call) && corroborated(broker,candidate) && fresh(broker.final.timestamp)) break;
-    if (Date.now() >= end) throw rejectedTurn('controlled_final_transcript_pending', {context,call,history:incoming,timestamp:body.timestamp});
+    if (broker && (broker.scope !== authority(context, call) || broker.expiresAt < Date.now())) throw fail('controlled_event_scope_changed');
+    if (checking) break;
+    if (corroborated(broker,candidate) && fresh(broker.final.timestamp)) break;
+    joined = joinedAnswer(broker, incoming);
+    if (joined) break;
+    if (Date.now() >= end) { pending = true; break; }
     await new Promise(resolve => setTimeout(resolve, 30));
   } while (true);
-  const h = broker.history && hash(words(broker.history)) === hash(words(incoming)) ? broker.history : incoming;
+  const h = joined || (broker?.history && hash(words(broker.history)) === hash(words(incoming)) ? broker.history : incoming);
   const operation = hash(words(h));
   const result = await locked(prisma, call.id, async tx => {
     const key = keyFor(call.id), saved = await tx.runtimeStore.findUnique({where: {key}});
@@ -287,12 +330,25 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       revision: 0, expiresAt: Date.now() + 2 * 3600000, fields: {}, operations: [], attempts: {}, audit: [], phase: 'intake'};
     if (row.scope !== authority(context, call) || row.expiresAt < Date.now()) throw fail('controlled_scope_changed');
     if (row.operations.includes(operation)) return {duplicate: true, text: '', row};
-    if (row.phase === 'sending') throw rejectedTurn('controlled_submission_requires_inspection',{context,call,history:h,timestamp:broker.final.timestamp,row});
+    if (row.phase === 'sending') throw rejectedTurn('controlled_submission_requires_inspection',{context,call,history:h,timestamp:broker?.final?.timestamp,row});
     if (row.phase === 'closed') return {duplicate: true, text: '', row};
-    if (row.revision >= 80) throw rejectedTurn('controlled_turn_limit',{context,call,history:h,timestamp:broker.final.timestamp,row});
-    if (row.pending && !matchesPending(answerPair(h).question?.content, row.pending)) throw rejectedTurn('controlled_answer_question_mismatch',{context,call,history:h,timestamp:broker.final.timestamp,row});
+    if (checking || pending || joined) {
+      const descriptive = ['requestType','jobDetails','streetAddress','city','name','message','additionText'];
+      const current = joined && (await tx.runtimeStore.findUnique({where:{key:eventKey(call.id)}}))?.data;
+      if (checking || pending || !descriptive.includes(row.pending?.field || 'requestType')
+        || current?.scope !== row.scope || current.expiresAt < Date.now()
+        || current.final?.timestamp !== broker.final.timestamp || !joinedAnswer(current, incoming, row.pending?.at)) {
+        const error = rejectedTurn('controlled_final_transcript_pending', {context,call,history:incoming,timestamp:body.timestamp,row:saved ? row : null});
+        const rejection = rejectedTurns.get(error).rejection;
+        rejection.recoveryKind = checking ? 'connection_check' : 'repeat_answer';
+        rejection.recoveryText = (checking ? HEARING : REPEAT) + (row.pending?.text || Q.requestType);
+        throw error;
+      }
+    }
+    if (row.revision >= 80) throw rejectedTurn('controlled_turn_limit',{context,call,history:h,timestamp:broker?.final?.timestamp,row});
+    if (row.pending && !matchesPending(answerPair(h).question?.content, row.pending)) throw rejectedTurn('controlled_answer_question_mismatch',{context,call,history:h,timestamp:broker?.final?.timestamp,row});
     const before = structuredClone(row.fields), callbackBefore = row.callbackConfirmed === true,
-      text = latest.content.trim(), field = row.pending?.field;
+      text = h.at(-1).content.trim(), field = row.pending?.field;
     let output, shouldSend = false, endCall = false, reason = 'next_missing_fact', decisionRule = null;
     const close = (sentence, why) => { output = {field: 'closed', text: sentence.replace(/(?:Thank you for calling\.\s*)?Goodbye\.$/i, '').trim() + ' ' + policy.CLOSING}; reason = why; row.phase = 'closed'; endCall = true; };
     if (/\b(?:do not|don't|stop|not comfortable with).{0,35}\b(?:record|recording|recorded)\b/i.test(text)) close('I understand. I will end the call without collecting any more details. Goodbye.', 'recording_objection');
