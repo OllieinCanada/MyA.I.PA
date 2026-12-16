@@ -281,6 +281,12 @@ function matchesPending(spoken, pending) {
   return promptMatches(spoken, pending.text) || promptMatches(spoken, retryQuestion(pending));
 }
 
+function freshNameTurn(broker, row, h, finalAt) {
+  return broker?.scope === row.scope && broker.expiresAt > Date.now() && !broker.clipped
+    && fresh(finalAt) && finalAt >= row.pending.at && broker.final?.timestamp === finalAt
+    && answerPair(h).answers.length === 1 && corroborated(broker, h);
+}
+
 // A clipped prefix is a reason to look for evidence, never an answer by itself.
 // Keep callback, pricing, choices and final text consent on their original path.
 function clippedPrompt(h, row) {
@@ -414,10 +420,12 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     if (row.operations.includes(operation)) return {duplicate: true, text: '', row};
     if (row.phase === 'sending') throw rejectedTurn('controlled_submission_requires_inspection',{context,call,history:h,timestamp:broker?.final?.timestamp,row});
     if (row.phase === 'closed') return {duplicate: true, text: '', row};
+    const field = row.pending?.field;
+    const pendingName = field === 'name' ? row.pending.nameCandidate : null;
     if (checking || pending || joined) {
       const descriptive = ['requestType','jobDetails','streetAddress','city','name','message','additionText'];
       const current = joined && (await tx.runtimeStore.findUnique({where:{key:eventKey(call.id)}}))?.data;
-      if (checking || pending || !descriptive.includes(row.pending?.field || 'requestType')
+      if (checking || pending || pendingName || !descriptive.includes(field || 'requestType')
         || current?.scope !== row.scope || current.expiresAt < Date.now()
         || current.final?.timestamp !== broker.final.timestamp || !joinedAnswer(current, incoming, row.pending?.at)) {
         const error = rejectedTurn('controlled_final_transcript_pending', {context,call,history:incoming,timestamp:body.timestamp,row:saved ? row : null});
@@ -430,29 +438,51 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     }
     if (row.revision >= 80) throw rejectedTurn('controlled_turn_limit',{context,call,history:h,timestamp:broker?.final?.timestamp,row});
     if (retryId && retryId !== row.pending?.id) return {duplicate:true, text:'', row};
-    let evidence = null;
-    if (row.pending && !matchesPending(answerPair(h).question?.content, row.pending)) {
-      const expected = !joined && clippedPrompt(h, row);
+    const text = h.at(-1).content.trim(), question = answerPair(h).question;
+    let evidence = null, nameToConfirm = null, restartName = false;
+    if (row.pending && !matchesPending(question?.content, row.pending)) {
+      const expected = !joined && !pendingName && clippedPrompt(h, row);
+      const current = expected || field === 'name'
+        ? (await tx.runtimeStore.findUnique({where:{key:eventKey(call.id)}}))?.data : null;
       if (expected) {
-        const current = (await tx.runtimeStore.findUnique({where:{key:eventKey(call.id)}}))?.data;
         evidence = questionEvidence(current, row, incoming, expected, broker.final.timestamp);
         if (!evidence && !retryId && Date.now() < end) return {waitForPrompt:row.pending.id};
       }
-      if (!evidence) {
+      if (!evidence && field === 'name' && !joined && freshNameTurn(current, row, h, broker.final.timestamp)) {
+        // A fresh reply can supply a candidate for a readback. Only an answer
+        // to the complete readback can confirm that candidate.
+        if (pendingName) restartName = true;
+        else if (!question?.content.includes('?') && !YES(text) && !EXPLAIN(text)) {
+          nameToConfirm = extract(text, 'name', row.fields).name?.replace(/\.+$/, '').trim();
+        }
+      }
+      if (!evidence && !nameToConfirm && !restartName) {
         const error = rejectedTurn('controlled_answer_question_mismatch',{context,call,history:h,timestamp:broker.final.timestamp,row});
         rejectedTurns.get(error).rejection.recoveryText = retryQuestion(row.pending);
         throw error;
       }
     }
-    const before = structuredClone(row.fields), callbackBefore = row.callbackConfirmed === true,
-      text = h.at(-1).content.trim(), field = row.pending?.field;
+    const before = structuredClone(row.fields), callbackBefore = row.callbackConfirmed === true;
     let output, shouldSend = false, endCall = false, reason = 'next_missing_fact', decisionRule = null;
     const close = (sentence, why) => { output = {field: 'closed', text: sentence.replace(/(?:Thank you for calling\.\s*)?Goodbye\.$/i, '').trim() + ' ' + policy.CLOSING}; reason = why; row.phase = 'closed'; endCall = true; };
     if (/\b(?:do not|don't|stop|not comfortable with).{0,35}\b(?:record|recording|recorded)\b/i.test(text)) close('I understand. I will end the call without collecting any more details. Goodbye.', 'recording_objection');
     else if (/\b(?:smoke|sparks?|sparking|fire|electric shock|burning smell|exposed (?:live )?wires?)\b/i.test(text.replace(/\bno (?:smoke|sparks?|sparking|fire|burning smell|exposed (?:live )?wires?)\b/ig, '')) || field === 'safetyConcern' && YES(text)) {
       row.fields.safetyConcern = 'reported_hazard'; close('Move away from the electrical hazard. If anyone is in immediate danger, call 911. Do not touch damaged or energized equipment. No technician has been dispatched.', 'safety_stop');
     } else if (/^(?:cancel|stop|never mind|do not send|don't send)[.!\s]*$/i.test(text)) close('I have stopped the request. No new texts have been sent. Goodbye.', 'caller_cancelled');
-    else if (field && EXPLAIN(text)) {
+    else if (nameToConfirm) {
+      output = {field:'name', text:'Is your name ' + nameToConfirm + '?', nameCandidate:nameToConfirm};
+      reason = 'name_readback_requested';
+    } else if (pendingName) {
+      const current = !restartName && YES(text) && (await tx.runtimeStore.findUnique({where:{key:eventKey(call.id)}}))?.data;
+      if (current && freshNameTurn(current, row, h, broker.final.timestamp)) {
+        row.fields.name = pendingName;
+        output = next(row, context);
+        decisionRule = 'name_readback_confirmed';
+      } else {
+        output = {field:'name', text:Q.name};
+        reason = 'name_readback_retry';
+      }
+    } else if (field && EXPLAIN(text)) {
       output = explain(row.pending);
       reason = 'explanation_requested';
     } else if (field === 'recoveryChoice') {

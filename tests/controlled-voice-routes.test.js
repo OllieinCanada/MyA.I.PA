@@ -301,9 +301,20 @@ test('331: a clipped quote or recap recovers the pending question across intake 
     await reply('I need an electrical panel installed.');
     const name = await reply('No.');
     assert.match(name.content, /^The team offers a free installation quote\. What is your name\?$/);
-    const nameRetry = await retry('Unverified Name', 'The team offers a free installation quote.', 'What is your name?');
-    await reply('Synthetic Caller', {questionTransform: () => nameRetry, speechTransform: () => nameRetry});
-    assert.equal(state().fields.name, 'Synthetic Caller');
+    const before = structuredClone(state());
+    const readback = await reply('All over.', {questionTransform: () => 'The team offers a free installation quote.'});
+    assert.equal(readback.content, 'Is your name All over?');
+    assert.equal(readback.tool_calls, undefined);
+    assert.deepEqual(state().fields, before.fields);
+    assert.equal(state().fields.name, undefined);
+    assert.equal(f.posts.length, 0);
+    const journal = f.stub.rows.get(audit.keyFor(f.call.id)).data;
+    const report = audit.buildAudit({...f.call, artifact:{messages:f.rows}}, {journal, businessId:7});
+    assert.match(pdf.renderPdf({...report, call: {id:331, endedAt:new Date().toISOString()}}).toString(), /NAME CHECK/);
+    const confirmed = await reply('Yes.');
+    assert.match(confirmed.content, /street address/);
+    assert.equal(state().fields.name, 'All over');
+    assert.equal(f.posts.length, 0);
 
     for (const answer of installation.slice(3, -1)) await reply(answer);
     const additions = await retry('No.', 'I have collected all the information we need.', 'Is there anything else you would like to add?');
@@ -319,5 +330,38 @@ test('331: a clipped quote or recap recovers the pending question across intake 
   } finally {
     f.server.closeAllConnections();
     await new Promise(resolve => f.server.close(resolve));
+  }
+});
+
+test('331: a clipped or declined name readback and a different question leave the name open', async () => {
+  for (const mode of ['clipped', 'declined', 'wrong question']) {
+    const f = await serverFixture({logFailure: () => {}});
+    const reply = async (answer, options) => {
+      const response = await f.request({...await f.prepare(answer, options), stream:false});
+      assert.equal(response.status, 200);
+      return (await response.json()).choices[0].message;
+    };
+    try {
+      await reply('I need an electrical panel installed.');
+      await reply('No.');
+      const earlier = f.stub.rows.get(runtime.keyFor(f.call.id)).data.fields;
+      let retry;
+      if (mode === 'wrong question') {
+        retry = await reply('All over.', {questionTransform: () => 'Where is the work?'});
+      } else {
+        await reply('All over.', {questionTransform: () => 'The team offers a free installation quote.'});
+        retry = mode === 'declined' ? await reply('No.') : await reply('Yes.', {questionTransform: () => 'Is your'});
+      }
+      assert.equal(retry.content, 'What is your name?');
+      assert.equal(retry.tool_calls, undefined);
+      assert.deepEqual(f.stub.rows.get(runtime.keyFor(f.call.id)).data.fields, earlier);
+      const next = await reply('Oliver.');
+      assert.match(next.content, /street address/);
+      assert.match(f.stub.rows.get(runtime.keyFor(f.call.id)).data.fields.name, /^Oliver\.?$/);
+      assert.equal(f.posts.length, 0);
+    } finally {
+      f.server.closeAllConnections();
+      await new Promise(resolve => f.server.close(resolve));
+    }
   }
 });

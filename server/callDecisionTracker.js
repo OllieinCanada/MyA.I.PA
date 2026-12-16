@@ -14,6 +14,9 @@ const FIELDS=Object.freeze({requestType:'Job type',jobDetails:'Work',name:'Name'
  message:'Message',callbackNumberConfirmed:'Callback number approved'});
 const RULES=Object.freeze({callback_assent_accepted:'The caller agreed to use this number.',
  answer_saved:'The answer supplied a required detail.',work_intent_identified:'The caller identified the work they wanted.',
+ name_readback_requested:'The live question was incomplete, so the agent asked the caller to confirm the name it heard.',
+ name_readback_confirmed:'The caller confirmed the name the agent read back.',
+ name_readback_retry:'The name still needed confirmation, so the agent asked for it again.',
  caller_correction_saved:'The caller gave a correction, so the recap needs confirmation.',work_correction_saved:'The caller corrected the job, so prices and the recap need another check.',
  safety_answer_accepted:'The caller reported no current hazard.',pricing_accepted:'The caller agreed to continue after hearing the prices.',
  no_additions:'The caller had nothing else to add.',more_details_requested:'The caller wanted to add another detail.',addition_saved:'The extra detail was recorded.',

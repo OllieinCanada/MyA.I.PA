@@ -236,6 +236,7 @@ function renderConnectedPdf(file,timeline,audience){
  line(b.reference,46,728,9);
  if(b.synthetic)line('EXAMPLE ONLY - NO REAL CALL OR TEXT WAS SENT',46,710,9,true);
  const problem=last.next.state==='clarification_returned'?'The assistant asked again without saving a new answer. Audio playback is unverified.'
+  :last.decision.rule==='name_readback_requested'?'The agent asked the caller to confirm the name it heard. The name is still unconfirmed.'
   :last.decision.status==='rejected'?'The last answer was blocked before saving. Earlier saved details are shown below.'
   :last.decision.status==='unknown'?'The last answer is in the transcript, but its save or rejection was not recorded.'
   :b.issues[0]?.code==='REPEATED_QUESTION_AFTER_REPLY'&&last.decision.questionEvidence&&last.decision.status==='accepted'&&timeline.turns.at(-2)?.decision.connectionCheck
@@ -246,7 +247,8 @@ function renderConnectedPdf(file,timeline,audience){
  heading('CONNECTED TIMELINE / STEP TRACKER',614);
  let y=591;
  for(const [i,turn]of selected.entries()){
-  const label=({recovery_offered:'HELP OFFERED',recovery_resumed:'TRYING AGAIN',recovery_choice_needed:'WAITING FOR CHOICE'})[turn.decision.rule]
+  const label=({recovery_offered:'HELP OFFERED',recovery_resumed:'TRYING AGAIN',recovery_choice_needed:'WAITING FOR CHOICE',
+   name_readback_requested:'NAME CHECK',name_readback_retry:'ASKED NAME AGAIN'})[turn.decision.rule]
     || (turn.next.state==='clarification_returned'?'ASKED AGAIN':turn.next.state==='recovery_question_returned'?'QUESTION REPEATED':({accepted:'SAVED',stayed:'WAITED',stopped:'STOPPED',rejected:'BLOCKED',unknown:'NOT RECORDED'})[turn.decision.status]);
   line(`${i+1}. ${label}`,46,y,11,true);y-=17;
   y=wrap((turn.decision.questionEvidence?'Clipped transcript: ':'Asked: ')+(turn.question?'"'+clipped(turn.question.text,140)+'"':'The earlier question was not retained.'),y,2);
