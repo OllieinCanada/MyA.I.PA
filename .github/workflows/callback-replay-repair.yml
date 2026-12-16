@@ -31,7 +31,7 @@ jobs:
           node scripts/prepare-callback-repair-candidate.js "$RUNNER_TEMP/callback-candidate"
           candidate_time=$(git log -1 --format=%cI)
           export GIT_AUTHOR_DATE="$candidate_time" GIT_COMMITTER_DATE="$candidate_time"
-          git -C "$RUNNER_TEMP/callback-candidate" add server/controlledCallRuntime.js
+          git -C "$RUNNER_TEMP/callback-candidate" add server/controlledCallRuntime.js scripts/combined-pilot-repair-provenance.json scripts/restored-http-pins.json
           git -C "$RUNNER_TEMP/callback-candidate" -c user.name='github-actions[bot]' \
             -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             commit -m "Confirm a matching spoken callback number"

@@ -8,7 +8,7 @@ const {tmpdir} = require('node:os');
 const path = require('node:path');
 
 const replayName = 'callback-confirmation-spoken-number';
-const runtimePath = 'server/controlledCallRuntime.js';
+const {runtimePath, pinFiles, updatedPin} = require('./prepare-callback-repair-candidate');
 const fixturePath = 'tests/helpers/controlled-call-fixture.js';
 const voiceTests = [
   'tests/controlled-call-runtime.test.js',
@@ -39,6 +39,7 @@ function isolatedNode(checkout, args) {
       '--mount', `type=bind,source=${snapshot},target=/checkout,readonly`,
       '--mount', `type=bind,source=${dependencies},target=/checkout/node_modules,readonly`,
       '--mount', `type=bind,source=${__filename},target=/verify.cjs,readonly`,
+      '--mount', `type=bind,source=${path.join(__dirname, 'prepare-callback-repair-candidate.js')},target=/prepare-callback-repair-candidate.js,readonly`,
       '--workdir=/checkout', nodeImage, 'node', ...args,
     ], checkout);
   } finally {
@@ -82,7 +83,7 @@ async function callback(directory, text, options) {
   return {call, result};
 }
 
-const matching = 'Yeah. It is 9 0 5 5 5 5 0 1 0 2. You can call me back on that number.';
+const matching = "Yeah. It’s 9 0 5 5 5 5 0 1 0 2. You can call me back on that number.";
 
 async function verifyReplay(role, directory) {
   const {call, result} = await callback(directory, matching);
@@ -135,13 +136,22 @@ function verifyPair(baseDirectory, candidateDirectory) {
   const candidateHead = cleanHead(candidate);
   assert.notEqual(baseHead, candidateHead, 'Supply a distinct candidate commit');
   assert.equal(git(candidate, 'merge-base', baseHead, candidateHead), baseHead, 'Candidate must descend from the tested base');
-  assert.equal(git(candidate, 'diff', '--name-only', baseHead, candidateHead), runtimePath,
-    'The callback pilot only tests a patch to the controlled call runtime');
-  assert.deepEqual(
-    outsideCallback(git(candidate, 'show', `${candidateHead}:${runtimePath}`)),
-    outsideCallback(git(candidate, 'show', `${baseHead}:${runtimePath}`)),
-    'The callback pilot refuses changes outside the callback branch',
-  );
+  const changed = git(candidate, 'diff', '--name-only', baseHead, candidateHead).split('\n').sort();
+  assert.deepEqual(changed, [runtimePath, ...pinFiles].sort(), 'Candidate changed files outside its scope');
+  const baseSource = run('git', ['show', `${baseHead}:${runtimePath}`], candidate);
+  const candidateSource = run('git', ['show', `${candidateHead}:${runtimePath}`], candidate);
+  assert.equal(baseSource.status, 0);
+  assert.equal(candidateSource.status, 0);
+  assert.deepEqual(outsideCallback(candidateSource.stdout), outsideCallback(baseSource.stdout),
+    'The callback pilot refuses changes outside the callback branch');
+  for (const file of pinFiles) {
+    const basePins = run('git', ['show', `${baseHead}:${file}`], candidate);
+    const candidatePins = run('git', ['show', `${candidateHead}:${file}`], candidate);
+    assert.equal(basePins.status, 0);
+    assert.equal(candidatePins.status, 0);
+    assert.equal(candidatePins.stdout, updatedPin(basePins.stdout, baseSource.stdout, candidateSource.stdout),
+      'Candidate may update only the expected runtime digest');
+  }
   const patch = run('git', ['diff', '--binary', baseHead, candidateHead], candidate);
   assert.equal(patch.status, 0, 'Git could not load the candidate patch');
   const digest = createHash('sha256').update(patch.stdout).digest('hex');
