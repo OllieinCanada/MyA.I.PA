@@ -23,12 +23,15 @@ const nodeImage = 'node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd38417388
 
 function isolatedNode(checkout, args) {
   const dependencies = realpathSync(path.join(checkout, 'node_modules'));
-  const snapshot = mkdtempSync(path.join(tmpdir(), 'call-repair-'));
+  const scratch = mkdtempSync(path.join(tmpdir(), 'call-repair-'));
+  const snapshot = path.join(scratch, 'source');
+  const archive = path.join(scratch, 'source.tar');
   try {
-    const exportResult = run('bash', [
-      '-o', 'pipefail', '-c', 'git archive HEAD | tar -xf - -C "$1"', 'archive-checkout', snapshot,
-    ], checkout);
-    assert.equal(exportResult.status, 0, 'Could not export the tracked source');
+    mkdirSync(snapshot);
+    assert.equal(run('git', ['archive', '--output', archive, 'HEAD'], checkout).status, 0,
+      'Could not archive the tracked source');
+    assert.equal(run('tar', ['-xf', archive, '-C', snapshot], checkout).status, 0,
+      'Could not extract the tracked source');
     mkdirSync(path.join(snapshot, 'node_modules'), {recursive: true});
     chmodSync(snapshot, 0o755);
     return run('docker', [
@@ -43,7 +46,7 @@ function isolatedNode(checkout, args) {
       '--workdir=/checkout', nodeImage, 'node', ...args,
     ], checkout);
   } finally {
-    rmSync(snapshot, {recursive: true, force: true});
+    rmSync(scratch, {recursive: true, force: true});
   }
 }
 function environment() {
