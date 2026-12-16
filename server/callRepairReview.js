@@ -3,12 +3,18 @@
 // model-generated values can become instructions to another tool.
 const {createHash}=require('node:crypto');
 const {spokenQuestionKey}=require('./spokenQuestionMatch');
+const {confirmsSpokenCallbackNumber}=require('./callbackSpokenNumber');
 const PREFIX='call-repair-review:v1:';
 const reviewInstruction='Review these automatic call-audit findings as an engineer. Give one falsifiable hypothesis, a minimal candidate fix and a synthetic test that distinguishes it from another cause. No code, URLs, identifiers or claims of confirmed cause. Never bypass safety, question matching or explicit SMS consent. No messages or retries. Each answer under 500 characters in plain text.';
 const runtime='server/controlledCallRuntime.js';
 const timeline='server/callEventTimeline.js';
 const routes='server/controlledVoiceRoutes.js';
+const callbackSignal='callback_matching_spoken_number';
+const repairWorkflow='callback-replay-repair.yml';
 const rules={
+ [callbackSignal]:[runtime,'The verified callback attempt repeated a matching number and entered recovery.',
+  'Compare the explicit callback assent and the spoken digits with the trusted caller number.',
+  'Replay matching, mismatched, incomplete and denied callback answers without sending any texts.'],
  cancellation_loop:[runtime,'Repeated cancellation language without a confirmed cancellation.',
   'Check whether speech fragments or recovery prompts mask a stop request. Handle clear cancellation before retrying a field. Clarify ambiguous intent.',
   'Replay a fragmented cancellation during recovery. Verify one close, no further questions and no SMS. Also test “do not cancel”.'],
@@ -58,12 +64,17 @@ function plans(signals){
   return {code,module,observation,proposedFix,regressionTest};
  });
 }
-function inspect(file,{receipt=false,now=Date.now()}={}){
+function inspect(file,{receipt=false,callerNumber,now=Date.now()}={}){
  if(!file||file.valuesExpired)return null;
  const turns=file.eventTimeline?.turns||[],speech=(file.providerEvents||[]).filter(e=>e.kind==='speech');
  const has=rule=>turns.some(t=>t.decision?.rule===rule);
  const signals=[];
  if(receipt)signals.push('receipt_failure');
+ const callbackSteps=file.decisionTracker?.steps||[];
+ const lastCallback=callbackSteps.findLast(step=>step.stepBefore==='callbackNumber');
+ if(!receipt&&lastCallback?.rule==='recovery_offered'&&lastCallback.stepAfter==='recoveryChoice'
+   &&lastCallback.saveState==='matching_database_revision_observed'&&!lastCallback.inputTruncated
+   &&confirmsSpokenCallbackNumber(lastCallback.input,callerNumber))signals.push(callbackSignal);
  const cancellations=speech.filter(e=>e.role==='user'&&/(?:^|[.!?]\s*)\s*(?:please\s+)?cancel\b/i.test(e.text));
  if(cancellations.length>=2&&!has('caller_cancelled'))signals.push('cancellation_loop');
  const safety=turns.findLast(t=>t.decision?.rule==='controlled_answer_question_mismatch'&&t.expected?.field==='safetyConcern');
@@ -139,7 +150,20 @@ async function queueLocal(prisma,businessId,review,env=process.env){
   skipDuplicates:true
  });
 }
-async function processLocalDraft(prisma,{fetchImpl=fetch,now=new Date()}={}){
+async function dispatchCallbackReplay(review,{env,fetchImpl}){
+ if(!valid(review)||review.signals.length!==1||review.signals[0]!==callbackSignal)return 'not_applicable';
+ const credential=env.CALL_REPAIR_GITHUB_DISPATCH_TOKEN?.trim();
+ if(!credential)return 'missing_dispatch_credential';
+ try{
+  const response=await fetchImpl('https://api.github.com/repos/OllieinCanada/MyA.I.PA/actions/workflows/'+repairWorkflow+'/dispatches',{
+   method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
+   headers:{Authorization:'Bearer '+credential,'Content-Type':'application/json',Accept:'application/vnd.github+json'},
+   body:JSON.stringify({ref:'main'})
+  });
+  return response.status===204?'dispatched':'dispatch_rejected';
+ }catch{return 'dispatch_unconfirmed';}
+}
+async function processLocalDraft(prisma,{fetchImpl=fetch,env=process.env,now=new Date()}={}){
  const store=prisma.runtimeStore;
  const minimum=new Date(+now-86400000);
  const item=await store.findFirst({
@@ -154,6 +178,7 @@ async function processLocalDraft(prisma,{fetchImpl=fetch,now=new Date()}={}){
  });
  if(claim.count!==1)return true;
  const review=item.data.review;
+ const handoff=await dispatchCallbackReplay(review,{env,fetchImpl});
  let draft=null;
  try{
   if(valid(review)){
@@ -169,7 +194,7 @@ async function processLocalDraft(prisma,{fetchImpl=fetch,now=new Date()}={}){
  }catch{/* Inference errors keep the deterministic review available. */}
  await store.updateMany({
   where:{key:item.key,data:{equals:claimed}},
-  data:{data:draft?{state:'ready',draft}:{state:'unavailable'}}
+  data:{data:draft?{state:'ready',draft,handoff}:{state:'unavailable',handoff}}
  });
  return true;
 }
@@ -190,7 +215,7 @@ async function read(prisma,call){
   try{data=(await prisma.runtimeStore.findUnique({where:{key:keyFor(call.businessId,review)}}))?.data;}catch{/* Retain local proposals. */}
   const draft=data?.state==='ready'?safeDraft(data.draft):null;
   const aiState=draft?'ready':data?.state==='started'||data?.state==='queued'?'started':data?'unavailable':'no_draft';
-  return {day:review.day,proposals:plans(review.signals),aiState,aiDraft:draft,verified:false};
+  return {day:review.day,proposals:plans(review.signals),aiState,aiDraft:draft,...(data?.handoff?{handoff:data.handoff}:{}),verified:false};
  }));
 }
 async function cleanup(prisma,now){

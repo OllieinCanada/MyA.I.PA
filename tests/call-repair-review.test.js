@@ -130,3 +130,42 @@ test('self-hosted review queues only allowlisted findings and concurrent workers
  assert.deepEqual((await reviewer.read(prisma,call(review)))[0].aiDraft,draft);
  assert.equal(await reviewer.processLocalDraft(prisma,{fetchImpl}),false);
 });
+
+test('dispatches only the verified callback case, without sharing call values or model output',async()=>{
+ const prisma=db();
+ const callerNumber='+19055550102';
+ const input="Yeah. It’s 9 0 5 5 5 5 0 1 0 2. You can call me back on that number.";
+ const file={decisionTracker:{steps:[{
+  stepBefore:'callbackNumber',stepAfter:'recoveryChoice',rule:'recovery_offered',
+  saveState:'matching_database_revision_observed',input
+ }]}};
+ assert.equal(reviewer.inspect(file,{callerNumber:'+19055550103'}),null);
+ assert.equal(reviewer.inspect(file,{callerNumber,receipt:true}).signals.includes('callback_matching_spoken_number'),false);
+ const review=reviewer.inspect(file,{callerNumber});
+ assert.deepEqual(review.signals,['callback_matching_spoken_number']);
+ const local={CALL_REPAIR_AI_ENABLED:'true',CALL_REPAIR_AI_BACKEND:'self_hosted'};
+ await reviewer.queueLocal(prisma,7,review,local);
+ assert.doesNotMatch(JSON.stringify([...prisma.store.values()]),/19055550102|call me back/);
+ prisma.runtimeStore.findFirst=async()=>[...prisma.store.values()].find(row=>row.data.state==='queued');
+ prisma.runtimeStore.updateMany=async({where,data})=>{
+  const item=prisma.store.get(where.key);
+  if(JSON.stringify(item?.data)!==JSON.stringify(where.data.equals))return {count:0};
+  prisma.store.set(where.key,{key:where.key,...data});
+  return {count:1};
+ };
+ const requests=[];
+ const fetchImpl=async(url,request)=>{
+  requests.push(url);
+  if(url.startsWith('https://api.github.com/')){
+   assert.equal(url,'https://api.github.com/repos/OllieinCanada/MyA.I.PA/actions/workflows/callback-replay-repair.yml/dispatches');
+   assert.deepEqual(JSON.parse(request.body),{ref:'main'});
+   return {status:204};
+  }
+  assert.equal(request.headers.Authorization,undefined);
+  return {ok:true,json:async()=>({choices:[{message:{content:JSON.stringify(draft)}}]})};
+ };
+ const env={CALL_REPAIR_GITHUB_DISPATCH_TOKEN:'synthetic-test'};
+ await Promise.all([1,2].map(()=>reviewer.processLocalDraft(prisma,{fetchImpl,env})));
+ assert.equal(requests.length,2);
+ assert.equal((await reviewer.read(prisma,call(review)))[0].handoff,'dispatched');
+});

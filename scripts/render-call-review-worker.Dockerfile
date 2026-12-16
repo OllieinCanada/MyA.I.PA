@@ -19,7 +19,7 @@ WORKDIR /app
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /opt/llama/build/bin /opt/llama
 COPY --from=build /opt/call-review.gguf /opt/call-review.gguf
-COPY server/callRepairReview.js server/spokenQuestionMatch.js ./server/
+COPY server/callRepairReview.js server/spokenQuestionMatch.js server/callbackSpokenNumber.js ./server/
 COPY scripts/run-self-hosted-call-review.js scripts/start-self-hosted-call-review.sh ./scripts/
 USER node
 CMD ["bash", "scripts/start-self-hosted-call-review.sh"]

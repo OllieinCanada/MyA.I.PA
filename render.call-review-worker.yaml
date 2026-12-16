@@ -13,3 +13,5 @@ services:
         fromDatabase:
           name: myaipa-postgres
           property: connectionString
+      - key: CALL_REPAIR_GITHUB_DISPATCH_TOKEN
+        sync: false
