@@ -43,36 +43,55 @@ const Q = Object.freeze({requestType: 'What work would you like done?', jobDetai
   callbackNumber: 'Can the team call you back on this number?', preferredStartDate: 'When would you prefer the work to start?',
   bestCallbackTime: 'When would you prefer a callback?', safetyConcern: 'Is there an electrical safety concern right now?',
   pricingApproval: 'Would you like to continue with those prices?',
-  additions: 'I have collected all the information we need. Is there anything else you would like to add?',
+  additions: 'Is there anything else you would like to add?',
   additionText: 'What would you like me to add?', message: 'What message would you like me to pass on?'});
+
+// Only omit context the controller marked as optional. A pricing or permission
+// prompt keeps the pricing terms or request recap as part of its question.
+function withPreface(prompt, preface) {
+  if (!preface) return prompt;
+  return {...prompt, text: preface + ' ' + prompt.text, retryText: prompt.retryText || prompt.text};
+}
+const EXPLANATION_PREFACE = Object.freeze({
+  pricingApproval:'These are the prices just described; the team confirms the final work and price before starting.',
+  permission:'This sends your request to the business by text and a confirmation to you.'
+});
+function retryQuestion(pending) {
+  if (pending.retryText) return pending.retryText;
+  // Calls started before this change may already have these optional prefaces.
+  if (pending.field === 'safetyConcern' && pending.text.endsWith(SIMPLE_SAFETY)) return SIMPLE_SAFETY;
+  const preface = EXPLANATION_PREFACE[pending.field];
+  if (!preface) return pending.text;
+  let text = pending.text;
+  while (text.startsWith(preface + ' ')) text = text.slice(preface.length + 1);
+  return text;
+}
+
 // Deterministic help keeps one pending field; it never supplies a caller value.
-function explain(field, row) {
-  let question=row.pending.text;
-  for(const prefix of ['This sends your request to the business by text and a confirmation to you. ', 'These are the prices just described; the team confirms the final work and price before starting. ']) {
-    while(question.startsWith(prefix))question=question.slice(prefix.length);
-  }
+function explain(pending) {
+  const {field} = pending;
+  const prompt = {field, text:retryQuestion(pending)};
+  if (field === 'safetyConcern') return withPreface({field, text:SIMPLE_SAFETY}, 'I mean things like sparks, smoke, a burning smell or exposed wires.');
+  if (field === 'pricingApproval' || field === 'permission') return withPreface(prompt, EXPLANATION_PREFACE[field]);
+  if (field === 'recoveryChoice') return withPreface({field, text:'Would you like to try again?'}, 'You can say try again or stop.');
   const simple = {
     requestType:'What electrical work do you need, such as installing or fixing something?',
     jobDetails:'What would you like us to do with it?',
-    safetyConcern:'I mean things like sparks, smoke, a burning smell or exposed wires. ' + SIMPLE_SAFETY,
     name:'What name should we put on your request?',
     streetAddress:'What is the house number and street where the work is needed?',
     city:'Please tell me the city or town for the work.',
     callbackNumber:'Can the team phone you back using the number you are calling from?',
     preferredStartDate:'What day would you like the work to start? You can say not sure.',
     bestCallbackTime:'What time is good for the team to phone you? You can say anytime.',
-    pricingApproval:'These are the prices just described; the team confirms the final work and price before starting. '+question,
-    permission:'This sends your request to the business by text and a confirmation to you. '+question,
     additions:'Is there anything else the team should know?',
-    additionText:'What extra detail should I add?', message:'What message should I give the team?',
-    recoveryChoice:'You can say try again or stop. Would you like to try again?'
+    additionText:'What extra detail should I add?', message:'What message should I give the team?'
   };
-  return simple[field] || row.pending.text;
+  return {...prompt, text:simple[field] || prompt.text};
 }
 function offerRecovery(row, field) {
-  row.recovery = {field, text:row.pending.text};
+  row.recovery = {field, text:retryQuestion(row.pending)};
   row.prepared = null;
-  return {field:'recoveryChoice',text:'Let me put it another way. Would you like to try again?'};
+  return withPreface({field:'recoveryChoice', text:'Would you like to try again?'}, 'Let me put it another way.');
 }
 function authority(context, call) {
   return hash([context.businessId, context.assistantId, context.phoneNumberId, context.from, context.owner,
@@ -248,21 +267,18 @@ function prices(pricing, requestType) {
 }
 const SIMPLE_SAFETY = 'Is anything unsafe right now?';
 function safetyPrompt(f) {
-  if (/\bceiling fan\b/i.test(f.jobDetails)) return Q.safetyConcern; // FAN_ACK is added on intent selection.
+  // FAN_ACK is added on intent selection.
+  if (/\bceiling fan\b/i.test(f.jobDetails)) return {field:'safetyConcern', text:Q.safetyConcern};
   const panel = /\bpanel\b/i.test(f.jobDetails);
   const garage = /\b(?:in|for) (?:my |the |our )?garage\b/i.test(f.jobDetails);
   const job = panel && f.requestType === 'installation'
     ? 'a panel installation' + (garage ? ' in the garage' : '')
     : ({installation:'an installation', repair:'a repair', maintenance:'maintenance', service:'a service call', quote:'a quote'})[f.requestType];
-  return (job ? 'Got it, ' + job + '. ' : 'Thanks for explaining. ') + SIMPLE_SAFETY;
+  return withPreface({field:'safetyConcern', text:SIMPLE_SAFETY}, job ? 'Got it, ' + job + '.' : 'Thanks for explaining.');
 }
 
 function matchesPending(spoken, pending) {
-  if (promptMatches(spoken, pending.text)) return true;
-  // The transcript may omit an acknowledgement or examples. Require the
-  // entire standalone safety question; never relax consent or pricing.
-  return pending.field === 'safetyConcern' && pending.text.endsWith(SIMPLE_SAFETY)
-    && sameSpokenQuestion(spoken, SIMPLE_SAFETY);
+  return promptMatches(spoken, pending.text) || promptMatches(spoken, retryQuestion(pending));
 }
 
 // A clipped prefix is a reason to look for evidence, never an answer by itself.
@@ -330,19 +346,19 @@ function next(row, context) {
   const f = row.fields;
   if (!f.requestType) return {field: 'requestType', text: /ceiling fan/i.test(f.jobDetails || '') ? Q.jobDetails : Q.requestType};
   if (f.requestType !== 'message' && !f.jobDetails) return {field: 'jobDetails', text: 'What needs work?'};
-  if (f.requestType !== 'message' && !f.safetyConcern) return {field: 'safetyConcern', text: safetyPrompt(f)};
+  if (f.requestType !== 'message' && !f.safetyConcern) return safetyPrompt(f);
   if (!row.pricingDone && f.requestType !== 'message') {
     const line = prices(context.controlledPolicy.pricing, f.requestType);
     if (!['installation', 'quote'].includes(f.requestType) && line) return {field: 'pricingApproval', text: line + ' Would you like to continue?'};
     row.pricingDone = true; f.pricingDiscussed = false;
-    const following = next(row, context); return {...following, text: [line, following.text].filter(Boolean).join(' ')};
+    return withPreface(next(row, context), line);
   }
   if (f.requestType === 'message') f.pricingDiscussed = false;
   for (const field of ['name', ...(f.requestType === 'message' ? ['message'] : ['streetAddress', 'city']), 'callbackNumber',
     ...(f.requestType === 'message' ? [] : ['preferredStartDate']), 'bestCallbackTime']) {
     if (field === 'callbackNumber' ? !row.callbackConfirmed : !f[field]) return {field, text: Q[field]};
   }
-  if (!row.additionsDone) return {field: 'additions', text: Q.additions};
+  if (!row.additionsDone) return withPreface({field:'additions', text:Q.additions}, 'I have collected all the information we need.');
   const summary = f.requestType === 'message' ? 'Your message is ' + SAY(f.message) + '.'
     : 'Your ' + (/ceiling fan/i.test(f.jobDetails) ? 'ceiling fan ' + f.requestType : SAY(f.jobDetails))
       + ' request is at ' + SAY(f.streetAddress) + ' in ' + SAY(f.city) + '. Your preferred start is ' + SAY(f.preferredStartDate) + '.';
@@ -353,7 +369,7 @@ function permissionProof(row, broker, h) {
   const pair = answerPair(h), q = pair.question, answer = pair.answers[0], events = broker.events.filter(e => e.timestamp >= row.pending.at);
   const speech = events.findLast(e => e.type === 'assistant.speechStarted' && sameSpokenQuestion(e.text, q?.content));
   const stop = speech && events.find(e => e.type === 'speech-update' && e.role === 'assistant' && e.status === 'stopped' && e.turn === speech.turn && e.timestamp >= speech.timestamp);
-  return Boolean(pair.valid && pair.answers.every(r=>YES(r.content)) && q?.role === 'assistant' && promptMatches(q.content, row.pending.text) && answer?.role === 'user'
+  return Boolean(pair.valid && pair.answers.every(r=>YES(r.content)) && q?.role === 'assistant' && matchesPending(q.content, row.pending) && answer?.role === 'user'
     && [q.time, q.endTime, answer.time, answer.endTime].every(Number.isFinite) && q.time < q.endTime
     && q.endTime <= answer.time && answer.time < answer.endTime && speech && stop
     && !events.some(e => ['user-interrupted', 'provider.failed'].includes(e.type)));
@@ -407,7 +423,8 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
         const error = rejectedTurn('controlled_final_transcript_pending', {context,call,history:incoming,timestamp:body.timestamp,row:saved ? row : null});
         const rejection = rejectedTurns.get(error).rejection;
         rejection.recoveryKind = checking ? 'connection_check' : 'repeat_answer';
-        rejection.recoveryText = (checking ? HEARING : REPEAT) + (row.pending?.text || Q.requestType);
+        rejection.recoveryText = checking ? HEARING + (row.pending?.text || Q.requestType)
+          : REPEAT + (row.pending ? retryQuestion(row.pending) : Q.requestType);
         throw error;
       }
     }
@@ -423,8 +440,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       }
       if (!evidence) {
         const error = rejectedTurn('controlled_answer_question_mismatch',{context,call,history:h,timestamp:broker.final.timestamp,row});
-        if (row.pending.field === 'safetyConcern' && row.pending.text.endsWith(SIMPLE_SAFETY))
-          rejectedTurns.get(error).rejection.recoveryText = SIMPLE_SAFETY;
+        rejectedTurns.get(error).rejection.recoveryText = retryQuestion(row.pending);
         throw error;
       }
     }
@@ -437,15 +453,15 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       row.fields.safetyConcern = 'reported_hazard'; close('Move away from the electrical hazard. If anyone is in immediate danger, call 911. Do not touch damaged or energized equipment. No technician has been dispatched.', 'safety_stop');
     } else if (/^(?:cancel|stop|never mind|do not send|don't send)[.!\s]*$/i.test(text)) close('I have stopped the request. No new texts have been sent. Goodbye.', 'caller_cancelled');
     else if (field && EXPLAIN(text)) {
-      output = {field, text:explain(field, row)};
+      output = explain(row.pending);
       reason = 'explanation_requested';
     } else if (field === 'recoveryChoice') {
       if (NO(text)) close('Okay, we can stop here. You can call back anytime. Goodbye.', 'recovery_declined');
       else if (YES(text) || /^(?:try again|retry|go back)[.!\s]*$/i.test(text)) {
         const target=row.recovery.field;
-        output={field:target,text:target === 'safetyConcern' ? SIMPLE_SAFETY : explain(target,{...row,pending:row.recovery})};
+        output=target === 'safetyConcern' ? {field:target, text:SIMPLE_SAFETY} : explain(row.recovery);
         row.attempts[target]=0; row.recovery=null; reason='recovery_resumed';
-      } else {output={field,text:explain(field,row)};reason='recovery_choice_needed';}
+      } else {output=explain(row.pending);reason='recovery_choice_needed';}
     } else {
       const correction = text.match(/^(?:actually[, ]+|change (?:the )?)(city|name|street address|callback (?:time|preference)|work start(?: date)?) (?:is |to )?(.+)$/i);
       const workCorrection = /\b(?:actually|instead|i meant|change the work)\b/i.test(text) ? work(text, row.fields) : {};
@@ -456,7 +472,11 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
         decisionRule = 'caller_correction_saved';
         const target = {city: 'city', name: 'name', 'street address': 'streetAddress', 'callback time': 'bestCallbackTime', 'callback preference': 'bestCallbackTime', 'work start': 'preferredStartDate', 'work start date': 'preferredStartDate'}[correction[1].toLowerCase()];
         const patch = extract(correction[2], target, row.fields);
-        if (!patch[target]) {output={field:field||'requestType',text:'Sorry, I missed that correction. '+(row.pending?.text||Q.requestType)};reason='correction_clarification';}
+        if (!patch[target]) {
+          const prompt = row.pending ? {field, text:retryQuestion(row.pending)} : {field:'requestType', text:Q.requestType};
+          output = withPreface(prompt, 'Sorry, I missed that correction.');
+          reason = 'correction_clarification';
+        }
         else {Object.assign(row.fields, patch); row.prepared = null;}
       } else if (field === 'permission') {
         if (NO(text)) close('I will not submit or send those texts. Goodbye.', 'text_permission_declined');
@@ -468,7 +488,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
         } else {
           const attempts = row.attempts.permission || 0; row.attempts.permission = attempts + 1;
           if (attempts) {output=offerRecovery(row,field);reason='recovery_offered';}
-          else { output = {field: 'permission', text: row.pending.text}; reason = 'permission_completion_unproven'; }
+          else { output = {field: 'permission', text: retryQuestion(row.pending)}; reason = 'permission_completion_unproven'; }
         }
       } else if (field === 'pricingApproval') {
         if (YES(text)) { row.pricingDone = true; row.fields.pricingDiscussed = true; decisionRule = 'pricing_accepted'; }
@@ -481,14 +501,16 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
         if (NO(text)) {row.additionsDone = true; decisionRule = 'no_additions';}
         else if (YES(text)) {output = {field: 'additionText', text: Q.additionText}; decisionRule = 'more_details_requested';}
         else { const patch=extract(text,'additionText',row.fields);Object.assign(row.fields,patch);if(patch.message){row.additionsDone=true;decisionRule='addition_saved';} }
-      } else { const patch=extract(text,field,row.fields);Object.assign(row.fields,patch);if(field==='additionText'){if(patch.message)row.additionsDone=true;else output={field,text:explain(field,row)};} }
+      } else { const patch=extract(text,field,row.fields);Object.assign(row.fields,patch);if(field==='additionText'){if(patch.message)row.additionsDone=true;else output=explain(row.pending);} }
       if (!output && !shouldSend) output = next(row, context);
       if (reason === 'next_missing_fact' && !shouldSend && output && output.field === field && hash(before) === hash(row.fields) && field !== 'permission') {
         const attempts = row.attempts[field] || 0; row.attempts[field] = attempts + 1;
         if (attempts) {output=offerRecovery(row,field);reason='recovery_offered';}
-        else { output = {field, text: explain(field,row)}; reason = 'bounded_clarification'; }
+        else { output = explain(row.pending); reason = 'bounded_clarification'; }
       }
-      if (!shouldSend && output && row.phase !== 'closed' && before.requestType !== row.fields.requestType && /ceiling fan/i.test(row.fields.jobDetails || '') && FAN_ACK[row.fields.requestType]) output.text = FAN_ACK[row.fields.requestType] + ' ' + output.text;
+      if (!shouldSend && output && row.phase !== 'closed' && before.requestType !== row.fields.requestType && /ceiling fan/i.test(row.fields.jobDetails || '')) {
+        output = withPreface(output, FAN_ACK[row.fields.requestType]);
+      }
     }
     if (/\bceiling fan\b/i.test(row.fields.jobDetails || '')) row.fixtureFlow = {
       fixture: 'ceiling fan', intent: row.fields.requestType || null, jobDuty: row.fields.requestType || null,
