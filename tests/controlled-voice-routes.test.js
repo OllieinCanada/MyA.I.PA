@@ -129,10 +129,12 @@ test('clipped question recovers in JSON and SSE without saving the mismatched an
    const body={...await f.prepare('No.',{questionTransform:()=> 'Please clarify your Please clarify your'}),stream};
    for(let retry=0;retry<2;retry++){
     const response=await f.request(body);assert.equal(response.status,200);
-    const text=await response.text();assert.ok(text.includes(before.pending.text));assert.doesNotMatch(text,/endCall|tool_calls/);
+    const text=await response.text();assert.ok(text.includes('Is there an electrical safety concern right now?'));assert.doesNotMatch(text,/endCall|tool_calls|ceiling fan installation/);
     assert.deepEqual(f.stub.rows.get(runtime.keyFor(f.call.id)).data,before);
    }
-   const fresh=await f.request(await f.prepare('No.'));assert.equal(fresh.status,200);assert.match(await fresh.text(),/What is your name/);
+   const retryPrompt=()=> 'Is there an electrical safety concern right now?';
+   const fresh=await f.request(await f.prepare('No.',{questionTransform:retryPrompt,speechTransform:retryPrompt}));
+   assert.equal(fresh.status,200);assert.match(await fresh.text(),/What is your name/);
    const row=f.stub.rows.get(runtime.keyFor(f.call.id)).data;assert.equal(row.revision,before.revision+1);assert.equal(row.fields.requestType,'installation');assert.equal(f.posts.length,0);
   }finally{f.server.closeAllConnections();await new Promise(resolve=>f.server.close(resolve));}
  }
@@ -276,4 +278,90 @@ test('326: without complete evidence ask just the safety question and wait for a
   const fresh=await f.input('No.',{questionTransform:()=>message.content,speechTransform:()=>message.content});
   assert.equal(fresh.row.pending.field,'name');assert.equal(f.posts.length,0);
  }finally{f.server.closeAllConnections();f.server.close();}
+});
+
+test('331: a clipped quote or recap recovers the pending question across intake through SMS consent', async () => {
+  const f = await serverFixture({logFailure: () => {}});
+  const reply = async (answer, options) => {
+    const response = await f.request({...await f.prepare(answer, options), stream:false});
+    assert.equal(response.status, 200);
+    return (await response.json()).choices[0].message;
+  };
+  const state = () => f.stub.rows.get(runtime.keyFor(f.call.id)).data;
+  async function retry(answer, clip, expected) {
+    const before = structuredClone(state());
+    const message = await reply(answer, {questionTransform: () => clip});
+    assert.equal(message.content, expected);
+    assert.equal(message.tool_calls, undefined);
+    assert.deepEqual(state(), before, 'An unverified reply must leave the pending step and saved facts alone');
+    assert.equal(f.posts.length, 0);
+    return message.content;
+  }
+  try {
+    await reply('I need an electrical panel installed.');
+    const name = await reply('No.');
+    assert.match(name.content, /^The team offers a free installation quote\. What is your name\?$/);
+    const before = structuredClone(state());
+    const readback = await reply('All over.', {questionTransform: () => 'The team offers a free installation quote.'});
+    assert.equal(readback.content, 'Is your name All over?');
+    assert.equal(readback.tool_calls, undefined);
+    assert.deepEqual(state().fields, before.fields);
+    assert.equal(state().fields.name, undefined);
+    assert.equal(f.posts.length, 0);
+    const journal = f.stub.rows.get(audit.keyFor(f.call.id)).data;
+    const report = audit.buildAudit({...f.call, artifact:{messages:f.rows}}, {journal, businessId:7});
+    assert.match(pdf.renderPdf({...report, call: {id:331, endedAt:new Date().toISOString()}}).toString(), /NAME CHECK/);
+    const confirmed = await reply('Yes.');
+    assert.match(confirmed.content, /street address/);
+    assert.equal(state().fields.name, 'All over');
+    assert.equal(f.posts.length, 0);
+
+    for (const answer of installation.slice(3, -1)) await reply(answer);
+    const additions = await retry('No.', 'I have collected all the information we need.', 'Is there anything else you would like to add?');
+    await reply('No.', {questionTransform: () => additions, speechTransform: () => additions});
+
+    const fullPermission = state().pending.text;
+    assert.match(fullPermission, /May I text the business these details and send you a confirmation\?$/);
+    const consent = await retry('Yes, you may.', fullPermission.split('. ')[0] + '.', fullPermission);
+    const result = await reply('Yes, you may.', {questionTransform: () => consent, speechTransform: () => consent});
+    assert.match(result.content, /both texts were submitted/i);
+    assert.equal(f.posts.length, 2);
+    assert.equal(f.posts.filter(message => message.To === f.call.customer.number).length, 1);
+  } finally {
+    f.server.closeAllConnections();
+    await new Promise(resolve => f.server.close(resolve));
+  }
+});
+
+test('331: a clipped or declined name readback and a different question leave the name open', async () => {
+  for (const mode of ['clipped', 'declined', 'wrong question']) {
+    const f = await serverFixture({logFailure: () => {}});
+    const reply = async (answer, options) => {
+      const response = await f.request({...await f.prepare(answer, options), stream:false});
+      assert.equal(response.status, 200);
+      return (await response.json()).choices[0].message;
+    };
+    try {
+      await reply('I need an electrical panel installed.');
+      await reply('No.');
+      const earlier = f.stub.rows.get(runtime.keyFor(f.call.id)).data.fields;
+      let retry;
+      if (mode === 'wrong question') {
+        retry = await reply('All over.', {questionTransform: () => 'Where is the work?'});
+      } else {
+        await reply('All over.', {questionTransform: () => 'The team offers a free installation quote.'});
+        retry = mode === 'declined' ? await reply('No.') : await reply('Yes.', {questionTransform: () => 'Is your'});
+      }
+      assert.equal(retry.content, 'What is your name?');
+      assert.equal(retry.tool_calls, undefined);
+      assert.deepEqual(f.stub.rows.get(runtime.keyFor(f.call.id)).data.fields, earlier);
+      const next = await reply('Oliver.');
+      assert.match(next.content, /street address/);
+      assert.match(f.stub.rows.get(runtime.keyFor(f.call.id)).data.fields.name, /^Oliver\.?$/);
+      assert.equal(f.posts.length, 0);
+    } finally {
+      f.server.closeAllConnections();
+      await new Promise(resolve => f.server.close(resolve));
+    }
+  }
 });
