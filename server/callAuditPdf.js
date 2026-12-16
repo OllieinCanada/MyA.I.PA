@@ -238,6 +238,8 @@ function renderConnectedPdf(file,timeline,audience){
  const problem=last.next.state==='clarification_returned'?'The assistant asked again without saving a new answer. Audio playback is unverified.'
   :last.decision.status==='rejected'?'The last answer was blocked before saving. Earlier saved details are shown below.'
   :last.decision.status==='unknown'?'The last answer is in the transcript, but its save or rejection was not recorded.'
+  :b.issues[0]?.code==='REPEATED_QUESTION_AFTER_REPLY'&&last.decision.questionEvidence&&last.decision.status==='accepted'&&timeline.turns.at(-2)?.decision.connectionCheck
+    ?'The caller checked the connection. The agent repeated the question and the system matched the next answer to it.'
   :b.issues[0]?.code==='REPEATED_QUESTION_AFTER_REPLY'&&timeline.turns.some(t=>t.decision.rule==='recovery_offered')?'Help was offered without ending the call. Repeated questions are retained for review in the full record.'
   :b.issues[0]?b.issues[0].title+'. '+b.issues[0].why:'The call steps were recorded. Check the separate delivery results below.';
  wrap(problem,688,2,11);wrap('Worked: '+b.worked[0],645,1);
@@ -247,7 +249,7 @@ function renderConnectedPdf(file,timeline,audience){
   const label=({recovery_offered:'HELP OFFERED',recovery_resumed:'TRYING AGAIN',recovery_choice_needed:'WAITING FOR CHOICE'})[turn.decision.rule]
     || (turn.next.state==='clarification_returned'?'ASKED AGAIN':turn.next.state==='recovery_question_returned'?'QUESTION REPEATED':({accepted:'SAVED',stayed:'WAITED',stopped:'STOPPED',rejected:'BLOCKED',unknown:'NOT RECORDED'})[turn.decision.status]);
   line(`${i+1}. ${label}`,46,y,11,true);y-=17;
-  y=wrap('Asked: '+(turn.question?'"'+clipped(turn.question.text,140)+'"':'The earlier question was not retained.'),y,2);
+  y=wrap((turn.decision.questionEvidence?'Clipped transcript: ':'Asked: ')+(turn.question?'"'+clipped(turn.question.text,140)+'"':'The earlier question was not retained.'),y,2);
   if(turn.decision.status==='rejected'&&turn.expected?.question)y=wrap('Expected: "'+clipped(turn.expected.question,140)+'"',y,2);
   y=wrap('Answer: '+(turn.answer?'"'+clipped(turn.answer.text,140)+'"':'Caller words were not retained.'),y,2);
   const short={controlled_answer_question_mismatch:'The received question did not match the saved question. This answer was blocked.',controlled_final_transcript_pending:'The complete answer could not be matched to final speech evidence.',controlled_submission_requires_inspection:'An earlier submission needs checking. A duplicate was blocked.',controlled_turn_limit:'The call reached its step limit.'};

@@ -64,7 +64,7 @@ function registerControlledVoice({app, authenticate, prisma, readContext, suppre
       if (pendingFinal || questionRecovery || guardedHelp) {
         const streaming = req.body?.stream === true;
         res.type(streaming ? 'text/event-stream' : 'application/json');
-        return res.status(200).send(runtime.completion({text:questionRecovery ? trace.rejection.expectedQuestion : guardedHelp || trace.rejection.recoveryText, endCall:false}, streaming));
+        return res.status(200).send(runtime.completion({text:questionRecovery ? (trace.rejection.recoveryText || trace.rejection.expectedQuestion) : guardedHelp || trace.rejection.recoveryText, endCall:false}, streaming));
       }
       return res.status(code.includes('auth') || code.includes('route') ? 403 : 409).json({error: {code, message: 'The call state needs verification. No fallback model response was generated.'}});
     }
