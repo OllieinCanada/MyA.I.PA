@@ -15,7 +15,9 @@ function updatedPin(contents, before, after) {
   const hash = value => createHash('sha256').update(value).digest('hex');
   const prior = hash(before);
   const from = '"'+runtimePath+'": "'+prior+'"';
-  assert.equal(JSON.parse(contents).sha256[runtimePath], prior, 'The base runtime pin is stale');
+  const manifest = JSON.parse(contents);
+  const activePins = manifest.sha256 || manifest.runtimeSha256;
+  assert.equal(activePins?.[runtimePath], prior, 'The base runtime pin is stale');
   assert.ok(contents.includes(from), 'Could not locate the runtime pin');
   return contents.replace(from, '"'+runtimePath+'": "'+hash(after)+'"');
 }
