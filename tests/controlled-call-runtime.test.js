@@ -54,6 +54,51 @@ test('refusal prevents sending; interrupted permission cannot authorize either t
     else assert.equal(answer.reason, 'permission_completion_unproven');
   }
 });
+test('matching callback readbacks advance intake without authorizing texts', async () => {
+  for (const reply of [
+    "Yeah. It's 9 0 5 5 5 5 0 1 0 2. You can call me back on that number.",
+    "Yeah, it's (905) 555-0102. You can call me back on that number.",
+    'Yes. It is +1 905 555 0102.',
+    "Yes, it's 9055550102."
+  ]) {
+    const f = fixture();
+    for (const answer of installation.slice(0, 5)) await f.input(answer);
+    const callback = await f.input(reply);
+    assert.equal(callback.row.callbackConfirmed, true, reply);
+    assert.equal(callback.row.pending.field, 'preferredStartDate');
+    assert.equal(callback.endCall, false);
+    for (const answer of installation.slice(6)) await f.input(answer);
+    assert.equal(f.posts.length, 0);
+
+    const result = await f.input('Yes, you may.');
+    assert.equal(result.receipt.complete, true);
+    const customerTexts = f.posts.filter(message => message.To === f.call.customer.number);
+    assert.equal(customerTexts.length, 1);
+    assert.equal(customerTexts[0].From, f.context.from);
+    assert.match(customerTexts[0].Body, /Synthetic Electric/);
+  }
+});
+test('callback retries preserve intake and never adopt a different or uncertain number', async () => {
+  const f = fixture();
+  for (const answer of installation.slice(0, 5)) await f.input(answer);
+  for (const [reply, pending] of [
+    ["Yes, it's 905-555-0103.", 'callbackNumber'],
+    ["Yes, it's 905-555-0102, but use my other number.", 'recoveryChoice'],
+    ['Yes.', 'callbackNumber']
+  ]) {
+    const result = await f.input(reply);
+    assert.equal(result.row.callbackConfirmed ?? false, false, reply);
+    assert.equal(result.row.pending.field, pending);
+    assert.equal(result.row.fields.city, 'Welland');
+    assert.equal(result.endCall, false);
+    assert.equal(f.posts.length, 0);
+  }
+  const confirmed = await f.input("Yes, it's 905-555-0102.");
+  assert.equal(confirmed.row.callbackConfirmed, true);
+  for (const answer of installation.slice(6)) await f.input(answer);
+  await f.input('No.');
+  assert.equal(f.posts.length, 0);
+});
 test('unknown greeting gets bounded clarification, retains known facts and never becomes city', async () => {
   const f = fixture(); for (const text of installation.slice(0, 4)) await f.input(text);
   assert.equal((await f.input('Hi')).text, 'Please tell me the city or town for the work.');

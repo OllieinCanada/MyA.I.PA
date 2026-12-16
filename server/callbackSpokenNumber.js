@@ -1,11 +1,14 @@
 'use strict';
 
-// This pilot verifies the explicitly repeated trusted NANP number. Other
-// numbers, refusals, corrections and partial digit strings take the normal path.
+// Recognize an affirmative readback of the trusted NANP number. Transcribers
+// may emit separated digits or conventional phone-number punctuation.
 function confirmsSpokenCallbackNumber(reply, trustedNumber) {
   if (typeof reply !== 'string' || !/^\+1[2-9]\d{9}$/.test(trustedNumber || '')) return false;
-  const match = /^(?:yes|yeah|yep)[.!][ \t]+(?:it is|it['’]s)[ \t]+((?:\d[ \t]+){9}\d)[.!][ \t]+you can call me back on that number[.!]?$/i.exec(reply.trim());
-  return Boolean(match && '+1' + match[1].replace(/[ \t]/g, '') === trustedNumber);
+  const match = /^(?:yes|yeah|yep)[,.!]?[ \t]+(?:it is|it['’]s)[ \t]+([+\d(][\d \t.()-]{8,31}\d)(?:[.!]?[ \t]+you can call me back on (?:this|that) number)?[.!]?$/i.exec(reply.trim());
+  if (!match) return false;
+  const digits = match[1].replace(/\D/g, '');
+  if (match[1].startsWith('+') || digits.length === 11) return '+' + digits === trustedNumber;
+  return digits === trustedNumber.slice(2);
 }
 
 module.exports = {confirmsSpokenCallbackNumber};
