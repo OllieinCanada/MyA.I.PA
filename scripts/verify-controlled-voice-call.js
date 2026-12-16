@@ -1,6 +1,7 @@
 // READ ONLY: this helper cannot create calls, texts, numbers or assistants.
 const { loadProjectEnv } = require('./_helpers');
 const { totpCode } = require('../server/adminSecurity');
+const { validPageCount } = require('../server/callAuditVerification');
 
 function assess({ health, expectedRelease, after, call, phoneId, signup, savedCalls, requireNotifications = false, requireReport = false }) {
   const saved = savedCalls.filter(row => row.externalProvider === 'vapi' && row.externalId === call.id);
@@ -27,23 +28,36 @@ function assess({ health, expectedRelease, after, call, phoneId, signup, savedCa
   if (requireNotifications) {
     const row = saved.length === 1 ? saved[0] : {};
     const evidence = row.notificationEvidence;
-    const results = (row.toolCallSummary?.results || []).filter(r => /^send_call_summaries_/.test(r.name || ''));
-    const actual = results.filter(r => r.owner?.messageId || r.customer?.messageId);
-    const last = actual.at(-1) || {};
-    const tail = value => String(value || '').replace(/\D/g, '').slice(-4);
+    const results = (row.toolCallSummary?.results || []).filter(r => /^send_call_summaries_/i.test(r.name || ''));
+    const roles = ['owner','customer'];
+    // The last record alone can hide an earlier attempt or a contradictory
+    // recipient. Repeated observations of one SID count as one message.
+    const hasActivity = leg => leg && (leg.messageId || leg.messageIdSet ||
+      leg.sent === true || leg.attempted === true || leg.requiresReconciliation);
+    const actual = results.filter(r => r.actionAttempted === true || roles.some(role => hasActivity(r[role])));
+    const validMessage = leg => typeof leg?.messageId === 'string' && /^SM[a-f0-9]{32}$/i.test(leg.messageId)
+      && !leg.requiresReconciliation && leg.sent !== false && leg.attempted !== false;
+    const uniqueIds = role => new Set(actual.map(r => r[role]).filter(validMessage)
+      .map(leg => leg.messageId.toLowerCase()));
+    const owner = uniqueIds('owner'), customer = uniqueIds('customer');
+    const matchesSuffix = (value, field) => {
+      const digits = String(value || '').replace(/\D/g, '');
+      return digits.length >= 4 && digits.slice(-4) === field;
+    };
+    const delivered = leg => leg?.delivered === true &&
+      (leg.receiptStatus == null || ['delivered','read'].includes(leg.receiptStatus));
     Object.assign(checks, {
       notificationsRecorded: evidence?.available === true,
       ownerAccepted: evidence?.owner?.accepted === true,
       customerAccepted: evidence?.customer?.accepted === true,
-      ownerCarrierDelivery: evidence?.owner?.delivered === true,
-      customerCarrierDelivery: evidence?.customer?.delivered === true,
-      exactOwnerRecipient: Boolean(tail(signup.ownerPhone)) && last.owner?.toLast4 === tail(signup.ownerPhone),
-      exactCustomerRecipient: Boolean(tail(call.customer?.number)) && last.customer?.toLast4 === tail(call.customer.number),
-      exactSenders: Boolean(tail(signup.twilioPhoneNumber)) && [last.owner?.fromLast4,last.customer?.fromLast4].every(v=>v===tail(signup.twilioPhoneNumber)),
-      oneMessagePerRole: ['owner','customer'].every(role => {
-        const ids = new Set(actual.map(r=>r[role]?.messageId).filter(id=>/^SM[a-f0-9]{32}$/i.test(id||'')));
-        return ids.size === 1;
-      }),
+      ownerCarrierDelivery: delivered(evidence?.owner),
+      customerCarrierDelivery: delivered(evidence?.customer),
+      ownerRecipientSuffix: actual.length > 0 && actual.every(r => matchesSuffix(signup.ownerPhone,r.owner?.toLast4)),
+      customerRecipientSuffix: actual.length > 0 && actual.every(r => matchesSuffix(call.customer?.number,r.customer?.toLast4)),
+      senderSuffixes: actual.length > 0 && actual.every(r =>
+        roles.every(role => matchesSuffix(signup.twilioPhoneNumber,r[role]?.fromLast4))),
+      oneMessagePerRole: owner.size === 1 && customer.size === 1 && new Set([...owner, ...customer]).size === 2
+        && actual.every(r => roles.every(role => validMessage(r[role]))),
     });
   }
   if (requireReport) {
@@ -55,7 +69,7 @@ function assess({ health, expectedRelease, after, call, phoneId, signup, savedCa
       && Number.isSafeInteger(marker.byteCount) && marker.byteCount > 0 && marker.byteCount <= maxBytes
       && /^[a-f0-9]{64}$/.test(marker.contentSha256 || '');
     Object.assign(checks, {
-      onePagePdfAcknowledged: acknowledged(pdf, 'call-audit-pdf:v1', 256 * 1024) && pdf.pageCount === 1,
+      pdfAcknowledged: acknowledged(pdf, 'call-audit-pdf:v1', 256 * 1024) && validPageCount(pdf.pageCount),
       fullRecordAcknowledged: acknowledged(record, 'call-audit-record:v1', 4 * 1024 * 1024),
       distinctAttachments: Number.isSafeInteger(pdf?.providerMessageId) && Number.isSafeInteger(record?.providerMessageId)
         && pdf.providerMessageId !== record.providerMessageId,
@@ -63,9 +77,9 @@ function assess({ health, expectedRelease, after, call, phoneId, signup, savedCa
   }
   return { verified: Object.values(checks).every(Boolean), callsSubmitted: 0, checks,
     assistantIdentityBasis: exactAssistant ? serverSelected ? 'exact_phone_and_persisted_call' : 'saved_assistant_and_phone' : 'unproven',
-    ...(requireReport ? {reportScope: 'Call-bound one-page PDF and full-record document acknowledged by Telegram Bot API. Human download or reading is not proven.'} : {}),
+    ...(requireReport ? {reportScope: 'Telegram acknowledged the call PDF and full record for this call. Human download or reading is not proven.'} : {}),
     scope: requireNotifications
-      ? 'Inbound answering, canonical call record, exact SMS recipients, one recorded provider message per role and saved carrier delivery evidence. Human audio/intake accuracy, physical handset receipt and complete signup/CRM/fallback testing remain separate.'
+      ? 'Inbound answering, a saved call, the last four digits of SMS numbers, one distinct recorded message per role and carrier delivery evidence. Full phone numbers, intake accuracy and handset receipt are unverified.'
       : 'Inbound answering and canonical call persistence only; not a complete signup, intake, SMS or fallback outage test.' };
 }
 
@@ -91,6 +105,7 @@ async function run({ argv = process.argv.slice(2), env = loadProjectEnv(), fetch
   const api = 'https://api.myaipa.ca';
   const health = await request(`${api}/api/health/ready`);
   const call = await request(`https://api.vapi.ai/call/${opt['call-id']}`, { authorization: `Bearer ${env.VAPI_API_KEY}` });
+  if (call?.id !== opt['call-id']) throw Error('The provider returned a different call ID.');
   // Normal authentication creates an audit/session record, not a business or
   // provider mutation. No Twilio request or Vapi mutation exists in this file.
   const login = await fetchImpl(`${api}/api/admin/login`, { method: 'POST', headers: { 'content-type': 'application/json' },

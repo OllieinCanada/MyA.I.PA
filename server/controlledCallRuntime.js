@@ -10,16 +10,18 @@ const {QUESTIONS: TEXT_QUESTIONS} = require('./testoneTextConsent');
 const {FAN_ACK} = require('./testoneIntakeRecovery');
 const policy = require('./controlledConversationPolicy');
 const {sameSpokenQuestion, spokenQuestionKey} = require('./spokenQuestionMatch');
+const {nameFromAnswer, nameCorrection, requiresNameReadback, cityFromAnswer, intakeDetails} = require('./voiceIntakeAnswers');
 const keyFor = id => 'controlled-call:v1:' + hash(id);
 const eventKey = id => 'controlled-events:v1:' + hash(id);
 const binding = call => hash([call.id, call.assistantId, call.phoneNumberId, call.customer?.number]);
 const fail = code => Object.assign(new Error(code), {code});
 // Only this module can associate a verified runtime rejection with an Error.
 // Provider/model fields and arbitrary exceptions cannot forge audit authority.
+const RULES_VERSION = 'controlled-intake-v3';
 const rejectedTurns = new WeakMap();
 function rejectedTurn(code, {context, call, history, timestamp, row}) {
   const error=fail(code),revision=Number.isSafeInteger(row?.revision)?row.revision:null;
-  const rejection={version:1,code,stage:'before_intake_write',revision,
+  const rejection={version:1,rulesVersion:RULES_VERSION,code,stage:'before_intake_write',revision,
     expectedField:row?.pending?.field||null,expectedQuestion:row?.pending?.text||null,
     expectedQuestionSource:row?'runtime_guard':'not_available',
     timestampSource:Number.isSafeInteger(timestamp)?'provider_event':'server_received',
@@ -33,11 +35,20 @@ function rejectedTurn(code, {context, call, history, timestamp, row}) {
 const rejectionEvidence = error => rejectedTurns.get(error)||null;
 const YES = text => acceptsConfirmation(text, 'Should I send this request to the team now?');
 const NO = text => /^(?:no(?:[, ]+(?:thanks|thank you))?|nope|not now|do not|don't|cancel|stop)[.!\s]*$/i.test(text);
-const EXPLAIN = text => /^(?:like what|what[’']s that|what is that|what do you mean(?: by that)?|what does that mean|can you explain(?: that)?|please explain(?: that)?|i (?:do not|don[’']t) understand|i[’']?m confused|i (?:did not|didn[’']t) (?:catch|get) that|can you (?:say that again|repeat that|say it (?:another way|more simply))|pardon|sorry|huh|such as|for example)[.!?\s]*$/i.test(text);
+const EXPLAIN = text => /^(?:like what|what[’']s that|what is that|what do you mean(?: by that)?|what does that mean|(?:can|could) you (?:please )?explain(?: that)?|please explain(?: that)?|i (?:do not|don[’']t) understand|i[’']?m confused|i (?:did not|didn[’']t) (?:catch|get) that|can you (?:say that again|repeat that|say it (?:another way|more simply))|pardon|sorry|huh|such as|for example)[.!?\s]*$/i.test(text);
 const SAFETY_NO = text => /^(?:(?:no[.,!\s]+)*there(?:[’']s not| isn[’']t| is not)|nope|nothing unsafe|no danger|no,? (?:it[’']s )?just (?:a |an )?(?:planned )?(?:upgrade|installation))[.!\s]*$/i.test(text) || /^(?:no[.,!\s]*)+(?:(?:there(?:'s| is| are| isn't| is not)?\s+)?(?:no|none|not any)(?:\s+(?:safety concerns?|danger|problem|issues?))?[.!\s]*)?$/i.test(text) || /^(?:no safety concerns?|none)[.!\s]*$/i.test(text);
 const UNKNOWN = text => /^(?:hi|hello|hey|yes|yeah|okay|ok|wait|hold on|um|uh|what|not sure|i don['’]?t know)[.!?\s]*$/i.test(text);
 const DECLINE = text => /^(?:no(?: preference)?|anytime|any time|whenever|not sure|i don['’]?t know|skip(?: it)?)[.!\s]*$/i.test(text);
-const SAY = value => String(value || '').replace(/[?\r\n\t]/g, ' ').replace(/\b(?:callbackNumber|nextField|preferredStartDate|bestCallbackTime|pricingDiscussed)\b/g, '').replace(/\s+/g, ' ').trim().slice(0, 150);
+const DETAIL_FIELDS = new Set(['name','streetAddress','city','preferredStartDate','bestCallbackTime']);
+const REPEAT_REQUEST = text => /^(?:i (?:already )?(?:said (?:yes|no)|told you(?: that)?(?: already)?)|one (?:moment|second)|hold on|(?:could|can) you repeat (?:the question|that)(?: please)?|say that again|i['’]?m still here|i am still here)[.!?\s]*$/i.test(text);
+function explicitStop(text) {
+  if (/\b(?:do not|don['’]t|stop|not comfortable with).{0,35}\b(?:record|recording|recorded)\b/i.test(text)) return 'recording_objection';
+  if (/\b(?:smoke|sparks?|sparking|fire|electric shock|burning smell|exposed (?:live )?wires?)\b/i.test(text.replace(/\bno (?:smoke|sparks?|sparking|fire|burning smell|exposed (?:live )?wires?)\b/ig, ''))) return 'safety_stop';
+  if (/^(?:cancel|stop|never mind|do not send|don['’]t send)[.!\s]*$/i.test(text)) return 'caller_cancelled';
+  if (/\b(?:(?:do not|don['’]t|stop|never)\s+(?:(?:consent|give permission|agree) to (?:a |any |the )?)?(?:send|sending|text|texts|texting)|no texts?(?: please)?)\b/i.test(text)) return 'text_permission_declined';
+  return null;
+}
+const SAY = value => String(value || '').replace(/[?\r\n\t]/g, ' ').replace(/\b(?:callbackNumber|nextField|preferredStartDate|bestCallbackTime|pricingDiscussed)\b/g, '').replace(/\s+/g, ' ').trim().slice(0, 150).replace(/[.!]+$/, '');
 const Q = Object.freeze({requestType: 'What work would you like done?', jobDetails: 'What would you like done to the ceiling fan?',
   name: 'What is your name?', streetAddress: 'What is the street address for the work?', city: 'Which city is that in?',
   callbackNumber: 'Can the team call you back on this number?', preferredStartDate: 'When would you prefer the work to start?',
@@ -70,6 +81,7 @@ function retryQuestion(pending) {
 // Deterministic help keeps one pending field; it never supplies a caller value.
 function explain(pending) {
   const {field} = pending;
+  if (field === 'city' && pending.spellCity) return {field, spellCity:true, text:SPELL_CITY};
   const prompt = {field, text:retryQuestion(pending)};
   if (field === 'safetyConcern') return withPreface({field, text:SIMPLE_SAFETY}, 'I mean things like sparks, smoke, a burning smell or exposed wires.');
   if (field === 'pricingApproval' || field === 'permission') return withPreface(prompt, EXPLANATION_PREFACE[field]);
@@ -89,7 +101,7 @@ function explain(pending) {
   return {...prompt, text:simple[field] || prompt.text};
 }
 function offerRecovery(row, field) {
-  row.recovery = {field, text:retryQuestion(row.pending)};
+  row.recovery = {field, text:retryQuestion(row.pending), ...(row.pending.spellCity ? {spellCity:true} : {})};
   row.prepared = null;
   return withPreface({field:'recoveryChoice', text:'Would you like to try again?'}, 'Let me put it another way.');
 }
@@ -224,22 +236,31 @@ function work(text, current) {
   return result;
 }
 function extract(text, field, fields) {
-  const patch = {}, name = text.match(/\bmy name is ([\p{L}][\p{L} ’'-]{0,65})(?=[,.]|$)/iu);
-  if (name) patch.name = name[1].trim();
-  const location = text.match(/\bat (\d[\p{L}\d .’'#-]{2,100}?)\s+in\s+([\p{L}][\p{L} .’'-]{1,65})(?=[,!?]|$)/iu);
-  if (location) { patch.streetAddress = location[1].trim(); patch.city = location[2].trim(); }
+  if (REPEAT_REQUEST(text) || EXPLAIN(text)) return {};
+  const patch = intakeDetails(text);
+  // Volunteered facts can fill gaps. An edit to an existing value must go
+  // through a targeted correction and invalidate the old recap.
+  for (const key of Object.keys(patch)) if (fields[key] && key !== field) delete patch[key];
   const callback = text.match(/\b(?:call me|call back|callback) (?:at |after |around |before |sometime )?([^,;.!?]{1,100})/i);
-  if (callback && !/\bnumber\b/i.test(callback[1])) patch.bestCallbackTime = callback[0].trim();
+  if (!fields.bestCallbackTime && callback && !/\bnumber\b/i.test(callback[1])
+    && /\b(?:morning|afternoon|evening|tomorrow|lunch|noon|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d{1,2}(?::\d\d)?(?:am|pm)?)\b/i.test(callback[1]))
+    patch.bestCallbackTime = callback[0].trim();
   const start = text.match(/\b(?:work|job) (?:to )?start ([^,;.!?]{1,100})/i);
-  if (start) patch.preferredStartDate = start[1].trim();
+  if (start && !fields.preferredStartDate) patch.preferredStartDate = start[1].trim();
   if (!fields.requestType || ['requestType', 'jobDetails'].includes(field)) Object.assign(patch, work(text, fields));
   if (['preferredStartDate', 'bestCallbackTime'].includes(field) && DECLINE(text)) return {...patch, [field]: 'Not provided'};
-  if (UNKNOWN(text) || NO(text)) return patch;
+  if (UNKNOWN(text) || NO(text) || YES(text)) return patch;
   if (field === 'jobDetails' && !patch.jobDetails && !text.includes('?')) patch.jobDetails = text;
-  if (field === 'name' && /^[\p{L}][\p{L} ’'.-]{0,79}$/u.test(text)) patch.name = text;
-  if (field === 'streetAddress' && /^\d[\p{L}\d .,'’#-]{2,119}$/u.test(text)) patch.streetAddress = text;
-  if (field === 'city' && /^[\p{L}][\p{L} ’'.-]{0,79}$/u.test(text) && !/\b(?:don't|not sure|maybe|actually)\b/i.test(text)) patch.city = text;
-  if (['preferredStartDate', 'bestCallbackTime'].includes(field) && !text.includes('?')) patch[field] = DECLINE(text) ? 'Not provided' : text;
+  if (field === 'name' && !patch.name) {
+    const value = nameFromAnswer(text);
+    if (value && !requiresNameReadback(value)) patch.name = value;
+  }
+  if (field === 'city' && !patch.city) {
+    const value = cityFromAnswer(text);
+    if (value) patch.city = value;
+  }
+  if (['preferredStartDate', 'bestCallbackTime'].includes(field) && !text.includes('?') && !Object.keys(patch).length)
+    patch[field] = text;
   if (['message', 'additionText'].includes(field)) {
     patch.message = [fields.message, text].filter(Boolean).join(' ').slice(0, 1600);
     if (fields.requestType === 'message') patch.jobDetails = patch.message;
@@ -277,9 +298,71 @@ function safetyPrompt(f) {
   return withPreface({field:'safetyConcern', text:SIMPLE_SAFETY}, job ? 'Got it, ' + job + '.' : 'Thanks for explaining.');
 }
 
+// Closed vocabulary for the private audit. Never persist raw prompts, caller
+// words, tool payloads, provider identifiers or playback tokens in diagnostics.
+const DIAGNOSTIC_REASONS = Object.freeze([
+  'initial', 'question_matched', 'question_mismatch', 'missing_timing', 'history_mismatch',
+  'event_conflict', 'speech_incomplete', 'final_pending', 'connection_check',
+  'joined_answer_unproven', 'turn_limit', 'submission_guard', 'permission_answer_unclear',
+  'permission_speech_missing', 'permission_stop_missing', 'permission_signal_conflict',
+  'permission_verified', 'detail_fits_pending_field', 'unavailable'
+]);
+
+// Only describe events in this question's timed window from the broker read
+// used by the controller. A segment or even complete provider word progress
+// is never independent evidence of what reached a caller's ear.
+function snapshotEvidence(row, broker, h, check) {
+  const field = row.pending?.field || 'requestType';
+  const pendingAt = Number.isSafeInteger(row.pending?.at) ? row.pending.at : null;
+  const base = {version:1, expectedField:typeof field === 'string' && (Object.hasOwn(Q, field) || ['permission','recoveryChoice','closed'].includes(field)) ? field : 'unknown',
+    questionSource:check.source, reason:DIAGNOSTIC_REASONS.includes(check.reason) ? check.reason : 'unavailable', playback:'unknown',
+    pendingAt, speechAt:null, stopAt:null, finalAt:null, historyAt:null};
+  try {
+    if (!broker || broker.scope !== row.scope || !(broker.expiresAt > Date.now())) return base;
+    const q = h.findLast(r => r.role === 'assistant'), answer = h.at(-1);
+    const timed = pendingAt !== null && Number.isFinite(q?.time) && fresh(Math.trunc(q.time)) && q.time >= pendingAt
+      && Number.isFinite(answer.time) && q.time < answer.time;
+    const start = timed ? q.time : pendingAt || 0;
+    const finalAt = fresh(broker.final?.timestamp) && broker.final.timestamp >= start
+      && broker.final.text === answer.content ? broker.final.timestamp : null;
+    const historyAt = fresh(broker.historyAt) && broker.historyAt >= start
+      && broker.history?.length === h.length && broker.history.at(-1)?.content === answer.content
+      && broker.history.at(-1)?.time === answer.time ? broker.historyAt : null;
+    const timing = {...base, finalAt, historyAt};
+    if (!timed || !Array.isArray(broker.events)) return timing;
+    if (broker.clipped || finalAt !== null && finalAt < answer.time) return {...timing, playback:'ambiguous'};
+    const events = broker.events.filter(e => e.timestamp >= start && e.timestamp <= (finalAt ?? answer.time));
+    if (events.some(e => e.type === 'provider.failed')) return {...timing, playback:'provider_failed'};
+    if (events.some(e => e.type === 'user-interrupted')) return {...timing, playback:'interrupted'};
+    const speech = events.filter(e => e.type === 'assistant.speechStarted').sort((a,b) => a.timestamp - b.timestamp);
+    const stops = events.filter(e => e.type === 'speech-update' && e.role === 'assistant' && e.status === 'stopped');
+    const last = speech.at(-1), stop = stops[0];
+    if (stops.length > 1 || last && (last.timestamp > answer.time || speech.some(e => e.turn !== last.turn)
+        || stop && (stop.turn !== last.turn || stop.timestamp < last.timestamp || stop.timestamp > answer.time))) {
+      return {...timing, playback:'ambiguous'};
+    }
+    if (!last) return timing;
+    const complete = finalAt && stop && last.source === 'model' && last.completeWords === true
+      && (check.source === 'speech_progress' || speech.length === 1 && ['history','conversation_update'].includes(check.source))
+      && Number.isSafeInteger(stop.turn) && stop.turn >= 0 && matchesPending(last.text, row.pending);
+    return {...timing, playback:complete ? 'words_complete' : 'segment',
+      speechAt:last.timestamp, stopAt:stop?.timestamp ?? null};
+  } catch {
+    // Missing or malformed diagnostic evidence must never change intake.
+    return {...base, reason:'unavailable'};
+  }
+}
+
 function matchesPending(spoken, pending) {
   const retry = retryQuestion(pending);
   if (promptMatches(spoken, pending.text) || promptMatches(spoken, retry)) return true;
+  // The optional lead-in can start mid-sentence, but every remaining word
+  // must match the planned line and the additions question must be complete.
+  if (pending.field === 'additions' && pending.retryText === Q.additions) {
+    const actual = spokenQuestionKey(spoken), planned = spokenQuestionKey(pending.text);
+    return Boolean(actual && planned && planned.endsWith(' ' + actual)
+      && actual.endsWith(' ' + spokenQuestionKey(Q.additions)));
+  }
   // Call 333 lost only the opening "Is". Keep the entire safety clause
   // and its meaning, including whether it asks about a current concern.
   if (pending.field !== 'safetyConcern' || retry !== Q.safetyConcern) return false;
@@ -288,10 +371,90 @@ function matchesPending(spoken, pending) {
     || promptMatches(spoken, pending.text.slice(0, -retry.length) + clipped);
 }
 
-function freshNameTurn(broker, row, h, finalAt) {
+const SPELL_CITY = 'Could you spell the corrected city for me?';
+function spelledCity(text) {
+  // Only join individual letters in a single final answer to a spelling
+  // request. No dictionary guesses, omitted letters or merged turns.
+  const letters = text.trim().replace(/[.,!]$/, '').split(/(?:\s*[-.,]\s*|\s+)/u);
+  if (letters.length < 3 || letters.length > 40 || !letters.every(c => /^\p{L}$/u.test(c))) return '';
+  return letters[0].toUpperCase() + letters.slice(1).join('').toLowerCase();
+}
+
+// At a recap, an explicit city edit is independent of the permission question.
+// A bare city is meaningful only after we asked for that specific correction.
+function recapCityEdit(row, text) {
+  const field = row.pending?.field;
+  if (!row.fields.city || row.fields.requestType === 'message' || !['permission', 'city'].includes(field)) return null;
+  const explicit = text.match(/^(?:(?:actually|correction)[.,:\s]+|change\s+)(?:the\s+)?city\b(?:\s+(?:is|to)\b)?/i)
+    || text.match(/^(?:the\s+)?city\s+is\b/i);
+  // A homophone is a reason to clarify, never evidence for a replacement
+  // city or for continuing to ask permission on the original address.
+  // A caller disputing the readback also needs a new city, even if the
+  // answer opens with "No". Never infer the spelling from that dispute.
+  if (/^(?:no )?(?:the )?city is (?:wrong|incorrect)(?: |$)/.test(spokenQuestionKey(text) || '')
+    || /^(?:(?:actually|correction)[.,:\s]+|change\s+)?(?:the\s+)?citi\s+(?:is|to)\b/i.test(text))
+    return {explicit:true, value:null, spellCity:true};
+  if (!explicit && field !== 'city') return null;
+  const value = field === 'city' && row.pending.spellCity ? spelledCity(text)
+    : text.slice(explicit?.[0].length || 0).replace(/^[,:\s]+/, '').replace(/[.!,]$/, '').trim();
+  // Do not guess a municipality from a choice, a yes/no or a second instruction.
+  const clear = value.length >= 2 && value.length <= 80
+    && /^(?:St\. )?\p{L}+(?:[ ’'-]\p{L}+){0,5}$/iu.test(value)
+    && !UNKNOWN(value) && !YES(value) && !NO(value) && !EXPLAIN(value)
+    && !/\b(?:i|we|unknown|forgot|dunno|know|unsure|sure|guess|think|maybe|perhaps|possibly|probably|don['’]t)\b/i.test(value)
+    && !/\b(?:or|and|but|not|either|instead|actually|cancel|stop|wait|send|text|please|yes|no|is|wrong|change)\b/i.test(value);
+  return {explicit: Boolean(explicit), value: clear ? value : null};
+}
+
+function freshSingleAnswer(broker, row, h, finalAt) {
   return broker?.scope === row.scope && broker.expiresAt > Date.now() && !broker.clipped
     && fresh(finalAt) && finalAt >= row.pending.at && broker.final?.timestamp === finalAt
     && answerPair(h).answers.length === 1 && corroborated(broker, h);
+}
+
+// A model request can omit the whole assistant line. Use an actual timed
+// conversation update only if that line is the sole difference. Its meaning,
+// freshness and eligibility are checked under the call lock below.
+function omittedQuestion(broker, input) {
+  const observed = broker?.history, previous = input.at(-2);
+  const blank = previous?.role === 'assistant' && !previous.content.trim();
+  if (!observed || (!blank && previous?.role !== 'user') || observed.length !== input.length + (blank ? 0 : 1)
+    || observed.at(-2)?.role !== 'assistant' || !observed.at(-2).content.trim()
+    || !fresh(broker.final?.timestamp) || !corroborated(broker, observed)) return null;
+  for (const [index, message] of input.entries()) {
+    const entry = index === input.length - 1 ? observed.at(-1) : observed[index];
+    const missingText = blank && index === input.length - 2;
+    if (message.role !== entry.role || !missingText && message.content !== entry.content
+      || message.time != null && message.time !== entry.time
+      || message.endTime != null && message.endTime !== entry.endTime) return null;
+  }
+  return observed;
+}
+
+// History in the model request can omit an earlier answer. Check both
+// independent sources since the current question, including late webhooks.
+function otherReplies(broker, question, sameAnswer) {
+  if (!Number.isFinite(question?.endTime)) return [];
+  const since = question.endTime;
+  return [
+    ...broker.events.filter(e => e.type.startsWith('transcript') && e.timestamp >= since).map(e => e.text),
+    ...(broker.history || []).filter(e => e.role === 'user' && Number.isFinite(e.time) && e.time >= since).map(e => e.content)
+  ].filter(value => !sameAnswer(value));
+}
+
+// This is evidence about the caller's answer, never about playback. Restrict
+// recovery to ordinary details that fit the exact field we requested.
+function fitsPendingDetail(row, text) {
+  const field = row.pending.field;
+  if (!DETAIL_FIELDS.has(field) || row.pending.nameCandidate || row.pending.spellCity
+    || row.fields[field] || YES(text) || NO(text) || UNKNOWN(text) || EXPLAIN(text)) return false;
+  const answer = extract(text, field, row.fields)[field];
+  if (!answer) return false;
+  if (field === 'preferredStartDate' || field === 'bestCallbackTime') {
+    return /\b(?:today|tomorrow|tonight|next week|morning|afternoon|evening|noon|lunch|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d{1,2}(?::\d\d)?(?:am|pm)?)\b/i.test(answer)
+      && !/\b(?:maybe|unsure|instead|or|change|cancel)\b/i.test(answer);
+  }
+  return true;
 }
 
 // A clipped prefix is a reason to look for evidence, never an answer by itself.
@@ -303,7 +466,9 @@ function clippedPrompt(h, row) {
   const answer = answers[0].content.trim();
   if (field === 'safetyConcern') {
     if (!SAFETY_NO(answer) && !YES(answer)) return null;
-  } else if (!['requestType','jobDetails','name','streetAddress','city','preferredStartDate','bestCallbackTime','message','additionText'].includes(field)
+  } else if (field === 'name') {
+    if (!nameFromAnswer(answer)) return null;
+  } else if (!['requestType','jobDetails','streetAddress','city','preferredStartDate','bestCallbackTime','message','additionText'].includes(field)
     || EXPLAIN(answer) || !extract(answer, field, row.fields)[field]) return null;
   const prefix = spokenQuestionKey(question.content);
   if (!prefix || !prefix.includes(' ')) return null;
@@ -312,14 +477,15 @@ function clippedPrompt(h, row) {
 
 // Re-read under the call lock. Only the assistant's current line may differ.
 // Earlier questions, generated text, and a speech start alone cannot fill a gap.
-function questionEvidence(current, row, h, expected, finalAt) {
+function questionEvidence(current, row, h, expected, finalAt, check) {
+  const reject = reason => { check.reason = reason; return null; };
   if (!current || current.scope !== row.scope || current.expiresAt <= Date.now() || current.clipped
     || !fresh(finalAt) || current.final?.timestamp !== finalAt || current.final.text !== h.at(-1).content
-    || !fresh(current.historyAt) || !Number.isSafeInteger(row.pending.at)) return null;
+    || !fresh(current.historyAt) || !Number.isSafeInteger(row.pending.at)) return reject('history_mismatch');
   const observed = current.history;
   if (!observed || observed.length !== h.length || observed.at(-2)?.role !== 'assistant'
     || observed.at(-1)?.role !== 'user' || observed.at(-1).content !== current.final.text
-    || !h.slice(0,-2).every((r,i) => r.role === observed[i].role && r.content === observed[i].content)) return null;
+    || !h.slice(0,-2).every((r,i) => r.role === observed[i].role && r.content === observed[i].content)) return reject('history_mismatch');
   const q = observed.at(-2), a = observed.at(-1);
   if (![q.time,q.endTime,a.time,a.endTime].every(Number.isFinite)
     || q.time < row.pending.at || q.time >= q.endTime || q.endTime > a.time || a.time >= a.endTime
@@ -327,21 +493,21 @@ function questionEvidence(current, row, h, expected, finalAt) {
     || current.historyAt < q.endTime || !fresh(Math.trunc(q.time)) || (observed.at(-3)?.endTime ?? 0) > q.time
     || (h.at(-2).endTime != null && h.at(-2).endTime > q.endTime) || (h.at(-2).time != null && h.at(-2).time !== q.time)
     || (h.at(-1).time != null && h.at(-1).time !== a.time)
-    || (h.at(-1).endTime != null && h.at(-1).endTime !== a.endTime)) return null;
+    || (h.at(-1).endTime != null && h.at(-1).endTime !== a.endTime)) return reject('missing_timing');
   const entire = sameSpokenQuestion(q.content, expected);
-  if (!entire && !sameSpokenQuestion(q.content, h.at(-2).content)) return null;
+  if (!entire && !sameSpokenQuestion(q.content, h.at(-2).content)) return reject('history_mismatch');
 
   const events = current.events.filter(e => e.timestamp >= q.time).sort((a,b) => a.timestamp-b.timestamp);
   const finals = events.filter(e => e.type.startsWith('transcript'));
   if (finals.length !== 1 || finals[0].timestamp !== finalAt || finals[0].text !== a.content
-    || events.some(e => e.type === 'user-interrupted' || e.type === 'provider.failed')) return null;
+    || events.some(e => e.type === 'user-interrupted' || e.type === 'provider.failed')) return reject('event_conflict');
   const speech = events.filter(e => e.type === 'assistant.speechStarted');
   const stops = events.filter(e => e.type === 'speech-update' && e.role === 'assistant' && e.status === 'stopped');
   const start = events.filter(e => e.type === 'speech-update' && e.role === 'user' && e.status === 'started');
   const last = speech.at(-1), stop = stops[0];
   if (start.length > 1 || start.some(e => e.timestamp < q.endTime || stop && e.timestamp <= stop.timestamp)
     || stops.length > 1 || (stop && (stop.timestamp < q.endTime || stop.timestamp > a.time || stop.timestamp >= finalAt))
-    || events.some(e => e.role === 'assistant' && (e.timestamp >= a.time || stop && e.turn !== stop.turn))) return null;
+    || events.some(e => e.role === 'assistant' && (e.timestamp >= a.time || stop && e.turn !== stop.turn))) return reject('event_conflict');
   if (last) {
     const key = spokenQuestionKey(expected);
     if (!stop || last.completeWords === false || !Number.isSafeInteger(stop.turn) || stop.turn < 0 || last.timestamp > stop.timestamp
@@ -349,10 +515,15 @@ function questionEvidence(current, row, h, expected, finalAt) {
         const part = spokenQuestionKey(e.text);
         return e.source !== 'model' || e.turn !== stop.turn || !part || !(key+' ').startsWith(part+' ')
           || (i > 0 && (e.timestamp <= speech[i-1].timestamp || !(part+' ').startsWith(spokenQuestionKey(speech[i-1].text)+' ')));
-      })) return null;
+      })) return reject('speech_incomplete');
   }
   if (entire) return 'conversation_update';
-  return last?.completeWords && sameSpokenQuestion(last.text, expected) ? 'speech_progress' : null;
+  if (last?.completeWords && sameSpokenQuestion(last.text, expected)) return 'speech_progress';
+  // A timed, uninterrupted, matching segment with a stop can anchor a
+  // descriptive reply even if neither transcript retained the whole line.
+  // Never infer a safety answer, callback, price acceptance or permission.
+  if (last && stop && finalAt >= a.time && fitsPendingDetail(row, a.content.trim())) return 'pending_field';
+  return reject('speech_incomplete');
 }
 
 function next(row, context) {
@@ -377,15 +548,42 @@ function next(row, context) {
       + ' request is at ' + SAY(f.streetAddress) + ' in ' + SAY(f.city) + '. Your preferred start is ' + SAY(f.preferredStartDate) + '.';
   return {field: 'permission', text: summary + ' Your callback preference is ' + SAY(f.bestCallbackTime) + '. ' + TEXT_QUESTIONS[0]};
 }
-function permissionProof(row, broker, h) {
-  if (!broker || broker.clipped || !row.pending || row.pending.field !== 'permission') return false;
-  const pair = answerPair(h), q = pair.question, answer = pair.answers[0], events = broker.events.filter(e => e.timestamp >= row.pending.at);
-  const speech = events.findLast(e => e.type === 'assistant.speechStarted' && sameSpokenQuestion(e.text, q?.content));
-  const stop = speech && events.find(e => e.type === 'speech-update' && e.role === 'assistant' && e.status === 'stopped' && e.turn === speech.turn && e.timestamp >= speech.timestamp);
-  return Boolean(pair.valid && pair.answers.every(r=>YES(r.content)) && q?.role === 'assistant' && matchesPending(q.content, row.pending) && answer?.role === 'user'
-    && [q.time, q.endTime, answer.time, answer.endTime].every(Number.isFinite) && q.time < q.endTime
-    && q.endTime <= answer.time && answer.time < answer.endTime && speech && stop
-    && !events.some(e => ['user-interrupted', 'provider.failed'].includes(e.type)));
+function permissionProof(row, broker, h, check = {}) {
+  const reject = reason => { check.reason = reason; return false; };
+  if (!broker || broker.scope !== row.scope || !(broker.expiresAt > Date.now()) || broker.clipped
+    || row.pending?.field !== 'permission') return reject('permission_signal_conflict');
+  const pair = answerPair(h), q = pair.question;
+  if (!q || !pair.valid || !pair.answers.every(r => YES(r.content)) || !matchesPending(q?.content, row.pending))
+    return reject('permission_answer_unclear');
+  const answerAt = Math.min(...pair.answers.map(a => a.time));
+  const finalAt = broker.final?.timestamp;
+  if (!Number.isSafeInteger(row.pending.at) || !Number.isFinite(q.time) || !Number.isFinite(q.endTime)
+    || q.time < row.pending.at || q.time >= q.endTime || q.endTime > answerAt
+    || !pair.answers.every(a => Number.isFinite(a.time) && Number.isFinite(a.endTime) && a.time < a.endTime)
+    || !fresh(finalAt) || finalAt < answerAt || !corroborated(broker,h)) return reject('missing_timing');
+
+  // Check both when preparing and immediately before dispatch. A stopped event
+  // can follow partial speech. Only the current question's last progress counts.
+  const events = broker.events.filter(e => e.timestamp >= row.pending.at);
+  if (events.some(e => ['user-interrupted', 'provider.failed'].includes(e.type))) return reject('permission_signal_conflict');
+  // Never select the affirmative by arrival order when two finals conflict.
+  // A late assistant stop on a different turn can also contradict the recap.
+  if (otherReplies(broker, q, YES).length
+    || events.some(e => e.type === 'speech-update' && e.role === 'assistant' && e.timestamp > answerAt))
+    return reject('permission_signal_conflict');
+  const speech = events.filter(e => e.type === 'assistant.speechStarted' && e.timestamp >= q.time)
+    .sort((a,b) => a.timestamp - b.timestamp);
+  const last = speech.at(-1);
+  if (!last || !sameSpokenQuestion(last.text, q.content)) return reject('permission_speech_missing');
+  const progress = speech.findLast(e => e.turn === last.turn && e.completeWords !== undefined);
+  if (progress?.completeWords === false || last.turn < 0 || last.timestamp > answerAt
+    || speech.some(e => e !== last && e.timestamp === last.timestamp && e.completeWords === false))
+    return reject('speech_incomplete');
+  const stops = events.filter(e => e.type === 'speech-update' && e.role === 'assistant'
+    && e.status === 'stopped' && e.turn === last.turn && e.timestamp >= last.timestamp);
+  if (!stops.length) return reject('permission_stop_missing');
+  check.reason = 'permission_verified';
+  return true;
 }
 async function hasSession(prisma, call) { return Boolean((await prisma.runtimeStore.findUnique({where: {key: keyFor(call.id)}}))?.data); }
 async function preparedArguments({prisma, message, context, provided}) {
@@ -403,7 +601,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
   const call = body.call, context = await readContext(call); assertContext(context, call, env);
   const incoming = history(body.messages), latest = incoming.at(-1);
   if (latest?.role !== 'user' || !latest.content.trim() || latest.content.length > 1600) throw fail('controlled_final_answer_required');
-  let broker, joined, pending = false;
+  let broker, joined, restored, pending = false;
   const checking = contactCheck(latest.content) && !/\b(?:smoke|sparks?|sparking|fire|shock|burning|exposed|cancel|stop|recording|record)\b/i.test(latest.content);
   const end = Date.now() + waitMs;
   do {
@@ -411,13 +609,15 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     const candidate = broker?.history && hash(words(broker.history)) === hash(words(incoming)) ? broker.history : incoming;
     if (broker && (broker.scope !== authority(context, call) || broker.expiresAt < Date.now())) throw fail('controlled_event_scope_changed');
     if (checking) break;
+    restored = omittedQuestion(broker, incoming);
+    if (restored) break;
     if (corroborated(broker,candidate) && fresh(broker.final.timestamp)) break;
     joined = joinedAnswer(broker, incoming);
     if (joined) break;
     if (Date.now() >= end) { pending = true; break; }
     await new Promise(resolve => setTimeout(resolve, 30));
   } while (true);
-  const h = joined || (broker?.history && hash(words(broker.history)) === hash(words(incoming)) ? broker.history : incoming);
+  const h = joined || restored || (broker?.history && hash(words(broker.history)) === hash(words(incoming)) ? broker.history : incoming);
   const operation = hash(words(h));
   const applyTurn = async (tx, retryId) => {
     const key = keyFor(call.id), saved = await tx.runtimeStore.findUnique({where: {key}});
@@ -425,17 +625,70 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       revision: 0, expiresAt: Date.now() + 2 * 3600000, fields: {}, operations: [], attempts: {}, audit: [], phase: 'intake'};
     if (row.scope !== authority(context, call) || row.expiresAt < Date.now()) throw fail('controlled_scope_changed');
     if (row.operations.includes(operation)) return {duplicate: true, text: '', row};
-    if (row.phase === 'sending') throw rejectedTurn('controlled_submission_requires_inspection',{context,call,history:h,timestamp:broker?.final?.timestamp,row});
+    const check = {source:'unchecked', reason:'initial'};
+    let evidenceBroker = broker;
+    const rejectTurn = (code, reason, input = h, at = broker?.final?.timestamp) => {
+      const error = rejectedTurn(code, {context, call, history:input, timestamp:at, row:saved ? row : null});
+      rejectedTurns.get(error).rejection.diagnostics = snapshotEvidence(row, evidenceBroker, input, {...check, reason});
+      return error;
+    };
+    if (row.phase === 'sending') throw rejectTurn('controlled_submission_requires_inspection', 'submission_guard');
     if (row.phase === 'closed') return {duplicate: true, text: '', row};
     const field = row.pending?.field;
     const pendingName = field === 'name' ? row.pending.nameCandidate : null;
+    const text = h.at(-1).content.trim(), question = answerPair(h).question;
+    const cityEdit = recapCityEdit(row, text);
+    let stopReason = explicitStop(text);
+    // A concurrent webhook may supersede the answer during the wait for the
+    // call lock. Read it once for the decision and its diagnostic snapshot.
+    const matches = row.pending && matchesPending(question?.content, row.pending);
+    if (row.pending && !checking && !pending && !joined) {
+      evidenceBroker = (await tx.runtimeStore.findUnique({where:{key:eventKey(call.id)}}))?.data;
+      const at = h.at(-1).time, current = evidenceBroker;
+      if (!current || current.scope !== row.scope || current.expiresAt <= Date.now()
+        || current.final?.timestamp !== broker?.final?.timestamp || !corroborated(current,h)) pending = true;
+      else if (field === 'permission' && Number.isFinite(question?.time) && question.time >= row.pending.at
+        && otherReplies(current, question, YES).some(value => explicitStop(value) === 'safety_stop')) {
+        stopReason = 'safety_stop';
+      } else if (cityEdit || DETAIL_FIELDS.has(field) || stopReason || ['callbackNumber','pricingApproval','safetyConcern'].includes(field)) {
+        if (!question || (at != null && (!Number.isFinite(at) || at < row.pending.at || at < question.endTime))
+          || !freshSingleAnswer(current, row, h, broker.final.timestamp)) pending = true;
+        if (!pending) {
+          const conflicts = otherReplies(current, question, value => value.trim() === text
+            || YES(text) && YES(value) || field === 'safetyConcern' && SAFETY_NO(text) && SAFETY_NO(value));
+          if (conflicts.some(value => explicitStop(value) === 'safety_stop')) stopReason = 'safety_stop';
+          else if (conflicts.length && !stopReason) {
+            if (!matches) {
+              check.source = 'mismatch';
+              const error = rejectTurn('controlled_answer_question_mismatch', 'event_conflict');
+              rejectedTurns.get(error).rejection.recoveryText = retryQuestion(row.pending);
+              throw error;
+            }
+            pending = true;
+          }
+          if (matches && !stopReason && Number.isFinite(question.time)
+            && (['safetyConcern','callbackNumber','pricingApproval'].includes(field) || pendingName)
+            && current.events.some(e => e.timestamp >= question.time && e.timestamp <= current.final.timestamp
+              && ['user-interrupted','provider.failed'].includes(e.type))) pending = true;
+        }
+      }
+    }
+    if (restored && !pending) {
+      // Never restore a missing question to grant any form of consent.
+      if (!matches || !(stopReason || fitsPendingDetail(row, text))
+        || questionEvidence(evidenceBroker, row, h, question.content, broker.final.timestamp, check) !== 'conversation_update')
+        pending = true;
+    }
+    if (cityEdit && joined) pending = true;
     if (checking || pending || joined) {
       const descriptive = ['requestType','jobDetails','streetAddress','city','name','message','additionText'];
       const current = joined && (await tx.runtimeStore.findUnique({where:{key:eventKey(call.id)}}))?.data;
+      if (joined) evidenceBroker = current;
       if (checking || pending || pendingName || !descriptive.includes(field || 'requestType')
         || current?.scope !== row.scope || current.expiresAt < Date.now()
         || current.final?.timestamp !== broker.final.timestamp || !joinedAnswer(current, incoming, row.pending?.at)) {
-        const error = rejectedTurn('controlled_final_transcript_pending', {context,call,history:incoming,timestamp:body.timestamp,row:saved ? row : null});
+        const error = rejectTurn('controlled_final_transcript_pending',
+          checking ? 'connection_check' : pending ? 'final_pending' : 'joined_answer_unproven', incoming, body.timestamp ?? null);
         const rejection = rejectedTurns.get(error).rejection;
         rejection.recoveryKind = checking ? 'connection_check' : 'repeat_answer';
         rejection.recoveryText = checking ? HEARING + (row.pending?.text || Q.requestType)
@@ -443,45 +696,66 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
         throw error;
       }
     }
-    if (row.revision >= 80) throw rejectedTurn('controlled_turn_limit',{context,call,history:h,timestamp:broker?.final?.timestamp,row});
+    if (row.revision >= 80) throw rejectTurn('controlled_turn_limit','turn_limit');
     if (retryId && retryId !== row.pending?.id) return {duplicate:true, text:'', row};
-    const text = h.at(-1).content.trim(), question = answerPair(h).question;
-    let evidence = null, nameToConfirm = null, restartName = false;
-    if (row.pending && !matchesPending(question?.content, row.pending)) {
+    let evidence = restored ? 'conversation_update' : null, nameToConfirm = null, restartName = false;
+    if (row.pending && !matches) {
       const expected = !joined && !pendingName && clippedPrompt(h, row);
-      const current = expected || field === 'name'
-        ? (await tx.runtimeStore.findUnique({where:{key:eventKey(call.id)}}))?.data : null;
-      if (expected) {
-        evidence = questionEvidence(current, row, incoming, expected, broker.final.timestamp);
+      const current = evidenceBroker;
+      check.source = 'mismatch';
+      check.reason = 'question_mismatch';
+      if (expected && !stopReason) {
+        evidence = questionEvidence(current, row, incoming, expected, broker.final.timestamp, check);
+        if (evidence) {
+          check.source = evidence;
+          check.reason = evidence === 'pending_field' ? 'detail_fits_pending_field' : 'question_matched';
+        }
         if (!evidence && !retryId && Date.now() < end) return {waitForPrompt:row.pending.id};
       }
-      if (!evidence && field === 'name' && !joined && freshNameTurn(current, row, h, broker.final.timestamp)) {
+      if (!evidence && field === 'name' && !joined && freshSingleAnswer(current, row, h, broker.final.timestamp)) {
         // A fresh reply can supply a candidate for a readback. Only an answer
         // to the complete readback can confirm that candidate.
         if (pendingName) restartName = true;
-        else if (!question?.content.includes('?') && !YES(text) && !EXPLAIN(text)) {
-          nameToConfirm = extract(text, 'name', row.fields).name?.replace(/\.+$/, '').trim();
+        else if (expected && !YES(text) && !EXPLAIN(text)
+          && (!current.history || !['history_mismatch','event_conflict','missing_timing'].includes(check.reason))) {
+          nameToConfirm = nameFromAnswer(text);
         }
       }
-      if (!evidence && !nameToConfirm && !restartName) {
-        const error = rejectedTurn('controlled_answer_question_mismatch',{context,call,history:h,timestamp:broker.final.timestamp,row});
+      const askingForHelp = DETAIL_FIELDS.has(field) && (REPEAT_REQUEST(text) || EXPLAIN(text));
+      if (!evidence && !nameToConfirm && !restartName && !cityEdit?.explicit && !stopReason && !askingForHelp) {
+        const error = rejectTurn('controlled_answer_question_mismatch', check.reason);
         rejectedTurns.get(error).rejection.recoveryText = retryQuestion(row.pending);
         throw error;
       }
+    } else if (row.pending) {
+      check.source = evidence || 'history';
+      check.reason = 'question_matched';
     }
+    if (field === 'name' && !pendingName && requiresNameReadback(nameFromAnswer(text)))
+      nameToConfirm = nameFromAnswer(text);
     const before = structuredClone(row.fields), callbackBefore = row.callbackConfirmed === true;
     let output, shouldSend = false, endCall = false, reason = 'next_missing_fact', decisionRule = null;
     const close = (sentence, why) => { output = {field: 'closed', text: sentence.replace(/(?:Thank you for calling\.\s*)?Goodbye\.$/i, '').trim() + ' ' + policy.CLOSING}; reason = why; row.phase = 'closed'; endCall = true; };
-    if (/\b(?:do not|don't|stop|not comfortable with).{0,35}\b(?:record|recording|recorded)\b/i.test(text)) close('I understand. I will end the call without collecting any more details. Goodbye.', 'recording_objection');
-    else if (/\b(?:smoke|sparks?|sparking|fire|electric shock|burning smell|exposed (?:live )?wires?)\b/i.test(text.replace(/\bno (?:smoke|sparks?|sparking|fire|burning smell|exposed (?:live )?wires?)\b/ig, '')) || field === 'safetyConcern' && YES(text)) {
+    if (evidence === 'pending_field') decisionRule = field === 'name' ? 'name_from_context' : 'context_recovered';
+    if (stopReason === 'recording_objection') close('I understand. I will end the call without collecting any more details. Goodbye.', stopReason);
+    else if (stopReason === 'safety_stop' || field === 'safetyConcern' && YES(text)) {
       row.fields.safetyConcern = 'reported_hazard'; close('Move away from the electrical hazard. If anyone is in immediate danger, call 911. Do not touch damaged or energized equipment. No technician has been dispatched.', 'safety_stop');
-    } else if (/^(?:cancel|stop|never mind|do not send|don't send)[.!\s]*$/i.test(text)) close('I have stopped the request. No new texts have been sent. Goodbye.', 'caller_cancelled');
-    else if (nameToConfirm) {
+    } else if (stopReason === 'caller_cancelled') close('I have stopped the request. No new texts have been sent. Goodbye.', stopReason);
+    else if (stopReason === 'text_permission_declined') close('I will not submit or send those texts. Goodbye.', stopReason);
+    else if (nameToConfirm && row.attempts.nameReadback) {
+      output = offerRecovery(row, field);
+      reason = 'recovery_offered';
+    } else if (nameToConfirm) {
+      row.attempts.nameReadback = 1;
       output = {field:'name', text:'Is your name ' + nameToConfirm + '?', nameCandidate:nameToConfirm};
       reason = 'name_readback_requested';
     } else if (pendingName) {
-      const current = !restartName && YES(text) && (await tx.runtimeStore.findUnique({where:{key:eventKey(call.id)}}))?.data;
-      if (current && freshNameTurn(current, row, h, broker.final.timestamp)) {
+      const correction = !restartName && nameCorrection(text);
+      if (correction) {
+        row.fields.name = correction;
+        output = next(row, context);
+        decisionRule = 'name_corrected';
+      } else if (!restartName && YES(text) && freshSingleAnswer(evidenceBroker, row, h, broker.final.timestamp)) {
         row.fields.name = pendingName;
         output = next(row, context);
         decisionRule = 'name_readback_confirmed';
@@ -492,15 +766,34 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     } else if (field && EXPLAIN(text)) {
       output = explain(row.pending);
       reason = 'explanation_requested';
+    } else if (cityEdit) {
+      row.prepared = null;
+      if (cityEdit.value) {
+        row.fields.city = cityEdit.value;
+        row.attempts.permission = 0;
+        row.attempts.city = 0;
+        decisionRule = 'caller_correction_saved';
+        output = next(row, context);
+      } else if (field === 'city' && row.attempts.city) {
+        output = offerRecovery(row, field);
+        reason = 'recovery_offered';
+      } else {
+        row.attempts.city = 1;
+        output = cityEdit.spellCity ? {field:'city', spellCity:true, text:SPELL_CITY}
+          : {field:'city', text:'Which city should I use for the work?'};
+        reason = 'correction_clarification';
+      }
     } else if (field === 'recoveryChoice') {
       if (NO(text)) close('Okay, we can stop here. You can call back anytime. Goodbye.', 'recovery_declined');
       else if (YES(text) || /^(?:try again|retry|go back)[.!\s]*$/i.test(text)) {
         const target=row.recovery.field;
-        output=target === 'safetyConcern' ? {field:target, text:SIMPLE_SAFETY} : explain(row.recovery);
+        output=target === 'safetyConcern' ? {field:target, text:SIMPLE_SAFETY}
+          : target === 'name' && row.attempts.nameReadback ? {field:target, text:'Could you spell your name for me?'}
+          : explain(row.recovery);
         row.attempts[target]=0; row.recovery=null; reason='recovery_resumed';
       } else {output=explain(row.pending);reason='recovery_choice_needed';}
     } else {
-      const correction = text.match(/^(?:actually[, ]+|change (?:the )?)(city|name|street address|callback (?:time|preference)|work start(?: date)?) (?:is |to )?(.+)$/i);
+      const correction = text.match(/^(?:actually[, ]+|change (?:(?:the|my) )?)(city|name|street address|callback (?:time|preference)|work start(?: date)?) (?:is |to )?(.+)$/i);
       const workCorrection = /\b(?:actually|instead|i meant|change the work)\b/i.test(text) ? work(text, row.fields) : {};
       if (workCorrection.requestType) {
         decisionRule = 'work_correction_saved';
@@ -514,15 +807,16 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
           output = withPreface(prompt, 'Sorry, I missed that correction.');
           reason = 'correction_clarification';
         }
-        else {Object.assign(row.fields, patch); row.prepared = null;}
+        else {row.fields[target] = patch[target]; row.prepared = null;}
       } else if (field === 'permission') {
         if (NO(text)) close('I will not submit or send those texts. Goodbye.', 'text_permission_declined');
-        else if (YES(text) && permissionProof(row, broker, h)) {
+        else if (YES(text) && permissionProof(row, evidenceBroker, h, check)) {
           row.phase = 'sending'; shouldSend = true; reason = 'fresh_permission';
           row.prepared = {args: {...row.fields, businessName: context.businessName, workDetailsConfirmed: true,
             preferredStartDate: row.fields.preferredStartDate || 'Not provided'}, historyHash: hash(words(h)), at: Date.now()};
           require('./confirmedCallRequest').requestFields(row.prepared.args, context, call);
         } else {
+          if (check.reason === 'question_matched') check.reason = 'permission_answer_unclear';
           const attempts = row.attempts.permission || 0; row.attempts.permission = attempts + 1;
           if (attempts) {output=offerRecovery(row,field);reason='recovery_offered';}
           else { output = {field: 'permission', text: retryQuestion(row.pending)}; reason = 'permission_completion_unproven'; }
@@ -543,7 +837,10 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       if (reason === 'next_missing_fact' && !shouldSend && output && output.field === field && hash(before) === hash(row.fields) && field !== 'permission') {
         const attempts = row.attempts[field] || 0; row.attempts[field] = attempts + 1;
         if (attempts) {output=offerRecovery(row,field);reason='recovery_offered';}
-        else { output = explain(row.pending); reason = 'bounded_clarification'; }
+        else if (DETAIL_FIELDS.has(field) && REPEAT_REQUEST(text)) {
+          output = withPreface(explain(row.pending), 'Sorry, I missed that.');
+          reason = 'clarification_requested';
+        } else { output = explain(row.pending); reason = 'bounded_clarification'; }
       }
       if (!shouldSend && output && row.phase !== 'closed' && before.requestType !== row.fields.requestType && /ceiling fan/i.test(row.fields.jobDetails || '')) {
         output = withPreface(output, FAN_ACK[row.fields.requestType]);
@@ -553,12 +850,13 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       fixture: 'ceiling fan', intent: row.fields.requestType || null, jobDuty: row.fields.requestType || null,
       symptom: row.fields.jobDetails.match(/isn['’]t working|is not working|not working|doesn['’]t work|no power|broken/i)?.[0] || null,
       source: 'caller_work_description'};
+    const diagnostics = snapshotEvidence(row, evidenceBroker, h, check);
     row.revision++; row.operations.push(operation);
     if (output && !shouldSend) row.pending = {...output, id: randomUUID(), at: Date.now(), endCall};
     const changedFields = [...new Set([...Object.keys(before), ...Object.keys(row.fields)])].filter(k => hash([Object.hasOwn(before,k),before[k]]) !== hash([Object.hasOwn(row.fields,k),row.fields[k]]));
     if (callbackBefore !== (row.callbackConfirmed === true)) changedFields.push('callbackNumberConfirmed');
     const stepBefore = field || 'requestType', stepAfter = shouldSend ? 'submission' : output?.field || stepBefore;
-    const decision = {version:1, rulesVersion:'controlled-intake-v1', policyVersion:context.controlledPolicy.version,
+    const decision = {version:1, diagnostics, rulesVersion:RULES_VERSION, policyVersion:context.controlledPolicy.version,
       policySha256:hash(context.controlledPolicy), backendRelease:/^[a-f0-9]{40}$/.test(env.RENDER_GIT_COMMIT||'')?env.RENDER_GIT_COMMIT:null,
       revision:row.revision, stepBefore, stepAfter, ...(evidence ? {questionEvidence:evidence} : {}),
       outcome:endCall?'stopped':stepBefore===stepAfter?'stayed':'advanced',

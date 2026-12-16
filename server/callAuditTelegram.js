@@ -3,6 +3,7 @@ const crypto=require('node:crypto');
 const audit=require('./callConversationAudit');
 const repair=require('./callRepairReview');
 const {renderPdf}=require('./callAuditPdf');
+const {renderedPageCount}=require('./callAuditVerification');
 const {enrichNotificationEvidence}=require('./callNotificationEvidence');
 const HEADER='CALL ISSUE PDF',FORMAT='call-audit-pdf:v1';
 const RECORD_HEADER='CALL FULL RECORD',RECORD_FORMAT='call-audit-record:v1';
@@ -34,8 +35,10 @@ async function prepareDocument(prisma,item,{claimToken,now=Date.now()}={}){
  let buffer=kind==='pdf'?renderPdf(record):Buffer.from(audit.markdown(record)+appendix,'utf8');
  if(appendix&&buffer.length>4*1024*1024)buffer=Buffer.from(audit.markdown(record),'utf8');
  if(buffer.length>(kind==='pdf'?256*1024:4*1024*1024))return failure('call_record_size_limit');
+ const pageCount=kind==='pdf'?renderedPageCount(buffer):null;
+ if(kind==='pdf'&&!pageCount)return failure('call_pdf_invalid_page_count');
  const nextMarker={...marker,deliveryState:'attempting',attemptToken:claimToken,attemptedAt:new Date(now).toISOString(),
-  ...(kind==='pdf'?{pageCount:1}:{}),byteCount:buffer.length,contentSha256:crypto.createHash('sha256').update(buffer).digest('hex')};
+  ...(kind==='pdf'?{pageCount}:{}),byteCount:buffer.length,contentSha256:crypto.createHash('sha256').update(buffer).digest('hex')};
  const next=withMarker(summary,nextMarker,receiptHash,kind);
  const changed=await prisma.call.updateMany({where:{id,businessId,toolCallSummary:{equals:summary}},data:{toolCallSummary:next}});
  if(changed.count!==1)return failure('call_pdf_record_changed',true);

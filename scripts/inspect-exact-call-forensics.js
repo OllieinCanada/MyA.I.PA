@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const crypto = require('node:crypto');
 const { parseQuery, makeReferences } = require('../server/callRecordVerification');
+const { validPageCount } = require('../server/callAuditVerification');
 const { conversation, summary, readTwilioMessage, findWindowMessages } = require('../server/callForensics');
 const { sealEvidence } = require('./postrelease-evidence-envelope');
 const { totpCode } = require('../server/adminSecurity');
@@ -22,7 +23,7 @@ function documentReceipt(marker, kind) {
     documentAcknowledged: marker.documentAcknowledged === true,
     byteCount: Number.isSafeInteger(marker.byteCount) && marker.byteCount >= 0 && marker.byteCount <= (pdf ? 262144 : 4194304) ? marker.byteCount : null,
     contentSha256: /^[a-f0-9]{64}$/.test(marker.contentSha256 || '') ? marker.contentSha256 : null,
-    ...(pdf ? {pageCount: marker.pageCount === 1 ? 1 : null} : {}),
+    ...(pdf ? {pageCount: validPageCount(marker.pageCount) ? marker.pageCount : null} : {}),
   };
 }
 async function operate({ env = process.env, fetchImpl = fetch, now = Date.now(), logLookup, logFetchImpl } = {}) {

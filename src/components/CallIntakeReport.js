@@ -23,7 +23,7 @@ export default function CallIntakeReport({report,downloadPaths,callId}) {
       <h4>Conversation audit: {({needs_attention:'needs attention',needs_review:'needs review',evidence_incomplete:'evidence incomplete',checks_passed:'recorded checks passed'})[report.audit.status]||'awaiting evidence'}</h4>
       <p>{report.audit.spokenEvents} transcript events · {report.audit.backendExchanges} original tool exchanges. Flags use the recorded evidence; unclear cases need review.</p>
       {(report.audit.findings||[]).some(f=>f.status!=='pass')?<ul>{report.audit.findings.filter(f=>f.status!=='pass').map((f,i)=><li key={`${f.code}-${i}`}><strong>{f.code}</strong> ({f.status}): {f.why}</li>)}</ul>:null}
-      {downloadPaths?<div className="call-audit-downloads"><button type="button" disabled={busy} onClick={()=>download('markdown')}>Download readable audit</button><button type="button" disabled={busy} onClick={()=>download('json')}>Download JSON for word testing</button>{downloadPaths.pdf?<button type="button" disabled={busy} onClick={()=>download('pdf')}>Download 1-page PDF</button>:null}</div>:null}
+      {downloadPaths?<div className="call-audit-downloads"><button type="button" disabled={busy} onClick={()=>download('markdown')}>Download readable audit</button><button type="button" disabled={busy} onClick={()=>download('json')}>Download JSON for word testing</button>{downloadPaths.pdf?<button type="button" disabled={busy} onClick={()=>download('pdf')}>Download call PDF</button>:null}</div>:null}
       {error?<p role="alert">{error}</p>:null}
     </div>:null}
     <p>Generated {time(report.generatedAt)}. {report.updatedAt&&report.updatedAt!==report.generatedAt?`Updated ${time(report.updatedAt)}. `:''}{report.coverage}</p>
@@ -43,6 +43,6 @@ export default function CallIntakeReport({report,downloadPaths,callId}) {
     {report.truncated?<p>This report reached its evidence limit. Some tool events are not included.</p>:null}
     <p>{report.timing} Text acceptance and delivery appear in the checkpoints below.</p>
     <small>Telegram alert: {report.telegram?.state==='queued'?'queued for delivery':report.telegram?.state==='not_configured'?'not configured':'not queued'}. A queued alert is not proof of Telegram delivery.</small>
-    <p><small>1-page PDF: {attachmentState(report.telegram?.pdf)}. Full transcript/record: {attachmentState(report.telegram?.record)}. File acceptance does not prove someone opened it.</small></p>
+    <p><small>Call PDF · {attachmentState(report.telegram?.pdf)}. Full transcript/record: {attachmentState(report.telegram?.record)}. File acceptance does not prove someone opened it.</small></p>
   </section>;
 }

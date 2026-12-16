@@ -51,6 +51,42 @@ function delivery(file,steps,rows){
  }
  return {...legs,telegram:documents};
 }
+// Join an attempt to the independently checked revision in this same audit.
+// A rejected turn has a read of the last decision in database.decision. It is
+// never the decision for this attempt. A missing snapshot stays missing.
+const playbackStates = new Set(['segment','words_complete','interrupted','provider_failed','ambiguous']);
+const sources = new Set(['history','conversation_update','speech_progress','pending_field','mismatch','unchecked']);
+const detailCodes = new Set([
+ 'initial','question_matched','question_mismatch','missing_timing','history_mismatch','event_conflict',
+ 'speech_incomplete','final_pending','connection_check','joined_answer_unproven','turn_limit',
+ 'submission_guard','permission_answer_unclear','permission_speech_missing','permission_stop_missing',
+ 'permission_signal_conflict','permission_verified','detail_fits_pending_field'
+]);
+function receipt(c, step, rejected, before, saved) {
+ const recorded = rejected || c.database?.decision;
+ const field = rejected ? (rejected.expectedField ?? (rejected.revision === null ? 'requestType' : null)) : step.stepBefore;
+ const d = recorded?.diagnostics;
+ const diag = d?.version === 1 && d.expectedField === field ? d : null;
+ const speechAt = iso(diag?.speechAt), stopAt = iso(diag?.stopAt), finalAt = iso(diag?.finalAt);
+ const elapsed = Date.parse(c.responseCapturedAt) - Date.parse(c.receivedAt);
+ const timingKnown = c.requestStartRecorded === true && Number.isFinite(elapsed) && elapsed >= 0;
+ const beforeStep = before?.saveState === 'matching_database_revision_observed' ? before : null;
+ const verified = saved.state === 'verified' || (saved.state === 'not_saved' && saved.revision != null);
+ const playback = playbackStates.has(diag?.playback) ? diag.playback : 'unknown';
+ const complete = speechAt && stopAt && finalAt && diag.speechAt <= diag.stopAt && diag.stopAt <= diag.finalAt;
+ return {
+  version:1, decisionId:c.id, expectedField:Object.hasOwn(tracker.STEPS, field) ? field : null,
+  rule:rejected?.code || step?.rule || null, rulesVersion:step?.rulesVersion || (tracker.supportedRules(rejected?.rulesVersion) ? rejected.rulesVersion : null),
+  beforeRevision:beforeStep?.revision ?? null, afterRevision:verified ? saved.revision : null,
+  beforeEvidence:beforeStep?.evidence || null, afterEvidence:verified ? (step || beforeStep)?.evidence || null : null,
+  changedFields:saved.changes.map(change=>change.field),
+  questionSource:sources.has(diag?.questionSource) ? diag.questionSource : step?.questionEvidence || 'unknown',
+  reason:detailCodes.has(diag?.reason) ? diag.reason : 'unavailable',
+  playback:playback === 'words_complete' && !complete ? 'ambiguous' : playback, audioVerified:false,
+  timing:{pendingAt:iso(diag?.pendingAt),speechAt,stopAt,finalAt,historyAt:iso(diag?.historyAt),
+   requestAt:timingKnown ? c.receivedAt : null,processingMs:timingKnown ? elapsed : null}
+ };
+}
 function project(file={}){
  const empty={version:1,status:file.valuesExpired?'expired':'not_recorded',turns:[],coverage:{completeForRetainedEvidence:false,unlinkedAnswers:0,truncated:Boolean(file.truncated)},
   limitations:['Agent and caller words come from provider transcripts, not independently reviewed audio.','Save times are observations, not database commit timestamps.','Provider acceptance is separate from delivery and reading.']};
@@ -63,9 +99,11 @@ function project(file={}){
   const history=(c.inputHistory||[]).map(id=>frames.get(id)).filter(e=>e?.kind==='speech');
   const answer=history.findLast(e=>e.role==='user'),i=history.lastIndexOf(answer),question=history.slice(0,i).findLast(e=>e.role==='assistant');
   const s=accepted.get(c.id),r=rejection(c),key=identity(answer);if(key)linked.add(key);
-  const anchor=r&&[...accepted.values()].find(s=>s.revision===r.revision),anchorCapture=anchor&&(file.captures||[]).find(c=>c.id===anchor.evidence);
+  const priorRevision=r?r.revision:s?s.revision-1:null;
+  const anchor=t.steps.find(step=>step.revision===priorRevision),anchorCapture=anchor&&(file.captures||[]).find(c=>c.id===anchor.evidence);
   const safeDb=r&&anchor&&c.database?.revision===r.revision&&c.database.source==='RuntimeStore controlled intake read'
-    &&equal(c.database.fields,anchorCapture?.database.fields);
+    &&equal(c.database.fields,anchorCapture?.database.fields)
+    &&c.database.controlState?.callbackNumberConfirmed===anchorCapture.database.controlState?.callbackNumberConfirmed;
   const clarification = r?.httpStatus===200 && r.code==='controlled_final_transcript_pending' && typeof r.recoveryText==='string' && r.recoveryText.length>0;
   const connectionCheck = clarification && r.recoveryKind==='connection_check';
   const decision=s?{status:s.outcome==='stopped'?'stopped':s.outcome==='stayed'?'stayed':'accepted',rule:s.rule,why:s.why,...(s.questionEvidence?{questionEvidence:s.questionEvidence}:{}),evidence:c.id,at:s.decisionRecordedAt}
@@ -89,6 +127,7 @@ function project(file={}){
   const next={step:s?.to||null,question:nextText,state:clarification?'clarification_returned':guardedHelp?'guarded_help_returned':recovering?'recovery_question_returned':r?'blocked':nextSpeech?'transcript_observed':nextText&&differentSpeech?'different_transcript':nextText?'planned_not_observed':'unknown',
    explanation:clarification?'The backend returned a prompt to continue. Audible playback is unverified.':guardedHelp?'A help message was returned without ending the call or retrying a submission; speech is not proven.':recovering?'The assistant was asked to repeat the question. The reply was not saved. Playback is unverified.':r?'No next reply was returned by this rejected attempt.':nextSpeech?'The next line appears in the provider transcript.':differentSpeech?'The next agent transcript differs from the planned line.':nextText?'The backend selected this line; later speech is not proven.':'Next-step evidence is missing.',speech:words(nextSpeech||differentSpeech)};
   turns.push({id:c.id,question:words(question),answer:words(answer),decision,saved,next,
+   ...(r||s?{receipt:receipt(c,s,r,anchor,saved)}:{}),
    expected:r?{field:r.expectedField,question:full(r.expectedQuestion),revision:r.revision,source:r.expectedQuestionSource}:null,
    receivedAt:c.receivedAt,respondedAt:c.responseCapturedAt,backendRelease:c.backendRelease||null,
    order:Number.isFinite(time(answer))?time(answer):Date.parse(c.receivedAt||'')});

@@ -34,14 +34,14 @@ test('a missing decision, mismatched input, stale revision or changed database v
 test('legacy transcripts and an unknown rule never receive a reconstructed explanation',()=>{
  const old=structuredClone(file);for(const c of old.captures)if(c.database)delete c.database.decision;
  assert.equal(tracker.project(old).status,'not_recorded');assert.equal(tracker.project(old).steps.length,0);
- assert.match(pdf.renderPdf(old).toString('latin1'),/no decisions were guessed/);
+ assert.match(pdf.renderPdf(old).toString('latin1'),/Missing decision. Save unknown/);
  const f=structuredClone(file);f.captures[0].database.decision.rule='invented_reason';
  assert.equal(tracker.project(f).steps[0].why,'The reason was not recorded.');
  assert.ok(audit.reviewAudit(f).findings.some(f=>f.code==='DECISION_TRACKING_UNVERIFIED'));
 });
 test('the sample is one readable page with excerpts and a companion record containing every retained step',()=>{
  const b=bytes.toString('latin1');assert.equal((b.match(/\/Type \/Page\b/g)||[]).length,1);
- for(const s of ['EXAMPLE ONLY','CONNECTED TIMELINE','WAITED','SAVED','Asked:','Answer:','Saved:','Why:','Next:','WHAT WE KNOW AND WHAT IS MISSING'])assert.ok(b.includes(s),s);
+ for(const s of ['EXAMPLE ONLY','Live checks: 11','Asked for the same detail','Saved City: Welland', 'Last question in the live record','Yes, you may.', 'Confirmed permission for both texts', 'What My AI PA knew', 'Audio was not reviewed'])assert.ok(b.includes(s),s);
  assert.doesNotMatch(b,/callbackNumber|preferredStartDate|nextField/);
  const record=fs.readFileSync(path.join(folder,'full-record.txt'),'utf8');assert.match(record,/Step-by-step decision tracker/);
  assert.match(record,/callback_assent_accepted/);assert.match(record,/Yes, you may/);

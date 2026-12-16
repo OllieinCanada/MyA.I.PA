@@ -1,6 +1,16 @@
 'use strict';
 // Anonymous evidence only. No caller words, recipients, provider IDs or credentials.
 const {enrichNotificationEvidence}=require('./callNotificationEvidence');
+const validPageCount = count => Number.isInteger(count) && count >= 1 && count <= 3;
+
+// The local writer emits a flat page tree. Match object lines only, since a
+// caller's quoted words can also contain PDF keywords inside a text command.
+function renderedPageCount(buffer) {
+ const pdf = buffer.toString('latin1');
+ const count = Number(/^<< \/Type \/Pages\b[^\r\n]*?\/Count (\d+)(?=\s|>)/m.exec(pdf)?.[1]);
+ const leaves = pdf.match(/^<< \/Type \/Page\b/gm)?.length;
+ return validPageCount(count) && leaves === count ? count : null;
+}
 const enums={intakeState:['ready','incomplete','unknown'],callbackAnswer:['confirmed','unconfirmed','unknown'],
  ownerText:['delivered','failed','accepted','not_submitted','unconfirmed','disabled','needs_number','unknown'],
  callerText:['delivered','failed','accepted','not_submitted','unconfirmed','disabled','needs_number','unknown'],
@@ -32,4 +42,4 @@ async function inspect(tx,row){
  if(!call)return project(null);
  return project((await enrichNotificationEvidence(tx,[call]))[0]);
 }
-module.exports={safeProjection,project,inspect};
+module.exports={safeProjection,project,inspect,validPageCount,renderedPageCount};
