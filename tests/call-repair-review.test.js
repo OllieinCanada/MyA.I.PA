@@ -99,3 +99,34 @@ test('startup reports a fixed readiness label without disclosing a credential',(
  assert.equal(reviewer.configuration({...env,OPENAI_API_KEY:'   '}),'missing_key');
  assert.equal(reviewer.configuration(env),'configured');
 });
+
+test('self-hosted review queues only allowlisted findings and concurrent workers claim once',async()=>{
+ const prisma=db(),review=inspect([mismatch]);
+ const local={CALL_REPAIR_AI_ENABLED:'true',CALL_REPAIR_AI_BACKEND:'self_hosted'};
+ assert.equal(reviewer.configuration(local),'self_hosted_queue');
+ await reviewer.queueLocal(prisma,7,{...review,signals:['caller data']},local);
+ assert.equal(prisma.store.size,0);
+ await reviewer.queueLocal(prisma,7,review,local);
+ await reviewer.queueLocal(prisma,7,review,local);
+ await reviewer.start(prisma,7,review,{env:local,fetchImpl:()=>assert.fail('used hosted model')});
+ assert.equal(prisma.store.size,1);
+ prisma.runtimeStore.findFirst=async()=>[...prisma.store.values()].find(row=>row.data.state==='queued');
+ prisma.runtimeStore.updateMany=async({where,data})=>{
+  const item=prisma.store.get(where.key);
+  if(JSON.stringify(item?.data)!==JSON.stringify(where.data.equals))return {count:0};
+  prisma.store.set(where.key,{key:where.key,...data});
+  return {count:1};
+ };
+ let requests=0;
+ const fetchImpl=async(url,request)=>{
+  requests++;
+  assert.equal(url,'http://127.0.0.1:48164/v1/chat/completions');
+  assert.equal(request.headers.Authorization,undefined);
+  assert.doesNotMatch(request.body,/businessId|"day":/);
+  return {ok:true,json:async()=>({choices:[{message:{content:JSON.stringify(draft)}}]})};
+ };
+ await Promise.all([1,2].map(()=>reviewer.processLocalDraft(prisma,{fetchImpl})));
+ assert.equal(requests,1);
+ assert.deepEqual((await reviewer.read(prisma,call(review)))[0].aiDraft,draft);
+ assert.equal(await reviewer.processLocalDraft(prisma,{fetchImpl}),false);
+});

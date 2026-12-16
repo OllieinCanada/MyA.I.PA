@@ -182,6 +182,7 @@ async function queueReportAlert({prisma,callId,businessId,adminUrl,configured,fa
    }
   }
   if(review){
+   await repair.queueLocal(tx,businessId,review);
    if(receiptHash)telegram.pdfReceipts[receiptHash].repairReview=review;
    else telegram.repairReview=review;
   }

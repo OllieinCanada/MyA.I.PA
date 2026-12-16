@@ -1,0 +1,15 @@
+# Apply as a separate Blueprint when provisioning the dedicated review worker.
+services:
+  - type: worker
+    name: myaipa-call-review-worker
+    runtime: docker
+    region: ohio
+    plan: standard
+    branch: main
+    dockerfilePath: ./scripts/render-call-review-worker.Dockerfile
+    autoDeployTrigger: "off"
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: myaipa-postgres
+          property: connectionString
