@@ -10,6 +10,7 @@ const replacement = original.replace('YES(text)', "require('./callbackSpokenNumb
 
 const runtimePath = 'server/controlledCallRuntime.js';
 const pinFiles = ['scripts/combined-pilot-repair-provenance.json', 'scripts/restored-http-pins.json'];
+const callbackBranch = "} else if (field === 'callbackNumber') {\n        ";
 
 function updatedPin(contents, before, after) {
   const hash = value => createHash('sha256').update(value).digest('hex');
@@ -22,13 +23,19 @@ function updatedPin(contents, before, after) {
   return contents.replace(from, '"'+runtimePath+'": "'+hash(after)+'"');
 }
 
+function repairStatus(source) {
+  const parts = source.split(callbackBranch);
+  assert.equal(parts.length, 2, 'The callback branch could not be located uniquely');
+  if (parts[1].startsWith(replacement)) return 'repaired';
+  assert.ok(parts[1].startsWith(original), 'The expected callback branch changed');
+  return 'baseline';
+}
+
 function prepare(directory) {
   const runtime = path.join(directory, runtimePath);
   const source = fs.readFileSync(runtime, 'utf8');
-  const callback = "} else if (field === 'callbackNumber') {\n        ";
-  const before = callback + original;
-  assert.equal(source.split(before).length, 2, 'The expected callback branch changed or was already repaired');
-  const revised = source.replace(before, callback + replacement);
+  assert.equal(repairStatus(source), 'baseline', 'The callback branch was already repaired');
+  const revised = source.replace(callbackBranch + original, callbackBranch + replacement);
   const changes = pinFiles.map(name => [path.join(directory, name), name])
     .map(([file]) => [file, updatedPin(fs.readFileSync(file, 'utf8'), source, revised)]);
   fs.writeFileSync(runtime, revised);
@@ -36,7 +43,12 @@ function prepare(directory) {
 }
 
 if (require.main === module) {
-  assert.equal(process.argv.length, 3, 'Supply the isolated candidate checkout');
-  prepare(process.argv[2]);
+  const args = process.argv.slice(2);
+  if (args.length === 2 && args[0] === '--status') {
+    console.log(repairStatus(fs.readFileSync(path.join(args[1], runtimePath), 'utf8')));
+  } else {
+    assert.equal(args.length, 1, 'Supply the isolated candidate checkout');
+    prepare(args[0]);
+  }
 }
 module.exports = {prepare, updatedPin, pinFiles, runtimePath};

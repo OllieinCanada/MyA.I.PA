@@ -5,6 +5,7 @@ on:
       - '.github/workflows/self-hosted-call-review.yml'
       - '.github/workflows/callback-replay-repair.yml'
       - 'server/callbackSpokenNumber.js'
+      - 'server/controlledCallRuntime.js'
       - 'scripts/prepare-callback-repair-candidate.js'
       - 'render.call-review-worker.yaml'
       - 'scripts/*call-review*'
@@ -30,6 +31,12 @@ jobs:
       - name: Reproduce the failure and verify the generated candidate
         run: |
           verifier="$PWD/scripts/verify-call-repair-replay.js"
+          node -e "require('./scripts/run-restored-http-ci').verifyPins()"
+          status="$(node scripts/prepare-callback-repair-candidate.js --status "$PWD")"
+          if [ "$status" = repaired ]; then
+            node "$verifier" --replay candidate "$PWD"
+            exit
+          fi
           node "$verifier" --replay baseline "$PWD"
           if node "$verifier" --replay candidate "$PWD"; then
             echo 'The unchanged baseline unexpectedly passed the candidate replay.' >&2
