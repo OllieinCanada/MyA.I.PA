@@ -1,0 +1,41 @@
+name: Replay-verified callback repair
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: callback-replay-repair
+  cancel-in-progress: false
+
+jobs:
+  replay:
+    if: github.repository == 'OllieinCanada/MyA.I.PA' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+      - name: Install project dependencies and the pinned replay image
+        run: |
+          npm ci --include=dev --legacy-peer-deps --ignore-scripts
+          docker pull node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
+      - name: Prepare the supported callback candidate
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/callback-candidate" HEAD
+          printf '%s\n' '/node_modules' >> "$(git rev-parse --git-path info/exclude)"
+          ln -s "$PWD/node_modules" "$RUNNER_TEMP/callback-candidate/node_modules"
+          node scripts/prepare-callback-repair-candidate.js "$RUNNER_TEMP/callback-candidate"
+          candidate_time=$(git log -1 --format=%cI)
+          export GIT_AUTHOR_DATE="$candidate_time" GIT_COMMITTER_DATE="$candidate_time"
+          git -C "$RUNNER_TEMP/callback-candidate" add server/controlledCallRuntime.js scripts/combined-pilot-repair-provenance.json scripts/restored-http-pins.json
+          git -C "$RUNNER_TEMP/callback-candidate" -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "Confirm a matching spoken callback number"
+      - name: Verify the replay and publish the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/publish-verified-call-repair.js "$PWD" "$RUNNER_TEMP/callback-candidate"

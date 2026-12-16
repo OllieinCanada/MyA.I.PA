@@ -1,0 +1,46 @@
+name: Self-hosted call review worker
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/self-hosted-call-review.yml'
+      - '.github/workflows/callback-replay-repair.yml'
+      - 'server/callbackSpokenNumber.js'
+      - 'scripts/prepare-callback-repair-candidate.js'
+      - 'render.call-review-worker.yaml'
+      - 'scripts/*call-review*'
+      - 'scripts/call-review-runtime/**'
+      - 'scripts/*verified-call-repair*'
+      - 'scripts/*call-repair-replay*'
+      - 'server/callRepairReview.js'
+      - 'server/postCallIntakeReport.js'
+      - 'tests/call-repair-*.test.js'
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+      - name: Test queue and publication decisions
+        run: node --test tests/call-repair-review.test.js tests/call-repair-publication.test.js tests/postcall-intake-report.test.js tests/postcall-report-ingestion.test.js
+      - name: Reproduce the failure and verify the generated candidate
+        run: |
+          verifier="$PWD/scripts/verify-call-repair-replay.js"
+          node "$verifier" --replay baseline "$PWD"
+          if node "$verifier" --replay candidate "$PWD"; then
+            echo 'The unchanged baseline unexpectedly passed the candidate replay.' >&2
+            exit 1
+          fi
+          git worktree add --detach "$RUNNER_TEMP/replay-fixture" HEAD
+          node scripts/prepare-callback-repair-candidate.js "$RUNNER_TEMP/replay-fixture"
+          node "$verifier" --replay candidate "$RUNNER_TEMP/replay-fixture"
+          cd "$RUNNER_TEMP/replay-fixture"
+          node -e "require('./scripts/run-restored-http-ci').verifyPins()"
+      - name: Build the standalone Render worker
+        run: docker build -f scripts/render-call-review-worker.Dockerfile -t call-review-worker-test .
+      - name: Verify the worker against synthetic Postgres and its bundled model
+        run: bash scripts/smoke-self-hosted-call-review.sh call-review-worker-test

@@ -143,7 +143,7 @@ async function queueReportAlert({prisma,callId,businessId,adminUrl,configured,fa
  if(!configured)return {state:'not_configured'};
  let review;
  const alert=await prisma.$transaction(async tx=>{
-  const call=await tx.call.findFirst({where:{id:callId,businessId,externalProvider:'vapi'}});
+  const call=await tx.call.findFirst({where:{id:callId,businessId,externalProvider:'vapi'},include:{caller:{select:{phone:true}}}});
   if(!call?.toolCallSummary?.intakeReport)return {state:'unavailable'};
   const marker=call.toolCallSummary.intakeReport.telegram||{},pendingIds=[];
   const receiptHash=failureReceipt?pdfTelegram.receiptHash(failureReceipt.MessageSid):'';
@@ -155,7 +155,7 @@ async function queueReportAlert({prisma,callId,businessId,adminUrl,configured,fa
   if(receiptHash&&!needsPdf)return marker;
   // Review the same structured evidence that drives PDF selection. A greeting
   // without a caller turn may never produce a PDF and still needs investigation.
-  try{review=repair.inspect(record,{receipt:Boolean(receiptHash)});}catch{review=null;}
+  try{review=repair.inspect(record,{receipt:Boolean(receiptHash),callerNumber:call.caller?.phone});}catch{review=null;}
   const notice=telegramNotice(call,adminUrl);
   if(review)notice.text+='\nAutomatic review available in the admin audit download.';
   if(!marker.state){const queued=await enqueueTelegramMessageDb(tx,notice);
@@ -182,6 +182,7 @@ async function queueReportAlert({prisma,callId,businessId,adminUrl,configured,fa
    }
   }
   if(review){
+   await repair.queueLocal(tx,businessId,review);
    if(receiptHash)telegram.pdfReceipts[receiptHash].repairReview=review;
    else telegram.repairReview=review;
   }
