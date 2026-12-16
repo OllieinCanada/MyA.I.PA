@@ -278,7 +278,14 @@ function safetyPrompt(f) {
 }
 
 function matchesPending(spoken, pending) {
-  return promptMatches(spoken, pending.text) || promptMatches(spoken, retryQuestion(pending));
+  const retry = retryQuestion(pending);
+  if (promptMatches(spoken, pending.text) || promptMatches(spoken, retry)) return true;
+  // Call 333 lost only the opening "Is". Keep the entire safety clause
+  // and its meaning, including whether it asks about a current concern.
+  if (pending.field !== 'safetyConcern' || retry !== Q.safetyConcern) return false;
+  const clipped = retry.slice('Is '.length);
+  return promptMatches(spoken, clipped)
+    || promptMatches(spoken, pending.text.slice(0, -retry.length) + clipped);
 }
 
 function freshNameTurn(broker, row, h, finalAt) {

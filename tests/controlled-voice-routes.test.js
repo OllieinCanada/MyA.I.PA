@@ -68,6 +68,31 @@ test('HTTP Call309 regression retains cosmetic transcript differences and advanc
     assert.equal(f.posts.length,0);
   } finally {f.server.closeAllConnections(); await new Promise(resolve=>f.server.close(resolve));}
 });
+test('333: the missing opening word of the safety question does not block intake or bypass consent', async () => {
+  const f = await serverFixture();
+  const reply = async (answer, options) => {
+    const response = await f.request({...await f.prepare(answer, options), stream:false});
+    assert.equal(response.status, 200);
+    return (await response.json()).choices[0].message.content;
+  };
+  try {
+    await reply(installation[0]);
+    const next = await reply('No.', {questionTransform: () =>
+      'Got it. A ceiling fan installation. There an electrical safety concern right now?'});
+    assert.match(next, /What is your name/);
+    for (const answer of installation.slice(2)) await reply(answer);
+    const row = f.stub.rows.get(runtime.keyFor(f.call.id)).data;
+    assert.equal(row.fields.safetyConcern, 'none');
+    assert.equal(row.fields.name, 'Synthetic Caller');
+    assert.equal(f.posts.length, 0);
+    await reply('Yes, you may.');
+    assert.equal(f.posts.filter(post => post.To === f.call.customer.number).length, 1);
+  } finally {
+    f.server.closeAllConnections();
+    await new Promise(resolve => f.server.close(resolve));
+  }
+});
+
 test('fresh signup configuration enrolls the controller while preserving voice and private routing', () => {
   const {buildExpectedSignupAssistantConfig} = require('../server/signupAssistantVerification');
   const {newSignupAutomaticPatch} = require('../server/newSignupAutomaticNotifications');
