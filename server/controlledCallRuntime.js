@@ -474,7 +474,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
         if (YES(text)) { row.pricingDone = true; row.fields.pricingDiscussed = true; decisionRule = 'pricing_accepted'; }
         else if (NO(text)) close('I understand. I will stop here without submitting a request. Goodbye.', 'pricing_declined');
       } else if (field === 'callbackNumber') {
-        if (YES(text) || /^(?:of course|course|(?:you can |please )?use this number)[.!\s]*$/i.test(text)) {row.callbackConfirmed = true; decisionRule = 'callback_assent_accepted';}
+        if (require('./callbackSpokenNumber').confirmsSpokenCallbackNumber(text, call.customer.number) || YES(text) || /^(?:of course|course|(?:you can |please )?use this number)[.!\s]*$/i.test(text)) {row.callbackConfirmed = true; decisionRule = 'callback_assent_accepted';}
         else if (NO(text)) close('I cannot confirm a callback on this number. Please contact the business directly. No texts have been sent. Goodbye.', 'callback_declined');
       } else if (field === 'safetyConcern' && SAFETY_NO(text)) {row.fields.safetyConcern = 'none'; decisionRule = 'safety_answer_accepted';}
       else if (field === 'additions') {
