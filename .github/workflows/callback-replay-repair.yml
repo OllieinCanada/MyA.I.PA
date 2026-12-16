@@ -19,11 +19,21 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24.22.3'
+      - name: Check whether the callback repair is already present
+        id: callback
+        run: |
+          status="$(node scripts/prepare-callback-repair-candidate.js --status "$PWD")"
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          if [ "$status" = repaired ]; then
+            node scripts/verify-call-repair-replay.js --replay candidate "$PWD"
+          fi
       - name: Install project dependencies and the pinned replay image
+        if: steps.callback.outputs.status == 'baseline'
         run: |
           npm ci --include=dev --legacy-peer-deps --ignore-scripts
           docker pull node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
       - name: Prepare the supported callback candidate
+        if: steps.callback.outputs.status == 'baseline'
         run: |
           git worktree add --detach "$RUNNER_TEMP/callback-candidate" HEAD
           printf '%s\n' '/node_modules' >> "$(git rev-parse --git-path info/exclude)"
@@ -36,6 +46,7 @@ jobs:
             -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             commit -m "Confirm a matching spoken callback number"
       - name: Verify the replay and publish the draft
+        if: steps.callback.outputs.status == 'baseline'
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/publish-verified-call-repair.js "$PWD" "$RUNNER_TEMP/callback-candidate"
