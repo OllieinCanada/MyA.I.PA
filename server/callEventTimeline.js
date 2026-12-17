@@ -65,7 +65,7 @@ const detailCodes = new Set([
   'permission_hazard', 'permission_other_reply', 'permission_turn_changed',
   'permission_interrupted', 'permission_provider_failed', 'permission_assistant_bounds',
   'permission_caller_bounds', 'permission_turn_timing', 'permission_turn_history',
-  'permission_segment_invalid', 'permission_answer_count', 'permission_late_stop','permission_verified','detail_fits_pending_field'
+  'permission_segment_invalid', 'permission_answer_count', 'permission_late_stop','permission_verified','details_verified','exchange_reconciled','detail_fits_pending_field'
 ]);
 function receipt(c, step, rejected, before, saved) {
  const recorded = rejected || c.database?.decision;
@@ -143,6 +143,28 @@ function project(file={}){
   turns.push({id:'unlinked-'+e.id,question:words(speech.slice(0,i).findLast(q=>q.role==='assistant')),answer:words(e),
    decision:{status:'unknown',rule:null,why:'This answer is in the final transcript, but its backend decision was not captured.'},
    saved:{state:'unknown',changes:[],summary:'No save is assumed for this answer.'},next:{state:'unknown',explanation:'Next step not linked to a backend decision.'},order:time(e)});
+ }
+ // Group backend checks before the transcript sort. A provider can send
+ // multiple requests for one utterance. Never infer audible repetition.
+ const previous = new Map();
+ for (const turn of turns) {
+   const info = turn.receipt, field = info?.expectedField;
+   if (!field) continue;
+   const prior = previous.get(field);
+   previous.set(field, turn);
+   if (!prior) continue;
+   const start = Date.parse(info.timing.requestAt), end = Date.parse(prior.respondedAt);
+   const overlap = Number.isFinite(start) && Number.isFinite(end) &&
+     start >= Date.parse(prior.receipt.timing.requestAt) && start < end;
+   const why = overlap ? 'overlap'
+     : ['caller_correction_saved','correction_clarification','work_correction_saved'].includes(prior.decision.rule) ? 'correction'
+     : prior.decision.rule === 'controlled_final_transcript_pending' ? 'waiting_for_final'
+     : prior.decision.rule === 'controlled_answer_question_mismatch' ? 'question_mismatch'
+     : prior.receipt.playback === 'interrupted' ? 'interruption'
+     : ['clarification_requested','explanation_requested','bounded_clarification'].includes(prior.decision.rule) ? 'clarification'
+     : 'unclassified';
+   info.repeat = {previous:prior.id, attempt:(prior.receipt.repeat?.attempt || 1)+1, why,
+     overlapMs:overlap ? end-start : null};
  }
  turns.sort((a,b)=>(Number.isFinite(a.order)?a.order:Infinity)-(Number.isFinite(b.order)?b.order:Infinity));
  const unlinkedAnswers=turns.filter(t=>t.decision.status==='unknown').length;

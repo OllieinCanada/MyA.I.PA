@@ -7,7 +7,7 @@ const hash=x=>createHash('sha256').update(JSON.stringify(canonical(x))).digest('
 const STEPS=Object.freeze({requestType:'Understand the job',jobDetails:'Clarify the job',safetyConcern:'Check safety',
  pricingApproval:'Explain prices',name:'Get caller name',streetAddress:'Get work address',city:'Get work city',
  callbackNumber:'Confirm callback number',preferredStartDate:'Get work-start time',bestCallbackTime:'Get callback time',
- additions:'Check for extra details',additionText:'Collect extra details',message:'Take a message',permission:'Ask permission for both texts',
+ additions:'Check for extra details',additionText:'Collect extra details',message:'Take a message',recap:'Check details',permission:'Ask permission for both texts',
  handoffChoice:'Offer to take a message', recoveryChoice:'Offer help or stop',submission:'Submit the request',closed:'End the call'});
 const FIELDS=Object.freeze({requestType:'Job type',jobDetails:'Work',name:'Name',streetAddress:'Address',city:'City',
  preferredStartDate:'Work start',bestCallbackTime:'Callback time',safetyConcern:'Safety answer',pricingDiscussed:'Prices discussed',
@@ -39,13 +39,15 @@ const RULES=Object.freeze({callback_assent_accepted:'The caller agreed to use th
  clarification_limit:'The system could not confirm the required answer and stopped at its clarification limit; no request was submitted.',
  permission_completion_unproven:'A complete permission question and clear answer were not proven.',
  permission_unconfirmed:'Permission was still unproven after clarification, so submission stopped.',
+ details_confirmed:'The caller confirmed the readback. Permission for texting is still required.',
+ preference_unavailable:'The timing preference remained unclear and was left unspecified.',
  fresh_permission:'The complete current permission question and clear answer were verified.',
  safety_stop:'The caller reported a hazard, so safety came first.',recording_objection:'The caller objected to recording, so the call stopped.',
  caller_cancelled:'The caller asked to stop.',text_permission_declined:'The caller declined the texts.',pricing_declined:'The caller declined to continue after pricing.',
  callback_declined:'This number was not approved for a callback.',next_missing_fact:'The controller selected the next missing detail.'});
 const clean=x=>String(x??'').replace(/[\r\n\t]/g,' ').replace(/\s+/g,' ').trim().slice(0,180);
 // Keep old audits readable when the decision policy changes.
-const supportedRules = value => ['controlled-intake-v1','controlled-intake-v2','controlled-intake-v3','controlled-intake-v4'].includes(value);
+const supportedRules = value => ['controlled-intake-v1','controlled-intake-v2','controlled-intake-v3','controlled-intake-v4','controlled-intake-v5'].includes(value);
 function project(file){
  const versions={agentPlaybooks:[...new Set((file.policyReferences||[]).map(p=>p.agentVersion).filter(v=>typeof v==='string'&&/^[a-zA-Z0-9_:-]{1,100}$/.test(v)))],
   agentPromptHashes:[...new Set((file.policyReferences||[]).map(p=>p.hash).filter(v=>/^[a-f0-9]{64}$/.test(v||'')))],
@@ -69,7 +71,7 @@ function project(file){
    .map(x=>({...x,value:typeof x.value==='string'?clean(x.value):x.value}));
   const completeSave=saved.length===d.changedFields.length;
   const backendRelease=/^[a-f0-9]{40}$/.test(d.backendRelease||'')?d.backendRelease:null;
-  const proof=d.questionEvidence==='conversation_update'?'A timed transcript confirmed the clipped question. '
+  const proof=d.diagnostics?.reason==='exchange_reconciled'?'A complete timed exchange replaced a partial request. ':d.questionEvidence==='conversation_update'?'A timed transcript confirmed the clipped question. '
    :d.questionEvidence==='speech_turn'?'Speech events matched the question to this reply. '
    :d.questionEvidence==='speech_progress'?'Speech progress confirmed the clipped question. ':'';
   steps.push({revision:d.revision,evidence:c.id,...(proof?{questionEvidence:d.questionEvidence}:{}),input:clean(input),inputTruncated:input.trim().length>180,stepBefore:d.stepBefore,stepAfter:d.stepAfter,

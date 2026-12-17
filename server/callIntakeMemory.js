@@ -38,6 +38,10 @@ function projectMemory(file) {
     : submitted ? state.owner?.submitted === 1 && state.customer?.submitted === 1 ? 'COMPLETED' : 'unknown'
     : stopped || ending ? 'INCOMPLETE' : 'unknown';
   const pending = stopped || submitted ? null : last.stepAfter;
+  // Only fields in the saved, confirmed readback count. A later correction
+  // or an incomplete audit breaks the link to the previous confirmation.
+  const readback = completeHistory && (last.rule === 'details_confirmed' ? last :
+    submitted && steps.at(-2)?.rule === 'details_confirmed' ? steps.at(-2) : null);
   const fields = Object.entries(labels).map(([key,label]) => {
     const field = {key,label,...(outstanding.has(key) ? {unresolved:true} : {})};
     const value = data[key];
@@ -52,7 +56,9 @@ function projectMemory(file) {
     if (last.rule === 'detail_declined' && last.stepBefore === key) return {...field,state:'declined'};
     if (outstanding.has(key)) return {...field,state:'unconfirmed'};
     if (typeof value === 'string' && value && value !== 'Not provided') {
-      const explicit = key === 'safetyConcern' && ['safety_stop','safety_answer_accepted'].includes(changed?.rule)
+      const explicit = readback && ['name','streetAddress','city','preferredStartDate','bestCallbackTime'].includes(key)
+        && file.captures.find(c => c.id === readback.evidence)?.database?.fields?.[key] === value
+        || key === 'safetyConcern' && ['safety_stop','safety_answer_accepted'].includes(changed?.rule)
         || key === 'name' && changed?.rule === 'name_readback_confirmed';
       return {...field,value,state:explicit ? 'confirmed' : 'unconfirmed', revision:changed?.revision ?? null};
     }

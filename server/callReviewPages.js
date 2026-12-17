@@ -14,7 +14,7 @@ const topics = {
   requestType: 'Job', jobDetails: 'Work details', safetyConcern: 'Safety', name: 'Name',
   streetAddress: 'Address', city: 'City', callbackNumber: 'Callback', pricingApproval: 'Price',
   preferredStartDate: 'Start date', bestCallbackTime: 'Call time', additions: 'Anything else',
-  additionText: 'Extra details', permission: 'Text consent', message: 'Message',
+  additionText: 'Extra details', recap: 'Details', permission: 'Text consent', message: 'Message',
   handoffChoice: 'Message offer', recoveryChoice: 'Try again', submission: 'Send request', closed: 'Finish'
 };
 
@@ -73,6 +73,9 @@ function explain(turn) {
   if (!decision.rule && saved.state === 'verified') return 'Save checked. Decision rule missing.';
   if (decision.rule === 'name_from_context') return 'The reply fit the open name question.';
   if (decision.rule === 'context_recovered') return 'Matched the reply to the open question.';
+  if (decision.rule === 'details_confirmed') return 'Details confirmed. Texts still need consent.';
+  if (decision.rule === 'fresh_permission') return 'Confirmed permission for both texts.';
+  if (turn.receipt?.reason === 'exchange_reconciled') return 'Full reply matched. Counted once.';
   if (decision.questionEvidence) return 'Clipped transcript. Other evidence matched.';
   switch (decision.rule) {
     case 'controlled_answer_question_mismatch': return 'Question did not match. Answer held back.';
@@ -89,7 +92,7 @@ function explain(turn) {
     case 'name_readback_confirmed': return 'Caller confirmed the name.';
     case 'name_readback_retry': return 'Name still unclear. Asked again.';
     case 'permission_completion_unproven': return 'Could not confirm permission. Ask again.';
-    case 'fresh_permission': return 'Confirmed permission for both texts.';
+    case 'preference_unavailable': return 'Timing left open. Moved on.';
     case 'no_additions': return 'Nothing else to add. Ask before texting.';
     case 'callback_assent_accepted': return 'Confirmed this number for a call back.';
     case 'work_intent_identified': return 'Saved the kind of work requested.';
@@ -328,7 +331,8 @@ function table(p, rows, top, spacing, numbered) {
     if (i % 2) box(36, y - Math.floor((spacing - 6) / 2), 540, spacing, pale);
     const attention = row.turn.decision.status !== 'accepted';
     line(numbered ? String(row.number) : row.time, 42, y, 35, 10, false, muted);
-    line(row.topic, 79, y, 82, 10, true, attention ? amber : teal);
+    const repeat = row.turn.receipt?.repeat;
+    line(row.topic + (repeat ? ' #' + repeat.attempt : ''), 79, y, 82, 10, true, attention ? amber : teal);
     cell(row.turn.answer?.text || 'Missing', 164, y, 154, 10.5, spacing);
     cell(row.outcome, 325, y, 246, 10, spacing);
   }
@@ -470,8 +474,20 @@ function render(file, timeline, brief, clean, audience) {
         'Times show when checks arrived or words were recorded. Audio was not reviewed.', 36, 94, 540, 10, false, muted);
       const warning = extra.length ? 'Transcript rows may repeat earlier answers. No save is assumed for these rows.' :
         'Only recorded decisions are shown. The full record includes the original words.';
-      line(warning, 36, 80, 540, 10, false, muted);
+      if (!checks.some(r => r.turn.receipt?.repeat)) line(warning, 36, 80, 540, 10, false, muted);
       if (brief.score) line('Guardrails   /   ' + brief.score, 36, 66, 540, 10, true);
+    }
+    if (!index) {
+      const repeats = checks.map(r => r.turn.receipt?.repeat).filter(Boolean);
+      if (repeats.length) {
+        const labels = {overlap:'overlap', correction:'after edit', waiting_for_final:'final pending',
+          question_mismatch:'mismatch', interruption:'interruption', clarification:'clarification', unclassified:'unclear'};
+        const counts = Object.entries(labels).map(([key,label]) => {
+          const count = repeats.filter(r => r.why === key).length;
+          return count ? count + ' ' + label : '';
+        }).filter(Boolean);
+        line('Repeat checks (not audio)   /   ' + counts.join('   /   '), 36, 80, 540, 10, true, teal);
+      }
     }
     if (rows.length < all.length && index === chunks.length - 1) {
       line((all.length - rows.length) + ' rows left out', 440, 45, 136, 10, true, amber);

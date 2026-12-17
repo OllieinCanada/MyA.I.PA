@@ -125,3 +125,22 @@ test('the PDF distinguishes a connection check from a rejected answer', () => {
   assert.match(body, /The caller checked the connection/);
   assert.doesNotMatch(body, /Blocked reply|Blocked checks by step/);
 });
+
+test('339 HTTP replay links a merged reply, corrected recap, independent consent and two stub legs on one page', () => {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(),'voice339-'));
+  try {
+    const run = spawnSync(process.execPath,['scripts/replay-controlled-voice.js','--scenario=call-339','--out='+out],
+      {cwd:path.resolve(__dirname,'..'),env:{PATH:process.env.PATH,NODE_ENV:'test'},encoding:'utf8',timeout:20000});
+    assert.equal(run.status,0,run.stderr);
+    const meta = JSON.parse(run.stdout);
+    const {audit} = JSON.parse(fs.readFileSync(meta.fullRecord));
+    assert.equal(meta.actualSmsSent,0);
+    assert.equal(audit.decisionTracker.coverageComplete,true);
+    assert.equal(audit.memory.fields.find(f=>f.key==='city').state,'confirmed');
+    assert.equal(audit.eventTimeline.turns.find(t=>t.decision.rule==='details_confirmed').receipt.repeat.why,'correction');
+    const pdf = fs.readFileSync(meta.pdf);
+    assert.equal(renderedPageCount(pdf),1);
+    for(const label of ['Counted once','Details #2','Texts still need consent','1 after edit','Confirmed permission for both texts'])
+      assert.ok(pdf.includes(label),label);
+  } finally { fs.rmSync(out,{recursive:true,force:true}); }
+});

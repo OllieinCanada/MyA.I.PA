@@ -32,7 +32,8 @@ test('controller context requires the exact signup receipt; legacy contexts keep
  assert.equal(Object.hasOwn(legacy,'controlledVoiceEligible'),false);
  const enriched=await createAutomaticNotificationContextReader({...options,includeControlled:true})(call);
  assert.equal(enriched.controlledVoiceEligible,true);assert.equal(enriched.controlledSummaryToolName,toolName(f.live.id,f.signup.twilioPhoneNumber));
- const {controlledVoiceEligible,controlledPolicy,controlledSummaryToolName,...unchanged}=enriched;assert.deepEqual(unchanged,legacy);
+ assert.equal(enriched.turnPolicy,2);assert.equal(Object.hasOwn(legacy,'turnPolicy'),false);
+ const {controlledVoiceEligible,controlledPolicy,controlledSummaryToolName,turnPolicy,...unchanged}=enriched;assert.deepEqual(unchanged,legacy);
  f.db.rows.set(f.key,{key:f.key,data:{...f.receipt,status:'running'}});
  assert.equal((await createAutomaticNotificationContextReader({...options,includeControlled:true})(call)).controlledVoiceEligible,undefined);
 });
