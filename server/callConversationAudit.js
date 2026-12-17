@@ -119,6 +119,7 @@ async function captureExchange({prisma,authenticated,message,results,businessId,
      fields:scrub(row.fields,state),prepared:scrub(row.prepared,state),fixture:scrub(row.fixtureFlow||null,state),
      decision:scrub(row.audit?.at(-1)?.decision||null,state),
      controlState:scrub({version:row.version,expiresAt:row.expiresAt,phase:row.phase,intakeRecoveryMode:true,
+      ...(['electrical','gas','carbon_monoxide','flood','immediate'].includes(row.closingHazard)?{closingHazard:row.closingHazard}:{}),
       pendingField:row.pending?.field||null,pendingQuestion:row.pending?.text||null,
       callbackNumberConfirmed:row.callbackConfirmed===true,
       intakeRecovery:Object.fromEntries(Object.entries(row.attempts||{}).map(([field,attempts])=>[field,{attempts:Math.min(attempts,1),answerAttempts:attempts,paused:row.phase==='closed'}]))},state)};
@@ -326,7 +327,7 @@ function buildAudit(call,{journal=null,businessId,expiresAt=null,now=Date.now()}
   coverage:{backendInputs:valid?'captured':'unavailable',spokenSource:'Provider transcript; audible playback is not independently verified.',database:'Scoped runtime observations when available; canonical Call/Lead state is re-read at download. Observation times are not commit timestamps.',excluded:'Transport credentials, system prompt contents and internal model reasoning are not included.'}});
  audit.findings=findings(audit);return expiresAt&&Date.parse(expiresAt)<=now?stripAudit(audit):audit;
 }
-function stripAudit(audit){if(!audit)return audit;const {decisionTracker,eventTimeline,recordLinks,...rest}=audit;return{...rest,containsValues:false,valuesExpired:true,providerEvents:[],alternateProviderEvents:[],plainTranscript:null,captures:[],frames:[]};}
+function stripAudit(audit){if(!audit)return audit;const {decisionTracker,eventTimeline,recordLinks,memory,guardrails,messageReview,...rest}=audit;return{...rest,containsValues:false,valuesExpired:true,providerEvents:[],alternateProviderEvents:[],plainTranscript:null,captures:[],frames:[]};}
 function mergeAudits(old,next){
  if(!old)return next;if(!next)return old;if(old.valuesExpired)return stripAudit({...old,findings:old.findings||[]});
  const merge=(a,b)=>[...new Map([...(a||[]),...(b||[])].map(e=>[e.id||e.hash,e])).values()];
@@ -406,10 +407,31 @@ function exportAudit(call,{now=Date.now(),audience='admin'}={}){
  }
  file.eventTimeline=require('./callEventTimeline').project(file);
  file.recordLinks={fullRecord:require('./callEventTimeline').recordLink(file,audience),requiresSignIn:true};
+ if(!expired && audience==='admin')return attachReview(file,call.toolCallSummary);
+ // Exclude cached projections, including any previously imported older report.
+ delete file.guardrails;
+ delete file.memory;
+ delete file.messageReview;
+ return file;
+}
+// Derived, read-only evidence. Recompute from scoped captures each time, including
+// on offline rechecks. Never persist a new copy of a caller's saved answers.
+function attachReview(file,toolSummary){
+ file.messageReview=require('./callMessageReview').reviewMessages(file,toolSummary);
+ file.memory=require('./callIntakeMemory').projectMemory(file);
+ file.guardrails=require('./callGuardrails').evaluateGuardrails(file);
+ const {fail,review}=file.guardrails.counts;
+ if(fail)file.assessment.status='needs_attention';
+ else if((review || file.memory?.needsReview) && file.assessment.status==='checks_passed')file.assessment.status='needs_review';
  return file;
 }
 function markdown(audit){
  const lines=['# Call audit',`Call #${audit.call.id} · business ${audit.call.businessId}`,`Generated: ${audit.generatedAt}`,`Assessment: ${audit.assessment.status}`,'',
+  ...(audit.guardrails?['## Guardrail review',
+   ...audit.guardrails.results.filter(r=>r.status==='fail'||r.status==='review').map(r=>
+    '- ['+r.status+'] '+r.id+' '+r.title+' — '+r.reason+' '+r.expected+' ('+r.evidence.join(', ')+')'),
+   '## Last verified intake and message status','```json',JSON.stringify({memory:audit.memory,messages:audit.messageReview},null,2),'```',
+   '## Check coverage','```json',JSON.stringify(audit.guardrails.counts,null,2),'```','']:[]),
   '## Objectives',...Object.entries(audit.objectives).map(([id,text])=>`- ${id}: ${text}`),'','## Findings',
   ...(audit.findings.length?audit.findings.map(f=>`- [${f.status}] ${f.code}: ${f.why} Evidence: ${f.evidence.join(', ')||'unavailable'}`):['No rule-based flags were found. This does not establish universal script compliance.']),
   '','## Spoken exchange',...audit.providerEvents.filter(e=>e.kind==='speech').map(e=>'    '+`${e.at||'Time unavailable'} ${e.role}: ${e.text}`.replace(/\n/g,'\n    ')),
@@ -425,7 +447,16 @@ function markdown(audit){
  if(audit.plainTranscript)lines.push('','## Plain provider transcript','    '+audit.plainTranscript.replace(/\n/g,'\n    '));
  return lines.join('\n');
 }
-function reviewAudit(file){const flags=findings(file,file.notifications);return{...file,findings:flags,assessment:summary({...file,findings:flags})};}
+function reviewAudit(input,{admin=true,toolSummary}={}){
+ const {guardrails,memory,messageReview,decisionTracker,eventTimeline,...source}=input;
+ const file=source.valuesExpired?stripAudit(source):source;
+ file.findings=findings(file,file.notifications);
+ file.assessment=summary(file);
+ if(!admin||file.valuesExpired)return file;
+ file.decisionTracker=require('./callDecisionTracker').project(file);
+ file.eventTimeline=require('./callEventTimeline').project(file);
+ return attachReview(file,toolSummary);
+}
 async function cleanupJournals({prisma,now=Date.now()}){
  if(!prisma?.runtimeStore?.findMany)return 0;
  const controlledCount=await require('./controlledCallRuntime').cleanupExpired({prisma,now});

@@ -17,10 +17,17 @@ export default function CallIntakeReport({report,downloadPaths,callId}) {
     }catch(e){setError(e.message);}finally{setBusy(false);}
   }
   if(!report)return null;
+  const checks=report.audit?.guardrails;
+  const issue=checks?.top;
   return <section className="call-intake-report" aria-label="Automatic call report">
     <h3>What was saved</h3>
     {report.audit?<div className="call-audit-summary">
       <h4>Conversation audit: {({needs_attention:'needs attention',needs_review:'needs review',evidence_incomplete:'evidence incomplete',checks_passed:'recorded checks passed'})[report.audit.status]||'awaiting evidence'}</h4>
+      {checks?<div className="call-guardrail-review">
+        {issue?<p><strong>{issue.id} · {issue.title}</strong><br/>{issue.reason} {issue.expected}</p>:null}
+        {checks.needsReview?<p><strong>Review the saved request.</strong> Check the last answer before following up.</p>:null}
+        <p>{checks.counts.fail} failed · {checks.counts.review} to review · {checks.counts.pass} passed · {checks.counts.unknown} missing evidence · {checks.counts.na} not applicable</p>
+      </div>:null}
       <p>{report.audit.spokenEvents} transcript events · {report.audit.backendExchanges} original tool exchanges. Flags use the recorded evidence; unclear cases need review.</p>
       {(report.audit.findings||[]).some(f=>f.status!=='pass')?<ul>{report.audit.findings.filter(f=>f.status!=='pass').map((f,i)=><li key={`${f.code}-${i}`}><strong>{f.code}</strong> ({f.status}): {f.why}</li>)}</ul>:null}
       {downloadPaths?<div className="call-audit-downloads"><button type="button" disabled={busy} onClick={()=>download('markdown')}>Download readable audit</button><button type="button" disabled={busy} onClick={()=>download('json')}>Download JSON for word testing</button>{downloadPaths.pdf?<button type="button" disabled={busy} onClick={()=>download('pdf')}>Download call PDF</button>:null}</div>:null}

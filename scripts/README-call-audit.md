@@ -207,3 +207,40 @@ cache entries older than seven days. Expired audit downloads omit reviews.
 
 Run the offline checks with
 `node --test tests/call-repair-review.test.js tests/call-audit-pdf.test.js tests/call-audit-download.test.js`.
+
+## Controlled call guardrails
+
+The private review combines the 49 dashboard checks with seven regression
+checks. Run `npm run test:voice-guardrails` for the focused tests, or
+`npm run test:voice-qa` for the full voice QA suite. The backend runner
+discovers the test files automatically. The 120-call matrix uses synthetic
+provider events and an in-memory sender. It cannot measure audio quality,
+carrier delivery or whether a person picked up a transfer.
+
+In the private JSON, `memory` shows the last verified revision and field
+states. A saved value can remain unconfirmed. A disputed value is held
+until corrected. The decision tracker and event timeline keep rejected
+answers separate from confirmed writes. Use the capture ID alongside the
+revision to find the exact attempt. Missing evidence stays unknown.
+`messageReview` separates callback approval, permission for the existing
+pair of texts, provider submissions and delivery receipts. Counts are by
+recipient role, even if both roles have the same number.
+
+`guardrails.results` links each check ID to the applicable observations.
+A pass describes the available evidence for that check. Review means
+that a person needs to check the exchange. Unknown means that evidence
+is missing or ambiguous. N/A means the scenario did not apply to the
+recorded interaction. No review result can authorize a send, trigger
+a booking or certify a human handoff.
+
+Use the existing offline evaluator on an approved private JSON download
+to recompute these projections for a retained call. It uses the current
+review rules against the recorded decisions. It does not replay the
+conversation through the live assistant. Keep exports in private storage
+and follow the original retention limit.
+
+The controlled route handles new warnings before ordinary questions and
+preserves prior answers if a required detail is declined. A caller asking
+for a person can choose to leave a message on this route. A transfer or
+an emergency dispatch is never assumed. A danger report received after
+submission starts cannot retract an already accepted message.

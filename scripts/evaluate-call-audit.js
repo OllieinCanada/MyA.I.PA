@@ -7,7 +7,8 @@ function evaluate(file){
   ||!Array.isArray(file.frames)||file.frames.length>12000||!Array.isArray(file.captures)||file.captures.length>320)throw Error('A supported call-audit JSON export is required.');
  const reviewed=reviewAudit(file);
  return{version:1,objectiveVersion:file.objectiveVersion,mode:'offline_saved_evidence_only',generatedAt:new Date().toISOString(),
-  sourceCall:file.call?.id||null,assessment:reviewed.assessment,findings:reviewed.findings,
+  sourceCall:file.call?.id||null,guardrails:reviewed.guardrails,memory:reviewed.memory,messageReview:reviewed.messageReview,
+  decisionTracker:reviewed.decisionTracker,eventTimeline:reviewed.eventTimeline,assessment:reviewed.assessment,findings:reviewed.findings,
   wordTestCases:(file.wordTestCases||[]).map(c=>({...c,checks:reviewed.findings.filter(f=>f.evidence.includes(c.evidence))})),
   limitation:'Saved evidence is re-evaluated, not replayed or independently authenticated. No calls, model requests or messages are made.'};
 }
@@ -21,7 +22,7 @@ function run(argv=process.argv.slice(2)){
  const file=JSON.parse(fs.readFileSync(input,'utf8')),result=evaluate(file);
  fs.writeFileSync(output,JSON.stringify(result,null,2)+'\n',{mode:0o600});
  if(cases)fs.writeFileSync(cases,JSON.stringify({version:1,sourceCall:result.sourceCall,wordTestCases:result.wordTestCases},null,2)+'\n',{mode:0o600});
- if(pdf)fs.writeFileSync(pdf,require('../server/callAuditPdf').renderPdf({...file,findings:result.findings,assessment:result.assessment}),{mode:0o600});
+ if(pdf)fs.writeFileSync(pdf,require('../server/callAuditPdf').renderPdf({...file,...result}),{mode:0o600});
  return{status:result.assessment.status,findings:result.findings.length,wordCases:result.wordTestCases.length,externalRequests:0};
 }
 if(require.main===module){try{console.log(JSON.stringify(run()));}catch{console.error('Call audit analysis failed. Check the supported JSON export, file paths and size.');process.exitCode=1;}}

@@ -13,7 +13,7 @@ const full=text=>typeof text==='string'?text.slice(0,5000):null;
 const iso=n=>Number.isFinite(n)&&n>1e12&&n<1e13?new Date(n).toISOString():null;
 const time=e=>e?.providerTime??Date.parse(e?.at||'');
 const identity=e=>Number.isFinite(time(e))?JSON.stringify([time(e),e.role,e.text]):null;
-const notSentRules=new Set(['recovery_declined','clarification_limit','caller_cancelled','text_permission_declined','recording_objection','pricing_declined','callback_declined','safety_stop']);
+const notSentRules=new Set(['detail_declined','handoff_unavailable','recovery_declined','clarification_limit','caller_cancelled','text_permission_declined','recording_objection','pricing_declined','callback_declined','safety_stop']);
 function rejection(c){
  const r=c.rejection;
  return c.source==='controlled_runtime'&&c.name==='manage_controlled_request'&&!c.result&&r?.version===1

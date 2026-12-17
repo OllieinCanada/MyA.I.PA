@@ -105,7 +105,7 @@ function deliveryOnly(telegram){
  }));
  return delivery;
 }
-function projectIntakeReport(report,{now=Date.now(),showValues=true,notifications}={}){
+function projectIntakeReport(report,{now=Date.now(),showValues=true,notifications,adminCall}={}){
  if(report?.version!==1)return null;
  const expired=report.valuesExpired||Boolean(report.expiresAt&&Date.parse(report.expiresAt)<=now);
  const safe=expired||!showValues?stripValues(report):report;
@@ -120,11 +120,25 @@ function projectIntakeReport(report,{now=Date.now(),showValues=true,notification
     latest?{...(Object.hasOwn(latest.requested||{},key)?{value:latest.requested[key]}:{}),at:latest.requestedAt,where:'Tool request only',timeKind:'Tool attempted'}:{at:null,where:'No field-level evidence'}),
    ...(latest?.state==='rejected'?{errorCode:latest.errorCode}:{} )};
  });
+ let assessment;
+ if(safe.audit){
+  const admin=Boolean(adminCall && showValues && !expired && !safe.audit.valuesExpired
+    && ![safe.audit.expiresAt,adminCall.transcriptExpiresAt].some(x=>x&&Date.parse(x)<=now));
+  const reviewed=admin||notifications&&!expired ? audit.reviewAudit({...safe.audit,notifications,
+   ...(admin?{call:{endedAt:adminCall.endedAt,status:adminCall.status}}:{})},{admin,toolSummary:adminCall?.toolCallSummary}) : null;
+  assessment=reviewed?.assessment||audit.summary(safe.audit);
+  if(reviewed?.guardrails){
+   const {results,counts}=reviewed.guardrails;
+   const top=results.find(r=>r.status==='fail')||results.find(r=>r.status==='review');
+   assessment.guardrails={counts,top:top&&{id:top.id,title:top.title,reason:top.reason,expected:top.expected},
+    disposition:reviewed.memory?.disposition, pending:reviewed.memory?.pending, needsReview:reviewed.memory?.needsReview};
+  }
+ }
  return {version:1,generatedAt:report.generatedAt,updatedAt:report.updatedAt||report.generatedAt,
   valuesExpired:expired,valuesProtected:!showValues,truncated:report.truncated,fields,
   events:safe.events.map(e=>({id:e.id,action:e.action,state:e.state,at:e.at,secondsFromStart:e.secondsFromStart,revision:e.revision,errorCode:e.errorCode})),
   telegram:deliveryOnly(report.telegram),
-  ...(safe.audit?{audit:audit.summary(notifications&&!expired?audit.reviewAudit({...safe.audit,notifications}):safe.audit)}:{}),
+  ...(assessment?{audit:assessment}:{}),
   coverage:fields.some(f=>f.state==='database_observed')?'Includes separate scoped intake database observations. Response acknowledgements alone do not prove a write.':safe.events.length?'Intake tool responses only. Save acknowledgements are not an independent database audit.':'No matched intake tool evidence. Saved fields cannot be verified from this report.',
   timing:fields.some(f=>f.state==='database_observed')?'Times are provider events or labelled database observations, not database commit timestamps.':'Times come from provider tool events, not database commit timestamps.'};
 }

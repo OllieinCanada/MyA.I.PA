@@ -19,7 +19,9 @@ test('partial restored HTTP evidence cannot clear live or full recovery predicat
 });
 test('canonical pinned dependencies are exact; corruption refused',()=>{
  const pins=require('../scripts/restored-http-pins.json'),sha=require('../scripts/composite-recovery-fixture').sha;
- assert.equal(pins.reviewedHead,BASE_HEAD);assert.equal(Object.keys(pins.sha256).length,105);
+ assert.equal(pins.reviewedHead,BASE_HEAD);assert.equal(Object.keys(pins.sha256).length,110);
+ for(const file of ['server/voiceHazards.js','server/callGuardrailCatalog.js','server/callGuardrails.js','server/callIntakeMemory.js','server/callMessageReview.js'])
+  assert.ok(pins.sha256[file],'Guardrail dependencies must remain pinned');
  assert.ok(pins.sha256['server/voiceIntakeAnswers.js']);
  assert.ok(pins.sha256['server/callRepairReview.js']);
  for(const file of ['server/signupProviderFailures.js','server/signupProviderFailurePdf.js','server/signupEvidencePdfDocument.js'])assert.ok(pins.sha256[file],'Signup report dependencies must remain source pinned');

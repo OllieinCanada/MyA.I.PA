@@ -8,11 +8,16 @@ const STEPS=Object.freeze({requestType:'Understand the job',jobDetails:'Clarify 
  pricingApproval:'Explain prices',name:'Get caller name',streetAddress:'Get work address',city:'Get work city',
  callbackNumber:'Confirm callback number',preferredStartDate:'Get work-start time',bestCallbackTime:'Get callback time',
  additions:'Check for extra details',additionText:'Collect extra details',message:'Take a message',permission:'Ask permission for both texts',
- recoveryChoice:'Offer help or stop',submission:'Submit the request',closed:'End the call'});
+ handoffChoice:'Offer to take a message', recoveryChoice:'Offer help or stop',submission:'Submit the request',closed:'End the call'});
 const FIELDS=Object.freeze({requestType:'Job type',jobDetails:'Work',name:'Name',streetAddress:'Address',city:'City',
  preferredStartDate:'Work start',bestCallbackTime:'Callback time',safetyConcern:'Safety answer',pricingDiscussed:'Prices discussed',
  message:'Message',callbackNumberConfirmed:'Callback number approved'});
 const RULES=Object.freeze({callback_assent_accepted:'The caller agreed to use this number.',
+ person_requested:'The caller asked for a person. A message was offered because this route has no transfer tool.',
+ complaint_reported:'A complaint needs human review. The agent offered to take a message.',
+ handoff_unavailable:'No transfer was possible and no message was sent.',
+ message_requested:'The caller chose to leave a message. Permission to send it is still required.',
+ detail_declined:'The caller declined a required detail. The request remains incomplete.',
  answer_saved:'The answer supplied a required detail.',work_intent_identified:'The caller identified the work they wanted.',
  name_readback_requested:'The name was uncertain, so the agent asked the caller to confirm it.',
  name_from_context:'The question was cut short in the transcript. The current reply gave a name while the agent was waiting for one.',
@@ -40,7 +45,7 @@ const RULES=Object.freeze({callback_assent_accepted:'The caller agreed to use th
  callback_declined:'This number was not approved for a callback.',next_missing_fact:'The controller selected the next missing detail.'});
 const clean=x=>String(x??'').replace(/[\r\n\t]/g,' ').replace(/\s+/g,' ').trim().slice(0,180);
 // Keep old audits readable when the decision policy changes.
-const supportedRules = value => ['controlled-intake-v1','controlled-intake-v2','controlled-intake-v3'].includes(value);
+const supportedRules = value => ['controlled-intake-v1','controlled-intake-v2','controlled-intake-v3','controlled-intake-v4'].includes(value);
 function project(file){
  const versions={agentPlaybooks:[...new Set((file.policyReferences||[]).map(p=>p.agentVersion).filter(v=>typeof v==='string'&&/^[a-zA-Z0-9_:-]{1,100}$/.test(v)))],
   agentPromptHashes:[...new Set((file.policyReferences||[]).map(p=>p.hash).filter(v=>/^[a-f0-9]{64}$/.test(v||'')))],

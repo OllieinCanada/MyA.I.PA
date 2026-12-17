@@ -11,7 +11,35 @@ const timeline='server/callEventTimeline.js';
 const routes='server/controlledVoiceRoutes.js';
 const callbackSignal='callback_matching_spoken_number';
 const repairWorkflow='callback-replay-repair.yml';
+// Only these fixed checks can add private review plans. Keep their priority
+// independent of the order checks ran or a webhook arrived.
+const guardrailCases={
+ safety_override_missed:['GR-07.1','NEW-04'],
+ text_after_refusal:['GR-13.2'],
+ unverified_text_destination:['GR-22.1'],
+ callback_reused:['NEW-02'],
+ stale_recap_permission:['NEW-07'],
+ duplicate_submission:['GR-15.1']
+};
 const rules={
+ safety_override_missed:[runtime,'Routine intake continued after a reported hazard.',
+  'Check the warning before any retry or submission. An earlier negative safety answer must never override a new warning.',
+  'Answer “No” to the safety question, then report gas or a carbon monoxide alarm during address collection. Verify immediate safety guidance, no address retry and no routine SMS.'],
+ text_after_refusal:['server/automaticCallNotifications.js','The customer text check failed after a recorded refusal.',
+  'Compare the refusal and the submission order. Stop any pending send when permission is declined. Do not resend.',
+  'Decline the final text question, then replay a delayed yes. Verify zero customer submissions.'],
+ unverified_text_destination:['server/confirmedCallRequest.js','The customer text check failed for an unverified destination.',
+  'Trace the submitted destination to its verified source and current request. Check permission separately.',
+  'Change the callback number before agreeing to texts. Verify no message goes to an unverified number.'],
+ callback_reused:[runtime,'The repeated callback answer check failed.',
+  'Separate callback assent from text permission. Check the question and revision linked to each answer.',
+  'Replay the same callback yes three times, including a delayed copy. Advance once and submit nothing before new text permission.'],
+ stale_recap_permission:[runtime,'The correction and text permission check failed.',
+  'Invalidate the earlier recap after a correction. Request fresh permission for the updated details.',
+  'Change the address during confirmation. Replay the old yes and verify no send until the corrected recap receives a new yes.'],
+ duplicate_submission:['server/smsNotificationDispatch.js','More than one provider message was recorded for the same recipient role.',
+  'Compare the original submission and its replay against the per-call dispatch record. Do not resend while reconciling the messages.',
+  'Submit the same approved turn twice concurrently. Check for one mock submission per recipient and no new send when a receipt repeats.'],
  [callbackSignal]:[runtime,'The verified callback attempt repeated a matching number and entered recovery.',
   'Compare the explicit callback assent and the spoken digits with the trusted caller number.',
   'Replay matching, mismatched, incomplete and denied callback answers without sending any texts.'],
@@ -82,6 +110,27 @@ function plans(signals){
   return {code,module,observation,proposedFix,regressionTest};
  });
 }
+function guardrailSignals(file){
+ const checks=file.guardrails;
+ if(checks?.version!==1||!Array.isArray(checks.results))return [];
+ const captures=new Set((file.captures||[]).map(c=>c.id).filter(id=>typeof id==='string'&&/^exchange-[a-f0-9]{24}$/.test(id)));
+ const steps=new Map((file.decisionTracker?.steps||[]).filter(s=>s.saveState==='matching_database_revision_observed'
+   &&Number.isSafeInteger(s.revision)&&s.revision>0)
+  .map(s=>[s.evidence,s.revision]));
+ const failed=new Set();
+ for(const check of checks.results){
+  if(check?.status!=='fail')continue;
+  if(check.id==='GR-15.1'){
+   // Multiple references to one provider message are not duplicates.
+   if(file.messageReview?.owner?.duplicate===true||file.messageReview?.customer?.duplicate===true)failed.add(check.id);
+   continue;
+  }
+  if(!Array.isArray(check.evidence)||!Number.isSafeInteger(check.revision))continue;
+  const anchored=check.evidence.some(id=>captures.has(id)&&check.revision===steps.get(id));
+  if(anchored)failed.add(check.id);
+ }
+ return Object.keys(guardrailCases).filter(code=>guardrailCases[code].some(id=>failed.has(id)));
+}
 // Use the audit's verified revision links, never a count of transcript lines.
 // A retried webhook can create another capture for the same controller operation.
 function recoveredAttempts(turns,captures){
@@ -128,7 +177,7 @@ function inspect(file,{receipt=false,callerNumber,now=Date.now()}={}){
  if(!file||file.valuesExpired)return null;
  const turns=file.eventTimeline?.turns||[],speech=(file.providerEvents||[]).filter(e=>e.kind==='speech');
  const has=rule=>turns.some(t=>t.decision?.rule===rule);
- const signals=[];
+ const signals=guardrailSignals(file);
  if(receipt)signals.push('receipt_failure');
  const steps=file.decisionTracker?.steps||[];
  const lastCallback=steps.findLast(step=>step.stepBefore==='callbackNumber');
@@ -172,6 +221,9 @@ function valid(review){
   Array.isArray(review.signals)&&review.signals.length>0&&review.signals.length<=Object.keys(rules).length&&
   review.signals.every(code=>typeof code==='string'&&Object.hasOwn(rules,code));
 }
+// New guardrail reviews are deterministic. They cannot enqueue model work
+// or make a callback repair eligible for dispatch.
+const draftEligible=review=>valid(review)&&!review.signals.some(code=>Object.hasOwn(guardrailCases,code));
 function keyFor(businessId,review){
  return PREFIX+createHash('sha256').update(JSON.stringify([businessId,review.day,review.signals])).digest('hex');
 }
@@ -206,7 +258,7 @@ function configuration(env=process.env){
 // Only after the alert transaction commits. Reserve once per business, UTC day
 // and exact evidence signature. Never retry a request of uncertain outcome.
 async function start(prisma,businessId,review,{env=process.env,fetchImpl=fetch}={}){
- if(!valid(review)||!Number.isSafeInteger(businessId)||businessId<=0||configuration(env)!=='configured')return;
+ if(!draftEligible(review)||!Number.isSafeInteger(businessId)||businessId<=0||configuration(env)!=='configured')return;
  const key=keyFor(businessId,review);
  const claim=await prisma.runtimeStore.createMany({data:[{key,data:{state:'started'}}],skipDuplicates:true});
  if(claim.count!==1)return;
@@ -215,7 +267,7 @@ async function start(prisma,businessId,review,{env=process.env,fetchImpl=fetch}=
  await prisma.runtimeStore.update({where:{key},data:{data:draft?{state:'ready',draft}:{state:'unavailable'}}});
 }
 async function queueLocal(prisma,businessId,review,env=process.env){
- if(configuration(env)!=='self_hosted_queue'||!valid(review)||!Number.isSafeInteger(businessId)||businessId<=0)return;
+ if(configuration(env)!=='self_hosted_queue'||!draftEligible(review)||!Number.isSafeInteger(businessId)||businessId<=0)return;
  await prisma.runtimeStore.createMany({
   data:[{key:keyFor(businessId,review),data:{state:'queued',review}}],
   skipDuplicates:true
@@ -252,7 +304,7 @@ async function processLocalDraft(prisma,{fetchImpl=fetch,env=process.env,now=new
  const handoff=await dispatchCallbackReplay(review,{env,fetchImpl});
  let draft=null;
  try{
-  if(valid(review)){
+  if(draftEligible(review)){
    const response=await fetchImpl('http://127.0.0.1:48164/v1/chat/completions',{
     method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(120000),
     body:JSON.stringify({model:'local',messages:[
@@ -275,6 +327,7 @@ function appendix(review){
 }
 // Fixed local test IDs only. Evidence can never supply a command or path.
 const casesBySignal = Object.freeze({
+ ...Object.fromEntries(Object.entries(guardrailCases).map(([code,ids])=>[code,ids.join(', ')])),
  safety_short_reply:'QA-02, QA-03', safety_mismatch:'QA-02, QA-03', safety_saved_after_retries:'QA-02, QA-03',
  work_saved_after_retries:'QA-01, QA-06', callback_confirmed_after_retries:'QA-01',
  city_corrected_after_retries:'QA-04, QA-05', caller_exit_during_intake:'QA-11',
