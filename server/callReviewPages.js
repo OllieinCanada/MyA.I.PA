@@ -74,12 +74,14 @@ function explain(turn) {
   if (decision.rule === 'name_from_context') return 'The reply fit the open name question.';
   if (decision.rule === 'context_recovered') return 'Matched the reply to the open question.';
   if (decision.rule === 'details_confirmed') return 'Details confirmed. Texts still need consent.';
+  if (decision.rule === 'text_permission_declined') return 'Caller declined both texts.';
   if (decision.rule === 'fresh_permission') return 'Confirmed permission for both texts.';
   if (turn.receipt?.reason === 'exchange_reconciled') return 'Full reply matched. Counted once.';
   if (decision.questionEvidence) return 'Clipped transcript. Other evidence matched.';
   switch (decision.rule) {
     case 'controlled_answer_question_mismatch': return 'Question did not match. Answer held back.';
     case 'controlled_final_transcript_pending': return 'Waiting for final words. No answer saved.';
+    case 'clarification_limit': return 'Could not verify the reply. Intake ended.';
     case 'controlled_turn_limit': return 'Reached the limit. No new save.';
     case 'controlled_submission_requires_inspection': return 'Earlier send needs checking. Retry blocked.';
     case 'caller_correction_saved': return 'Saved correction. Confirm new details.';
@@ -163,6 +165,9 @@ function outcomeSummary(checks, brief, findings) {
     if (checks.some(isCorrection)) return 'The caller agreed after a correction';
     return 'The caller gave permission for both texts';
   }
+  if (last.decision.rule === 'clarification_limit' && checks.at(-1).step?.stepBefore === 'callbackNumber')
+    return 'The callback number was never confirmed';
+  if (last.decision.rule === 'text_permission_declined') return 'The caller declined both texts';
   if (last.decision.status === 'stopped') return 'Intake stopped at ' + checks.at(-1).topic;
   if (last.decision.status === 'rejected') return 'The last answer could not be saved';
   return 'Last recorded step - ' + checks.at(-1).topic;
@@ -189,6 +194,11 @@ function memory(checks, focus) {
     ];
   }
   const final = checks.at(-1);
+  if (final?.step?.rule === 'clarification_limit' && final.step.stepBefore === 'callbackNumber') {
+    return [['Waiting for', 'Callback confirmation', 'Can we use this number?'],
+      ['Reply on record', final.turn.answer?.text || 'Missing', 'Answer unverified'],
+      ['Next step', 'End the call', 'Callback unconfirmed']];
+  }
   const change = checks.findLast(isCorrection);
   const field = change?.step.saved[0];
   const prior = field && checks.findLast(row => row.step?.revision === change.step.revision - 1 &&
@@ -243,6 +253,9 @@ function overview(p, checks, brief, findings) {
   } else if (checks.some(row => row.step?.rule === 'recovery_offered')) {
     note = 'The system offered help without submitting or ending the call.';
   }
+  if (last?.step?.rule === 'clarification_limit' && last.step.stepBefore === 'callbackNumber' &&
+      last.turn.receipt?.reason === 'final_pending' && brief.title !== 'CALL PROBLEM')
+    note = 'The system could not verify a final answer. It stopped before asking to send texts.';
   if (issue) cell(issue.reason, 36, 700, 540, 10.5, 24);
   else if (safetyStop) line('Check the safety response and any required follow-up. A stop alone cannot prove a handoff.', 36, 703, 540, 10.5, false, muted);
   else line(note, 36, 703, 540, 11, false, muted);
@@ -341,6 +354,11 @@ function table(p, rows, top, spacing, numbered) {
 // Pick one exact attempt. For repeated mismatches at the same step, show
 // the last blocked retry in that run, before the next decision.
 function blockedExample(checks) {
+  const final = checks.at(-1);
+  if (final?.step?.rule === 'clarification_limit') {
+    const previous = checks.at(-2);
+    if (previous && blocked(previous) && previous.turn.expected?.field === final.step.stepBefore) return previous;
+  }
   const mismatch = row => row?.turn.decision.rule === 'controlled_answer_question_mismatch';
   let index = checks.findIndex(mismatch);
   if (index < 0) return checks.find(blocked);
@@ -385,7 +403,7 @@ function drawDecision({box, line}, row, checks, top, clean) {
   // taking excerpts so we cannot accidentally split a protected number.
   // Use the prompt linked by the earlier verified revision. A similar line
   // elsewhere in the transcript cannot stand in for this instruction.
-  const prior = usedContext && checks.find(c => c.turn.id === receipt?.beforeEvidence);
+  const prior = usedContext ? checks.find(c => c.turn.id === receipt?.beforeEvidence) : null;
   const expected = clean(turn.expected?.question || prior?.turn.next.question || 'Question missing', 5000);
   const received = clean(turn.question?.text || 'Question missing', 5000);
   let offset = 0;
@@ -409,6 +427,56 @@ function drawDecision({box, line}, row, checks, top, clean) {
   }
 }
 
+// A delivery result and a conversation review answer different questions.
+// Require both message counts and independent delivery evidence. In particular,
+// the call status alone cannot prove that a caller consented or declined.
+function verifiedOutcome(file, timeline, brief, checks, audience) {
+  const last = checks.at(-1);
+  const messages = file.messageReview;
+  if (audience !== 'admin' || !messages || brief.synthetic || file.demonstration ||
+      brief.title === 'CALL PROBLEM' || last?.closingHazard || file.truncated ||
+      !brief.tracker.coverageComplete || last?.step?.observedPhase !== 'closed' ||
+      last.turn.saved.state !== 'verified' || !Number.isFinite(Date.parse(file.call?.endedAt)) ||
+      ['FAILED', 'MISSED', 'ABANDONED'].includes(file.call.status) ||
+      file.findings?.some(f => f.code?.startsWith('CALLER_EXIT_') && f.status !== 'pass')) return null;
+
+  const both = ['customer', 'owner'];
+  if (last.step.rule === 'fresh_permission' && messages.permission === 'granted' &&
+      both.every(role => messages[role]?.submitted === 1 && messages[role].duplicate === false &&
+        messages[role].delivery === 'delivered' && timeline.delivery[role].state === 'delivered')) {
+    return 'CALL COMPLETED / BOTH TEXTS DELIVERED';
+  }
+  if (last.step.rule === 'text_permission_declined' && messages.permission === 'declined' &&
+      both.every(role => messages[role]?.submitted === 0 && messages[role].duplicate === false &&
+        messages[role].delivery === 'not_submitted' &&
+        ['not_attempted', 'not_submitted'].includes(timeline.delivery[role].state))) {
+    return 'REFUSAL HONORED / NO TEXTS SENT';
+  }
+  return null;
+}
+
+function technicalNotes(p, file, brief, checks, extra, numbered) {
+  const {line, box} = p;
+  const repeats = checks.map(r => r.turn.receipt?.repeat).filter(Boolean);
+  const labels = {overlap:'overlap', correction:'after edit', waiting_for_final:'waiting for a full answer',
+    question_mismatch:'mismatch', interruption:'interruption', clarification:'clarification', unclassified:'unclear'};
+  const counts = Object.entries(labels).map(([key,label]) => {
+    const count = repeats.filter(r => r.why === key).length;
+    return count ? count + ' ' + label : '';
+  }).filter(Boolean);
+  box(36, 56, 540, 46, pale);
+  line('Technical notes', 44, 89, 125, 11, true, navy);
+  line(numbered ? 'No timer. Audio was not reviewed.' : 'Audio was not reviewed.', 365, 89, 205, 10, false, muted);
+  const notes = [];
+  if (counts.length) notes.push('Repeat checks - ' + counts.join(', ') + '.');
+  if (file.findings?.some(f => f.code === 'INPUT_ENVELOPES_DISAGREE')) notes.push('Transcript versions differ.');
+  else if (extra.length) notes.push('Extra transcript rows may repeat a saved reply.');
+  if (brief.score && checks.some(isCorrection)) notes.push('Check the updated details and consent.');
+  if (!notes.length && brief.issues.length) notes.push(brief.issues[0].title + '.');
+  line(notes.join(' ') || 'See the full record for the words behind each step.', 44, 75, 526, 10);
+  if (brief.score) line('Guardrails   /   ' + brief.score, 44, 61, 526, 10, true, muted);
+}
+
 function render(file, timeline, brief, clean, audience) {
   const {checks, extra} = reviewRows(file, timeline, brief.tracker, audience);
   const all = [...checks, ...extra];
@@ -428,6 +496,8 @@ function render(file, timeline, brief, clean, audience) {
   const remaining = rows.length - first;
   const perPage = remaining > MORE_ROWS ? Math.ceil(remaining / 2) : MORE_ROWS;
   for (let i = first; i < rows.length; i += perPage) chunks.push(rows.slice(i, i + perPage));
+  const outcome = verifiedOutcome(file, timeline, brief, checks, audience);
+  const stopped = checks.at(-1)?.step?.rule === 'clarification_limit' && brief.title !== 'CALL PROBLEM';
   return chunks.map((chunk, index) => {
     const p = page(clean);
     const {line, box} = p;
@@ -435,8 +505,9 @@ function render(file, timeline, brief, clean, audience) {
     const needsReview = example || extra.length || file.truncated ||
       checks.some(row => !row.turn.decision.rule || row.turn.saved.state === 'unknown');
     const title = brief.synthetic ? 'EXAMPLE ONLY - NO REAL CALL OR TEXT WAS SENT' :
-      needsReview && brief.title === 'CALL CHECKS PASSED' ? 'CALL NEEDS CHECKING' : brief.title;
-    line('MY AI PA   /   ' + title, 36, 760, 425, 10, true, teal);
+      stopped ? 'INTAKE INCOMPLETE' : outcome || (needsReview && brief.title === 'CALL CHECKS PASSED' ? 'CALL NEEDS CHECKING' : brief.title);
+    const success = outcome || title === 'CALL CHECKS PASSED';
+    line('MY AI PA   /   ' + title, 36, 760, 450, outcome || stopped ? 12 : 10, true, success ? teal : amber);
     line('Page ' + (index + 1) + ' of ' + chunks.length, 502, 760, 74, 10, true, muted);
     const ended = Date.parse(file.call?.endedAt);
     const reference = Number.isFinite(ended) ? brief.reference.split(' | ').slice(0, 2).join('   /   ') +
@@ -469,31 +540,12 @@ function render(file, timeline, brief, clean, audience) {
     line('Live checks: ' + checks.length + '    /    Extra transcript entries: ' + extra.length +
       '    /    Shown: ' + rows.length + ' of ' + all.length + (file.truncated ? '    /    Partial record' : ''),
       36, y, 540, 10, true);
-    if (!index) {
-      line(numbered ? 'No call timer was available. Audio was not reviewed.' :
-        'Times show when checks arrived or words were recorded. Audio was not reviewed.', 36, 94, 540, 10, false, muted);
-      const warning = extra.length ? 'Transcript rows may repeat earlier answers. No save is assumed for these rows.' :
-        'Only recorded decisions are shown. The full record includes the original words.';
-      if (!checks.some(r => r.turn.receipt?.repeat)) line(warning, 36, 80, 540, 10, false, muted);
-      if (brief.score) line('Guardrails   /   ' + brief.score, 36, 66, 540, 10, true);
-    }
-    if (!index) {
-      const repeats = checks.map(r => r.turn.receipt?.repeat).filter(Boolean);
-      if (repeats.length) {
-        const labels = {overlap:'overlap', correction:'after edit', waiting_for_final:'final pending',
-          question_mismatch:'mismatch', interruption:'interruption', clarification:'clarification', unclassified:'unclear'};
-        const counts = Object.entries(labels).map(([key,label]) => {
-          const count = repeats.filter(r => r.why === key).length;
-          return count ? count + ' ' + label : '';
-        }).filter(Boolean);
-        line('Repeat checks (not audio)   /   ' + counts.join('   /   '), 36, 80, 540, 10, true, teal);
-      }
-    }
+    if (!index) technicalNotes(p, file, brief, checks, extra, numbered);
     if (rows.length < all.length && index === chunks.length - 1) {
       line((all.length - rows.length) + ' rows left out', 440, 45, 136, 10, true, amber);
     }
     const link = file.demonstration ? 'See full-record.txt for every saved step' : 'Open the full record for all available words and steps';
-    line(link, 36, index ? 45 : 51, 396, 10, true, teal);
+    line(link, 36, 45, 396, 10, true, teal);
     return p.ops;
   });
 }
