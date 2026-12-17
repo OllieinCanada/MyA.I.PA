@@ -334,6 +334,11 @@ const DIAGNOSTIC_REASONS = Object.freeze([
   'event_conflict', 'speech_incomplete', 'final_pending', 'connection_check',
   'joined_answer_unproven', 'turn_limit', 'submission_guard', 'permission_answer_unclear',
   'permission_speech_missing', 'permission_stop_missing', 'permission_signal_conflict',
+  'permission_state_invalid', 'permission_disputed', 'permission_objection',
+  'permission_hazard', 'permission_other_reply', 'permission_turn_changed',
+  'permission_interrupted', 'permission_provider_failed', 'permission_assistant_bounds',
+  'permission_caller_bounds', 'permission_turn_timing', 'permission_turn_history',
+  'permission_segment_invalid', 'permission_answer_count', 'permission_late_stop',
   'permission_verified', 'detail_fits_pending_field', 'unavailable'
 ]);
 
@@ -696,7 +701,8 @@ function separateCallback(row, broker, input) {
 // Match one uninterrupted assistant turn to one subsequent caller answer.
 // Vapi's speech and transcript clocks can differ. Never pair turns by proximity
 // alone, or treat the model's planned prompt as evidence of playback.
-function spokenTurn(row, broker, h, expected) {
+function spokenTurn(row, broker, h, expected, check = {}) {
+  const miss = code => { check.turnFailure = code; return null; };
   const since = attemptStart(row, broker), finalAt = broker.final?.timestamp;
   if (!Number.isSafeInteger(since) || !Array.isArray(broker.events) || !freshSingleAnswer(broker, row, h, finalAt)) return null;
   const events = broker.events.filter(e => e.timestamp >= since).sort((a,b) => a.timestamp-b.timestamp);
@@ -708,25 +714,25 @@ function spokenTurn(row, broker, h, expected) {
   const last = speech.at(-1);
   if (assistant.length !== 2 || start.status !== 'started' || stop.status !== 'stopped'
     || !Number.isSafeInteger(start.turn) || start.turn < 0 || stop.turn !== start.turn
-    || !fresh(start.timestamp) || start.timestamp >= stop.timestamp || stop.timestamp >= finalAt
-    || !completeSpeech(speech, expected) || last.turn !== start.turn
-    || speech[0].timestamp < start.timestamp || last.timestamp >= stop.timestamp
-    || events.some(e => ['provider.failed','user-interrupted'].includes(e.type))
-    || events.filter(e => e.type.startsWith('transcript')).length !== 1) return null;
+    || !fresh(start.timestamp) || start.timestamp >= stop.timestamp || stop.timestamp >= finalAt) return miss('permission_assistant_bounds');
+  if (!completeSpeech(speech, expected) || last.turn !== start.turn
+    || speech[0].timestamp < start.timestamp || last.timestamp >= stop.timestamp) return miss('permission_segment_invalid');
+  if (events.some(e => ['provider.failed','user-interrupted'].includes(e.type))
+    || events.filter(e => e.type.startsWith('transcript')).length !== 1) return miss('permission_answer_count');
   const q = h.at(-2), a = h.at(-1);
   const timed = [q.time,q.endTime,a.time,a.endTime].every(Number.isFinite);
   if (timed) {
     // Both intervals must describe the same playback, before the answer.
     if (q.time < since || q.time >= q.endTime || q.endTime > a.time || a.time >= a.endTime
       || q.time >= stop.timestamp || q.endTime <= start.timestamp || stop.timestamp > a.time
-      || finalAt < a.time || finalAt > a.endTime + 1200) return null;
-  } else if ([q.time,q.endTime,a.time,a.endTime].some(t => t != null)) return null;
+      || finalAt < a.time || finalAt > a.endTime + 1200) return miss('permission_turn_timing');
+  } else if ([q.time,q.endTime,a.time,a.endTime].some(t => t != null)) return miss('permission_turn_timing');
   if (!timed || caller.length) {
     const [begin, end] = caller;
     if (caller.length !== 2 || begin.status !== 'started' || end.status !== 'stopped'
       || !Number.isSafeInteger(begin.turn) || begin.turn < 0 || begin.turn !== end.turn
       || begin.timestamp <= stop.timestamp || begin.timestamp >= end.timestamp || end.timestamp > finalAt
-      || (timed && (begin.timestamp < q.endTime || end.timestamp < a.time || begin.timestamp > a.endTime))) return null;
+      || (timed && (begin.timestamp < q.endTime || end.timestamp < a.time || begin.timestamp > a.endTime))) return miss('permission_caller_bounds');
   }
   // A later update can carry a correction or refusal missing from the request.
   if (broker.historyAt >= start.timestamp && broker.history?.length) {
@@ -737,7 +743,7 @@ function spokenTurn(row, broker, h, expected) {
       || history.length > question + 2 || history.slice(question + 1).some(r => r.role !== 'user' || r.content !== a.content)
       || history.slice(0,question).some(r => r.endTime >= start.timestamp)
       || (history[question].time != null && (history[question].time < since || history[question].time >= stop.timestamp))
-      || (history[question+1]?.time != null && history[question+1].time < stop.timestamp)) return null;
+      || (history[question+1]?.time != null && history[question+1].time < stop.timestamp)) return miss('permission_turn_history');
   }
   return {turn:start.turn, speechAt:last.timestamp, stopAt:stop.timestamp, finalAt};
 }
@@ -745,17 +751,19 @@ function spokenTurn(row, broker, h, expected) {
 function permissionProof(row, broker, h, check = {}) {
   const reject = reason => { check.reason = reason; return false; };
   if (!broker || broker.scope !== row.scope || !(broker.expiresAt > Date.now()) || broker.clipped
-    || row.disputedFields?.length || row.pending?.field !== 'permission') return reject('permission_signal_conflict');
+    || row.pending?.field !== 'permission') return reject('permission_state_invalid');
+  if (row.disputedFields?.length) return reject('permission_disputed');
   const pair = answerPair(h), q = pair.question;
   if (!q || !pair.valid || !pair.answers.every(r => YES(r.content)) || !matchesPending(q?.content, row.pending))
     return reject('permission_answer_unclear');
   const since = replyWindow(broker, q, attemptStart(row, broker));
-  if (broker.hazardKind || broker.events.some(e => e.objectionAt >= since || e.hazardAt >= row.pending.at)
-    || otherReplies(broker, YES, since).length) return reject('permission_signal_conflict');
-  const turn = spokenTurn(row, broker, h, q.content);
+  if (broker.hazardKind || broker.events.some(e => e.hazardAt >= row.pending.at)) return reject('permission_hazard');
+  if (broker.events.some(e => e.objectionAt >= since)) return reject('permission_objection');
+  if (otherReplies(broker, YES, since).length) return reject('permission_other_reply');
+  const turn = spokenTurn(row, broker, h, q.content, check);
   // A late event must not downgrade the dispatch recheck to a different proof.
   if (row.prepared?.turnHash && (!turn || hash(turn) !== row.prepared.turnHash))
-    return reject('permission_signal_conflict');
+    return reject('permission_turn_changed');
   if (turn) {
     check.source = 'speech_turn';
     check.turn = turn;
@@ -772,12 +780,15 @@ function permissionProof(row, broker, h, check = {}) {
   // Check both when preparing and immediately before dispatch. A stopped event
   // can follow partial speech. Only the current question's last progress counts.
   const events = broker.events.filter(e => e.timestamp >= attemptStart(row, broker));
-  if (events.some(e => ['user-interrupted', 'provider.failed'].includes(e.type))) return reject('permission_signal_conflict');
+  if (events.some(e => e.type === 'user-interrupted')) return reject('permission_interrupted');
+  if (events.some(e => e.type === 'provider.failed')) return reject('permission_provider_failed');
+  if (events.some(e => e.type === 'speech-update' && e.role === 'assistant' && e.status === 'stopped'
+    && e.timestamp > answerAt)) return reject('permission_late_stop');
   // Text-only providers sometimes omit the start marker. A turn that
   // supplied boundaries and failed validation cannot use that fallback.
   if (events.some(e => e.type === 'speech-update' &&
       (e.status === 'started' || e.role === 'user' || e.timestamp > answerAt)))
-    return reject('permission_signal_conflict');
+    return reject(check.turnFailure || 'permission_signal_conflict');
   const speech = events.filter(e => e.type === 'assistant.speechStarted' && e.timestamp >= q.time)
     .sort((a,b) => a.timestamp - b.timestamp);
   const last = speech.at(-1);
@@ -1138,6 +1149,12 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
             preferredStartDate: row.fields.preferredStartDate || 'Not provided'}, historyHash: hash(words(h)), at: Date.now()};
           require('./confirmedCallRequest').requestFields(row.prepared.args, context, call);
         } else {
+          // Re-read only this prompt under the lock after late speech events arrive.
+          // Never extend the original deadline or reuse permission across a correction.
+          if (YES(text) && performance.now() < end && [
+            'permission_stop_missing', 'permission_speech_missing', 'permission_assistant_bounds',
+            'permission_caller_bounds', 'permission_segment_invalid', 'permission_turn_history'
+          ].includes(check.reason)) return {waitForPrompt:row.pending.id};
           if (check.reason === 'question_matched') check.reason = 'permission_answer_unclear';
           const attempts = row.attempts.permission || 0; row.attempts.permission = attempts + 1;
           if (attempts) {output=offerRecovery(row,field);reason='recovery_offered';}
