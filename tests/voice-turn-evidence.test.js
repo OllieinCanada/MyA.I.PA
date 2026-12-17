@@ -246,3 +246,148 @@ test('two separate caller replies still trigger the safety response before any r
   assert.equal(f.saved().fields.safetyConcern, 'reported_hazard');
   assert.equal(f.posts.length, 0);
 });
+
+// Call 336. The model request and the live conversation update are different
+// inputs. Use synthetic identities and offsets from the start of each turn.
+async function turn336(f, {safety=false, retry=false, update=true, mutate=()=>{}}={}) {
+  f.pause(1600);
+  const start = Date.now();
+  const line = (retry ? 'Sorry, I missed part of that. ' : '') + f.saved().pending.text;
+  const answer = safety ? 'No.' : 'Yes.';
+  const [stop,final,qt,qe,at,ae] = safety ? [5128,6764,1132,5832,6752,7232]
+    : retry ? [3758,5812,1310,2750,5700,6100] : [2103,4084,1285,3125,3855,4335];
+  const transcript = safety ? 'Got it. A ceiling fan installation. Is there an electrical safety concern right now?'
+    : retry ? 'Sorry. I missed part of that.' : line;
+  const rows = [...f.rows, {role:'bot',message:transcript,time:start+qt,endTime:start+qe},
+    {role:'user',message:answer,time:start+at,endTime:start+ae}];
+  const messages = structuredClone(rows);
+  if (safety) {
+    messages.at(-2).message = 'Got it. A ceiling fan installation.';
+    for (const r of messages) { delete r.time; delete r.endTime; }
+  } else if (!retry) {
+    messages.splice(-3,3,{role:'user',message:rows.at(-3).message+' '+answer});
+    for (const r of messages) { delete r.time; delete r.endTime; }
+  }
+  const events = [
+    {type:'speech-update',role:'assistant',status:'started',turn:6,timestamp:start},
+    {type:'assistant.speechStarted',turn:6,text:line,timestamp:start+2},
+    {type:'speech-update',role:'assistant',status:'stopped',turn:6,timestamp:start+stop},
+    {type:'transcript',role:'user',transcriptType:'final',transcript:answer,timestamp:start+final}
+  ];
+  mutate({events,messages,rows,start});
+  f.pause(final+100);
+  for (const event of events) await f.observe(event);
+  if (update) await f.observe({type:'conversation-update',messages:rows,timestamp:start+final-3});
+  return {body:{call:f.call,messages},rows};
+}
+
+test('336 clipped safety uses the live answer times despite the 704 ms stop offset', async t => {
+  const f = caller(t);
+  await beforeTurn(f,'I need a ceiling fan installed.');
+  const {body} = await turn336(f,{safety:true});
+  await f.run(body);
+  assert.equal(f.saved().fields.safetyConcern,'none');
+  assert.equal(f.saved().pending.field,'name');
+  assert.equal(f.saved().audit.at(-1).decision.questionEvidence,'speech_turn');
+  assert.equal(f.posts.length,0);
+});
+
+test('336 separate a saved city from a new callback yes, then require fresh SMS permission', async t => {
+  const f = caller(t);
+  await f.interview(0,4);
+  await beforeTurn(f,'Welland.');
+  const {body,rows} = await turn336(f);
+  assert.equal(body.messages.at(-1).message,'Welland. Yes.');
+  const result = await f.run(body);
+  assert.equal(result.message.messages.at(-1).content,'Welland. Yes.');
+  assert.equal(result.message.artifact.messages.at(-1).content,'Yes.');
+  assert.equal((await f.run({call:f.call,messages:rows})).duplicate,true);
+  assert.equal(f.saved().callbackConfirmed,true);
+  assert.equal(f.saved().fields.city,'Welland');
+  assert.equal(f.saved().audit.at(-1).decision.questionEvidence,'speech_turn');
+  assert.equal((await f.run(body)).duplicate,true);
+  f.rows.push(...rows.slice(-2));
+  await f.interview(6);
+  assert.equal(f.posts.length,0);
+  await f.reply('Yes, you may.');
+  f.assertSubmitted('Welland');
+});
+
+test('336 a timed retry clipped to the apology recovers only with full matching speech', async t => {
+  const f = caller(t);
+  await f.interview(0,4);
+  await beforeTurn(f,'Welland.');
+  const first = await turn336(f,{update:false});
+  await f.blocked(first.body,'controlled_final_transcript_pending');
+  f.rows.push(...first.rows.slice(-2));
+  const {body} = await turn336(f,{retry:true});
+  await f.run(body);
+  assert.equal(f.saved().pending.field,'preferredStartDate');
+  assert.equal(f.saved().callbackConfirmed,true);
+  assert.equal(f.posts.length,0);
+});
+
+test('336 two callback yeses refer to separate turns when the retry has fresh proof', async t => {
+  const f = caller(t);
+  await f.interview(0,4);
+  await beforeTurn(f,'Welland.');
+  const first = await turn336(f,{update:false});
+  await f.blocked(first.body,'controlled_final_transcript_pending');
+  f.rows.push(...first.rows.slice(-2));
+  const {body} = await turn336(f);
+  assert.equal(body.messages.at(-1).message,'Yes. Yes.');
+  await f.run(body);
+  assert.equal(f.saved().pending.field,'preferredStartDate');
+  assert.equal(f.posts.length,0);
+});
+
+for (const [why, mutate] of [
+  ['a changed city', ({messages})=>{messages.at(-1).message='Toronto. Yes.';}],
+  ['an interruption', ({events,start})=>events.push({type:'user-interrupted',timestamp:start+1500})],
+  ['a different question', ({events})=>{events[1].text='Do you agree to a quote?';}],
+  ['no stop', ({events})=>events.splice(2,1)],
+  ['no live timing', ({rows})=>{delete rows.at(-1).time;}],
+  ['overlap', ({rows,start})=>{rows.at(-1).time=start+1500;}],
+  ['a conflicting answer', ({events,start})=>events.push({type:'transcript',role:'user',transcriptType:'final',transcript:'No.',timestamp:start+3500})],
+  ['a separate question in history', ({rows})=>{rows.at(-2).message='May I send texts?';}],
+  ['a different earlier answer', ({rows})=>{rows[1].message='A different request.';}]
+]) test('336 do not split a callback answer with '+why, async t=>{
+  const f = caller(t);
+  await f.interview(0,4);
+  await beforeTurn(f,'Welland.');
+  const {body} = await turn336(f,{mutate});
+  await f.blocked(body,'controlled_final_transcript_pending');
+  assert.notEqual(f.saved().callbackConfirmed,true);
+});
+
+test('336 merged words cannot grant SMS permission even with matching speech and history', async t=>{
+  const f = caller(t);
+  await f.interview();
+  const {body} = await turn336(f);
+  await f.blocked(body,'controlled_final_transcript_pending');
+});
+
+for (const [why,mutate] of [
+  ['apology alone', ({events})=>{events[1].text='Sorry. I missed part of that.';}],
+  ['wrong turn', ({events})=>{events[2].turn++;}],
+  ['user speech during playback', ({events,start})=>events.push({
+    type:'speech-update',role:'user',status:'started',turn:7,timestamp:start+3000})]
+]) test('336 cannot confirm from a clipped callback retry with '+why, async t=>{
+  const f = caller(t);
+  await f.interview(0,4);
+  await beforeTurn(f,'Welland.');
+  const first = await turn336(f,{update:false});
+  await f.blocked(first.body,'controlled_final_transcript_pending');
+  f.rows.push(...first.rows.slice(-2));
+  const {body} = await turn336(f,{retry:true,mutate});
+  await f.blocked(body,'controlled_answer_question_mismatch');
+  assert.notEqual(f.saved().callbackConfirmed,true);
+});
+
+test('336 an overlapping live safety reply cannot rescue a clipped prompt', async t=>{
+  const f = caller(t);
+  await beforeTurn(f,'I need a ceiling fan installed.');
+  const {body} = await turn336(f,{safety:true,mutate({rows,start}) {rows.at(-1).time=start+5000;}});
+  await f.blocked(body,'controlled_answer_question_mismatch');
+  assert.equal(f.saved().fields.safetyConcern,undefined);
+});

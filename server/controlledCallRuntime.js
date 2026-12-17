@@ -9,6 +9,7 @@ const {acceptsConfirmation} = require('./callConfirmation');
 const {QUESTIONS: TEXT_QUESTIONS} = require('./testoneTextConsent');
 const {FAN_ACK} = require('./testoneIntakeRecovery');
 const policy = require('./controlledConversationPolicy');
+const {detectHazard, deniedHazards, safetyReply} = require('./voiceHazards');
 const {sameSpokenQuestion, spokenQuestionKey} = require('./spokenQuestionMatch');
 const {nameFromAnswer, nameCorrection, requiresNameReadback, cityFromAnswer, intakeDetails} = require('./voiceIntakeAnswers');
 const keyFor = id => 'controlled-call:v1:' + hash(id);
@@ -17,7 +18,7 @@ const binding = call => hash([call.id, call.assistantId, call.phoneNumberId, cal
 const fail = code => Object.assign(new Error(code), {code});
 // Only this module can associate a verified runtime rejection with an Error.
 // Provider/model fields and arbitrary exceptions cannot forge audit authority.
-const RULES_VERSION = 'controlled-intake-v3';
+const RULES_VERSION = 'controlled-intake-v4';
 const rejectedTurns = new WeakMap();
 function rejectedTurn(code, {context, call, history, timestamp, row}) {
   const error=fail(code),revision=Number.isSafeInteger(row?.revision)?row.revision:null;
@@ -36,14 +37,14 @@ const rejectionEvidence = error => rejectedTurns.get(error)||null;
 const YES = text => acceptsConfirmation(text, 'Should I send this request to the team now?');
 const NO = text => /^(?:no(?:[, ]+(?:thanks|thank you))?|nope|not now|do not|don't|cancel|stop)[.!\s]*$/i.test(text);
 const EXPLAIN = text => /^(?:like what|what[’']s that|what is that|what do you mean(?: by that)?|what does that mean|(?:can|could) you (?:please )?explain(?: that)?|please explain(?: that)?|i (?:do not|don[’']t) understand|i[’']?m confused|i (?:did not|didn[’']t) (?:catch|get) that|can you (?:say that again|repeat that|say it (?:another way|more simply))|pardon|sorry|huh|such as|for example)[.!?\s]*$/i.test(text);
-const SAFETY_NO = text => /^(?:(?:no[.,!\s]+)*there(?:[’']s not| isn[’']t| is not)|nope|nothing unsafe|no danger|no,? (?:it[’']s )?just (?:a |an )?(?:planned )?(?:upgrade|installation))[.!\s]*$/i.test(text) || /^(?:no[.,!\s]*)+(?:(?:there(?:'s| is| are| isn't| is not)?\s+)?(?:no|none|not any)(?:\s+(?:safety concerns?|danger|problem|issues?))?[.!\s]*)?$/i.test(text) || /^(?:no safety concerns?|none)[.!\s]*$/i.test(text);
+const SAFETY_NO = text => deniedHazards(text) || /^(?:(?:no[.,!\s]+)*there(?:[’']s not| isn[’']t| is not)|nope|nothing unsafe|no danger|no,? (?:it[’']s )?just (?:a |an )?(?:planned )?(?:upgrade|installation))[.!\s]*$/i.test(text) || /^(?:no[.,!\s]*)+(?:(?:there(?:'s| is| are| isn't| is not)?\s+)?(?:no|none|not any)(?:\s+(?:safety concerns?|danger|problem|issues?))?[.!\s]*)?$/i.test(text) || /^(?:no safety concerns?|none)[.!\s]*$/i.test(text);
 const UNKNOWN = text => /^(?:hi|hello|hey|yes|yeah|okay|ok|wait|hold on|um|uh|what|not sure|i don['’]?t know)[.!?\s]*$/i.test(text);
 const DECLINE = text => /^(?:no(?: preference)?|anytime|any time|whenever|not sure|i don['’]?t know|skip(?: it)?)[.!\s]*$/i.test(text);
 const DETAIL_FIELDS = new Set(['name','streetAddress','city','preferredStartDate','bestCallbackTime']);
 const REPEAT_REQUEST = text => /^(?:i (?:already )?(?:said (?:yes|no)|told you(?: that)?(?: already)?)|one (?:moment|second)|hold on|(?:could|can) you repeat (?:the question|that)(?: please)?|say that again|i['’]?m still here|i am still here)[.!?\s]*$/i.test(text);
 function explicitStop(text) {
   if (/\b(?:do not|don['’]t|stop|not comfortable with).{0,35}\b(?:record|recording|recorded)\b/i.test(text)) return 'recording_objection';
-  if (/\b(?:smoke|sparks?|sparking|fire|electric shock|burning smell|exposed (?:live )?wires?)\b/i.test(text.replace(/\bno (?:smoke|sparks?|sparking|fire|burning smell|exposed (?:live )?wires?)\b/ig, ''))) return 'safety_stop';
+  if (detectHazard(text)) return 'safety_stop';
   if (/^(?:cancel|stop|never mind|do not send|don['’]t send)[.!\s]*$/i.test(text)) return 'caller_cancelled';
   if (/\b(?:(?:do not|don['’]t|stop|never)\s+(?:(?:consent|give permission|agree) to (?:a |any |the )?)?(?:send|sending|text|texts|texting)|no texts?(?: please)?)\b/i.test(text)) return 'text_permission_declined';
   return null;
@@ -101,6 +102,7 @@ function explain(pending) {
   return {...prompt, text:simple[field] || prompt.text};
 }
 function offerRecovery(row, field) {
+  row.attempts.recoveryChoice = 0;
   row.recovery = {field, text:retryQuestion(row.pending), ...(row.pending.spellCity ? {spellCity:true} : {})};
   row.prepared = null;
   return withPreface({field:'recoveryChoice', text:'Would you like to try again?'}, 'Let me put it another way.');
@@ -140,6 +142,15 @@ function answerPair(h) {
   const overlap = answers.length === 2 && answers.every(r => r.role === 'user' && YES(r.content) && valid(r))
     && answers[0].time < answers[1].endTime && answers[1].time < answers[0].endTime;
   return {question: h[index], answers, valid: answers.length === 1 && answers[0].role === 'user' || overlap};
+}
+// Never scan the assistant's examples as caller warnings. A split warning
+// can stop intake, even when these fragments cannot authorize a field save.
+function callerHazard(answers) {
+  for (const reply of answers) {
+    const kind = detectHazard(reply.content);
+    if (kind) return kind;
+  }
+  return answers.length > 1 ? detectHazard(answers.map(r => r.content).join(' ')) : null;
 }
 function corroborated(broker, h) {
   const pair = answerPair(h);
@@ -195,9 +206,11 @@ async function observe({prisma, authenticated, message, readContext, env = proce
     const event = {type: message.type, timestamp: message.timestamp};
     if (message.type === 'conversation-update') {
       const h = history(message.artifact?.messages || message.messages);
-      // A shorter replacement history must not erase a warning or an
-      // objection. Retain only veto times for this exchange, never approval.
-      for (const reply of answerPair(h).answers) {
+      // A shorter history or a full event buffer must not erase a warning.
+      // A call-scoped hazard can only veto an action, never authorize one.
+      const {answers} = answerPair(h);
+      row.hazardKind ||= callerHazard(answers);
+      for (const reply of answers) {
         const at = Number.isFinite(reply.time) ? reply.time : message.timestamp;
         if (explicitStop(reply.content) === 'safety_stop') event.hazardAt = Math.max(event.hazardAt ?? 0, at);
         if (!YES(reply.content)) event.objectionAt = Math.max(event.objectionAt ?? 0, at);
@@ -206,6 +219,7 @@ async function observe({prisma, authenticated, message, readContext, env = proce
     } else if (message.type.startsWith('transcript')) {
       if (message.role !== 'user' || typeof message.transcript !== 'string' || message.transcript.length > 1600) return {captured: false};
       event.text = message.transcript;
+      row.hazardKind ||= detectHazard(event.text);
       if (!row.final || message.timestamp >= row.final.timestamp) row.final = {text: message.transcript, timestamp: message.timestamp};
     } else if (message.type === 'assistant.speechStarted') {
       if (typeof message.text !== 'string' || message.text.length > 5000 || !Number.isSafeInteger(message.turn)) return {captured: false};
@@ -235,6 +249,11 @@ function work(text, current) {
   const installation = /^(?:well[, ]+)?(?:i\s+)+(?:want to|wanna|need to|would like to) (?:put in|install|put) (?:an? |a new )?(?:electrical )?(?:panel|outlet|light fixture|breaker)(?: in)?[.! ]*$/.test(primary);
   if (installation && !/\b(?:or|instead|actually|not|cancel|forget|stop|change|never mind)\b/.test(s)) return {requestType:'installation', jobDetails:text};
   if (/\b(?:maybe|perhaps|don't want|do not want|not a repair|or)\b/.test(s)) return {};
+  // A request to price a job is not an instruction to start that job.
+  if (/^(?:can i get|could i get|i(?:'d like| would like| need| want)|please give me) (?:a |an )?(?:quote|estimate) (?:for|on) .+/i.test(s)
+    && !/\b(?:cancel|not|instead|dispute|don't)\b/.test(s)) return {requestType:'quote',jobDetails:text};
+  if (/\b(?:inspect(?:ion)?|diagnos(?:e|is))\b/.test(s) && /\bonly\b/.test(s)
+    && !/\b(?:install|replace|repair|fix|cancel|not)\b/.test(s)) return {requestType:'service',jobDetails:text};
   const fixture = /\bceiling fan\b/.test(s) || /\bceiling fan\b/i.test(current.jobDetails || '');
   const types = [['installation', /\binstall(?:ed|ation|ing)?\b/], ['repair', /\b(?:fix(?:ed|ing)?|repair(?:ed|ing)?|rewir(?:e|ed|ing)|broken|not working|isn't working|doesn't work|no power)\b/],
     ['maintenance', /\bmaintenance\b/], ['service', /\bservic(?:e|ed|ing)\b/], ['message', /^(?:i (?:want|need|would like) to )?(?:leave|take) (?:a )?message\b/]].filter(([, re]) => re.test(s));
@@ -288,7 +307,8 @@ function money(value) {
 }
 function prices(pricing, requestType) {
   if (requestType === 'message') return '';
-  if (['installation', 'quote'].includes(requestType)) return pricing.installationFreeEstimate ? 'The team offers a free installation quote.' : 'The team will confirm the installation price.';
+  if (requestType === 'quote') return 'The team will confirm the price.';
+  if (requestType === 'installation') return pricing.installationFreeEstimate ? 'The team offers a free installation quote.' : 'The team will confirm the installation price.';
   if (!pricing.valid) throw fail('controlled_price_unproven');
   return [pricing.includeVisitFee ? 'The minimum service visit is ' + money(pricing.repairVisitFee) + '.' : '',
     pricing.includeHourlyRate ? 'Labour is ' + money(pricing.repairHourlyRate) + ' per hour.' : '',
@@ -581,6 +601,25 @@ function questionEvidence(current, row, h, expected, finalAt, check) {
   return reject('speech_incomplete');
 }
 
+// Explicit rejections are never interpreted as names or other field values.
+// A caller can decline a required field without losing earlier answers.
+const WITHHOLD = /^(?:(?:i )?(?:prefer not to|would rather not|don['’]t want to|do not want to|won['’]t|can['’]t)(?: (?:give|provide|share)(?: (?:you )?(?:my (?:name|address|city)|that|it))?)?|skip (?:this|that)(?: question)?|no (?:name|address) please)[.!\s]*$/i;
+function reviewRequest(text) {
+  if (/^(?:(?:please|hi|hello)[, ]+)?(?:(?:can|could|may) i |i (?:want|need|would like) to )?(?:speak|talk) (?:to|with) (?:a |an |the )?(?:real |live )?(?:human|person|supervisor|manager|operator|agent)(?: please)?[.!?\s]*$/i.test(text)) return 'person_requested';
+  if (/^(?:i (?:want|need|would like) to (?:file a complaint|dispute (?:a |this |the |my )?(?:charge|bill|invoice))|i have a complaint)\b/i.test(text)) return 'complaint_reported';
+  return null;
+}
+// Multiple corrections can overlap. Keep all unresolved fields until the
+// caller actually replaces each value, even across a retry or a new process.
+function dispute(row, field) {
+  row.prepared = null;
+  row.disputedFields = [field,...(row.disputedFields || []).filter(f => f !== field)];
+}
+function resolveDispute(row, field) {
+  if (!row.disputedFields) return;
+  row.disputedFields = row.disputedFields.filter(f => f !== field);
+  if (!row.disputedFields.length) delete row.disputedFields;
+}
 function next(row, context) {
   const f = row.fields;
   if (!f.requestType) return {field: 'requestType', text: /ceiling fan/i.test(f.jobDetails || '') ? Q.jobDetails : Q.requestType};
@@ -593,6 +632,10 @@ function next(row, context) {
     return withPreface(next(row, context), line);
   }
   if (f.requestType === 'message') f.pricingDiscussed = false;
+  // Keep the previously recorded value for inspection, but never offer the
+  // stale recap as a way to confirm a disputed detail.
+  const disputed = row.disputedFields?.[0];
+  if (DETAIL_FIELDS.has(disputed)) return {field:disputed,text:Q[disputed]};
   for (const field of ['name', ...(f.requestType === 'message' ? ['message'] : ['streetAddress', 'city']), 'callbackNumber',
     ...(f.requestType === 'message' ? [] : ['preferredStartDate']), 'bestCallbackTime']) {
     if (field === 'callbackNumber' ? !row.callbackConfirmed : !f[field]) return {field, text: Q[field]};
@@ -601,8 +644,55 @@ function next(row, context) {
   const summary = f.requestType === 'message' ? 'Your message is ' + SAY(f.message) + '.'
     : 'Your ' + (/ceiling fan/i.test(f.jobDetails) ? 'ceiling fan ' + f.requestType : SAY(f.jobDetails))
       + ' request is at ' + SAY(f.streetAddress) + ' in ' + SAY(f.city) + '. Your preferred start is ' + SAY(f.preferredStartDate) + '.';
-  return {field: 'permission', text: summary + ' Your callback preference is ' + SAY(f.bestCallbackTime) + '. ' + TEXT_QUESTIONS[0]};
+  return {field: 'permission', text: (row.correctedName ? 'I have your name as ' + SAY(f.name) + '. ' : '') + summary + ' Your callback preference is ' + SAY(f.bestCallbackTime) + '. ' + TEXT_QUESTIONS[0]};
 }
+// A live update can retain timestamps the model request dropped. Never
+// import a different exchange or silently overwrite supplied timestamps.
+function sameHistoryPrefix(input, observed, count) {
+  return input.slice(0,count).every((r,i) => r.role === observed[i]?.role && r.content === observed[i].content
+    && (r.time == null || r.time === observed[i].time)
+    && (r.endTime == null || r.endTime === observed[i].endTime));
+}
+
+function timedSafetyTurn(row, broker, input, expected) {
+  const live = broker.history;
+  if (row.pending.field !== 'safetyConcern' || live?.length !== input.length
+    || !fresh(broker.historyAt) || broker.historyAt < attemptStart(row, broker)
+    || !input.slice(-2).every(r => r.time == null && r.endTime == null)
+    || !sameHistoryPrefix(input, live, input.length-2)
+    || live.at(-2)?.role !== 'assistant' || !sameSpokenQuestion(live.at(-2).content, expected)
+    || live.at(-1)?.role !== 'user' || live.at(-1).content !== input.at(-1).content
+    || !(broker.historyAt >= live.at(-1).time)) return null;
+  return spokenTurn(row, broker, live, expected);
+}
+
+// The model can fold two separate replies into one, dropping the question
+// between them. Recover only the independently recorded callback exchange.
+// Do not derive a yes by splitting a string or apply this to SMS consent.
+function separateCallback(row, broker, input) {
+  const live = broker?.history, since = attemptStart(row, broker);
+  if (row.pending?.field !== 'callbackNumber' || !live || live.length !== input.length + 2
+    || !fresh(broker.historyAt) || broker.historyAt < since
+    || !sameHistoryPrefix(input,live,input.length-1)) return null;
+  const [prior, question, reply] = live.slice(-3);
+  const combined = input.at(-1);
+  if (prior.role !== 'user' || question.role !== 'assistant' || reply.role !== 'user'
+    || !matchesPending(question.content,row.pending) || !YES(reply.content)
+    || combined.time != null || combined.endTime != null
+    || combined.content !== prior.content + ' ' + reply.content
+    || ![prior.endTime,question.time,question.endTime,reply.time,reply.endTime].every(Number.isFinite)
+    || prior.endTime > question.time || broker.historyAt < reply.time) return null;
+  const previous = broker.events.filter(e => e.type.startsWith('transcript') && e.timestamp < since)
+    .sort((a,b) => b.timestamp-a.timestamp)[0];
+  if (!previous || previous.text !== prior.content) return null;
+  const retry = broker.retry?.promptId === row.pending.id;
+  const saved = row.audit.at(-1);
+  if (retry) {
+    if (!YES(prior.content)) return null;
+  } else if (saved?.decision?.stepBefore !== 'city' || saved.input !== prior.content) return null;
+  return spokenTurn(row,broker,live,question.content);
+}
+
 // Match one uninterrupted assistant turn to one subsequent caller answer.
 // Vapi's speech and transcript clocks can differ. Never pair turns by proximity
 // alone, or treat the model's planned prompt as evidence of playback.
@@ -655,12 +745,12 @@ function spokenTurn(row, broker, h, expected) {
 function permissionProof(row, broker, h, check = {}) {
   const reject = reason => { check.reason = reason; return false; };
   if (!broker || broker.scope !== row.scope || !(broker.expiresAt > Date.now()) || broker.clipped
-    || row.pending?.field !== 'permission') return reject('permission_signal_conflict');
+    || row.disputedFields?.length || row.pending?.field !== 'permission') return reject('permission_signal_conflict');
   const pair = answerPair(h), q = pair.question;
   if (!q || !pair.valid || !pair.answers.every(r => YES(r.content)) || !matchesPending(q?.content, row.pending))
     return reject('permission_answer_unclear');
   const since = replyWindow(broker, q, attemptStart(row, broker));
-  if (broker.events.some(e => e.objectionAt >= since || e.hazardAt >= row.pending.at)
+  if (broker.hazardKind || broker.events.some(e => e.objectionAt >= since || e.hazardAt >= row.pending.at)
     || otherReplies(broker, YES, since).length) return reject('permission_signal_conflict');
   const turn = spokenTurn(row, broker, h, q.content);
   // A late event must not downgrade the dispatch recheck to a different proof.
@@ -716,14 +806,15 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
   const call = body.call, context = await readContext(call); assertContext(context, call, env);
   const incoming = history(body.messages), latest = incoming.at(-1);
   if (latest?.role !== 'user' || !latest.content.trim() || latest.content.length > 1600) throw fail('controlled_final_answer_required');
-  let broker, joined, restored, pending = false;
+  let broker, joined, restored, pending = false, separatedCallback = false;
+  const incomingHazard = callerHazard(answerPair(incoming).answers);
   const checking = contactCheck(latest.content) && !/\b(?:smoke|sparks?|sparking|fire|shock|burning|exposed|cancel|stop|recording|record)\b/i.test(latest.content);
   const end = performance.now() + waitMs;
   do {
     broker = (await prisma.runtimeStore.findUnique({where: {key: eventKey(call.id)}}))?.data;
     const candidate = broker?.history && hash(words(broker.history)) === hash(words(incoming)) ? broker.history : incoming;
     if (broker && (broker.scope !== authority(context, call) || broker.expiresAt < Date.now())) throw fail('controlled_event_scope_changed');
-    if (checking) break;
+    if (checking || incomingHazard || broker?.hazardKind) break;
     restored = omittedQuestion(broker, incoming);
     if (restored) break;
     if (corroborated(broker,candidate) && fresh(broker.final.timestamp)) break;
@@ -751,15 +842,30 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     if (row.phase === 'sending') throw rejectTurn('controlled_submission_requires_inspection', 'submission_guard');
     if (row.phase === 'closed') return {duplicate: true, text: '', row};
     const field = row.pending?.field;
+    // All evidence for this decision comes from the same locked read.
+    const current = (await tx.runtimeStore.findUnique({where:{key:eventKey(call.id)}}))?.data;
+    if (current && (current.scope !== row.scope || current.expiresAt <= Date.now()))
+      throw fail('controlled_event_scope_changed');
+    evidenceBroker = current;
+    if (pending && field === 'callbackNumber' && current?.final && current.final.timestamp === broker?.final?.timestamp) {
+      const turn = separateCallback(row, current, incoming);
+      if (turn) {
+        check.turn = turn;
+        h = current.history;
+        separatedCallback = true;
+        pending = false;
+      }
+    }
     const pendingName = field === 'name' ? row.pending.nameCandidate : null;
     const text = h.at(-1).content.trim();
     let question = answerPair(h).question;
     const cityEdit = recapCityEdit(row, text);
+    const review = reviewRequest(text);
     const before = structuredClone(row.fields), callbackBefore = row.callbackConfirmed === true;
     let output, shouldSend = false, endCall = false, reason = 'next_missing_fact', decisionRule = null;
     const close = (sentence, why) => { output = {field: 'closed', text: sentence.replace(/(?:Thank you for calling\.\s*)?Goodbye\.$/i, '').trim() + ' ' + policy.CLOSING}; reason = why; row.phase = 'closed'; endCall = true; };
     if (row.revision >= 80) throw rejectTurn('controlled_turn_limit','turn_limit');
-    let evidence = restored ? 'conversation_update' : null, nameToConfirm = null, restartName = false;
+    let evidence = check.turn ? 'speech_turn' : restored ? 'conversation_update' : null, nameToConfirm = null, restartName = false;
     // Persist only the retry marker on the event stream. A rejection
     // must never commit an answer or count a provider redelivery twice.
     async function failedAttempt(error) {
@@ -772,9 +878,10 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       const promptId = row.pending?.id || 'initial';
       const attempts = stream.retry?.promptId === promptId ? stream.retry.operations : [];
       if (attempts.includes(operation)) return {rejected:error};
-      // Missing finals and clipped questions get one repeat. Keep a
-      // separate cap for unrelated questions and caller corrections.
-      const limit = error.code === 'controlled_final_transcript_pending'
+      // One automatic repeat for ordinary details, clipped questions and
+      // missing finals. Keep mismatched high-risk turns isolated from the
+      // yes/no recovery choice, so a late "yes" cannot switch their meaning.
+      const limit = DETAIL_FIELDS.has(field) || error.code === 'controlled_final_transcript_pending'
         || clippedPrompt(h, row, stream) ? 1 : 3;
       if (attempts.length < limit) {
         stream.retry = {promptId, operations:[...attempts, operation],
@@ -794,23 +901,22 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       }
       return finish();
     }
-    function stopForHazard() {
-      row.fields.safetyConcern = 'reported_hazard'; close('Move away from the electrical hazard. If anyone is in immediate danger, call 911. Do not touch damaged or energized equipment. No technician has been dispatched.', 'safety_stop');
+    function stopForHazard(kind) {
+      row.fields.safetyConcern = 'reported_hazard';
+      close(safetyReply(kind), 'safety_stop');
     }
     let stopReason = explicitStop(text);
-    // Read once under the lock. Even if the reply is split across turns
-    // and cannot be saved, a reported danger must preempt the retry.
+    // A reported danger preempts a retry even for split replies.
     const matches = row.pending && matchesPending(question?.content, row.pending);
-    const current = (await tx.runtimeStore.findUnique({where:{key:eventKey(call.id)}}))?.data;
-    if (current && (current.scope !== row.scope || current.expiresAt <= Date.now()))
-      throw fail('controlled_event_scope_changed');
-    evidenceBroker = current;
     const openedAt = row.pending?.at ?? Date.now() - 60000;
-    if (current?.events.some(e => e.hazardAt >= openedAt || e.timestamp >= openedAt
-        && e.type.startsWith('transcript') && explicitStop(e.text) === 'safety_stop')) {
+    // Also honor events stored before the hazard marker was introduced.
+    const hazard = incomingHazard || current?.hazardKind || current?.events
+      .filter(e => e.timestamp >= openedAt && e.type.startsWith('transcript'))
+      .map(e => detectHazard(e.text)).find(Boolean);
+    if (hazard || current?.events.some(e => e.hazardAt >= openedAt)) {
       evidence = null;
       check.reason = stopReason === 'safety_stop' ? 'initial' : 'event_conflict';
-      stopForHazard();
+      stopForHazard(hazard);
       return finish();
     }
     if (row.pending && !checking && !pending && !joined) {
@@ -883,15 +989,20 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       }
     }
     if (row.pending && !matches && stopReason !== 'safety_stop') {
-      const expected = !joined && !pendingName && clippedPrompt(h, row, evidenceBroker);
+      // A retry may contain just the apology in the model request. The
+      // whole callback question must still be present in the speech events.
+      const callbackRetry = !joined && field === 'callbackNumber' && current.retry?.promptId === row.pending.id
+        && YES(text) && sameSpokenQuestion(question?.content, REPEAT);
+      const expected = callbackRetry ? REPEAT + retryQuestion(row.pending)
+        : !joined && !pendingName && clippedPrompt(h, row, evidenceBroker);
       check.source = 'mismatch';
       check.reason = 'question_mismatch';
       if (expected && !stopReason) {
-        const turn = spokenTurn(row, current, h, expected);
+        const turn = spokenTurn(row, current, h, expected) || timedSafetyTurn(row, current, h, expected);
         if (turn) {
           evidence = 'speech_turn';
           check.turn = turn;
-        } else evidence = questionEvidence(current, row, incoming, expected, broker.final.timestamp, check);
+        } else if (!callbackRetry) evidence = questionEvidence(current, row, incoming, expected, broker.final.timestamp, check);
         if (evidence) {
           check.source = evidence;
           check.reason = evidence === 'pending_field' ? 'detail_fits_pending_field' : 'question_matched';
@@ -925,7 +1036,30 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       stopForHazard();
     } else if (stopReason === 'caller_cancelled') close('I have stopped the request. No new texts have been sent. Goodbye.', stopReason);
     else if (stopReason === 'text_permission_declined') close('I will not submit or send those texts. Goodbye.', stopReason);
-    else if (nameToConfirm && row.attempts.nameReadback) {
+    else if (review) {
+      // No transfer tool is available on this route. Offer the existing
+      // message flow without inventing a transfer or a callback promise.
+      row.prepared = null;
+      output = {field:'handoffChoice', text:'I can’t transfer calls here. Would you like to leave a message for the team?'};
+      reason = review;
+    } else if (field === 'handoffChoice') {
+      if (YES(text)) {
+        // Keep any existing job and its safety/pricing gates intact.
+        row.fields.requestType ||= 'message';
+        row.additionsDone = false;
+        output = {field:'additionText', text:'What message should I give the team?'};
+        reason = 'message_requested';
+      } else if (NO(text) || row.attempts.handoffChoice) {
+        close('I have not sent a message. Please contact the business directly. Goodbye.', 'handoff_unavailable');
+      } else {
+        row.attempts.handoffChoice = 1;
+        output = {field:'handoffChoice',text:'Would you like to leave a message?'};
+        reason = 'bounded_clarification';
+      }
+    } else if (['name','streetAddress','city'].includes(field) && WITHHOLD.test(text)) {
+      row.unresolvedField = field;
+      close('That’s okay. I can’t complete this request without that detail. No texts have been sent. Goodbye.', 'detail_declined');
+    } else if (nameToConfirm && row.attempts.nameReadback) {
       output = offerRecovery(row, field);
       reason = 'recovery_offered';
     } else if (nameToConfirm) {
@@ -935,10 +1069,13 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     } else if (pendingName) {
       const correction = !restartName && nameCorrection(text);
       if (correction) {
+        if (row.disputedFields?.includes('name')) row.correctedName = true;
+        resolveDispute(row,'name');
         row.fields.name = correction;
         output = next(row, context);
         decisionRule = 'name_corrected';
       } else if (!restartName && YES(text) && freshSingleAnswer(evidenceBroker, row, h, broker.final.timestamp)) {
+        resolveDispute(row,'name');
         row.fields.name = pendingName;
         output = next(row, context);
         decisionRule = 'name_readback_confirmed';
@@ -952,6 +1089,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     } else if (cityEdit) {
       row.prepared = null;
       if (cityEdit.value) {
+        resolveDispute(row,'city');
         row.fields.city = cityEdit.value;
         row.attempts.permission = 0;
         row.attempts.city = 0;
@@ -961,6 +1099,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
         output = offerRecovery(row, field);
         reason = 'recovery_offered';
       } else {
+        dispute(row,'city');
         row.attempts.city = 1;
         output = cityEdit.spellCity ? {field:'city', spellCity:true, text:SPELL_CITY}
           : {field:'city', text:'Which city should I use for the work?'};
@@ -974,23 +1113,23 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
           : target === 'name' && row.attempts.nameReadback ? {field:target, text:'Could you spell your name for me?'}
           : explain(row.recovery);
         row.attempts[target]=0; row.recovery=null; reason='recovery_resumed';
-      } else {output=explain(row.pending);reason='recovery_choice_needed';}
+      } else if (row.attempts.recoveryChoice) {
+        row.unresolvedField = row.recovery.field;
+        close('I could not confirm that answer. I have not sent a request. Please contact the business directly. Goodbye.', 'clarification_limit');
+      } else {row.attempts.recoveryChoice=1;output=explain(row.pending);reason='recovery_choice_needed';}
     } else {
-      const correction = text.match(/^(?:actually[, ]+|change (?:(?:the|my) )?)(city|name|street address|callback (?:time|preference)|work start(?: date)?) (?:is |to )?(.+)$/i);
+      const correction = text.match(/^(?:(?:actually|no|correction)[,.: ]+(?:(?:the|my) )?|change (?:(?:the|my) )?)(city|name|street address|address|callback (?:time|preference)|work start(?: date)?) (?:is |to )?(.+)$/i)
+        || (field==='permission' && text.match(/^(?:my |the )?(name|street address|address|callback (?:time|preference)|work start(?: date)?) is (.+)$/i));
       const workCorrection = /\b(?:actually|instead|i meant|change the work)\b/i.test(text) ? work(text, row.fields) : {};
       if (workCorrection.requestType) {
         decisionRule = 'work_correction_saved';
         Object.assign(row.fields, workCorrection); row.prepared = null; row.pricingDone = false; delete row.fields.pricingDiscussed;
       } else if (correction) {
         decisionRule = 'caller_correction_saved';
-        const target = {city: 'city', name: 'name', 'street address': 'streetAddress', 'callback time': 'bestCallbackTime', 'callback preference': 'bestCallbackTime', 'work start': 'preferredStartDate', 'work start date': 'preferredStartDate'}[correction[1].toLowerCase()];
-        const patch = extract(correction[2], target, row.fields);
-        if (!patch[target]) {
-          const prompt = row.pending ? {field, text:retryQuestion(row.pending)} : {field:'requestType', text:Q.requestType};
-          output = withPreface(prompt, 'Sorry, I missed that correction.');
-          reason = 'correction_clarification';
-        }
-        else {row.fields[target] = patch[target]; row.prepared = null;}
+        const target = {city: 'city', name: 'name', address:'streetAddress', 'street address': 'streetAddress', 'callback time': 'bestCallbackTime', 'callback preference': 'bestCallbackTime', 'work start': 'preferredStartDate', 'work start date': 'preferredStartDate'}[correction[1].toLowerCase()];
+        applyCorrection(target, correction[2]);
+      } else if (field && row.disputedFields?.includes(field) && DETAIL_FIELDS.has(field)) {
+        applyCorrection(field, text);
       } else if (field === 'permission') {
         if (NO(text)) close('I will not submit or send those texts. Goodbye.', 'text_permission_declined');
         else if (YES(text) && permissionProof(row, evidenceBroker, h, check)) {
@@ -1031,6 +1170,43 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     }
     return finish();
 
+    function applyCorrection(target, value) {
+      row.prepared = null;
+      row.attempts.permission = 0;
+      const patch = extract(value, target, row.fields);
+      if (['preferredStartDate','bestCallbackTime'].includes(target) &&
+        /\b(?:wrong|incorrect|mistake|change|unsure|instead|either|or|not right|isn['’]t right)\b/i.test(value)) delete patch[target];
+      // An explicitly supplied street and city are a single edit. Never
+      // attach a new street to the old city after an ambiguous city change.
+      if (target === 'streetAddress' && patch.streetAddress) {
+        patch.city = intakeDetails(value).city;
+        if (!patch.city && /\s+in\s+|,\s+(?!apt\.? |apartment |unit |suite |#)/i.test(value)) delete patch.streetAddress;
+      }
+      if (!patch[target]) {
+        if (!row.fields[target]) {
+          // Nothing was disputed yet. Never skip the work or safety step.
+          output = row.pending ? {...row.pending,text:retryQuestion(row.pending)} : {field:'requestType',text:Q.requestType};
+          reason = 'correction_clarification';
+        } else if (row.disputedFields?.includes(target) && row.pending?.field === target) {
+          output = offerRecovery(row,target);
+          reason = 'recovery_offered';
+        } else {
+          dispute(row,target);
+          output = withPreface({field:target,text:Q[target]}, 'Sorry, I missed that correction.');
+          reason = 'correction_clarification';
+        }
+        return;
+      }
+      resolveDispute(row,target);
+      row.fields[target] = patch[target];
+      if (target === 'streetAddress' && patch.city) {
+        resolveDispute(row,'city');
+        row.fields.city = patch.city;
+      }
+      if (target === 'name') row.correctedName = true;
+      decisionRule = 'caller_correction_saved';
+    }
+
     async function finish() {
       if (/\bceiling fan\b/i.test(row.fields.jobDetails || '')) row.fixtureFlow = {
         fixture: 'ceiling fan', intent: row.fields.requestType || null, jobDuty: row.fields.requestType || null,
@@ -1038,6 +1214,8 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
         source: 'caller_work_description'};
       const diagnostics = snapshotEvidence(row, evidenceBroker, h, check);
       row.revision++; row.operations.push(operation);
+      // Deduplicate both the merged request and the original separate turns.
+      if (separatedCallback) row.operations.push(hash(words(h)));
       if (output && !shouldSend) row.pending = {...output, id: randomUUID(), at: Date.now(), endCall};
       const changedFields = [...new Set([...Object.keys(before), ...Object.keys(row.fields)])].filter(k => hash([Object.hasOwn(before,k),before[k]]) !== hash([Object.hasOwn(row.fields,k),row.fields[k]]));
       if (callbackBefore !== (row.callbackConfirmed === true)) changedFields.push('callbackNumberConfirmed');
@@ -1067,6 +1245,8 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
   // Throw outside the transaction so the retry boundary survives.
   if (result.rejected) throw result.rejected;
   const message = {call, timestamp: broker?.final?.timestamp ?? body.timestamp ?? Date.now(), artifact: {messages: h}, toolCallList: [{}]};
+  // Keep the model's original input alongside the live exchange in the audit.
+  if (separatedCallback) message.messages = incoming;
   if (result.shouldSend) {
     const toolCall = {id: 'controlled-' + hash([call.id, result.row.revision]).slice(0, 40), name: context.controlledSummaryToolName, parameters: {}};
     const receipt = await send({message, toolCall});
@@ -1079,6 +1259,13 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     await locked(prisma, call.id, async tx => {
       const key = keyFor(call.id), latestRow = (await tx.runtimeStore.findUnique({where: {key}})).data;
       if (latestRow.scope !== result.row.scope || latestRow.phase !== 'sending' || latestRow.revision !== result.row.revision) throw fail('controlled_receipt_scope_changed');
+      // A late warning can arrive during dispatch. Give safety guidance
+      // first and keep the real receipt, even when a send already occurred.
+      const events = (await tx.runtimeStore.findUnique({where:{key:eventKey(call.id)}}))?.data;
+      if (events?.scope === latestRow.scope && events.expiresAt > Date.now() && events.hazardKind) {
+        result.text = safetyReply(events.hazardKind) + ' ' + policy.CLOSING;
+        latestRow.closingHazard = events.hazardKind;
+      }
       latestRow.phase = 'closed'; latestRow.receipt = receipt; latestRow.pending = {field: 'closed', text: result.text, endCall: true, at: Date.now()};
       await tx.runtimeStore.update({where: {key}, data: {data: latestRow}});
     });

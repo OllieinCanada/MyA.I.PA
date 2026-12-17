@@ -33,3 +33,21 @@ test('a refused download shows a useful error and creates no local file',async()
   await act(async()=>container.querySelectorAll('button')[1].click());expect(container.querySelector('[role="alert"]').textContent).toContain('Sign in again');
  }finally{act(()=>root.unmount());global.fetch=originalFetch;}
 });
+
+test('private call details put an evidence-backed failure ahead of routine flags',()=>{
+ global.IS_REACT_ACT_ENVIRONMENT=true;
+ const container=document.createElement('div'),root=createRoot(container);
+ const report={generatedAt:'2030-01-01T12:00:00Z',fields:[],events:[],telegram:{},audit:{
+  status:'needs_attention',spokenEvents:6,backendExchanges:3,findings:[],
+  guardrails:{counts:{pass:2,fail:1,review:1,unknown:22,na:30},needsReview:true,
+   top:{id:'GR-07.1',title:'Safety',reason:'The agent continued intake.',expected:'Give safety guidance immediately.'}}
+ }};
+ try {
+  act(()=>root.render(<CallOutcomeTimeline call={{id:1,status:'COMPLETED',intakeReport:report}}/>));
+  const issue=container.querySelector('.call-guardrail-review');
+  expect(issue.textContent).toContain('GR-07.1');
+  expect(issue.textContent).toContain('Give safety guidance immediately.');
+  expect(issue.textContent).toContain('22 missing evidence');
+  expect(issue.querySelectorAll('button,a,input')).toHaveLength(0);
+ } finally {act(()=>root.unmount());}
+});

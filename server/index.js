@@ -11757,7 +11757,7 @@ function sanitizeAdminCall(call) {
     ...call,
     toolCallSummary: call.toolCallSummary ? {...call.toolCallSummary,
       ...(call.toolCallSummary.intakeReport ? {intakeReport: postCallIntakeReport.stripValues(call.toolCallSummary.intakeReport)} : {})} : call.toolCallSummary,
-    intakeReport: postCallIntakeReport.projectIntakeReport(call.toolCallSummary?.intakeReport,{notifications:call.notificationEvidence||notificationEvidence(call.toolCallSummary)}),
+    intakeReport: postCallIntakeReport.projectIntakeReport(call.toolCallSummary?.intakeReport,{adminCall:call,notifications:call.notificationEvidence||notificationEvidence(call.toolCallSummary)}),
     auditPaths: call.toolCallSummary?.intakeReport?.audit ? {json:`/api/admin/calls/${call.id}/audit?format=json`,markdown:`/api/admin/calls/${call.id}/audit?format=markdown`,pdf:`/api/admin/calls/${call.id}/audit?format=pdf`} : null,
     notificationEvidence: call.notificationEvidence || notificationEvidence(call.toolCallSummary),
     transcript: EXPOSE_CALL_TRANSCRIPTS_IN_ADMIN ? transcript : null,

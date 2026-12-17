@@ -1,6 +1,7 @@
 'use strict';
 // A bounded call brief. The separate record retains the full evidence.
 const {scrub}=require('./callConversationAudit');
+const checksById=new Map(require('./callGuardrailCatalog').map(check=>[check.id,check]));
 const LABELS={
  CALLER_EXIT_DURING_INTAKE:['The caller left before intake finished','The agent still needed an answer. We do not know why the caller left.','Check the last question and the end of the recording.'],
  CALLER_EXIT_EVIDENCE_INCOMPLETE:['The call ended with steps missing','We cannot tell which answers were saved before the caller left.','Check the last saved step and any replies that could not be matched.'],
@@ -106,8 +107,32 @@ function transcriptEvidence(file,flag){
   return `${stamp}${e.role==='user'?'Caller':'Agent'}: "${quote}"`;
  });
 }
-function brief(file){
+// Guardrails are a private post-call review. A missing, expired or unrelated
+// capture must never turn into an explanation of a particular caller reply.
+function privateChecks(file, audience){
+ const review=file.guardrails;
+ if(audience!=='admin'||file.valuesExpired||review?.version!==1||!Array.isArray(review.results))return {};
+ const counts={pass:0,fail:0,review:0,unknown:0,na:0};
+ const results=review.results.filter(r=>checksById.has(r?.id)&&typeof r.status==='string'&&Object.hasOwn(counts,r.status));
+ if(!results.length)return {};
+ for(const r of results)counts[r.status]++;
+ const score=counts.pass+' pass / '+counts.fail+' fail / '+counts.review+' review / '+counts.unknown+' unknown / '+counts.na+' N/A';
+ if(!counts.fail)return {score,incomplete:Boolean(counts.review||counts.unknown||!counts.pass)};
+ const failures=results.filter(r=>r.status==='fail');
+ const priority=['GR-07.1','NEW-04','GR-07.2','GR-13.2','GR-22.1','NEW-02','NEW-07','GR-17.1','GR-15.1'];
+ const focus=priority.map(id=>failures.find(r=>r.id===id)).find(Boolean)||failures[0];
+ const check=checksById.get(focus.id);
+ return {score,guardrail:{
+  heading:'FAILED  /  '+focus.id+'  /  '+check.title,
+  reason:text(focus.reason||'Check the evidence in the full record.',240),
+  retest:'Retest - '+check.expected,
+  capture:Array.isArray(focus.evidence)&&typeof focus.evidence[0]==='string'?focus.evidence[0]:null,
+  revision:focus.revision
+ }};
+}
+function brief(file,{audience='admin'}={}){
  const trackerModule=require('./callDecisionTracker'),tracker=trackerModule.project(file);
+ const {score,incomplete,guardrail}=privateChecks(file,audience);
  const all=[...(file.findings||[])],byCode=new Map();
  if(['owner','customer'].some(leg=>file.notifications?.[leg]?.state==='failed')&&!all.some(f=>f.code==='TEXT_DELIVERY_FAILED'))all.push({code:'TEXT_DELIVERY_FAILED',status:'fail',evidence:[]});
  const priority=code=>({CONTROLLED_REPLY_FAILED:0,ASSISTANT_SETUP_FAILED:0,TEXT_DELIVERY_FAILED:0,START_PREFERENCE_INFERRED:1,RECAP_CITY_NOT_MATCHED:2,REPEATED_QUESTION_AFTER_REPLY:3,WAITING_NARRATION:4})[code]??5;
@@ -134,10 +159,10 @@ function brief(file){
   :submitted?`Submitted values; database read-back unavailable: ${format(submitted)}`:'Saved-value evidence is unavailable; no successful save is assumed.';
  const controlledStop=(file.captures||[]).findLast(c=>c.source==='controlled_runtime'&&c.name==='manage_controlled_request');
  const noSubmission=controlledStop?.database?.controlState?.phase==='closed'&&!controlledStop.database.prepared
-  &&['recovery_declined','clarification_limit','caller_cancelled','text_permission_declined','recording_objection','pricing_declined','callback_declined','safety_stop'].includes(controlledStop.result?.decisionReason);
+  &&['detail_declined','handoff_unavailable','recovery_declined','clarification_limit','caller_cancelled','text_permission_declined','recording_objection','pricing_declined','callback_declined','safety_stop'].includes(controlledStop.result?.decisionReason);
  const delivery=leg=>({delivered:'delivered (carrier receipt)',failed:file.notifications?.[leg]?.receiptStatus?'failed (carrier receipt)':'send failed (saved result)',accepted:'accepted; delivery not confirmed',pending:'pending',not_submitted:'not submitted',unconfirmed:'not confirmed',disabled:'disabled by policy',needs_number:'waiting for a confirmed number'})[file.notifications?.[leg]?.state]||(noSubmission?'not submitted (controller stopped before permission)':'unknown');
- return{title:failed?'CALL PROBLEM':unique.length?'CALL NEEDS CHECKING':'CALL CHECKS PASSED',
-  summary:failed?`${failed} confirmed problem${failed===1?'':'s'}. ${review} item${review===1?'':'s'} need review; ${unknown} lack evidence.`:unique.length?'We cannot give this call an all-clear yet. The items below need checking.':'No recorded rule found a problem. This does not prove every spoken detail was correct.',
+ return{guardrail,score,title:failed||guardrail?'CALL PROBLEM':unique.length?'CALL NEEDS CHECKING':incomplete?'CALL REVIEW':'CALL CHECKS PASSED',
+  summary:guardrail?.reason||(failed?`${failed} confirmed problem${failed===1?'':'s'}. ${review} item${review===1?'':'s'} need review; ${unknown} lack evidence.`:unique.length?'We cannot give this call an all-clear yet. The items below need checking.':'No recorded rule found a problem. This does not prove every spoken detail was correct.'),
   worked:worked.slice(0,3),issues:selected.map(f=>{const known=LABELS[f.code];return{code:f.code,status:f.status,title:known?.[0]||'Some call evidence needs checking',why:known?.[1]||text(f.why,170),next:known?.[2]||'Open call details and compare the original exchange with the saved record.',evidence:issueEvidence(file,f),transcript:transcriptEvidence(file,f)};}),
   saved:file.valuesExpired?'The saved words and values have expired.':saved,
   coverage:file.valuesExpired?'Transcript and value retention expired.':tracker.steps.length?`${tracker.steps.length} steps tracked; ${speech.length} speaking turns kept. The recording was not listened to.`:`Transcript: ${speech.length?speech.length+' turns retained':'not supplied'}. Original backend: ${(file.captures||[]).length} exchange(s). Audio: not reviewed.`,
@@ -151,13 +176,14 @@ function brief(file){
 // Compact briefs use Courier. Longer timelines use bounded Helvetica cells.
 function renderPdf(file,{audience='admin'}={}){
  const timeline=require('./callEventTimeline').project(file);
+ const b=brief(file,{audience});
  if (!file.valuesExpired && timeline.turns.length && file.captures?.some(c => c.source === 'controlled_runtime')) {
   // Keep the detailed side-by-side question check for calls with only one or two entries.
-  if (timeline.turns.length <= 2) return renderConnectedPdf(file, timeline, audience);
-  const pages = require('./callReviewPages').render(file, timeline, brief(file), text, audience);
+  if (timeline.turns.length <= 2) return renderConnectedPdf(file, timeline, audience, b);
+  const pages = require('./callReviewPages').render(file, timeline, b, text, audience);
   return writePages(pages, require('./callEventTimeline').recordLink(file, audience), 'Helvetica');
  }
- const b=brief(file),ops=[],escape=s=>text(s,1000).replace(/([\\()])/g,'\\$1');
+ const ops=[],escape=s=>text(s,1000).replace(/([\\()])/g,'\\$1');
  function line(value,x,y,size=11,bold=false,color='0.12 0.16 0.23'){
   if(y<34||y>765)throw Error('Single-page call brief exceeded its layout.');
   ops.push(`${color} rg BT /${bold?'F2':'F1'} ${size} Tf 1 0 0 1 ${x} ${y} Tm (${escape(value)}) Tj ET`);
@@ -173,7 +199,11 @@ function renderPdf(file,{audience='admin'}={}){
  const title=b.title==='CALL CHECKS PASSED'&&timeline.coverage.unlinkedAnswers?'CALL NEEDS CHECKING':b.title;
  line('MY AI PA | '+title,46,749,18,true,title==='CALL PROBLEM'?'0.65 0.12 0.15':'0.12 0.25 0.4');
  line(b.reference,46,727,9);if(b.synthetic)line('EXAMPLE ONLY - NO REAL CALL OR TEXT WAS SENT',46,710,9,true);
- wrap(b.summary,46,687,{size:11,max:2});
+ if(b.score)line(b.score,b.synthetic?297:46,710,b.synthetic?8.5:10,true);
+ if(b.guardrail){
+  wrap(b.guardrail.heading,46,689,{size:11,bold:true,max:1});
+  wrap(b.guardrail.reason,46,673,{size:10,max:2});
+ }else wrap(b.summary,46,687,{size:11,max:2});
  heading('WHAT WORKED - AND WHY',642);
  let y=619;for(const item of b.worked)y=wrap('- '+item,46,y,{max:1})-3;
  heading('TRANSCRIPT CHECK - WHAT HAPPENED AND WHY',558);
@@ -186,7 +216,7 @@ function renderPdf(file,{audience='admin'}={}){
   y=wrap('Why: '+issue.why,46,y-1,{size:10,max:2});
   y-=18;
  }
- if(!b.issues.length)wrap('No rule-based problems were found in the available record.',46,y,{max:2});
+ if(!b.issues.length)wrap(b.guardrail?'See the failed check above and the full record for supporting evidence.':'No rule-based problems were found in the available record.',46,y,{max:2});
  if(b.trackerHighlights.length){
   heading('STEP TRACKER - NOW: '+b.tracker.currentStep.toUpperCase(),435);
   let stepY=413;
@@ -208,7 +238,7 @@ function renderPdf(file,{audience='admin'}={}){
  wrap(b.tracker.steps.length?'Rules: '+versions.controllerRules.join(', ')+' | App: '+(versions.backendReleases.map(s=>s.slice(0,8)).join(', ')||'not recorded')+' | Agent rules: '+(versions.agentPlaybooks.join(', ')||'not recorded')
   :b.tracker.status==='expired'?'Step tracker: its saved words and values have expired.':'Step tracker: not recorded for this call; no decisions were guessed.',46,129,{size:9.5,max:1});
  heading('WHAT TO CHECK NEXT',103);
- wrap(b.issues[0]?.next||'Keep the full record for word testing. Compare future calls with this one.',46,82,{size:10,max:2});
+ wrap(b.guardrail?.retest||b.issues[0]?.next||'Keep the full record for word testing. Compare future calls with this one.',46,82,{size:10,max:2});
  line('Full transcript + tool/state evidence: companion record TXT or this call in Calls.',46,48,8.5);
  line('1 page | Evidence only; no automatic fix or resend | Transcript is not audio proof.',46,35,8);
  return writePages([ops], require('./callEventTimeline').recordLink(file, audience), 'Courier');
@@ -235,8 +265,8 @@ function writePages(pages, recordUrl, font) {
  const xref=Buffer.byteLength(pdf);pdf+=`xref\n0 ${objects.length+1}\n0000000000 65535 f \n`+offsets.slice(1).map(n=>String(n).padStart(10,'0')+' 00000 n \n').join('');
  pdf+=`trailer\n<< /Size ${objects.length+1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;return Buffer.from(pdf);
 }
-function renderConnectedPdf(file,timeline,audience){
- const b=brief(file),ops=[],selected=require('./callEventTimeline').highlights(timeline),last=timeline.turns.at(-1);
+function renderConnectedPdf(file,timeline,audience,b){
+ const ops=[],selected=require('./callEventTimeline').highlights(timeline),last=timeline.turns.at(-1);
  const clipped=(value,n)=>{const s=text(value,5000);return s.length>n?s.slice(0,n-3)+'...':s;};
  const line=(value,x,y,size=10.5,bold=false,color='0.12 0.16 0.23')=>{
   if(y<32||y>765)throw Error('Connected call PDF exceeded one page.');
@@ -254,6 +284,7 @@ function renderConnectedPdf(file,timeline,audience){
  line('MY AI PA | '+title,46,749,18,true,title==='CALL PROBLEM'?'0.65 0.12 0.15':'0.12 0.25 0.4');
  line(b.reference,46,728,9);
  if(b.synthetic)line('EXAMPLE ONLY - NO REAL CALL OR TEXT WAS SENT',46,710,9,true);
+ if(b.score)line(b.score,b.synthetic?297:46,710,b.synthetic?8.5:10,true);
  const problem=last.next.state==='clarification_returned'?'The assistant asked again without saving a new answer. Audio playback is unverified.'
   :last.decision.rule==='name_readback_requested'?'The agent asked the caller to confirm the name it heard. The name is still unconfirmed.'
   :last.decision.status==='rejected'?'The last answer was blocked before saving. Earlier saved details are shown below.'
@@ -262,7 +293,14 @@ function renderConnectedPdf(file,timeline,audience){
     ?'The caller checked the connection. The agent repeated the question and the system matched the next answer to it.'
   :b.issues[0]?.code==='REPEATED_QUESTION_AFTER_REPLY'&&timeline.turns.some(t=>t.decision.rule==='recovery_offered')?'Help was offered without ending the call. Repeated questions are retained for review in the full record.'
   :b.issues[0]?b.issues[0].title+'. '+b.issues[0].why:'The call steps were recorded. Check the separate delivery results below.';
- wrap(problem,688,2,11);wrap('Worked: '+b.worked[0],645,1);
+ if(b.guardrail){
+  line(clipped(b.guardrail.heading,76),46,690,11,true,'0.65 0.12 0.15');
+  wrap(b.guardrail.reason,674,2,10);
+  wrap(b.guardrail.retest,646,2,10);
+ }else if(last.decision.rule==='safety_stop'){
+  line('Safety stop. Backend reply recorded. Playback is unverified.',46,690,11,true);
+  wrap(last.next.question||'The response wording is missing.',674,4,10);
+ }else{wrap(problem,688,2,11);wrap('Worked: '+b.worked[0],645,1);}
  heading('CONNECTED TIMELINE / STEP TRACKER',614);
  let y=591;
  for(const [i,turn]of selected.entries()){
