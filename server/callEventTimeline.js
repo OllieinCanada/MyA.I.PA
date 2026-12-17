@@ -60,7 +60,12 @@ const detailCodes = new Set([
  'initial','question_matched','question_mismatch','missing_timing','history_mismatch','event_conflict',
  'speech_incomplete','final_pending','connection_check','joined_answer_unproven','turn_limit',
  'submission_guard','permission_answer_unclear','permission_speech_missing','permission_stop_missing',
- 'permission_signal_conflict','permission_verified','detail_fits_pending_field'
+ 'permission_signal_conflict',
+  'permission_state_invalid', 'permission_disputed', 'permission_objection',
+  'permission_hazard', 'permission_other_reply', 'permission_turn_changed',
+  'permission_interrupted', 'permission_provider_failed', 'permission_assistant_bounds',
+  'permission_caller_bounds', 'permission_turn_timing', 'permission_turn_history',
+  'permission_segment_invalid', 'permission_answer_count', 'permission_late_stop','permission_verified','detail_fits_pending_field'
 ]);
 function receipt(c, step, rejected, before, saved) {
  const recorded = rejected || c.database?.decision;

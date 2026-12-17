@@ -130,7 +130,7 @@ test('a matching final word and stop differ from a segment, interruption or miss
 
 test('permission evidence distinguishes a correction, ambiguous words, missing playback and conflict', async () => {
   for (const [variant, reason] of [['unclear','permission_answer_unclear'],['missing','permission_speech_missing'],
-    ['noStop','permission_stop_missing'],['interrupted','permission_signal_conflict'],['untimed','missing_timing'],
+    ['noStop','permission_stop_missing'],['interrupted','permission_interrupted'],['untimed','missing_timing'],
     ['correction','question_matched'],['clear','permission_verified']]) {
     const f = fixture();
     for (const text of installation) await f.input(text);
@@ -152,3 +152,39 @@ test('permission evidence distinguishes a correction, ambiguous words, missing p
     assert.equal(f.posts.length,variant==='clear'?2:0);
   }
 });
+
+for (const variant of ['late stop','interruption','refusal','never arrives','overlap']) {
+  test('337 corrected consent with ' + variant, async () => {
+    const f = fixture();
+    for (const text of [...installation,'Actually, city is Thorold.']) await f.input(text);
+    const body = await f.prepare('Yes. You may.');
+    const data = f.stub.rows.get(runtime.eventKey(f.call.id)).data;
+    const index = data.events.findLastIndex(e => e.type === 'speech-update');
+    const [stop] = data.events.splice(index,1);
+    const revision = latest(f).revision;
+    const attempt = runtime.run({prisma:f.stub.db, authenticated:true, body, readContext:f.readContext,
+      env:f.env, send:f.sender, waitMs:350});
+    await new Promise(resolve=>setTimeout(resolve,25));
+    assert.equal(latest(f).revision,revision);
+    assert.equal(f.posts.length,0);
+    if (variant==='interruption') await f.observe({type:'user-interrupted',timestamp:stop.timestamp-1});
+    if (variant==='refusal') await f.observe({type:'transcript',role:'user',transcriptType:'final',
+      transcript:'No.',timestamp:stop.timestamp+4});
+    if (variant!=='never arrives') await f.observe({...stop,timestamp:stop.timestamp+(variant==='overlap'?2:0)});
+    const result = await attempt.catch(e=>{
+      if (variant!=='refusal') throw e;
+      assert.match(e.code,/controlled_/);
+      return {};
+    });
+    assert.equal(f.posts.length,variant==='late stop'?2:0);
+    if (variant==='late stop') {
+      assert.equal(result.reason,'fresh_permission');
+      assert.equal(latest(f).fields.city,'Thorold');
+      await run(f,body);
+      assert.equal(f.posts.length,2);
+    } else if (variant!=='refusal') {
+      assert.equal(decision(f).diagnostics.reason, {'never arrives':'permission_stop_missing',
+        interruption:'permission_interrupted',overlap:'permission_late_stop'}[variant]);
+    }
+  });
+}
