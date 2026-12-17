@@ -736,14 +736,35 @@ function completedExchange(row, broker, input) {
     || broker.final.timestamp > a.endTime + 1200) return false;
   // A retry can contain the same answer twice with the intervening
   // question omitted. Require both independent finals, one per window.
-  const retry = broker.retry?.promptId === pending.id && DETAIL_FIELDS.has(pending.field);
-  const previous = retry ? broker.events.findLast(e => e.type.startsWith('transcript')
-    && e.timestamp >= pending.at && e.timestamp < since)?.text : row.audit.at(-1)?.input;
+  const retry = broker.retry?.promptId === pending.id;
+  const callback = pending.field === 'callbackNumber';
+  let previous = row.audit.at(-1)?.input;
+  if (retry && live.length === input.length + 2) {
+    const earlier = broker.events.filter(e => e.type.startsWith('transcript')
+      && e.timestamp >= pending.at && e.timestamp < since);
+    previous = earlier.at(-1)?.text;
+    if (callback) {
+      // The omitted question on a retry follows the first callback answer,
+      // not the city. Verify that answer against its own timed prompt.
+      const first = live.at(-4);
+      if (earlier.length !== 1 || !YES(prior.content) || prior.content !== previous ||
+          first?.role !== 'assistant' || !matchesPending(first.content,pending) ||
+          ![first.time,first.endTime,prior.time].every(Number.isFinite) ||
+          first.time < pending.at || first.time >= first.endTime || first.endTime > prior.time ||
+          prior.time >= prior.endTime || prior.endTime > since ||
+          earlier[0].timestamp < prior.time || earlier[0].timestamp > prior.endTime + 1200) return false;
+    }
+  }
+  if (callback && broker.events.some(e => e.objectionAt >= pending.at)) return false;
   if (!sameFragment(input,live,previous,pending.field)) return false;
   const events = broker.events.filter(e => e.timestamp >= since);
   if (events.some(e => ['user-interrupted','provider.failed'].includes(e.type))
     || events.filter(e => e.type.startsWith('transcript')).length !== 1) return false;
-  if (spokenTurn(row,broker,live,q.content,{},skew)) return true;
+  // The caller stop and word timestamps are on separate clocks. Only
+  // allow a small gap on a folded callback. The final must still arrive
+  // after the word starts and after the entire question has played.
+  const stopGap = callback && live.length === input.length + 2 ? 50 : 0;
+  if (spokenTurn(row,broker,live,q.content,{},skew,stopGap)) return true;
   const speech = events.filter(e => e.type === 'assistant.speechStarted');
   const bounds = events.filter(e => e.type === 'speech-update');
   return speech.length === 1 && completeSpeech(speech,q.content)
@@ -795,7 +816,7 @@ function separateCallback(row, broker, input) {
 // Match one uninterrupted assistant turn to one subsequent caller answer.
 // Vapi's speech and transcript clocks can differ. Never pair turns by proximity
 // alone, or treat the model's planned prompt as evidence of playback.
-function spokenTurn(row, broker, h, expected, check = {}, skew = 0) {
+function spokenTurn(row, broker, h, expected, check = {}, skew = 0, stopGap = 0) {
   const miss = code => { check.turnFailure = code; return null; };
   const since = attemptStart(row, broker), finalAt = broker.final?.timestamp;
   if (!Number.isSafeInteger(since) || !Array.isArray(broker.events) || !freshSingleAnswer(broker, row, h, finalAt)) return null;
@@ -826,7 +847,7 @@ function spokenTurn(row, broker, h, expected, check = {}, skew = 0) {
     if (caller.length !== 2 || begin.status !== 'started' || end.status !== 'stopped'
       || !Number.isSafeInteger(begin.turn) || begin.turn < 0 || begin.turn !== end.turn
       || begin.timestamp <= stop.timestamp || begin.timestamp >= end.timestamp || end.timestamp > finalAt + skew
-      || (timed && (begin.timestamp < q.endTime || end.timestamp + skew < a.time || begin.timestamp > a.endTime))) return miss('permission_caller_bounds');
+      || (timed && (begin.timestamp < q.endTime || end.timestamp + Math.max(skew, stopGap) < a.time || begin.timestamp > a.endTime))) return miss('permission_caller_bounds');
   }
   // A later update can carry a correction or refusal missing from the request.
   if (broker.historyAt >= start.timestamp && broker.history?.length) {

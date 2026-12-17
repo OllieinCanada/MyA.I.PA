@@ -215,3 +215,69 @@ for (const city of cities) for (const step of [9,10]) test('redelivery / '+step+
   assert.equal((await run(f,untimed(body))).duplicate,true);
   sent(f);
 });
+
+// Call 347: the model dropped a callback question between two replies.
+// Replay the speech and transcript clocks independently. The first answer
+// ends 7 ms before its first word timestamp. The retry has two distinct yeses.
+async function foldedCallback(mode) {
+  const f = await ready(5,'The city is Welland?');
+  const row = state(f), stream = f.stub.rows.get(runtime.eventKey(f.call.id)).data;
+  const base = Date.now() - 15000;
+  row.pending.at = base;
+  const question = row.pending.text;
+  const retry = mode.startsWith('retry');
+  for (const m of f.rows) { m.time -= 18000; m.endTime -= 18000; }
+  const live = f.rows;
+  const event = (type,ms,extra) => ({type,timestamp:base+ms,...extra});
+  const speech = (ms,role,status,turn) => event('speech-update',ms,{role,status,turn});
+  const bot = (ms,turn) => event('assistant.speechStarted',ms,{source:'unknown',turn,text:question});
+  const reply = (ms,text='Yes.') => event('transcript',ms,{text});
+  live.push({role:'bot',message:question,time:base+1604,endTime:base+3604},
+    {role:'user',message:'Yes.',time:base+5084,endTime:base+5484});
+  stream.events = [speech(349,'assistant','started',6),bot(399,6),speech(2566,'assistant','stopped',6),
+    speech(4399,'user','started',7),speech(5084-(mode==='large gap'?51:7),'user','stopped',7),
+    reply(mode==='early final'?5083:5228)];
+  if (retry) {
+    stream.retry = {at:base+6679,promptId:row.pending.id,operations:['first']};
+    if (mode==='retry missing first') stream.events.pop();
+    if (mode==='retry wrong prompt') live.at(-2).message='May I text the business?';
+    if (mode==='retry conflict') stream.events.push(reply(5300,'No.'));
+    live.push({role:'bot',message:question,time:base+8334,endTime:base+10414},
+      {role:'user',message:'Yes.',time:base+11854,endTime:base+12414});
+    stream.events.push(speech(7047,'assistant','started',7),bot(7097,7),speech(9458,'assistant','stopped',7),
+      reply(12062));
+  }
+  stream.final = stream.events.at(-1);
+  stream.historyAt = stream.final.timestamp + 2;
+  stream.history = runtime.history(live);
+  if (mode==='interrupted') stream.events.push(event('user-interrupted',1500));
+  if (mode==='objection') stream.events.push(event('conversation-update',5020,{objectionAt:base+5000}));
+  if (mode==='retry stale final') stream.final = stream.events[5];
+  const body = untimed({call:f.call,messages:live});
+  body.messages.splice(-2);
+  body.messages.at(-1).message += ' Yes.';
+  if (mode==='wrong city') body.messages.at(-1).message = 'Another city. Yes.';
+  return {f,body};
+}
+for (const mode of ['city','retry','large gap','early final','interrupted','objection','wrong city',
+  'retry missing first','retry wrong prompt','retry conflict','retry stale final']) {
+  test('347 folded callback / '+mode, async()=>{
+    const {f,body} = await foldedCallback(mode);
+    if (mode==='city' || mode==='retry') {
+      const result = await run(f,body);
+      assert.equal(result.row.callbackConfirmed,true);
+      assert.equal(result.row.pending.field,'preferredStartDate');
+      assert.equal(result.row.audit.at(-1).decision.diagnostics.reason,'exchange_reconciled');
+      assert.equal((await run(f,body)).duplicate,true);
+      assert.equal((await run(f,{call:f.call,messages:f.rows})).duplicate,true);
+      for (const value of [...installation.slice(6),'Yes.']) await f.input(value);
+      assert.equal(state(f).pending.field,'permission');
+      assert.equal((await f.input('No.')).reason,'text_permission_declined');
+    } else {
+      if (mode.startsWith('retry')) assert.equal((await run(f,body)).reason,'clarification_limit');
+      else await assert.rejects(run(f,body),pending);
+      assert.notEqual(state(f).callbackConfirmed,true);
+    }
+    assert.equal(f.posts.length,0);
+  });
+}

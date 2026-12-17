@@ -144,3 +144,15 @@ test('339 HTTP replay links a merged reply, corrected recap, independent consent
       assert.ok(pdf.includes(label),label);
   } finally { fs.rmSync(out,{recursive:true,force:true}); }
 });
+
+test('a blocked turn with no earlier prompt still prints a PDF without inventing a question', () => {
+  const file = structuredClone(sample);
+  const block = safetyBlock(file);
+  block.rejection.code = block.handlerFailure.code = 'controlled_final_transcript_pending';
+  delete block.rejection.expectedQuestion;
+  delete block.rejection.expectedField;
+  delete block.database;
+  const body = renderPdf(file).toString('latin1');
+  assert.match(body, /Question missing/);
+  assert.match(body, /Waiting for final words/);
+});
