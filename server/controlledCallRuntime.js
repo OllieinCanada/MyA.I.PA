@@ -543,11 +543,19 @@ function completeSpeech(speech, expected) {
 
 // This is evidence about the caller's answer, never about playback. Restrict
 // recovery to ordinary details that fit the exact field we requested.
+function detailText(row, text) {
+  // A labelled city with rising intonation is still provisional. The
+  // readback must be confirmed before any text can be authorized.
+  if (row.turnPolicy !== 2 || row.pending?.field !== 'city' || row.pending.spellCity ||
+    row.disputedFields?.length || !/^(?:(?:the|my) )?(?:city|town) is [^?]+\?$/i.test(text)) return text;
+  const stated = text.slice(0,-1);
+  return cityFromAnswer(stated) ? stated : text;
+}
 function fitsPendingDetail(row, text) {
   const field = row.pending.field;
   if (!DETAIL_FIELDS.has(field) || row.pending.nameCandidate || row.pending.spellCity
     || row.fields[field] || YES(text) || NO(text) || UNKNOWN(text) || EXPLAIN(text)) return false;
-  const answer = extract(text, field, row.fields)[field];
+  const answer = extract(detailText(row,text), field, row.fields)[field];
   if (!answer) return false;
   if (field === 'preferredStartDate' || field === 'bestCallbackTime') {
     return /\b(?:today|tomorrow|tonight|next week|morning|afternoon|evening|noon|lunch|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d{1,2}(?::\d\d)?(?:am|pm)?)\b/i.test(answer)
@@ -836,7 +844,35 @@ function spokenTurn(row, broker, h, expected, check = {}, skew = 0) {
 
 // Readback and dispatch have different authority. Only the second step
 // can grant permission, and only for the precise details just confirmed.
+function permissionRefused(row, broker) {
+  if (row.turnPolicy !== 2 || row.pending?.field !== 'permission' || !broker) return false;
+  return broker.events.some(e => e.timestamp >= row.pending.at && e.type.startsWith('transcript')
+    && (NO(e.text) || explicitStop(e.text) === 'text_permission_declined'));
+}
+
+// A clipped model request can point to a complete independent transcript.
+// A prefix alone never grants consent. Use the original timed exchange
+// only if it passes the same proof used by the dispatch recheck.
+function fullPermissionExchange(row, broker, input) {
+  const live = broker?.history, q = input.at(-2), a = input.at(-1);
+  if (row.turnPolicy !== 2 || row.pending?.field !== 'permission' || !YES(a.content)
+    || q?.role !== 'assistant' || matchesPending(q.content,row.pending)
+    || !live || live.length !== input.length || !fresh(broker.historyAt)
+    || !sameHistoryPrefix(input,live,input.length-2)) return null;
+  const spoken = live.at(-2), answer = live.at(-1);
+  const prefix = spokenQuestionKey(q.content), expected = spokenQuestionKey(row.pending.text);
+  if (!prefix || !prefix.startsWith('may i text ') || !expected.startsWith(prefix+' ')
+    || q.content.includes('?') || spoken.role !== 'assistant' || !sameSpokenQuestion(spoken.content,row.pending.text)
+    || answer.role !== 'user' || answer.content !== a.content
+    || ![spoken.time,spoken.endTime,answer.time,answer.endTime].every(Number.isFinite)
+    || q.time != null && q.time !== spoken.time || q.endTime != null && q.endTime > spoken.endTime
+    || a.time != null && a.time !== answer.time || a.endTime != null && a.endTime !== answer.endTime
+    || broker.historyAt < answer.time || !permissionProof(row,broker,live)) return null;
+  return live;
+}
+
 function permissionProof(row, broker, h, check = {}) {
+  if (permissionRefused(row,broker)) return false;
   if (row.pending?.field !== 'permission' || row.turnPolicy === 2 &&
     (row.confirmedDetails !== hash(row.fields) || !row.callbackConfirmed)) return false;
   return affirmativeProof(row, broker, h, check);
@@ -1012,6 +1048,11 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     evidenceBroker = current;
     // Reprove under the call lock even if the poll observed a good answer.
     const readback = !checking && !incomingHazard && recordedReadback(row,current,incoming);
+    const fullPermission = fullPermissionExchange(row,current,incoming);
+    if (reconcile && field === 'permission' && !fullPermission && !checking && !incomingHazard && !current?.hazardKind
+      && !permissionRefused(row,current) && YES(latest.content)
+      && !matchesPending(answerPair(incoming).question?.content,row.pending)
+      && row.revision === initial?.revision && performance.now() < end) return {waitForPrompt:row.pending.id};
     if (reconcile && field === 'recap' && !readback && !checking && !incomingHazard && !current?.hazardKind
       && YES(latest.content) && !matchesPending(answerPair(incoming).question?.content,row.pending)
       && row.revision === initial?.revision && performance.now() < end) return {waitForPrompt:row.pending.id};
@@ -1024,7 +1065,14 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
         && sameFragment(incoming,current.history,row.audit.at(-2)?.input,lastField))
         return {duplicate:true, text:'', row};
       // A final or timed history can arrive between polling and taking the lock.
-      if (readback) {
+      if (fullPermission) {
+        broker = current;
+        h = fullPermission;
+        if (row.operations.includes(hash(words(h)))) return {duplicate:true,text:'',row};
+        separatedExchange = true;
+        pending = false;
+        check.source = 'conversation_update';
+      } else if (readback) {
         broker = current;
         h = readback.history;
         if (row.operations.includes(hash(words(h)))) return {duplicate:true, text:'', row};
@@ -1134,6 +1182,13 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       evidence = null;
       check.reason = stopReason === 'safety_stop' ? 'initial' : 'event_conflict';
       stopForHazard(hazard);
+      return finish();
+    }
+    // A refusal can only stop the request. It needs no positive proof of
+    // playback, and an automatic retry must never override it.
+    if (permissionRefused(row,current) && !['safety_stop','recording_objection'].includes(stopReason)) {
+      check.reason = 'permission_signal_conflict';
+      close('I will not submit or send those texts. Goodbye.', 'text_permission_declined');
       return finish();
     }
     if (row.pending && !checking && !pending && !joined) {
@@ -1405,7 +1460,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
         // question. Never strip punctuation from an actual request.
         const timing = reconcile && ['preferredStartDate','bestCallbackTime'].includes(field)
           && /^(?:after lunch|before lunch|next week|tomorrow|this (?:morning|afternoon|evening))\?$/i.test(text);
-        const patch = extract(timing ? text.slice(0,-1) : text,field,row.fields);
+        const patch = extract(timing ? text.slice(0,-1) : detailText(row,text),field,row.fields);
         Object.assign(row.fields,patch);
         if (field==='additionText') {
           if (patch.message) row.additionsDone=true;
