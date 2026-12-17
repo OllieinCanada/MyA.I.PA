@@ -163,7 +163,7 @@ const fresh = timestamp => Number.isSafeInteger(timestamp) && Date.now() - times
 // A call may deliver one answer as several final events, including a last
 // fragment just after speech stopped. Never infer a missing word or combine
 // across another speaker, interruption, or caller turn.
-function joinedAnswer(broker, incoming, pendingAt = 0) {
+function joinedAnswer(broker, incoming, pendingAt = 0, field) {
   if (!broker?.final || broker.clipped || !fresh(broker.final.timestamp)) return null;
   const {question, answers} = answerPair(incoming);
   if (!question || !answers.length || answers.length > 6 || answers.some(a => !a.content.trim())) return null;
@@ -173,6 +173,24 @@ function joinedAnswer(broker, incoming, pendingAt = 0) {
   const turn = events.slice(boundary + 1);
   const starts = turn.filter(e => e.type === 'speech-update' && e.role === 'user' && e.status === 'started');
   const stops = turn.filter(e => e.type === 'speech-update' && e.role === 'user' && e.status === 'stopped');
+  // A pause can split an initial job description into two consecutive
+  // caller turns. Both finals must exactly reproduce the single request.
+  // Never join a change of intent, a gate answer or a correction this way.
+  if (field === 'requestType' && starts.length === 2 && stops.length === 2 && answers.length === 1) {
+    const parts = turn.filter(e => e.type.startsWith('transcript'));
+    if (parts.length !== 2 || parts[1].timestamp !== broker.final.timestamp
+      || parts[1].text !== broker.final.text || parts.map(e=>e.text).join(' ') !== answers[0].content
+      || turn.some(e => e.role === 'assistant' || ['assistant.speechStarted','user-interrupted','provider.failed'].includes(e.type))
+      || starts[0].timestamp <= events[boundary].timestamp || stops[0].timestamp >= starts[1].timestamp
+      || starts[0].turn === starts[1].turn || parts[0].timestamp >= parts[1].timestamp
+      || parts.some((p,i)=> !Number.isSafeInteger(starts[i].turn) || starts[i].turn !== stops[i].turn
+        || starts[i].timestamp >= stops[i].timestamp || p.timestamp < stops[i].timestamp
+        || p.timestamp > stops[i].timestamp + 1200 || !fresh(p.timestamp)
+        || explicitStop(p.text) || /\b(?:actually|instead|cancel|stop|correction|never mind)\b/i.test(p.text))) return null;
+    const intent = work(answers[0].content,{}).requestType;
+    if (!intent || work(parts[1].text,{}).requestType !== intent || work(parts[0].text,{}).requestType) return null;
+    return incoming;
+  }
   if (starts.length !== 1 || stops.length !== 1 || !Number.isSafeInteger(starts[0].turn)
     || starts[0].timestamp <= events[boundary].timestamp || starts[0].turn !== stops[0].turn || starts[0].timestamp >= stops[0].timestamp
     || turn.some(e => e.role === 'assistant' || ['assistant.speechStarted','user-interrupted','provider.failed'].includes(e.type))) return null;
@@ -668,9 +686,10 @@ function sameHistoryPrefix(input, observed, count) {
     && (r.endTime == null || r.endTime === observed[i].endTime));
 }
 
-function timedSafetyTurn(row, broker, input, expected) {
+function timedClippedTurn(row, broker, input, expected) {
   const live = broker.history;
-  if (row.pending.field !== 'safetyConcern' || live?.length !== input.length
+  const detail = row.turnPolicy === 2 && fitsPendingDetail(row,input.at(-1).content.trim());
+  if (!(row.pending.field === 'safetyConcern' || detail) || live?.length !== input.length
     || !fresh(broker.historyAt) || broker.historyAt < attemptStart(row, broker)
     || !input.slice(-2).every(r => r.time == null && r.endTime == null)
     || !sameHistoryPrefix(input, live, input.length-2)
@@ -806,6 +825,50 @@ function permissionProof(row, broker, h, check = {}) {
     (row.confirmedDetails !== hash(row.fields) || !row.callbackConfirmed)) return false;
   return affirmativeProof(row, broker, h, check);
 }
+// The recap contains names and addresses. The provider's parallel
+// transcript can spell them differently from the exact spoken line.
+// Only reconcile an answer to the details readback, never a text approval.
+// Preserve the incoming text in the audit. The speech event and stop must
+// independently establish the complete, current, unmodified readback.
+function recordedReadback(row, broker, incoming) {
+  const live = broker?.history;
+  if (row.turnPolicy !== 2 || row.pending?.field !== 'recap' || row.pending.edit
+    || row.disputedFields?.length || !live || !fresh(broker.historyAt) || !fresh(broker.final?.timestamp)
+    || broker.hazardKind || !row.callbackConfirmed || explicitStop(incoming.at(-1).content)) return null;
+  const since = attemptStart(row,broker);
+  const {question:q,answers,valid} = answerPair(live);
+  const model = answerPair(incoming), a = answers.at(-1);
+  if (!q || !valid || !model.question || model.answers.length !== 1 || !answers.every(r=>YES(r.content))
+    || a.content !== broker.final.text || ![q.time,q.endTime,a.time,a.endTime].every(Number.isFinite)
+    || !answers.every(r=>r.time >= q.endTime) || broker.historyAt < a.time || q.time < since
+    || otherReplies(broker,YES,since).length || broker.events.some(e=>e.objectionAt >= since)) return null;
+  const transcription = spokenQuestionKey(q.content);
+  const modelText = spokenQuestionKey(model.question.content);
+  if (!transcription?.startsWith('for ') || !transcription.endsWith(' is that correct')
+    || !modelText || !(transcription + ' ').startsWith(modelText + ' ')
+    || !transcription.includes(' callback ') || /\b(?:not|never|incorrect|wrong|cancel)\b/.test(transcription)
+    || /\b(?:text|send|permission)\b/i.test(transcription)
+    || /\?[^\s]/.test(q.content.replace(/\s+/g,''))) return null;
+  const count = live.length-answers.length-1;
+  if (incoming.length !== count+2 || !sameHistoryPrefix(incoming,live,count)
+    || model.question.time != null && model.question.time !== q.time
+    || model.question.endTime != null && model.question.endTime !== q.endTime
+    || model.answers[0].time != null && model.answers[0].time !== a.time
+    || model.answers[0].endTime != null && model.answers[0].endTime !== a.endTime) return null;
+  // A duplicated opening "yes" must be two overlapping timed copies,
+  // both affirmative. Never remove a refusal, correction or separate turn.
+  const supplied = model.answers[0].content;
+  if (supplied !== a.content && !(answers.length === 2 && answers[0].time <= a.time
+    && /^yes[.! ]*$/i.test(answers[0].content) && supplied === answers.map(r=>r.content).join(' '))) return null;
+  const single = [...live.slice(0,count+1),a];
+  // Vapi can omit the speech source. In either case require the exact
+  // planned words, one provider turn, matching start/stop and timed history.
+  const turn = spokenTurn(row, {...broker,history:single}, single, row.pending.text);
+  if (!turn || answers.some(r=>r.time < turn.stopAt)
+    || broker.events.some(e=>e.timestamp>=since && e.type==='assistant.speechStarted' && !['model','unknown'].includes(e.source))) return null;
+  return {turn,history:single};
+}
+
 function affirmativeProof(row, broker, h, check = {}) {
   const reject = reason => { check.reason = reason; return false; };
   if (!broker || broker.scope !== row.scope || !(broker.expiresAt > Date.now()) || broker.clipped
@@ -899,9 +962,9 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       restored = omittedQuestion(broker, incoming);
       if (restored) break;
       if (corroborated(broker,candidate) && fresh(broker.final.timestamp)) break;
-      joined = joinedAnswer(broker, incoming, since);
+      joined = joinedAnswer(broker, incoming, since, reconcile ? initial?.pending?.field : undefined);
       if (joined) break;
-      if (reconcile && initial && completedExchange(initial, broker, incoming)) { pending = true; break; }
+      if (reconcile && initial && (completedExchange(initial, broker, incoming) || recordedReadback(initial,broker,incoming))) { pending = true; break; }
     }
     if (performance.now() >= end) { pending = true; break; }
     await new Promise(resolve => setTimeout(resolve, 30));
@@ -930,6 +993,8 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     if (current && (current.scope !== row.scope || current.expiresAt <= Date.now()))
       throw fail('controlled_event_scope_changed');
     evidenceBroker = current;
+    // Reprove under the call lock even if the poll observed a good answer.
+    const readback = !checking && !incomingHazard && recordedReadback(row,current,incoming);
     if (reconcile && !checking && !incomingHazard && !current?.hazardKind && !explicitStop(latest.content)) {
       if (row.revision !== (initial?.revision || 0)) return {duplicate:true, text:'', row};
       // A complete request can also win the lock before its shorter copy.
@@ -939,7 +1004,15 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
         && sameFragment(incoming,current.history,row.audit.at(-2)?.input,lastField))
         return {duplicate:true, text:'', row};
       // A final or timed history can arrive between polling and taking the lock.
-      if (!joined && !restored && current?.final && fresh(current.final.timestamp)
+      if (readback) {
+        broker = current;
+        h = readback.history;
+        if (row.operations.includes(hash(words(h)))) return {duplicate:true, text:'', row};
+        check.turn = readback.turn;
+        check.source = 'speech_turn';
+        separatedExchange = true;
+        pending = false;
+      } else if (!joined && !restored && current?.final && fresh(current.final.timestamp)
         && current.final.timestamp >= Math.max(attemptStart(row,current) || 0, latest.time ?? 0)
         && corroborated(current,incoming)) {
         broker = current;
@@ -1031,7 +1104,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     }
     let stopReason = explicitStop(text);
     // A reported danger preempts a retry even for split replies.
-    const matches = row.pending && matchesPending(question?.content, row.pending);
+    const matches = Boolean(readback) || row.pending && matchesPending(question?.content, row.pending);
     const openedAt = row.pending?.at ?? Date.now() - 60000;
     // Also honor events stored before the hazard marker was introduced.
     const hazard = incomingHazard || current?.hazardKind || current?.events
@@ -1102,7 +1175,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       const descriptive = ['requestType','jobDetails','streetAddress','city','name','message','additionText'];
       if (checking || pending || pendingName || !descriptive.includes(field || 'requestType')
         || current?.scope !== row.scope || current.expiresAt < Date.now()
-        || current.final?.timestamp !== broker.final.timestamp || !joinedAnswer(current, incoming, attemptStart(row, current))) {
+        || current.final?.timestamp !== broker.final.timestamp || !joinedAnswer(current, incoming, attemptStart(row, current), reconcile ? field : undefined)) {
         const error = rejectTurn('controlled_final_transcript_pending',
           checking ? 'connection_check' : pending ? 'final_pending' : 'joined_answer_unproven', incoming, body.timestamp ?? null);
         const rejection = rejectedTurns.get(error).rejection;
@@ -1122,7 +1195,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       check.source = 'mismatch';
       check.reason = 'question_mismatch';
       if (expected && !stopReason) {
-        const turn = spokenTurn(row, current, h, expected) || timedSafetyTurn(row, current, h, expected);
+        const turn = spokenTurn(row, current, h, expected) || timedClippedTurn(row, current, h, expected);
         if (turn) {
           evidence = 'speech_turn';
           check.turn = turn;
@@ -1263,7 +1336,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       } else if (field && row.disputedFields?.includes(field) && DETAIL_FIELDS.has(field)) {
         applyCorrection(field, text);
       } else if (field === 'recap') {
-        if (!row.pending.edit && YES(text) && affirmativeProof(row, evidenceBroker, h, check)) {
+        if (!row.pending.edit && YES(text) && (readback || affirmativeProof(row, evidenceBroker, h, check))) {
           check.reason = 'details_verified';
           row.confirmedDetails = hash(row.fields);
           decisionRule = 'details_confirmed';
@@ -1307,7 +1380,18 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
         if (NO(text)) {row.additionsDone = true; decisionRule = 'no_additions';}
         else if (YES(text)) {output = {field: 'additionText', text: Q.additionText}; decisionRule = 'more_details_requested';}
         else { const patch=extract(text,'additionText',row.fields);Object.assign(row.fields,patch);if(patch.message){row.additionsDone=true;decisionRule='addition_saved';} }
-      } else { const patch=extract(text,field,row.fields);Object.assign(row.fields,patch);if(field==='additionText'){if(patch.message)row.additionsDone=true;else output=explain(row.pending);} }
+      } else {
+        // ASR punctuation alone can turn a plain timing phrase into a
+        // question. Never strip punctuation from an actual request.
+        const timing = reconcile && ['preferredStartDate','bestCallbackTime'].includes(field)
+          && /^(?:after lunch|before lunch|next week|tomorrow|this (?:morning|afternoon|evening))\?$/i.test(text);
+        const patch = extract(timing ? text.slice(0,-1) : text,field,row.fields);
+        Object.assign(row.fields,patch);
+        if (field==='additionText') {
+          if (patch.message) row.additionsDone=true;
+          else output=explain(row.pending);
+        }
+      }
       if (!output && !shouldSend) output = next(row, context);
       if (reason === 'next_missing_fact' && !shouldSend && output && output.field === field && hash(before) === hash(row.fields) && field !== 'permission') {
         const attempts = row.attempts[field] || 0; row.attempts[field] = attempts + 1;
@@ -1369,7 +1453,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       const diagnostics = snapshotEvidence(row, evidenceBroker, h, check);
       row.revision++; row.operations.push(operation);
       // Deduplicate both the merged request and the original separate turns.
-      if (separatedExchange) row.operations.push(hash(words(h)));
+      if (separatedExchange && operation !== hash(words(h))) row.operations.push(hash(words(h)));
       if (reconcile && output && !shouldSend && reason === 'bounded_clarification' &&
         ['preferredStartDate','bestCallbackTime'].includes(output.field)) output.text = output.text.split('?')[0] + '?';
       if (output && !shouldSend) row.pending = {...output, id: randomUUID(),
