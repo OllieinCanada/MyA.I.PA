@@ -699,27 +699,43 @@ function timedClippedTurn(row, broker, input, expected) {
   return spokenTurn(row, broker, live, expected);
 }
 
+// Allow small clock offsets only for descriptive fields and the recap.
+// The independently observed question AND playback must still finish
+// before the reply. This allowance cannot authorize safety, callback,
+// pricing, a name readback or texting.
+const detailSkewMs = row => row?.turnPolicy === 2 && row.pending &&
+  (row.pending.field === 'recap' || DETAIL_FIELDS.has(row.pending.field)) &&
+  !row.pending.nameCandidate && !row.pending.edit ? 250 : 0;
+const exchangeField = field => field === 'callbackNumber' || DETAIL_FIELDS.has(field);
+
 // A short model request sometimes arrives alongside a complete timed
 // exchange. Consume only the latter. Require a matching prefix, the exact
 // current question, one stopped playback and one independently final reply.
 // Never reconstruct safety, pricing, confirmation of details or SMS assent.
 function completedExchange(row, broker, input) {
   const live = broker?.history, pending = row.pending;
-  if (!pending || !['callbackNumber','preferredStartDate','bestCallbackTime'].includes(pending.field)
+  if (!pending || !exchangeField(pending.field)
     || !live || !fresh(broker.historyAt) || !freshSingleAnswer(broker,row,live,broker.final?.timestamp)) return false;
   const [prior, q, a] = live.slice(-3), part = input.at(-1);
-  const since = attemptStart(row,broker);
+  const since = attemptStart(row,broker), skew = detailSkewMs(row);
+  if (DETAIL_FIELDS.has(pending.field) && (!a || !fitsPendingDetail(row,a.content.trim()))) return false;
   if (!prior || prior.role !== 'user' || q.role !== 'assistant' || !matchesPending(q.content,pending)
     || part.time != null || part.endTime != null || explicitStop(part.content) || explicitStop(a.content)
     || ![prior.endTime,q.time,q.endTime,a.time,a.endTime].every(Number.isFinite)
     || prior.endTime > q.time || q.time < since || q.time >= q.endTime || q.endTime > a.time
-    || a.time >= a.endTime || a.time > broker.historyAt || a.time > broker.final.timestamp
+    || a.time >= a.endTime || a.time > broker.historyAt + skew || a.time > broker.final.timestamp + skew
+    || broker.historyAt < q.endTime || broker.final.timestamp < q.endTime
     || broker.final.timestamp > a.endTime + 1200) return false;
-  if (!sameFragment(input,live, row.audit.at(-1)?.input, pending.field)) return false;
+  // A retry can contain the same answer twice with the intervening
+  // question omitted. Require both independent finals, one per window.
+  const retry = broker.retry?.promptId === pending.id && DETAIL_FIELDS.has(pending.field);
+  const previous = retry ? broker.events.findLast(e => e.type.startsWith('transcript')
+    && e.timestamp >= pending.at && e.timestamp < since)?.text : row.audit.at(-1)?.input;
+  if (!sameFragment(input,live,previous,pending.field)) return false;
   const events = broker.events.filter(e => e.timestamp >= since);
   if (events.some(e => ['user-interrupted','provider.failed'].includes(e.type))
     || events.filter(e => e.type.startsWith('transcript')).length !== 1) return false;
-  if (spokenTurn(row,broker,live,q.content)) return true;
+  if (spokenTurn(row,broker,live,q.content,{},skew)) return true;
   const speech = events.filter(e => e.type === 'assistant.speechStarted');
   const bounds = events.filter(e => e.type === 'speech-update');
   return speech.length === 1 && completeSpeech(speech,q.content)
@@ -771,7 +787,7 @@ function separateCallback(row, broker, input) {
 // Match one uninterrupted assistant turn to one subsequent caller answer.
 // Vapi's speech and transcript clocks can differ. Never pair turns by proximity
 // alone, or treat the model's planned prompt as evidence of playback.
-function spokenTurn(row, broker, h, expected, check = {}) {
+function spokenTurn(row, broker, h, expected, check = {}, skew = 0) {
   const miss = code => { check.turnFailure = code; return null; };
   const since = attemptStart(row, broker), finalAt = broker.final?.timestamp;
   if (!Number.isSafeInteger(since) || !Array.isArray(broker.events) || !freshSingleAnswer(broker, row, h, finalAt)) return null;
@@ -795,14 +811,14 @@ function spokenTurn(row, broker, h, expected, check = {}) {
     // Both intervals must describe the same playback, before the answer.
     if (q.time < since || q.time >= q.endTime || q.endTime > a.time || a.time >= a.endTime
       || q.time >= stop.timestamp || q.endTime <= start.timestamp || stop.timestamp > a.time
-      || finalAt < a.time || finalAt > a.endTime + 1200) return miss('permission_turn_timing');
+      || finalAt + skew < a.time || finalAt < q.endTime || finalAt > a.endTime + 1200) return miss('permission_turn_timing');
   } else if ([q.time,q.endTime,a.time,a.endTime].some(t => t != null)) return miss('permission_turn_timing');
   if (!timed || caller.length) {
     const [begin, end] = caller;
     if (caller.length !== 2 || begin.status !== 'started' || end.status !== 'stopped'
       || !Number.isSafeInteger(begin.turn) || begin.turn < 0 || begin.turn !== end.turn
-      || begin.timestamp <= stop.timestamp || begin.timestamp >= end.timestamp || end.timestamp > finalAt
-      || (timed && (begin.timestamp < q.endTime || end.timestamp < a.time || begin.timestamp > a.endTime))) return miss('permission_caller_bounds');
+      || begin.timestamp <= stop.timestamp || begin.timestamp >= end.timestamp || end.timestamp > finalAt + skew
+      || (timed && (begin.timestamp < q.endTime || end.timestamp + skew < a.time || begin.timestamp > a.endTime))) return miss('permission_caller_bounds');
   }
   // A later update can carry a correction or refusal missing from the request.
   if (broker.historyAt >= start.timestamp && broker.history?.length) {
@@ -840,13 +856,13 @@ function recordedReadback(row, broker, incoming) {
   const model = answerPair(incoming), a = answers.at(-1);
   if (!q || !valid || !model.question || model.answers.length !== 1 || !answers.every(r=>YES(r.content))
     || a.content !== broker.final.text || ![q.time,q.endTime,a.time,a.endTime].every(Number.isFinite)
-    || !answers.every(r=>r.time >= q.endTime) || broker.historyAt < a.time || q.time < since
+    || !answers.every(r=>r.time >= q.endTime) || broker.historyAt + detailSkewMs(row) < a.time || broker.historyAt < q.endTime || q.time < since
     || otherReplies(broker,YES,since).length || broker.events.some(e=>e.objectionAt >= since)) return null;
   const transcription = spokenQuestionKey(q.content);
   const modelText = spokenQuestionKey(model.question.content);
   if (!transcription?.startsWith('for ') || !transcription.endsWith(' is that correct')
     || !modelText || !(transcription + ' ').startsWith(modelText + ' ')
-    || !transcription.includes(' callback ') || /\b(?:not|never|incorrect|wrong|cancel)\b/.test(transcription)
+    || /\b(?:not|never|incorrect|wrong|cancel)\b/.test(transcription)
     || /\b(?:text|send|permission)\b/i.test(transcription)
     || /\?[^\s]/.test(q.content.replace(/\s+/g,''))) return null;
   const count = live.length-answers.length-1;
@@ -863,7 +879,7 @@ function recordedReadback(row, broker, incoming) {
   const single = [...live.slice(0,count+1),a];
   // Vapi can omit the speech source. In either case require the exact
   // planned words, one provider turn, matching start/stop and timed history.
-  const turn = spokenTurn(row, {...broker,history:single}, single, row.pending.text);
+  const turn = spokenTurn(row, {...broker,history:single}, single, row.pending.text,{},detailSkewMs(row));
   if (!turn || answers.some(r=>r.time < turn.stopAt)
     || broker.events.some(e=>e.timestamp>=since && e.type==='assistant.speechStarted' && !['model','unknown'].includes(e.source))) return null;
   return {turn,history:single};
@@ -949,7 +965,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
   // The second request in call 339 arrived at 1207 ms. Give only an
   // untimed fragment at these steps a small grace period, outside the lock.
   const fragmentWindow = reconcile && latest.time == null && waitMs === 1200 &&
-    ['callbackNumber','preferredStartDate','bestCallbackTime'].includes(initial?.pending?.field);
+    exchangeField(initial?.pending?.field);
   const end = performance.now() + waitMs + (fragmentWindow ? 350 : 0);
   do {
     broker = (await prisma.runtimeStore.findUnique({where: {key: eventKey(call.id)}}))?.data;
@@ -958,13 +974,14 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     if (reconcile && initial?.operations.includes(hash(words(incoming)))) break;
     if (checking || incomingHazard || broker?.hazardKind) break;
     const since = reconcile && initial ? attemptStart(initial, broker) : 0;
+    if (reconcile && initial && recordedReadback(initial,broker,incoming)) { pending = true; break; }
     if (!reconcile || broker?.final?.timestamp >= Math.max(since, latest.time ?? 0)) {
       restored = omittedQuestion(broker, incoming);
       if (restored) break;
       if (corroborated(broker,candidate) && fresh(broker.final.timestamp)) break;
       joined = joinedAnswer(broker, incoming, since, reconcile ? initial?.pending?.field : undefined);
       if (joined) break;
-      if (reconcile && initial && (completedExchange(initial, broker, incoming) || recordedReadback(initial,broker,incoming))) { pending = true; break; }
+      if (reconcile && initial && completedExchange(initial, broker, incoming)) { pending = true; break; }
     }
     if (performance.now() >= end) { pending = true; break; }
     await new Promise(resolve => setTimeout(resolve, 30));
@@ -995,11 +1012,14 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     evidenceBroker = current;
     // Reprove under the call lock even if the poll observed a good answer.
     const readback = !checking && !incomingHazard && recordedReadback(row,current,incoming);
+    if (reconcile && field === 'recap' && !readback && !checking && !incomingHazard && !current?.hazardKind
+      && YES(latest.content) && !matchesPending(answerPair(incoming).question?.content,row.pending)
+      && row.revision === initial?.revision && performance.now() < end) return {waitForPrompt:row.pending.id};
     if (reconcile && !checking && !incomingHazard && !current?.hazardKind && !explicitStop(latest.content)) {
       if (row.revision !== (initial?.revision || 0)) return {duplicate:true, text:'', row};
       // A complete request can also win the lock before its shorter copy.
       const lastField = row.audit.at(-1)?.decision.stepBefore;
-      if (current?.history && ['callbackNumber','preferredStartDate','bestCallbackTime'].includes(lastField)
+      if (current?.history && exchangeField(lastField)
         && row.operations.includes(hash(words(current.history)))
         && sameFragment(incoming,current.history,row.audit.at(-2)?.input,lastField))
         return {duplicate:true, text:'', row};

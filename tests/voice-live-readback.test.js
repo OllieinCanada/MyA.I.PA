@@ -22,9 +22,14 @@ async function ready(count=9) {
 async function readback(f, mode) {
   const {text,at} = state(f).pending;
   const t=at+30;
-  const recorded=text.replace('Test caller','test collar').replace('Test Street','test treat');
+  const recorded=text.replace('Test caller','test collar').replace('Test Street','test treat')
+    .replace('Callback,', mode==='clock offset' ? 'Call back' : 'Callback,');
   const question={role:'bot',message:recorded,time:t+12,endTime:t+120};
   const reply={role:'user',message:"Yes. That's right.",time:t+128,endTime:t+142};
+  if (mode==='clock offset' || mode==='outside window') {
+    reply.time=t+135+(mode==='clock offset'?39:251);
+    reply.endTime=reply.time+240;
+  }
   const live=[...f.rows,question];
   if (mode==='overlap' || mode==='separate' || mode==='refusal') live.push({role:'user',
     message:mode==='refusal'?'No.':'Yes.',time:t+124,endTime:t+(mode==='separate'?127:132)});
@@ -45,7 +50,7 @@ async function readback(f, mode) {
   return run(f,model);
 }
 
-for (const mode of ['overlap','clipped','single']) for (const allow of [true,false])
+for (const mode of ['overlap','clipped','single','clock offset']) for (const allow of [true,false])
   test('340 timed readback / '+mode+' / text approval '+allow,async()=>{
     const f=await ready();
     const result=await readback(f,mode);
@@ -57,7 +62,7 @@ for (const mode of ['overlap','clipped','single']) for (const allow of [true,fal
     assert.deepEqual(f.posts.map(p=>p.To).sort(),allow?[f.call.customer.number,f.context.owner].sort():[]);
   });
 
-for (const mode of ['refusal','separate','changed','no stop','interruption','other turn','late stop','no history'])
+for (const mode of ['outside window','refusal','separate','changed','no stop','interruption','other turn','late stop','no history'])
   test('340 refuses incomplete or contradictory proof / '+mode,async()=>{
     const f=await ready();
     await assert.rejects(readback(f,mode),e=>['controlled_answer_question_mismatch','controlled_final_transcript_pending'].includes(e.code));
@@ -117,4 +122,59 @@ test('340 timing phrase with a question mark is different from a request for hel
   const done=await f.input('After lunch?');
   assert.equal(done.row.fields.bestCallbackTime,'After lunch');
   assert.equal(done.row.pending.field,'additions');
+});
+
+// In calls 341 and 342 the model lost the question between the street and
+// city. The timed history still contained both turns. Caller speech stopped
+// just after the final transcript was published.
+for (const mode of ['city','retry','later stop','different answer','changed prefix','interrupted','missing stop','foreign turn','too late']) {
+  test('341 merged address and city / '+mode,async()=>{
+    const f=await ready(4);
+    if(mode==='retry'){
+      const first=await f.prepare('Welland.');
+      first.messages.at(-1).message='Unclear.';
+      await assert.rejects(run(f,first.messages),{code:'controlled_final_transcript_pending'});
+    }
+    const t=Math.max(state(f).pending.at,f.rows.at(-1).endTime,Date.now())+20;
+    async function boundary(role,status,turn,ms){
+      await f.observe({type:'speech-update',role,status,turn,timestamp:t+ms});
+    }
+    const q=state(f).pending.text;
+    const city=mode==='city'?'The city is Welland.':'Welland.';
+    const live=[...f.rows,{role:'bot',message:q,time:t+90,endTime:t+280},
+      {role:'user',message:city,time:t+440,endTime:t+660}];
+    const short=f.rows.map(({role,message})=>({role,message}));
+    if(mode==='changed prefix')short[0].message='Unrelated call';
+    short.at(-1).message+=' '+(mode==='different answer'?'Toronto.':city);
+    await boundary('assistant','started',6,0);
+    await f.observe({type:'assistant.speechStarted',text:q,turn:6,timestamp:t+1});
+    if(mode!=='missing stop')await boundary('assistant','stopped',mode==='foreign turn'?2:6,220);
+    await boundary('user','started',4,330);
+    if(mode==='interrupted')await f.observe({type:'user-interrupted',timestamp:t+335});
+    await f.observe({type:'transcript',role:'user',transcriptType:'final',transcript:city,timestamp:t+500});
+    await boundary('user','stopped',4,mode==='too late'?751:mode==='later stop'?582:499);
+    await f.observe({type:'conversation-update',timestamp:t+610,artifact:{messages:live}});
+    if (['city','retry','later stop'].includes(mode)) {
+      const result=await run(f,short);
+      assert.equal(result.row.fields.city,'Welland');
+      assert.equal(result.row.pending.field,'callbackNumber');
+      assert.equal((await run(f,live)).duplicate,true);
+    } else {
+      await assert.rejects(run(f,short),{code:'controlled_final_transcript_pending'});
+      assert.equal(state(f).fields.city,undefined);
+    }
+    assert.equal(f.posts.length,0);
+  });
+}
+
+test('342 timing allowance for the recap cannot approve an early final for SMS',async()=>{
+  const f=await ready(9);
+  await readback(f,'clock offset');
+  const body=await f.prepare('Yes.',{observed:false});
+  const reply=body.messages.at(-1);
+  reply.time+=40;reply.endTime+=40;
+  await f.observe({type:'transcript',role:'user',transcriptType:'final',transcript:'Yes.',timestamp:reply.time-39});
+  await f.observe({type:'conversation-update',timestamp:reply.time,artifact:{messages:body.messages}});
+  await assert.rejects(run(f,body.messages),{code:'controlled_final_transcript_pending'});
+  assert.equal(f.posts.length,0);
 });
