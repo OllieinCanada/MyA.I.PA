@@ -178,3 +178,67 @@ test('342 timing allowance for the recap cannot approve an early final for SMS',
   await assert.rejects(run(f,body.messages),{code:'controlled_final_transcript_pending'});
   assert.equal(f.posts.length,0);
 });
+
+for(const city of ['The city is Welland?', 'My town is Thorold?', 'Is that Welland?', 'The city is Welland or Toronto?', 'The city is maybe Welland?'])
+  test('343 city punctuation / '+city, async()=>{
+    const f=await ready(4);
+    const answer=await f.input(city);
+    const expected=({'The city is Welland?':'Welland','My town is Thorold?':'Thorold'})[city];
+    assert.equal(answer.row.fields.city,expected);
+    assert.equal(answer.row.pending.field,expected?'callbackNumber':'city');
+    assert.equal(f.posts.length,0);
+  });
+
+test('343 city label folded into the earlier address still needs a separate readback', async()=>{
+  const f=await ready(4);
+  const body=await f.prepare('The city is Welland?');
+  const short=body.messages.slice(0,-2).map(({role,message})=>({role,message}));
+  short.at(-1).message+=' The city is Welland?';
+  const result=await run(f,short);
+  assert.equal(result.row.fields.city,'Welland');
+  assert.equal(result.row.pending.field,'callbackNumber');
+  for (const text of installation.slice(5))await f.input(text);
+  assert.equal(state(f).pending.field,'recap');
+  assert.match(state(f).pending.text,/in Welland/);
+  assert.equal(f.posts.length,0);
+});
+
+async function permission(){
+  const f=await ready();
+  await f.input('Yes.');
+  assert.equal(state(f).pending.field,'permission');
+  return f;
+}
+for(const words of ['No.','No thanks.','Do not text me.','Nope.'])test('344 refusal after a clipped question / '+words,async()=>{
+  const f=await permission();
+  const body=await f.prepare(words,{questionTransform:()=> 'May I text the business these'});
+  const result=await run(f,body.messages);
+  assert.equal(result.reason,'text_permission_declined');
+  assert.equal(result.endCall,true);
+  assert.equal((await f.input('Yes.')).duplicate,true);
+  assert.equal(f.posts.length,0);
+});
+
+for(const mode of ['complete','interrupted','wrong prefix','different question','different answer','veto','missing speech','wrong clock'])
+  test('344 independent text question / '+mode,async()=>{
+    const f=await permission();
+    const body=await f.prepare('Yes, you may.',{interrupted:mode==='interrupted',
+      questionTransform:q=>mode==='different question'?'May I text the business?':q,
+      speechTransform:q=>mode==='missing speech'?'May I text':q});
+    const short=structuredClone(body.messages);
+    short.at(-2).message=mode==='wrong prefix'?'Can the team call you?':'May I text the business these';
+    if(mode==='different answer')short.at(-1).message='Yes.';
+    if(mode==='wrong clock')short.at(-2).time-=1000;
+    if(mode==='veto')await f.observe({type:'transcript',transcriptType:'final',role:'user',transcript:'No.',
+      timestamp:body.messages.at(-1).endTime+1});
+    if(mode==='complete'){
+      const result=await run(f,short);
+      assert.equal(result.reason,'fresh_permission');
+      assert.equal((await run(f,body.messages)).duplicate,true);
+      assert.deepEqual(f.posts.map(p=>p.To).sort(),[f.context.owner,f.call.customer.number].sort());
+    }else{
+      if(mode==='veto')assert.equal((await run(f,short)).reason,'text_permission_declined');
+      else await assert.rejects(run(f,short),e=>['controlled_answer_question_mismatch','controlled_final_transcript_pending'].includes(e.code));
+      assert.equal(f.posts.length,0);
+    }
+  });
