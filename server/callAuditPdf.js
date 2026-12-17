@@ -1,7 +1,9 @@
 'use strict';
-// A bounded, single-page brief. The separate record retains the full evidence.
+// A bounded call brief. The separate record retains the full evidence.
 const {scrub}=require('./callConversationAudit');
 const LABELS={
+ CALLER_EXIT_DURING_INTAKE:['The caller left before intake finished','The agent still needed an answer. We do not know why the caller left.','Check the last question and the end of the recording.'],
+ CALLER_EXIT_EVIDENCE_INCOMPLETE:['The call ended with steps missing','We cannot tell which answers were saved before the caller left.','Check the last saved step and any replies that could not be matched.'],
  CONTROLLED_TURN_REJECTED:['An answer was blocked before saving','The recorded backend guard rejected this attempt. The connected timeline shows its exact question, answer and reason.','Read the blocked step and its full record before another test.'],
  DECISION_TRACKING_UNVERIFIED:['Some step records could not be checked','A recorded rule or a matching saved-value check is missing. We have not guessed why the system moved or stayed.','Open the full record and compare the decision with its saved revision and values.'],
  CONTROLLED_REPLY_FAILED:['The AI stopped after your answer','The call connected, but the provider could not get the next AI reply. This call did not finish successfully.','Inspect the controller error before another test. Saved answers and text delivery must be checked separately.'],
@@ -146,10 +148,15 @@ function brief(file){
   generated:text(file.generatedAt||'unknown',32),synthetic:Boolean(file.demonstration)};
 }
 // Standard PDF fonts need no process, browser, network, filesystem or dependency.
-// Courier's fixed width makes wrapping exact. Never reduce below 10-point body.
+// Compact briefs use Courier. Longer timelines use bounded Helvetica cells.
 function renderPdf(file,{audience='admin'}={}){
  const timeline=require('./callEventTimeline').project(file);
- if(!file.valuesExpired&&(file.captures||[]).some(c=>c.source==='controlled_runtime')&&timeline.turns.length)return renderConnectedPdf(file,timeline,audience);
+ if (!file.valuesExpired && timeline.turns.length && file.captures?.some(c => c.source === 'controlled_runtime')) {
+  // Keep the detailed side-by-side question check for calls with only one or two entries.
+  if (timeline.turns.length <= 2) return renderConnectedPdf(file, timeline, audience);
+  const pages = require('./callReviewPages').render(file, timeline, brief(file), text, audience);
+  return writePages(pages, require('./callEventTimeline').recordLink(file, audience), 'Helvetica');
+ }
  const b=brief(file),ops=[],escape=s=>text(s,1000).replace(/([\\()])/g,'\\$1');
  function line(value,x,y,size=11,bold=false,color='0.12 0.16 0.23'){
   if(y<34||y>765)throw Error('Single-page call brief exceeded its layout.');
@@ -204,14 +211,26 @@ function renderPdf(file,{audience='admin'}={}){
  wrap(b.issues[0]?.next||'Keep the full record for word testing. Compare future calls with this one.',46,82,{size:10,max:2});
  line('Full transcript + tool/state evidence: companion record TXT or this call in Calls.',46,48,8.5);
  line('1 page | Evidence only; no automatic fix or resend | Transcript is not audio proof.',46,35,8);
- return finishPdf(ops,require('./callEventTimeline').recordLink(file,audience));
+ return writePages([ops], require('./callEventTimeline').recordLink(file, audience), 'Courier');
 }
-function finishPdf(ops,recordUrl){
- const stream=ops.join('\n'),objects=[
- '<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
- '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R '+(recordUrl?'/Annots [7 0 R] ':'')+'>>',
- '<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>','<< /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold >>',`<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`];
- if(recordUrl)objects.push('<< /Type /Annot /Subtype /Link /Rect [46 43 566 64] /Border [0 0 0] /A << /S /URI /URI ('+recordUrl.replace(/([\\()])/g,'\\$1')+') >> >>');
+function writePages(pages, recordUrl, font) {
+ const kids = pages.map((_, index) => (5 + index * 2) + ' 0 R').join(' ');
+ const objects = [
+  '<< /Type /Catalog /Pages 2 0 R >>',
+  `<< /Type /Pages /Kids [${kids}] /Count ${pages.length} >>`,
+  `<< /Type /Font /Subtype /Type1 /BaseFont /${font} >>`,
+  `<< /Type /Font /Subtype /Type1 /BaseFont /${font}-Bold >>`
+ ];
+ const link = recordUrl ? `/Annots [${5 + pages.length * 2} 0 R]` : '';
+ for (const ops of pages) {
+  const stream = ops.join('\n');
+  objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${objects.length+2} 0 R ${link} >>`);
+  objects.push(`<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`);
+ }
+ if (recordUrl) {
+  const uri = recordUrl.replace(/([\\()])/g, '\\$1');
+  objects.push(`<< /Type /Annot /Subtype /Link /Rect [36 43 576 64] /Border [0 0 0] /A << /S /URI /URI (${uri}) >> >>`);
+ }
  let pdf='%PDF-1.4\n',offsets=[0];for(const [i,obj]of objects.entries()){offsets.push(Buffer.byteLength(pdf));pdf+=`${i+1} 0 obj\n${obj}\nendobj\n`;}
  const xref=Buffer.byteLength(pdf);pdf+=`xref\n0 ${objects.length+1}\n0000000000 65535 f \n`+offsets.slice(1).map(n=>String(n).padStart(10,'0')+' 00000 n \n').join('');
  pdf+=`trailer\n<< /Size ${objects.length+1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;return Buffer.from(pdf);
@@ -269,8 +288,8 @@ function renderConnectedPdf(file,timeline,audience){
   y=wrap('Next: '+next,y,1)-11;
  }
  const deliveryY=Math.min(y-1,270);heading('TEXTS AND REPORT DELIVERY',deliveryY);let dy=deliveryY-23;
- dy=wrap('Owner text: '+timeline.delivery.owner.label,dy,2);
- dy=wrap('Caller text: '+timeline.delivery.customer.label,dy,2);
+ dy=wrap('Owner text: '+(b.synthetic?'Simulation only. ':'')+timeline.delivery.owner.label,dy,2);
+ dy=wrap('Caller text: '+(b.synthetic?'Simulation only. ':'')+timeline.delivery.customer.label,dy,2);
  const docs=timeline.delivery.telegram;
  for(const [kind,label]of [['pdf','Telegram PDF'],['record','Telegram full record']]){
   const doc=docs[kind],outcome=doc.documentAcknowledged?'acknowledged; opening is not proven.':doc.state==='pending'?'queued; acceptance is not yet proven.':doc.state==='attempting'?'being sent; acceptance is not yet proven.':'unconfirmed; check its receipt in Calls.';
@@ -282,6 +301,6 @@ function renderConnectedPdf(file,timeline,audience){
  const name=file.demonstration?'full-record.txt':`call-${file.call?.id}-record.txt`;
  line('Full record: '+name+(file.demonstration?' (beside this PDF)':' in Telegram. Open saved record: sign-in required.'),46,53,9.5,false,'0.05 0.25 0.65');
  line('1 page | Full quotes, error codes, saved values and delivery evidence are in the full record.',46,35,8.5);
- return finishPdf(ops,require('./callEventTimeline').recordLink(file,audience));
+ return writePages([ops], require('./callEventTimeline').recordLink(file, audience), 'Courier');
 }
 module.exports={brief,renderPdf};

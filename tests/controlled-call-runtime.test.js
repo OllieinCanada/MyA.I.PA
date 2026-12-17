@@ -132,7 +132,7 @@ test('a fresh process can continue from database state; losing send acknowledgem
   const f = fixture(); for (const text of installation) await f.input(text);
   // Inject a send crash after the durable sending claim. It is never requeued.
   const original = f.sender;
-  const at = Date.now() + 30, q = f.last().text;
+  const at = Math.max(Date.now(), f.rows.at(-1).endTime) + 30, q = f.last().text;
   f.rows.push({role: 'bot', message: q, time: at, endTime: at + 2}, {role: 'user', message: 'Yes.', time: at + 3, endTime: at + 5});
   await f.observe({type: 'assistant.speechStarted', turn: 99, text: q, timestamp: at});
   await f.observe({type: 'speech-update', role: 'assistant', status: 'stopped', turn: 99, timestamp: at + 2});
@@ -179,7 +179,7 @@ test('a positive overlapping final refinement is one permission answer, not anot
   const f = fixture(); for (const text of installation) await f.input(text);
   const body = await f.prepare('Yes.');
   const last = f.rows.at(-1); f.rows.push({...last, message: 'Yes, please.', time: last.time + 0.2});
-  await f.observe({type:'conversation-update',messages:f.rows,timestamp:Date.now()+30});
+  await f.observe({type:'conversation-update',messages:f.rows,timestamp:last.endTime+30});
   const result = await runtime.run({prisma:f.stub.db,authenticated:true,body:{...body,messages:f.rows},readContext:f.readContext,env:f.env,send:f.sender,waitMs:0});
   assert.equal(result.receipt.complete,true,JSON.stringify(result.receipt));assert.equal(f.posts.length,2);
 });
@@ -188,7 +188,7 @@ test('a late correction invalidates a prepared send even after the first permiss
   const body = await f.prepare('Yes.'); let rejected;
   const result = await runtime.run({prisma:f.stub.db,authenticated:true,body,readContext:f.readContext,env:f.env,waitMs:0,
     send:async input=>{
-      await f.observe({type:'transcript',role:'user',transcriptType:'final',transcript:'No, change the city.',timestamp:Date.now()+40});
+      await f.observe({type:'transcript',role:'user',transcriptType:'final',transcript:'No, change the city.',timestamp:f.rows.at(-1).endTime+40});
       rejected=await f.sender(input); return rejected;
     }});
   assert.equal(rejected.complete,false);assert.equal(f.posts.length,0);assert.match(result.text,/could not submit/);

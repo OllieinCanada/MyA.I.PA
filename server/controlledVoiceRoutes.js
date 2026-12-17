@@ -5,6 +5,7 @@ function registerControlledVoice({app, authenticate, prisma, readContext, suppre
   send, captureExchange = require('./callConversationAudit').captureExchange,
   logFailure = record => console.warn('[voice:controlled-turn]', JSON.stringify(record))}) {
   app.post(BASE_PATH + '/chat/completions', authenticate, async (req, res) => {
+    const receivedAt = Date.now();
     res.setHeader('Cache-Control', 'private, no-store');
     let submission = null;
     const dispatch = send || (input => require('./automaticCallNotifications').executeAutomaticCallNotifications({
@@ -17,7 +18,7 @@ function registerControlledVoice({app, authenticate, prisma, readContext, suppre
       if (!result.duplicate) {
         const id = 'controlled-revision-' + result.row.revision;
         const tool = {id, name: 'manage_controlled_request', parameters: {action: 'update', expectedRevision: result.row.revision - 1, fields: result.row.fields}};
-        await captureExchange({prisma, authenticated: true, context: result.context, businessId: result.context.businessId,
+        await captureExchange({prisma, receivedAt, authenticated: true, context: result.context, businessId: result.context.businessId,
           message: {...result.message, controllerExchange: true, toolCallList: [tool, ...(submission ? [submission.toolCall] : [])]},
           results: [{toolCallId: id, name: tool.name, result: JSON.stringify({ok: true, revision: result.row.revision,
             fields: result.row.fields, nextField: result.row.pending?.field, nextQuestion: result.text,
@@ -44,7 +45,7 @@ function registerControlledVoice({app, authenticate, prisma, readContext, suppre
       })[code];
       const responseStatus = pendingFinal || questionRecovery || guardedHelp ? 200 : code.includes('auth') || code.includes('route') ? 403 : 409;
       if(trace&&!submission){
-        try{await captureExchange({prisma,authenticated:true,context:trace.context,businessId:trace.context.businessId,
+        try{await captureExchange({prisma, receivedAt, authenticated:true,context:trace.context,businessId:trace.context.businessId,
           message:trace.message,results:[],failure:{code:trace.rejection.code},
           rejection:{...trace.rejection,httpStatus:responseStatus,dispatchInvoked:false}});}catch{/* Reporting never changes the rejection or retries a send. */}
       }
@@ -57,7 +58,7 @@ function registerControlledVoice({app, authenticate, prisma, readContext, suppre
       if (submission) {
         try {
           const context = await readContext(submission.message.call);
-          await captureExchange({prisma, authenticated: true, context, businessId: context.businessId,
+          await captureExchange({prisma, receivedAt, authenticated: true, context, businessId: context.businessId,
             message: {...submission.message, controllerExchange: true, toolCallList: [submission.toolCall]}, results: [], failure: {code}});
         } catch { /* The durable sending claim still prevents a retry. */ }
       }

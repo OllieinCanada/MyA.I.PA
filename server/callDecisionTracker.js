@@ -14,7 +14,11 @@ const FIELDS=Object.freeze({requestType:'Job type',jobDetails:'Work',name:'Name'
  message:'Message',callbackNumberConfirmed:'Callback number approved'});
 const RULES=Object.freeze({callback_assent_accepted:'The caller agreed to use this number.',
  answer_saved:'The answer supplied a required detail.',work_intent_identified:'The caller identified the work they wanted.',
- name_readback_requested:'The live question was incomplete, so the agent asked the caller to confirm the name it heard.',
+ name_readback_requested:'The name was uncertain, so the agent asked the caller to confirm it.',
+ name_from_context:'The question was cut short in the transcript. The current reply gave a name while the agent was waiting for one.',
+ name_corrected:'The caller supplied a correction instead of confirming the suggested name.',
+ context_recovered:'The question was clipped. The reply fit the detail being requested and came right after the same question.',
+ clarification_requested:'The caller asked for help or a pause. No new detail was saved.',
  name_readback_confirmed:'The caller confirmed the name the agent read back.',
  name_readback_retry:'The name still needed confirmation, so the agent asked for it again.',
  caller_correction_saved:'The caller gave a correction, so the recap needs confirmation.',work_correction_saved:'The caller corrected the job, so prices and the recap need another check.',
@@ -35,6 +39,8 @@ const RULES=Object.freeze({callback_assent_accepted:'The caller agreed to use th
  caller_cancelled:'The caller asked to stop.',text_permission_declined:'The caller declined the texts.',pricing_declined:'The caller declined to continue after pricing.',
  callback_declined:'This number was not approved for a callback.',next_missing_fact:'The controller selected the next missing detail.'});
 const clean=x=>String(x??'').replace(/[\r\n\t]/g,' ').replace(/\s+/g,' ').trim().slice(0,180);
+// Keep old audits readable when the decision policy changes.
+const supportedRules = value => ['controlled-intake-v1','controlled-intake-v2','controlled-intake-v3'].includes(value);
 function project(file){
  const versions={agentPlaybooks:[...new Set((file.policyReferences||[]).map(p=>p.agentVersion).filter(v=>typeof v==='string'&&/^[a-zA-Z0-9_:-]{1,100}$/.test(v)))],
   agentPromptHashes:[...new Set((file.policyReferences||[]).map(p=>p.hash).filter(v=>/^[a-f0-9]{64}$/.test(v||'')))],
@@ -45,7 +51,7 @@ function project(file){
  for(const c of (file.captures||[]).filter(c=>c.source==='controlled_runtime'&&c.name==='manage_controlled_request').slice(0,80)){
   if(require('./callEventTimeline').rejection(c))continue;
   const d=c.database?.decision,input=(c.inputHistory||[]).map(id=>frames.get(id)).findLast(e=>e?.kind==='speech'&&e.role==='user')?.text;
-  if(d?.version!==1||d.rulesVersion!=='controlled-intake-v1'||d.policyVersion!==1||!Number.isSafeInteger(d.revision)||d.revision<1||d.revision>80
+  if(d?.version!==1||!supportedRules(d.rulesVersion)||d.policyVersion!==1||!Number.isSafeInteger(d.revision)||d.revision<1||d.revision>80
    ||d.revision!==c.database.revision||d.revision!==c.result?.revision||c.result?.ok!==true
    ||c.database.source!=='RuntimeStore controlled intake read'||!c.database.fields||typeof c.database.fields!=='object'||Array.isArray(c.database.fields)
    ||hash(c.database.fields)!==d.fieldsSha256||typeof d.callbackNumberConfirmed!=='boolean'||d.callbackNumberConfirmed!==c.database.controlState?.callbackNumberConfirmed
@@ -84,4 +90,4 @@ function highlights(tracker){
  const previous=attention&&steps.findLast(s=>s.revision<attention.revision&&s.outcome==='advanced');
  return [...new Map((attention?(following?[attention,following]:[previous,attention]):steps.slice(-2)).filter(Boolean).map(s=>[s.revision,s])).values()].sort((a,b)=>a.revision-b.revision);
 }
-module.exports={project,highlights,STEPS,RULES};
+module.exports={project,highlights,STEPS,RULES,supportedRules};

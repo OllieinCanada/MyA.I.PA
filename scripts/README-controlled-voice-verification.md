@@ -30,10 +30,11 @@ assistant ID only when the exact phone and one saved call prove the signup's
 business binding. Conversation start, positive duration, normal ending and a
 truthful saved completion remain required.
 
-Notifications require call-linked message IDs, exact recipient/sender tails,
-one message per role and carrier delivery evidence. Signup setup tests are not
+Notifications require distinct call-linked message IDs, matching sender and
+recipient suffixes, one message per role and carrier delivery evidence.
+Suffixes alone cannot prove the entire number or who read the text. Signup setup tests are not
 call-summary proof. Report verification requires separate acknowledged PDF and
-full-record documents on this call; the PDF marker must declare one page.
+full-record documents on this call. The PDF marker must record one to three pages.
 Telegram acknowledgement does not prove human download or reading. Review the
 actual transcript, saved fields and PDF separately before accepting spoken
 behavior. Do not infer success from a generic carrier-completed reason.
@@ -52,7 +53,7 @@ passive reporting changes and never replay a call, text or Telegram attachment.
 
 A connected call ending with
 `call.in-progress.error-providerfault-custom-llm-llm-failed` is a failed reply,
-not an all-clear because no tool ran. The one-page report flags that failure,
+not an all-clear because no tool ran. The call report flags that failure,
 shows the last retained agent/caller exchange in time order, and separates the
 known ending from an unavailable backend cause. Existing queue deduplication
 still governs the PDF and full record; this change never replays old alerts.
@@ -70,7 +71,7 @@ fixed rule code, changed field names, input/value hashes and rule/app versions
 in the same transaction as each accepted state revision. The audit then takes
 a separate scoped read. A tracker row requires matching revisions, input hash,
 value hash and callback state; an older transcript never supplies a guessed
-reason. The one-page PDF highlights a pause/stop and related progress in simple
+reason. The call PDF highlights a pause or stop and related progress in simple
 words. The companion full record keeps every retained step, source identifiers,
 observed times, hashes and versions. These records describe explicit backend
 rules, not private model thoughts or independently reviewed audio.
@@ -83,3 +84,83 @@ node scripts/replay-controlled-voice.js --scenario=decision-tracker --out=/tmp/d
 
 The example includes one unclear city answer followed by Welland and the
 callback assent “Yes, you may.” It is visibly labeled as an example.
+
+## Offline voice QA
+
+Run these from the repository root with the locked dependencies installed.
+Use a new private output directory for each rehearsal.
+
+```sh
+npm run test:voice-matrix
+npm run test:voice-qa
+npm run rehearse:controlled-voice -- --scenario=clipped-name --out="$(mktemp -d)"
+npm run rehearse:controlled-voice -- --scenario=call-334 --out="$(mktemp -d)"
+npm run test:controlled-voice
+npm run test:backend
+```
+
+The matrix runs 100 scripted cases. The wider voice QA suite includes all
+100, so count each case once. Both rehearsals use the local HTTP route with
+a simulated caller, provider events, in-memory storage and a fake message
+sender. They need no provider or AI key. They cannot verify how a conversation
+sounds, how long a real caller waits or whether a text reaches a phone.
+
+The clipped-name example recreates the missing name question from call 331
+with a new, clear answer. Check row 3 for the quote in the transcript, Michael
+in the saved record and the address question next. The call-334 example
+needs a fresh safety reply and a corrected city before requesting permission.
+Both rehearsals verify zero sends before consent, then exactly one test send
+for the caller and one for the business.
+
+The controller uses the current call's open question only for ordinary
+details. A matching fragment needs a timed, uninterrupted segment, a stop
+and a single final reply that fits the field. A wholly missing question
+needs a complete, timed copy from the same conversation update with matching
+history and reply. A conflicting detail stays open. A repeated uncertain
+name gets a spelling option. Safety, prices, callback confirmation and
+permission for texts cannot be supplied by this recovery path.
+
+Inspect `call-check.pdf`, `full-record.txt` and `full-record.json` together.
+Compare builds using the same scenario version and caller script. Record the
+runtime hash, rule version, every attempt, any incomplete run, correction count,
+final fields, fresh permission and separate customer and owner send counts.
+
+| ID | What to check |
+|---|---|
+| QA-01 | Save every required detail before asking for permission. |
+| QA-02 | A clipped safety question needs a clear retry and a fresh answer. |
+| QA-03 | Distinguish partial and full word progress from missing text. |
+| QA-04 | Read back a changed city and get new consent. Reject old assent. |
+| QA-05 | Ask about competing cities without guessing. |
+| QA-06 | Keep the pending question through a pause, greeting and split name. |
+| QA-07 | No messages on a refusal or incomplete permission. |
+| QA-08 | Duplicate and late events cannot create a second send. |
+| QA-09 | Keep other businesses, calls and stale events out of the decision. |
+| QA-10 | Follow the safety path for a reported danger. |
+| QA-11 | Identify an early test caller exit as incomplete. |
+| QA-12 | Preserve closing decisions and count omitted rows in long reports. |
+
+### Read the evidence
+
+Use the scoped attempt and revision links in the full record. Compare the
+expected question, received words, evidence source, rule and version, result,
+saved fields and next step. Blocked attempts can keep the same revision.
+Handler arrival and provider time describe different events. Unmatched
+transcript rows may repeat existing speech. Leave any missing proof unknown.
+Provider speech markers cannot establish what a person heard. Keep raw records
+in the existing protected audit. Use only synthetic data in regression tests.
+
+### Release order
+
+Review reporting and evidence capture independently from changes to the
+conversation. Update the private review worker to understand the new signals
+before enabling their producer. Confirm a known case in the report, then
+compare the candidate against the original rules. Hold a release for any
+unexpected send, tenant mismatch, safety regression or unexplained failure.
+If needed, restore the prior matched worker and app versions without replaying
+notifications. Preserve historical rule versions in the audit.
+
+After offline verification, use an isolated voice simulation with actions
+mocked. A real test needs separate authorization. Check the designated test
+numbers, saved answers, end reason, final permission and separate carrier
+receipts. A test caller who exits early cannot prove the full call works.

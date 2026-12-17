@@ -43,9 +43,36 @@ test('HTTP bridge saves each turn, emits only literal SSE and captures independe
     assert.equal(report.findings.some(x => x.code === 'APPROVAL_WITHOUT_SEND_REQUEST'), false);
     const bytes = pdf.renderPdf({...report, call: {id: 123, businessId: 7}}).toString('latin1');
     assert.equal((bytes.match(/\/Type \/Page\b/g) || []).length, 1);
-    assert.match(bytes, /WHAT WE KNOW AND WHAT IS MISSING/);
-    assert.match(bytes, /STEP TRACKER/);
+    assert.match(bytes, /Audio was not reviewed/);
+    assert.match(bytes, /Confirmed permission for both texts/);
   } finally { f.server.closeAllConnections(); await new Promise(resolve => f.server.close(resolve)); }
+});
+test('HTTP interruptions at safety and callback wait for the new reply and never grant text consent', async () => {
+  const f = await serverFixture({logFailure:()=>{}});
+  const reply = async (input, options) => {
+    const response = await f.request({...await f.prepare(input, options), stream:false});
+    assert.equal(response.status, 200);
+    return (await response.json()).choices[0].message.content;
+  };
+  const state = () => f.stub.rows.get(runtime.keyFor(f.call.id)).data;
+  try {
+    for (const [index,answer] of installation.entries()) {
+      if (index === 1 || index === 5) {
+        const before = structuredClone(state());
+        const prompt = await reply(answer, {interrupted:true});
+        assert.deepEqual(state(), before);
+        assert.match(prompt, index === 1 ? /safety concern/ : /call you back/);
+        await reply(answer, {questionTransform:()=>prompt, speechTransform:()=>prompt});
+      } else await reply(answer);
+      assert.equal(f.posts.length,0);
+    }
+    assert.equal(state().fields.safetyConcern,'none');
+    assert.equal(state().callbackConfirmed,true);
+    assert.equal(state().pending.field,'permission');
+    await reply('No.');
+    assert.equal(state().phase,'closed');
+    assert.equal(f.posts.length,0);
+  } finally {f.server.closeAllConnections(); await new Promise(resolve=>f.server.close(resolve));}
 });
 test('HTTP authentication failure performs no storage or provider work', async () => {
   const f = await serverFixture();
@@ -388,5 +415,52 @@ test('331: a clipped or declined name readback and a different question leave th
       f.server.closeAllConnections();
       await new Promise(resolve => f.server.close(resolve));
     }
+  }
+});
+
+test('the PDF shows the correction, fresh permission and delivery as separate facts, even with unmatched transcript rows', async () => {
+  const f = await serverFixture();
+  try {
+    for (const answer of [...installation, 'Actually, city is Thorold.', 'Yes, you may.']) {
+      const response = await f.request(await f.prepare(answer));
+      assert.equal(response.status, 200);
+      await response.text();
+    }
+    const journal = f.stub.rows.get(audit.keyFor(f.call.id)).data;
+    const saved = audit.buildAudit({...f.call, artifact:{messages:f.rows}}, {journal, businessId:7});
+    const summary = {intakeReport:{audit:saved}, results:[{
+      name:'send_call_summaries_fixture', customer:{sent:true, messageIdSet:true, toLast4:'1234'}
+    }]};
+    const call = {id:123, businessId:7, toolCallSummary:summary};
+    const file = audit.exportAudit(call);
+    const {renderedPageCount} = require('../server/callAuditVerification');
+    const first = pdf.renderPdf(file);
+    assert.equal(renderedPageCount(first), 1);
+    for (const phrase of ['Welland', 'Thorold', 'Ask before texting', 'May I text', 'Yes, you may.',
+      'Confirmed permission for both texts', 'Caller text ending in 1234']) {
+      assert.ok(first.includes(phrase), phrase);
+    }
+    assert.doesNotMatch(first.toString(), /carrier receipt confirms/);
+    assert.equal(audit.exportAudit(call, {audience:'customer'}).recipientEndings, undefined);
+    assert.equal(pdf.renderPdf(file, {audience:'customer'}).includes('ending in 1234'), false);
+    const extras = Array.from({length:21}, (_, index) => ({
+      id:'transcript-'+index, role:'user', kind:'speech', text:'Private +19055550112 ' + index, at:null
+    }));
+    file.providerEvents.push(...extras);
+    const two = pdf.renderPdf(file);
+    assert.equal(renderedPageCount(two), 2);
+    assert.ok(two.includes('Shown: 32 of 32'));
+    assert.ok(two.includes('Extra transcript entries: 21'));
+    assert.equal(two.includes('19055550112'), false);
+    file.providerEvents.push(...extras, ...extras);
+    const three = pdf.renderPdf(file);
+    assert.equal(renderedPageCount(three), 3);
+    assert.ok(three.includes('Shown: 61 of 74'));
+    assert.ok(three.includes('Confirmed permission for both texts'));
+    assert.equal(three.includes('19055550112'), false);
+    assert.equal(pdf.renderPdf({...file,valuesExpired:true}).includes('Thorold'), false);
+  } finally {
+    f.server.closeAllConnections();
+    await new Promise(resolve => f.server.close(resolve));
   }
 });

@@ -1,17 +1,17 @@
 # Automatic call audit and word-testing records
 
 Every saved end-of-call report includes a conversation audit. Call details show
-its findings and provide authenticated JSON, Markdown and one-page PDF downloads.
+its findings and provide authenticated JSON, Markdown and PDF downloads.
 The configured Telegram channel gets the report-ready alert. Future controlled
-calls also get a downloadable **one-page PDF and companion full-record TXT**,
+calls also get a downloadable **PDF and companion full-record TXT**,
 including calls whose recorded steps passed. Other calls get these attachments
 when evidence shows a failure, review item or missing evidence. The PDF connects
 the question, caller answer, acceptance/rejection and recorded rule, saved values,
-next step and separate delivery outcomes. It shows the two most useful steps;
-the TXT and protected JSON/Markdown retain all available steps and exchanges.
+next step and separate delivery outcomes. The TXT and protected JSON/Markdown
+retain all available steps and exchanges.
 It distinguishes a confirmed problem from a review item or an unknown outcome.
-The attachment deliberately includes only a small diagnostic excerpt; email and
-phone numbers and credentials are hidden. Other transcript details may still be
+The attachment masks email addresses and phone numbers. The admin PDF can show
+the last four digits of an accepted text destination. Other transcript details may still be
 private, so send only to the existing configured owner operations chat.
 Historical sync enriches evidence without sending another alert or replaying a
 tool. No external model or provider is called to score a report.
@@ -55,8 +55,8 @@ file and extract reusable cases, run:
 npm run audit:call -- --input call-11-audit.json --output assessment.json --cases-output word-cases.json
 ```
 
-Add `--pdf-output call-11-issue.pdf` to generate the same one-page brief offline.
-The PDF is a fixed single Letter page with bounded 10-point-or-larger body text.
+Add `--pdf-output call-11-issue.pdf` to generate the same brief offline.
+The PDF uses up to three Letter pages with 10-point or larger body text.
 Long records show a count of additional flags and point to the full audit. It
 uses standard embedded PDF text commands, with no browser, extra dependency,
 JavaScript, model request or network call to render it. Its only clickable link
@@ -103,7 +103,7 @@ states and the PDF acknowledgement without retrieving provider/admin credentials
 or opening database network access. It returns only bounded booleans, counts and
 enums after exact canonical-call and business-reference checks, in the same
 read-only transaction. No caller words, values, raw provider IDs, hashes, private
-records or credentials are printed. PDF transmission records its one-page byte
+records or credentials are printed. PDF transmission records its page and byte
 count/hash and whether Telegram acknowledged a document; the anonymous projection
 does not reveal the hash. A PDF acknowledgement is not proof the owner opened it.
 
@@ -149,8 +149,11 @@ is labelled planned until the matching subsequent agent transcript is present;
 transcript words are not proof of audible playback. Reasons are recorded rules
 and fixed guard explanations, not reconstructed private model reasoning.
 
-The connected PDF shows a success beside the last blocked, unclear or unlinked
-step, including the expected question when a mismatch was rejected. Owner and
+For one or two entries the connected PDF shows the question, response and reason
+in detail. Longer calls show the last live exchange, a map of saved state and
+each check in order. Extra transcript rows have no matching live input and may
+repeat earlier words. Up to 61 rows fit, with closing checks reserved on long
+calls. The count and full record link make any omissions visible. Owner and
 caller SMS acceptance, carrier delivery and Telegram document acknowledgements
 remain separate. A PDF cannot include its own future Telegram receipt; inspect
 the current download or Calls for that later outcome. Existing alert markers
@@ -166,8 +169,7 @@ not proof that the spoken questions followed the intended script. Expired or
 malformed observations remain unavailable. Existing transcript flags require
 review; absence of flags does not verify a complete clarification sequence.
 
-To preserve one page at readable type sizes, the brief displays the two strongest
-issues, with the remaining count and full evidence in the existing audit download.
+The legacy brief displays the two strongest issues, with the remaining count and full evidence in the existing audit download.
 This reporting change does not enforce new conversation behaviour or replay
 messages. Recognition confidence is not recorded by this audit; no numeric score
 is manufactured in either layout. Truncation and retention expiry remain visible.

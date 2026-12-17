@@ -142,7 +142,10 @@ async function captureExchange({prisma,authenticated,message,results,businessId,
     result:response?scrub(parse(response.result),state):null,handlerFailure:response?null:scrub(failure||null,state),database};
    entry.backendRelease=/^[a-f0-9]{40}$/.test(process.env.RENDER_GIT_COMMIT||'')?process.env.RENDER_GIT_COMMIT:null;
    entry.intakeSchema=intakeName(name)?record.toolDefinition().function.parameters:null;
-   if(message.controllerExchange===true)entry.source='controlled_runtime';
+   if(message.controllerExchange===true){
+    entry.source='controlled_runtime';
+    if(Number.isSafeInteger(receivedAt))entry.requestStartRecorded=true;
+   }
    if(message.controllerExchange===true&&rejection?.version===1&&rejection.code===failure?.code
     &&Object.hasOwn(require('./callEventTimeline').REJECTIONS,rejection.code)&&rejection.stage==='before_intake_write'
     &&rejection.dispatchInvoked===false){
@@ -183,6 +186,19 @@ function findings(audit,notifications){
  const decisions=require('./callDecisionTracker').project(audit);
  if(decisions.unavailableExchanges||decisions.steps.length&&!decisions.coverageComplete||decisions.steps.some(s=>!s.rule||s.saveState!=='matching_database_revision_observed'))
   add('DECISION_TRACKING_UNVERIFIED','evidence_coverage','unknown','Some controller steps lack a recorded rule or a matching saved revision/value check. Their decisions cannot be reconstructed from the transcript.',[]);
+ // A series of valid saves can still end mid-intake. Do not infer why the
+ // caller left, or claim a missing reply when later words are unlinked.
+ const last=decisions.steps.at(-1);
+ if(audit.callEnding?.reason==='customer-ended-call'&&last?.observedPhase==='intake'
+   &&!['closed','submission'].includes(last.stepAfter)){
+  const timeline=require('./callEventTimeline').project(audit);
+  const complete=decisions.coverageComplete&&timeline.coverage.completeForRetainedEvidence
+   &&!timeline.turns.some(t=>t.decision.status==='rejected'&&(t.receipt?.beforeRevision==null||t.receipt?.afterRevision==null));
+  if(complete)add('CALLER_EXIT_DURING_INTAKE','preserve_answers','review',
+   'The caller hung up while the system was waiting for an answer. The reason for leaving is unknown.',[last.evidence]);
+  else add('CALLER_EXIT_EVIDENCE_INCOMPLETE','evidence_coverage','unknown',
+   'The caller hung up. Some steps are missing, so we cannot verify where intake ended.',[last.evidence]);
+ }
  const setup=setupFinding(audit);if(setup)out.push(setup);
  const reply=replyFinding(audit);if(reply){out.push(reply);
   if(!(audit.captures||[]).some(c=>c.source==='controlled_runtime'&&/^(?:controlled_|notification_)/.test(c.handlerFailure?.code||'')))
@@ -368,6 +384,17 @@ function exportAudit(call,{now=Date.now(),audience='admin'}={}){
   savedRecords:expired?{state:'values_expired'}:{source:'Current canonical Call/Caller/Lead database read',observedAt:new Date(now).toISOString(),
    caller:scrub(call.caller,state),lead:leadInScope?scrub(call.lead,state):null,callVariables:scrub({structuredData:call.structuredData,structuredOutputs:call.structuredOutputs,aiSummary:call.aiSummary,outcome:call.outcome},state)},
   wordTestCases,decisionTracker:require('./callDecisionTracker').project(audit)};
+ // Only show a destination when the retained send records agree on one number suffix.
+ if (!expired && audience === 'admin') {
+  const sends = (call.toolCallSummary?.results || []).filter(r => /^send_call_summaries_/i.test(r?.name));
+  file.recipientEndings = {};
+  for (const leg of ['owner', 'customer']) {
+   const accepted = sends.map(r => r[leg]).filter(r => r?.sent === true && r.messageIdSet);
+   const endings = new Set(accepted.map(r => r.toLast4));
+   const suffix = accepted[0]?.toLast4;
+   if (endings.size === 1 && typeof suffix === 'string' && /^\d{4}$/.test(suffix)) file.recipientEndings[leg] = suffix;
+  }
+ }
  const markers=call.toolCallSummary?.intakeReport?.telegram||{};
  file.reportDelivery={};
  for(const kind of ['pdf','record']){

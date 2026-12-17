@@ -1,11 +1,22 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {project,safeProjection}=require('../server/callAuditVerification');
+const {project,safeProjection,renderedPageCount}=require('../server/callAuditVerification');
 const {inspectCallRecord,makeReferences}=require('../server/callRecordVerification');
 const {safeReport,publicSummary}=require('../scripts/verify-saved-call-record');
 const {receiptKey}=require('../server/twilioStatusInbox');
 const id='12345678-1234-7000-8000-123456789abc',query=makeReferences(id,57),sid=leg=>'SM'+leg.repeat(32);
 function sample(){return{id:11,businessId:57,externalId:id,toolCallSummary:{results:[{name:'send_call_summaries_synthetic',owner:{sent:true,messageIdSet:true,messageId:sid('a')},customer:{sent:true,messageIdSet:true,messageId:sid('b')}}],intakeReport:{audit:{version:1,frames:[{text:'PRIVATE_CALLER_WORDS'}],captures:[{name:'manage_testone_request',arguments:{fields:{name:'PRIVATE_NAME'}},result:{ok:true,ready:true,callbackNumberConfirmed:true},database:{revision:4,fields:{city:'PRIVATE_CITY'}}}],findings:[{code:'SAVE_DATABASE_VERIFIED',status:'pass'}]},telegram:{state:'queued',pdf:{deliveryState:'accepted',providerMessageId:22,documentAcknowledged:true,pageCount:1,byteCount:4000,contentSha256:'a'.repeat(64)}}}}};}
+test('page count checks the generated page tree and ignores PDF terms in caller words',()=>{
+ const document=(count,leaves)=>Buffer.from([
+  '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count '+count+' >>',
+  ...Array(leaves).fill('<< /Type /Page /Parent 2 0 R >>'),
+  'BT (caller said /Type /Page and /Count 99) Tj ET',
+ ].join('\n'));
+ assert.equal(renderedPageCount(document(2,2)),2);
+ assert.equal(renderedPageCount(document(2,1)),null);
+ assert.equal(renderedPageCount(document(2.5,2)),null);
+ assert.equal(renderedPageCount(document(4,4)),null);
+});
 test('projection reports stored evidence without any words, values, recipient or provider identifiers',()=>{
  const s=sample();s.notificationEvidence={owner:{state:'delivered'},customer:{state:'accepted'}};const out=project(s);
  assert.equal(out.intakeState,'ready');assert.equal(out.callbackAnswer,'confirmed');assert.equal(out.ownerText,'delivered');assert.equal(out.callerText,'accepted');assert.equal(out.databaseSnapshots,1);assert.equal(out.verifiedSaveSnapshots,1);assert.equal(out.pdfFileAcknowledged,true);assert.equal(out.pdfOnePage,true);assert.equal(out.pdfByteCount,4000);

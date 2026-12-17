@@ -24,6 +24,24 @@ const rules={
  safety_mismatch:[runtime,'A reply was rejected because the recorded question did not match the pending safety check.',
   'Compare the completed question with the prompt fragment received by the backend. Bind the reply to the same completed turn or ask the safety question again.',
   'Replay an acknowledgement followed by a safety question and “No”. Only a verified matching question may clear the safety check.'],
+ work_saved_after_retries:[runtime,'The job was saved after at least two blocked attempts.',
+  'Compare when the final words arrived with when the system checked the answer. Look for a missing question or a late reply.',
+  'Delay the final words of a job description. Check that only a complete reply saves the job once.'],
+ safety_saved_after_retries:[runtime,'The safety answer was saved after at least two blocked attempts.',
+  'Compare the expected question, the words received and the playback events. A transcript cannot prove what the caller heard.',
+  'Clip the safety question. Check that it takes a complete question and a fresh reply to move on.'],
+ callback_confirmed_after_retries:[runtime,'The callback number was confirmed after at least two blocked attempts.',
+  'Check whether a previous answer ran into the callback reply or part of the callback question was missing.',
+  'Replay a city and a callback reply together, then a clear retry. Confirm the number once and keep text permission separate.'],
+ city_corrected_after_retries:[runtime,'At least two attempts were blocked at the text permission step before the city changed.',
+  'Compare the live recap with the expected question. Check whether an earlier reply was a correction. The new city needs a fresh recap.',
+  'Correct the city during a recap. Check that the new city appears in the next recap and no text is authorized until fresh permission.'],
+ detail_saved_after_retries:[runtime,'The system blocked at least two attempts before saving a detail.',
+  'Check which part of the question or answer was missing at the time of each decision.',
+  'Replay the clipped question and a delayed answer. Confirm that a matched retry saves only the requested detail.'],
+ caller_exit_during_intake:[timeline,'The provider recorded a caller disconnect. The last saved step still needed an answer.',
+  'The reason for leaving is unknown. On a test call, check whether the test caller waited for the retry before grading the agent.',
+  'Disconnect while a question is pending. Mark the test incomplete. Compare with a caller who stays for the retry.'],
  question_mismatch:[runtime,'The backend rejected a reply against a different question.',
   'Check the pending turn identifier and the previous spoken prompt. Re-ask the same field in plain language when the match is uncertain.',
   'Replay a stale question and a current reply. Verify no wrong field is saved and a matched retry can advance.'],
@@ -64,26 +82,79 @@ function plans(signals){
   return {code,module,observation,proposedFix,regressionTest};
  });
 }
+// Use the audit's verified revision links, never a count of transcript lines.
+// A retried webhook can create another capture for the same controller operation.
+function recoveredAttempts(turns,captures){
+ const operations=new Map(captures.map(c=>[c.id,c.toolCallId]));
+ const saves=new Map(),groups=new Map(),covered=new Set(),signals=new Set();
+ for(const t of turns){
+  const r=t.receipt;
+  if(r?.version===1&&t.saved?.state==='verified'&&Number.isInteger(r.beforeRevision)
+    &&r.afterRevision===r.beforeRevision+1&&r.rule===t.decision.rule)saves.set(r.beforeRevision,r);
+ }
+ for(const t of turns){
+  const r=t.receipt,operation=operations.get(t.id);
+  if(r?.version!==1||!operation||!t.answer||t.decision.status!=='rejected'||t.decision.connectionCheck
+    ||!['controlled_answer_question_mismatch','controlled_final_transcript_pending'].includes(t.decision.rule)
+    ||t.saved?.state!=='not_saved'||!Number.isInteger(r.beforeRevision)||r.beforeRevision!==r.afterRevision
+    ||r.expectedField!==t.expected?.field||t.expected?.source!=='runtime_guard')continue;
+  let save=saves.get(r.afterRevision);
+  // An unproven permission check advances the revision but leaves the same
+  // question pending. No other saved decision can bridge two sets of retries.
+  if(r.expectedField==='permission'&&save?.expectedField==='permission'
+    &&save.rule==='permission_completion_unproven'&&!save.changedFields.length)save=saves.get(save.afterRevision);
+  if(!save||save.expectedField!==r.expectedField)continue;
+  if(!groups.has(save))groups.set(save,new Map());
+  groups.get(save).set(t.id,operation);
+ }
+ for(const [save,attempts] of groups){
+  if(new Set(attempts.values()).size<2)continue;
+  const changed=field=>save.changedFields.includes(field);
+  let signal;
+  if(save.rule==='work_intent_identified'&&changed('requestType'))signal='work_saved_after_retries';
+  else if(save.rule==='safety_answer_accepted'&&changed('safetyConcern'))signal='safety_saved_after_retries';
+  else if(save.rule==='callback_assent_accepted'&&changed('callbackNumberConfirmed'))signal='callback_confirmed_after_retries';
+  else if(save.rule==='caller_correction_saved'&&save.expectedField==='permission'&&changed('city'))signal='city_corrected_after_retries';
+  else if(save.rule==='answer_saved'&&changed(save.expectedField))signal='detail_saved_after_retries';
+  if(signal){
+   signals.add(signal);
+   for(const id of attempts.keys())covered.add(id);
+  }
+ }
+ // Present in intake order and keep the daily review signature stable.
+ return {signals:Object.keys(rules).filter(code=>signals.has(code)),covered};
+}
 function inspect(file,{receipt=false,callerNumber,now=Date.now()}={}){
  if(!file||file.valuesExpired)return null;
  const turns=file.eventTimeline?.turns||[],speech=(file.providerEvents||[]).filter(e=>e.kind==='speech');
  const has=rule=>turns.some(t=>t.decision?.rule===rule);
  const signals=[];
  if(receipt)signals.push('receipt_failure');
- const callbackSteps=file.decisionTracker?.steps||[];
- const lastCallback=callbackSteps.findLast(step=>step.stepBefore==='callbackNumber');
+ const steps=file.decisionTracker?.steps||[];
+ const lastCallback=steps.findLast(step=>step.stepBefore==='callbackNumber');
  if(!receipt&&lastCallback?.rule==='recovery_offered'&&lastCallback.stepAfter==='recoveryChoice'
    &&lastCallback.saveState==='matching_database_revision_observed'&&!lastCallback.inputTruncated
    &&confirmsSpokenCallbackNumber(lastCallback.input,callerNumber))signals.push(callbackSignal);
  const cancellations=speech.filter(e=>e.role==='user'&&/(?:^|[.!?]\s*)\s*(?:please\s+)?cancel\b/i.test(e.text));
  if(cancellations.length>=2&&!has('caller_cancelled'))signals.push('cancellation_loop');
- const safety=turns.findLast(t=>t.decision?.rule==='controlled_answer_question_mismatch'&&t.expected?.field==='safetyConcern');
+ const recovered=recoveredAttempts(turns,file.captures||[]);
+ signals.push(...recovered.signals);
+ const mismatches=turns.filter(t=>t.decision?.rule==='controlled_answer_question_mismatch'&&!recovered.covered.has(t.id));
+ const safety=mismatches.findLast(t=>t.expected?.field==='safetyConcern');
  if(safety){
   const end=spokenQuestionKey(safety.expected.question)?.split(' ').slice(-4).join(' ');
   const fragment=spokenQuestionKey(safety.question?.text);
   signals.push(end&&fragment&&!(' '+fragment+' ').includes(' '+end+' ')&&/^no[.!]?$/i.test(safety.answer?.text?.trim())?'safety_short_reply':'safety_mismatch');
  }
- else if(has('controlled_answer_question_mismatch'))signals.push('question_mismatch');
+ else if(mismatches.length)signals.push('question_mismatch');
+ const last=steps.at(-1),coverage=file.eventTimeline?.coverage;
+ const openExit=file.callEnding?.reason==='customer-ended-call'&&last?.observedPhase==='intake'
+   &&!['closed','submission'].includes(last.stepAfter);
+ const missingAnchor=turns.some(t=>t.decision?.status==='rejected'&&t.receipt?.version===1
+   &&(t.receipt.beforeRevision==null||t.receipt.afterRevision==null));
+ const incompleteExit=openExit&&(!file.decisionTracker.coverageComplete||!coverage?.completeForRetainedEvidence);
+ const incomplete=file.truncated||coverage?.truncated||missingAnchor||incompleteExit;
+ if(openExit&&!incomplete)signals.push('caller_exit_during_intake');
  if(turns.findLast(t=>t.decision?.rule)?.decision.rule==='controlled_final_transcript_pending')signals.push('pending_transcript');
  if(!turns.length&&!file.captures?.length&&speech.length===1&&speech[0].role==='assistant')signals.push('greeting_only');
  const flags=(file.findings||[]).filter(f=>['fail','review','unknown'].includes(f.status));
@@ -93,7 +164,7 @@ function inspect(file,{receipt=false,callerNumber,now=Date.now()}={}){
  if(flags.some(f=>f.code==='UNSUPPORTED_INTAKE_FIELD'))signals.push('unsupported_field');
  if(!signals.length&&flags.some(f=>f.code==='REPEATED_QUESTION_AFTER_REPLY')&&!has('caller_cancelled'))signals.push('repeated_prompt');
  if(!signals.length&&flags.some(f=>f.code!=='REPEATED_QUESTION_AFTER_REPLY'))signals.push('audit_flag');
- if(file.truncated||file.eventTimeline?.coverage?.truncated)signals.push('incomplete');
+ if(incomplete)signals.push('incomplete');
  return signals.length?{version:1,day:new Date(now).toISOString().slice(0,10),signals}:null;
 }
 function valid(review){
@@ -202,9 +273,19 @@ function appendix(review){
  if(!valid(review))return '';
  return readable(plans(review.signals));
 }
+// Fixed local test IDs only. Evidence can never supply a command or path.
+const casesBySignal = Object.freeze({
+ safety_short_reply:'QA-02, QA-03', safety_mismatch:'QA-02, QA-03', safety_saved_after_retries:'QA-02, QA-03',
+ work_saved_after_retries:'QA-01, QA-06', callback_confirmed_after_retries:'QA-01',
+ city_corrected_after_retries:'QA-04, QA-05', caller_exit_during_intake:'QA-11',
+ pending_transcript:'QA-06', incomplete:'QA-12'
+});
 function readable(proposals){
  const lines=['','## Automatic engineering review','Possible fixes for investigation only. No change has been applied.'];
- for(const plan of proposals)lines.push('',plan.observation,'Inspect '+plan.module,plan.proposedFix,'Test — '+plan.regressionTest);
+ for(const plan of proposals){
+  lines.push('',plan.observation,'Inspect '+plan.module,plan.proposedFix,'Test — '+plan.regressionTest);
+  if(Object.hasOwn(casesBySignal,plan.code))lines.push('Related offline checks — '+casesBySignal[plan.code]);
+ }
  return lines.join('\n')+'\n';
 }
 async function read(prisma,call){

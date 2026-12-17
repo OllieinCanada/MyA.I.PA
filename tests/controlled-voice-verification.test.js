@@ -61,16 +61,65 @@ test('notification verification cannot pass on queued SMS, wrong recipients or d
   assert.equal(assess(input).verified,false);
 });
 
-test('PDF verification needs separate call-bound acknowledgements, one page and a full record',()=>{
+test('one provider receipt cannot prove both recipients or hide conflicting delivery evidence',()=>{
+  const input=fixture();
+  input.requireNotifications=true;
+  Object.assign(input.signup,{ownerPhone:'+15555550100',twilioPhoneNumber:'+15555550101'});
+  input.call.customer={number:'+15555550102'};
+  const evidence={accepted:true,delivered:true,receiptStatus:'delivered'};
+  const message={name:'send_call_summaries_test',
+    owner:{messageId:'SM'+'a'.repeat(32),toLast4:'0100',fromLast4:'0101'},
+    customer:{messageId:'SM'+'b'.repeat(32),toLast4:'0102',fromLast4:'0101'}};
+  Object.assign(input.savedCalls[0],{notificationEvidence:{available:true,owner:{...evidence},customer:{...evidence}},
+    toolCallSummary:{results:[message, structuredClone(message)]}});
+  const valid=assess(input);
+  assert.equal(valid.verified,true,'repeated observations of the same two IDs are allowed');
+  for(const [name,change] of [
+    ['shared ID',rows=>rows.forEach(r=>{r.customer.messageId=r.owner.messageId.toUpperCase();})],
+    ['unrecognized earlier ID',rows=>{rows[0].owner.messageId='bad-id';}],
+    ['unidentified attempted send',rows=>rows.push({name:message.name,owner:{attempted:true}})],
+    ['conflicting earlier recipient',rows=>{rows[0].customer.toLast4='9999';}],
+    ['conflicting earlier sender',rows=>{rows[0].owner.fromLast4='9999';}],
+    ['unresolved submission',rows=>{rows[0].owner.requiresReconciliation=true;}],
+    ['incomplete phone suffix',(rows,x)=>{x.signup.ownerPhone='100';rows.forEach(r=>{r.owner.toLast4='100';});}],
+    ['contradictory receipt',(rows,x)=>{x.savedCalls[0].notificationEvidence.customer.receiptStatus='failed';}],
+  ]){
+    const changed=structuredClone(input);
+    change(changed.savedCalls[0].toolCallSummary.results,changed);
+    assert.equal(assess(changed).verified,false,name);
+  }
+  assert.match(valid.scope,/last four digits/);
+  assert.doesNotMatch(JSON.stringify(valid),/SMaaaa|SMbbbb|1555555/);
+});
+
+test('a provider response for another call fails before the authenticated dashboard read',async()=>{
+  let count=0;
+  const id='11111111-1111-1111-1111-111111111111';
+  await assert.rejects(run({
+    argv:['--call-id='+id,'--phone-id='+id,'--business-id=37','--after=2026-10-26T16:00:00Z','--release='+'a'.repeat(40)],
+    env:{VAPI_API_KEY:'inert',ADMIN_PASSWORD:'inert'},
+    fetchImpl:async()=>{count++;return {ok:true,json:async()=>({id:'different-call'})};}
+  }),/call ID/);
+  assert.equal(count,2);
+});
+
+test('PDF verification needs separate call-bound acknowledgements, one to three pages and a full record',()=>{
   const input=fixture();input.requireReport=true;
   const marker=(format,id)=>({format,businessId:37,deliveryState:'accepted',documentAcknowledged:true,
     providerMessageId:id,byteCount:4100,contentSha256:'a'.repeat(64)});
   input.savedCalls[0].intakeReport={telegram:{pdf:{...marker('call-audit-pdf:v1',2027),pageCount:1},record:marker('call-audit-record:v1',2028)}};
-  assert.equal(assess(input).verified,true);
+  for (const count of [1,2,3]) {
+    input.savedCalls[0].intakeReport.telegram.pdf.pageCount=count;
+    assert.equal(assess(input).verified,true);
+  }
+  for (const count of [0,4,1.5,'1',null,undefined]) {
+    const changed=structuredClone(input);
+    changed.savedCalls[0].intakeReport.telegram.pdf.pageCount=count;
+    assert.equal(assess(changed).verified,false);
+  }
   assert.match(assess(input).reportScope,/Human download or reading is not proven/);
   for(const mutate of [
     x=>{delete x.savedCalls[0].intakeReport;},
-    x=>{x.savedCalls[0].intakeReport.telegram.pdf.pageCount=2;},
     x=>{x.savedCalls[0].intakeReport.telegram.pdf.deliveryState='pending';},
     x=>{x.savedCalls[0].intakeReport.telegram.pdf.documentAcknowledged=false;},
     x=>{x.savedCalls[0].intakeReport.telegram.pdf.businessId=99;},

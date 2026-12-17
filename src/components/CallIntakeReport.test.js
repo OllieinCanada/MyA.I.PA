@@ -21,7 +21,7 @@ test('audit downloads use the authenticated attachment route and do not fetch au
   expect(global.fetch).not.toHaveBeenCalled();expect(container.textContent).toContain('needs attention');expect(container.textContent).toContain('UNSUPPORTED_INTAKE_FIELD');
   await act(async()=>container.querySelectorAll('button')[1].click());expect(global.fetch).toHaveBeenCalledWith(expect.stringContaining('/api/admin/calls/11/audit?format=json'),{credentials:'include',cache:'no-store'});expect(click).toHaveBeenCalledTimes(1);
   await new Promise(resolve=>setTimeout(resolve,5));expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:synthetic-audit');
-  expect(container.querySelectorAll('button')[2].textContent).toBe('Download 1-page PDF');await act(async()=>container.querySelectorAll('button')[2].click());expect(global.fetch).toHaveBeenLastCalledWith(expect.stringContaining('/api/admin/calls/11/audit?format=pdf'),{credentials:'include',cache:'no-store'});expect(click).toHaveBeenCalledTimes(2);
+  expect(container.querySelectorAll('button')[2].textContent).toBe('Download call PDF');await act(async()=>container.querySelectorAll('button')[2].click());expect(global.fetch).toHaveBeenLastCalledWith(expect.stringContaining('/api/admin/calls/11/audit?format=pdf'),{credentials:'include',cache:'no-store'});expect(click).toHaveBeenCalledTimes(2);
   await new Promise(resolve=>setTimeout(resolve,5));expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
  }finally{act(()=>root.unmount());global.fetch=originalFetch;URL.createObjectURL=originalCreate;URL.revokeObjectURL=originalRevoke;click.mockRestore();}
 });

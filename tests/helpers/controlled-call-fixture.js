@@ -29,7 +29,10 @@ function fixture(businessId = 7) {
     questionTransform = value => value, speechTransform = value => value, after = 0} = {}) {
     const stored = stub.rows.get(runtime.keyFor(call.id))?.data;
     const prior = stored?.pending;
-    const at = Math.max(Date.now(), prior?.at || 0, after) + 10;
+    // Rapid in-memory turns can share the same millisecond. Keep the prior
+    // caller's final outside the new permission answer's time window.
+    const lastEnd = rows.at(-1)?.endTime || 0;
+    const at = Math.max(Date.now() + 10, (prior?.at || 0) + 10, after + 10, lastEnd + 1);
     if (prior?.text) {
       rows.push({role: 'bot', message: questionTransform(prior.text), time: at, endTime: at + 3});
       await observe({type: 'assistant.speechStarted', text: speechTransform(prior.text), turn: rows.length, source: 'model', timestamp: at});
