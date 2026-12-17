@@ -18,11 +18,11 @@ const binding = call => hash([call.id, call.assistantId, call.phoneNumberId, cal
 const fail = code => Object.assign(new Error(code), {code});
 // Only this module can associate a verified runtime rejection with an Error.
 // Provider/model fields and arbitrary exceptions cannot forge audit authority.
-const RULES_VERSION = 'controlled-intake-v4';
+const rulesVersion = row => row?.turnPolicy === 2 ? 'controlled-intake-v5' : 'controlled-intake-v4';
 const rejectedTurns = new WeakMap();
 function rejectedTurn(code, {context, call, history, timestamp, row}) {
   const error=fail(code),revision=Number.isSafeInteger(row?.revision)?row.revision:null;
-  const rejection={version:1,rulesVersion:RULES_VERSION,code,stage:'before_intake_write',revision,
+  const rejection={version:1,rulesVersion:rulesVersion(row),code,stage:'before_intake_write',revision,
     expectedField:row?.pending?.field||null,expectedQuestion:row?.pending?.text||null,
     expectedQuestionSource:row?'runtime_guard':'not_available',
     timestampSource:Number.isSafeInteger(timestamp)?'provider_event':'server_received',
@@ -41,7 +41,7 @@ const SAFETY_NO = text => deniedHazards(text) || /^(?:(?:no[.,!\s]+)*there(?:[�
 const UNKNOWN = text => /^(?:hi|hello|hey|yes|yeah|okay|ok|wait|hold on|um|uh|what|not sure|i don['’]?t know)[.!?\s]*$/i.test(text);
 const DECLINE = text => /^(?:no(?: preference)?|anytime|any time|whenever|not sure|i don['’]?t know|skip(?: it)?)[.!\s]*$/i.test(text);
 const DETAIL_FIELDS = new Set(['name','streetAddress','city','preferredStartDate','bestCallbackTime']);
-const REPEAT_REQUEST = text => /^(?:i (?:already )?(?:said (?:yes|no)|told you(?: that)?(?: already)?)|one (?:moment|second)|hold on|(?:could|can) you repeat (?:the question|that)(?: please)?|say that again|i['’]?m still here|i am still here)[.!?\s]*$/i.test(text);
+const REPEAT_REQUEST = text => /^(?:i (?:already )?(?:said (?:yes|no)|told you(?: that)?(?: already)?)|one (?:moment|second)|hold on|(?:could|can) you repeat (?:the (?:whole )?question|that)(?: please)?|say that again|i['’]?m still here|i am still here)[.!?\s]*$/i.test(text);
 function explicitStop(text) {
   if (/\b(?:do not|don['’]t|stop|not comfortable with).{0,35}\b(?:record|recording|recorded)\b/i.test(text)) return 'recording_objection';
   if (detectHazard(text)) return 'safety_stop';
@@ -82,6 +82,7 @@ function retryQuestion(pending) {
 // Deterministic help keeps one pending field; it never supplies a caller value.
 function explain(pending) {
   const {field} = pending;
+  if (field === 'recap') return {...pending};
   if (field === 'city' && pending.spellCity) return {field, spellCity:true, text:SPELL_CITY};
   const prompt = {field, text:retryQuestion(pending)};
   if (field === 'safetyConcern') return withPreface({field, text:SIMPLE_SAFETY}, 'I mean things like sparks, smoke, a burning smell or exposed wires.');
@@ -105,6 +106,7 @@ function offerRecovery(row, field) {
   row.attempts.recoveryChoice = 0;
   row.recovery = {field, text:retryQuestion(row.pending), ...(row.pending.spellCity ? {spellCity:true} : {})};
   row.prepared = null;
+  if (row.turnPolicy === 2) return {field:'recoveryChoice', text:'Would you like to try again?'};
   return withPreface({field:'recoveryChoice', text:'Would you like to try again?'}, 'Let me put it another way.');
 }
 function authority(context, call) {
@@ -339,7 +341,7 @@ const DIAGNOSTIC_REASONS = Object.freeze([
   'permission_interrupted', 'permission_provider_failed', 'permission_assistant_bounds',
   'permission_caller_bounds', 'permission_turn_timing', 'permission_turn_history',
   'permission_segment_invalid', 'permission_answer_count', 'permission_late_stop',
-  'permission_verified', 'detail_fits_pending_field', 'unavailable'
+  'permission_verified', 'details_verified', 'exchange_reconciled', 'detail_fits_pending_field', 'unavailable'
 ]);
 
 // Only describe events in this question's timed window from the broker read
@@ -348,7 +350,7 @@ const DIAGNOSTIC_REASONS = Object.freeze([
 function snapshotEvidence(row, broker, h, check) {
   const field = row.pending?.field || 'requestType';
   const pendingAt = Number.isSafeInteger(row.pending?.at) ? row.pending.at : null;
-  const base = {version:1, expectedField:typeof field === 'string' && (Object.hasOwn(Q, field) || ['permission','recoveryChoice','closed'].includes(field)) ? field : 'unknown',
+  const base = {version:1, expectedField:typeof field === 'string' && (Object.hasOwn(Q, field) || ['permission','recap','recoveryChoice','closed'].includes(field)) ? field : 'unknown',
     questionSource:check.source, reason:DIAGNOSTIC_REASONS.includes(check.reason) ? check.reason : 'unavailable', playback:'unknown',
     pendingAt, speechAt:null, stopAt:null, finalAt:null, historyAt:null};
   try {
@@ -419,7 +421,7 @@ function spelledCity(text) {
 // A bare city is meaningful only after we asked for that specific correction.
 function recapCityEdit(row, text) {
   const field = row.pending?.field;
-  if (!row.fields.city || row.fields.requestType === 'message' || !['permission', 'city'].includes(field)) return null;
+  if (!row.fields.city || row.fields.requestType === 'message' || !['permission', 'recap', 'city'].includes(field)) return null;
   const explicit = text.match(/^(?:(?:actually|correction)[.,:\s]+|change\s+)(?:the\s+)?city\b(?:\s+(?:is|to)\b)?/i)
     || text.match(/^(?:the\s+)?city\s+is\b/i);
   // A homophone is a reason to clarify, never evidence for a replacement
@@ -617,6 +619,7 @@ function reviewRequest(text) {
 // Multiple corrections can overlap. Keep all unresolved fields until the
 // caller actually replaces each value, even across a retry or a new process.
 function dispute(row, field) {
+  delete row.confirmedDetails;
   row.prepared = null;
   row.disputedFields = [field,...(row.disputedFields || []).filter(f => f !== field)];
 }
@@ -645,10 +648,16 @@ function next(row, context) {
     ...(f.requestType === 'message' ? [] : ['preferredStartDate']), 'bestCallbackTime']) {
     if (field === 'callbackNumber' ? !row.callbackConfirmed : !f[field]) return {field, text: Q[field]};
   }
+  if (row.turnPolicy === 2 && !row.additionsDone) return {field:'additions', text:Q.additions};
   if (!row.additionsDone) return withPreface({field:'additions', text:Q.additions}, 'I have collected all the information we need.');
   const summary = f.requestType === 'message' ? 'Your message is ' + SAY(f.message) + '.'
     : 'Your ' + (/ceiling fan/i.test(f.jobDetails) ? 'ceiling fan ' + f.requestType : SAY(f.jobDetails))
       + ' request is at ' + SAY(f.streetAddress) + ' in ' + SAY(f.city) + '. Your preferred start is ' + SAY(f.preferredStartDate) + '.';
+  if (row.turnPolicy === 2) {
+    if (row.confirmedDetails === hash(f)) return {field:'permission', text:TEXT_QUESTIONS[0]};
+    const note = f.requestType !== 'message' && f.message ? ' Additional note, ' + SAY(f.message) + '.' : '';
+    return {field:'recap', text:'For ' + SAY(f.name) + '. ' + summary + ' Callback, ' + SAY(f.bestCallbackTime) + '.' + note + ' Is that correct?'};
+  }
   return {field: 'permission', text: (row.correctedName ? 'I have your name as ' + SAY(f.name) + '. ' : '') + summary + ' Your callback preference is ' + SAY(f.bestCallbackTime) + '. ' + TEXT_QUESTIONS[0]};
 }
 // A live update can retain timestamps the model request dropped. Never
@@ -669,6 +678,48 @@ function timedSafetyTurn(row, broker, input, expected) {
     || live.at(-1)?.role !== 'user' || live.at(-1).content !== input.at(-1).content
     || !(broker.historyAt >= live.at(-1).time)) return null;
   return spokenTurn(row, broker, live, expected);
+}
+
+// A short model request sometimes arrives alongside a complete timed
+// exchange. Consume only the latter. Require a matching prefix, the exact
+// current question, one stopped playback and one independently final reply.
+// Never reconstruct safety, pricing, confirmation of details or SMS assent.
+function completedExchange(row, broker, input) {
+  const live = broker?.history, pending = row.pending;
+  if (!pending || !['callbackNumber','preferredStartDate','bestCallbackTime'].includes(pending.field)
+    || !live || !fresh(broker.historyAt) || !freshSingleAnswer(broker,row,live,broker.final?.timestamp)) return false;
+  const [prior, q, a] = live.slice(-3), part = input.at(-1);
+  const since = attemptStart(row,broker);
+  if (!prior || prior.role !== 'user' || q.role !== 'assistant' || !matchesPending(q.content,pending)
+    || part.time != null || part.endTime != null || explicitStop(part.content) || explicitStop(a.content)
+    || ![prior.endTime,q.time,q.endTime,a.time,a.endTime].every(Number.isFinite)
+    || prior.endTime > q.time || q.time < since || q.time >= q.endTime || q.endTime > a.time
+    || a.time >= a.endTime || a.time > broker.historyAt || a.time > broker.final.timestamp
+    || broker.final.timestamp > a.endTime + 1200) return false;
+  if (!sameFragment(input,live, row.audit.at(-1)?.input, pending.field)) return false;
+  const events = broker.events.filter(e => e.timestamp >= since);
+  if (events.some(e => ['user-interrupted','provider.failed'].includes(e.type))
+    || events.filter(e => e.type.startsWith('transcript')).length !== 1) return false;
+  if (spokenTurn(row,broker,live,q.content)) return true;
+  const speech = events.filter(e => e.type === 'assistant.speechStarted');
+  const bounds = events.filter(e => e.type === 'speech-update');
+  return speech.length === 1 && completeSpeech(speech,q.content)
+    && speech[0].timestamp >= q.time && bounds.length === 1 && bounds[0].role === 'assistant'
+    && bounds[0].status === 'stopped' && Number.isSafeInteger(speech[0].turn)
+    && bounds[0].turn === speech[0].turn && bounds[0].timestamp > speech[0].timestamp && bounds[0].timestamp <= a.time;
+}
+
+function sameFragment(input,live,previous,field) {
+  const [prior,q,a] = live.slice(-3), part = input.at(-1);
+  if (prior?.role !== 'user' || q.role !== 'assistant' || a.role !== 'user'
+    || part.time != null || part.endTime != null) return false;
+  const merged = live.length === input.length + 2;
+  const prefix = prior.content.replace(/[.!?]+$/, '');
+  if ((!merged && live.length !== input.length) || !sameHistoryPrefix(input,live,input.length-1)
+    || (merged && (previous !== prior.content || !part.content.startsWith(prefix)))) return false;
+  const fragment = merged ? part.content.slice(prefix.length).replace(/^[.!?]?\s+/, '') : part.content;
+  return Boolean(fragment && (a.content === fragment || a.content.startsWith(fragment + ' '))
+    && (field !== 'callbackNumber' || YES(fragment) && YES(a.content)));
 }
 
 // The model can fold two separate replies into one, dropping the question
@@ -748,10 +799,17 @@ function spokenTurn(row, broker, h, expected, check = {}) {
   return {turn:start.turn, speechAt:last.timestamp, stopAt:stop.timestamp, finalAt};
 }
 
+// Readback and dispatch have different authority. Only the second step
+// can grant permission, and only for the precise details just confirmed.
 function permissionProof(row, broker, h, check = {}) {
+  if (row.pending?.field !== 'permission' || row.turnPolicy === 2 &&
+    (row.confirmedDetails !== hash(row.fields) || !row.callbackConfirmed)) return false;
+  return affirmativeProof(row, broker, h, check);
+}
+function affirmativeProof(row, broker, h, check = {}) {
   const reject = reason => { check.reason = reason; return false; };
   if (!broker || broker.scope !== row.scope || !(broker.expiresAt > Date.now()) || broker.clipped
-    || row.pending?.field !== 'permission') return reject('permission_state_invalid');
+    || !['permission','recap'].includes(row.pending?.field)) return reject('permission_state_invalid');
   if (row.disputedFields?.length) return reject('permission_disputed');
   const pair = answerPair(h), q = pair.question;
   if (!q || !pair.valid || !pair.answers.every(r => YES(r.content)) || !matchesPending(q?.content, row.pending))
@@ -817,20 +875,34 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
   const call = body.call, context = await readContext(call); assertContext(context, call, env);
   const incoming = history(body.messages), latest = incoming.at(-1);
   if (latest?.role !== 'user' || !latest.content.trim() || latest.content.length > 1600) throw fail('controlled_final_answer_required');
-  let broker, joined, restored, pending = false, separatedCallback = false;
+  let broker, joined, restored, pending = false, separatedExchange = false;
   const incomingHazard = callerHazard(answerPair(incoming).answers);
   const checking = contactCheck(latest.content) && !/\b(?:smoke|sparks?|sparking|fire|shock|burning|exposed|cancel|stop|recording|record)\b/i.test(latest.content);
-  const end = performance.now() + waitMs;
+  // Pin the active prompt before waiting. A matching phrase from an older
+  // turn must not end the wait, even when the speaker repeats it verbatim.
+  const initial = context.turnPolicy === 2 ?
+    (await prisma.runtimeStore.findUnique({where:{key:keyFor(call.id)}}))?.data : null;
+  const reconcile = (initial ? initial.turnPolicy : context.turnPolicy) === 2;
+  // The second request in call 339 arrived at 1207 ms. Give only an
+  // untimed fragment at these steps a small grace period, outside the lock.
+  const fragmentWindow = reconcile && latest.time == null && waitMs === 1200 &&
+    ['callbackNumber','preferredStartDate','bestCallbackTime'].includes(initial?.pending?.field);
+  const end = performance.now() + waitMs + (fragmentWindow ? 350 : 0);
   do {
     broker = (await prisma.runtimeStore.findUnique({where: {key: eventKey(call.id)}}))?.data;
     const candidate = broker?.history && hash(words(broker.history)) === hash(words(incoming)) ? broker.history : incoming;
     if (broker && (broker.scope !== authority(context, call) || broker.expiresAt < Date.now())) throw fail('controlled_event_scope_changed');
+    if (reconcile && initial?.operations.includes(hash(words(incoming)))) break;
     if (checking || incomingHazard || broker?.hazardKind) break;
-    restored = omittedQuestion(broker, incoming);
-    if (restored) break;
-    if (corroborated(broker,candidate) && fresh(broker.final.timestamp)) break;
-    joined = joinedAnswer(broker, incoming);
-    if (joined) break;
+    const since = reconcile && initial ? attemptStart(initial, broker) : 0;
+    if (!reconcile || broker?.final?.timestamp >= Math.max(since, latest.time ?? 0)) {
+      restored = omittedQuestion(broker, incoming);
+      if (restored) break;
+      if (corroborated(broker,candidate) && fresh(broker.final.timestamp)) break;
+      joined = joinedAnswer(broker, incoming, since);
+      if (joined) break;
+      if (reconcile && initial && completedExchange(initial, broker, incoming)) { pending = true; break; }
+    }
     if (performance.now() >= end) { pending = true; break; }
     await new Promise(resolve => setTimeout(resolve, 30));
   } while (true);
@@ -838,10 +910,10 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
   const operation = hash(words(h));
   const applyTurn = async (tx, retryId) => {
     const key = keyFor(call.id), saved = await tx.runtimeStore.findUnique({where: {key}});
-    let row = saved?.data || {version: 1, scope: authority(context, call), binding: binding(call), businessId: context.businessId, summaryToolName: context.controlledSummaryToolName,
+    let row = saved?.data || {version: 1, ...(reconcile ? {turnPolicy:2} : {}), scope: authority(context, call), binding: binding(call), businessId: context.businessId, summaryToolName: context.controlledSummaryToolName,
       revision: 0, expiresAt: Date.now() + 2 * 3600000, fields: {}, operations: [], attempts: {}, audit: [], phase: 'intake'};
     if (row.scope !== authority(context, call) || row.expiresAt < Date.now()) throw fail('controlled_scope_changed');
-    if (retryId && retryId !== row.pending?.id) return {duplicate:true, text:'', row};
+    if (retryId && retryId !== row.pending?.id && !incomingHazard && !explicitStop(latest.content)) return {duplicate:true, text:'', row};
     if (row.operations.includes(operation)) return {duplicate: true, text: '', row};
     const check = {source:'unchecked', reason:'initial'};
     let evidenceBroker = broker;
@@ -858,12 +930,36 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     if (current && (current.scope !== row.scope || current.expiresAt <= Date.now()))
       throw fail('controlled_event_scope_changed');
     evidenceBroker = current;
-    if (pending && field === 'callbackNumber' && current?.final && current.final.timestamp === broker?.final?.timestamp) {
+    if (reconcile && !checking && !incomingHazard && !current?.hazardKind && !explicitStop(latest.content)) {
+      if (row.revision !== (initial?.revision || 0)) return {duplicate:true, text:'', row};
+      // A complete request can also win the lock before its shorter copy.
+      const lastField = row.audit.at(-1)?.decision.stepBefore;
+      if (current?.history && ['callbackNumber','preferredStartDate','bestCallbackTime'].includes(lastField)
+        && row.operations.includes(hash(words(current.history)))
+        && sameFragment(incoming,current.history,row.audit.at(-2)?.input,lastField))
+        return {duplicate:true, text:'', row};
+      // A final or timed history can arrive between polling and taking the lock.
+      if (!joined && !restored && current?.final && fresh(current.final.timestamp)
+        && current.final.timestamp >= Math.max(attemptStart(row,current) || 0, latest.time ?? 0)
+        && corroborated(current,incoming)) {
+        broker = current;
+        pending = false;
+        h = current.history && hash(words(current.history)) === operation ? current.history : incoming;
+      } else if (pending && completedExchange(row, current, incoming)) {
+        broker = current;
+        h = current.history;
+        if (row.operations.includes(hash(words(h)))) return {duplicate:true, text:'', row};
+        separatedExchange = true;
+        pending = false;
+        check.source = 'conversation_update';
+      }
+    }
+    if (!reconcile && pending && field === 'callbackNumber' && current?.final && current.final.timestamp === broker?.final?.timestamp) {
       const turn = separateCallback(row, current, incoming);
       if (turn) {
         check.turn = turn;
         h = current.history;
-        separatedCallback = true;
+        separatedExchange = true;
         pending = false;
       }
     }
@@ -876,7 +972,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     let output, shouldSend = false, endCall = false, reason = 'next_missing_fact', decisionRule = null;
     const close = (sentence, why) => { output = {field: 'closed', text: sentence.replace(/(?:Thank you for calling\.\s*)?Goodbye\.$/i, '').trim() + ' ' + policy.CLOSING}; reason = why; row.phase = 'closed'; endCall = true; };
     if (row.revision >= 80) throw rejectTurn('controlled_turn_limit','turn_limit');
-    let evidence = check.turn ? 'speech_turn' : restored ? 'conversation_update' : null, nameToConfirm = null, restartName = false;
+    let evidence = check.turn ? 'speech_turn' : restored || separatedExchange ? 'conversation_update' : null, nameToConfirm = null, restartName = false;
     // Persist only the retry marker on the event stream. A rejection
     // must never commit an answer or count a provider redelivery twice.
     async function failedAttempt(error) {
@@ -888,13 +984,14 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       if (stream.scope !== row.scope || stream.expiresAt <= Date.now()) throw fail('controlled_event_scope_changed');
       const promptId = row.pending?.id || 'initial';
       const attempts = stream.retry?.promptId === promptId ? stream.retry.operations : [];
-      if (attempts.includes(operation)) return {rejected:error};
+      if (attempts.includes(operation)) return reconcile ? {duplicate:true, text:'', row} : {rejected:error};
       // One automatic repeat for ordinary details, clipped questions and
       // missing finals. Keep mismatched high-risk turns isolated from the
       // yes/no recovery choice, so a late "yes" cannot switch their meaning.
-      const limit = DETAIL_FIELDS.has(field) || error.code === 'controlled_final_transcript_pending'
+      const limit = reconcile || DETAIL_FIELDS.has(field) || error.code === 'controlled_final_transcript_pending'
         || clippedPrompt(h, row, stream) ? 1 : 3;
-      if (attempts.length < limit) {
+      if (attempts.length < limit && !(reconcile && row.attempts[field] && !row.disputedFields?.length)) {
+        if (reconcile && row.pending) rejection.recoveryText = retryQuestion(row.pending);
         stream.retry = {promptId, operations:[...attempts, operation],
           at:Math.max(Date.now(), (stream.final?.timestamp ?? 0) + 1)};
         if (stored) await tx.runtimeStore.update({where:{key},data:{data:stream}});
@@ -907,10 +1004,26 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
         close("I'm sorry, I couldn't hear that clearly. Please call back when you can. Goodbye.", 'clarification_limit');
       } else {
         row.pending ??= {field:'requestType', text:Q.requestType};
-        output = offerRecovery(row, row.pending.field);
-        reason = 'recovery_offered';
+        boundedRecovery(row.pending.field);
       }
       return finish();
+    }
+    function boundedRecovery(target) {
+      if (!reconcile) {
+        output = offerRecovery(row, target);
+        reason = 'recovery_offered';
+        return;
+      }
+      // Only the two preferences already permitting 'Not provided' can
+      // be omitted. Do not overwrite disputed values or assume approval.
+      if (['preferredStartDate','bestCallbackTime'].includes(target) && !row.disputedFields?.includes(target)) {
+        row.fields[target] = 'Not provided';
+        output = next(row,context);
+        reason = 'preference_unavailable';
+        return;
+      }
+      row.unresolvedField = target;
+      close('I could not confirm that answer. No request was sent. Please contact the business directly. Goodbye.', 'clarification_limit');
     }
     function stopForHazard(kind) {
       row.fields.safetyConcern = 'reported_hazard';
@@ -931,7 +1044,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       return finish();
     }
     if (row.pending && !checking && !pending && !joined) {
-      if (retryId && field === 'permission' && question?.time == null && current?.history
+      if (retryId && ['permission','recap'].includes(field) && question?.time == null && current?.history
         && hash(words(current.history)) === operation && current.history.at(-2)?.time != null
         && h.slice(-2).every(r => r.time == null && r.endTime == null)) {
         h = current.history;
@@ -947,7 +1060,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
         // A newer explicit refusal can only cancel, even without word times.
         stopReason = 'text_permission_declined';
         check.reason = 'permission_signal_conflict';
-      } else if (field === 'permission' && YES(text) && matches && performance.now() < end
+      } else if (['permission','recap'].includes(field) && YES(text) && matches && performance.now() < end
         && question.time == null && !otherReplies(current, YES, since).length
         && !spokenTurn(row, current, h, question.content)) {
         // Wait outside the lock for an independent, timed live history.
@@ -955,7 +1068,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       } else if (field === 'permission'
         && otherReplies(current, YES, since).some(value => explicitStop(value) === 'safety_stop')) {
         stopReason = 'safety_stop';
-      } else if (cityEdit || DETAIL_FIELDS.has(field) || stopReason || ['callbackNumber','pricingApproval','safetyConcern'].includes(field)) {
+      } else if (cityEdit || DETAIL_FIELDS.has(field) || stopReason || ['callbackNumber','pricingApproval','safetyConcern','recap'].includes(field)) {
         if (!question || (at != null && (!Number.isFinite(at) || at < attemptStart(row, current) || at < question.endTime))
           || !freshSingleAnswer(current, row, h, broker.final.timestamp)) pending = true;
         if (!pending) {
@@ -1071,8 +1184,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       row.unresolvedField = field;
       close('That’s okay. I can’t complete this request without that detail. No texts have been sent. Goodbye.', 'detail_declined');
     } else if (nameToConfirm && row.attempts.nameReadback) {
-      output = offerRecovery(row, field);
-      reason = 'recovery_offered';
+      boundedRecovery(field);
     } else if (nameToConfirm) {
       row.attempts.nameReadback = 1;
       output = {field:'name', text:'Is your name ' + nameToConfirm + '?', nameCandidate:nameToConfirm};
@@ -1094,21 +1206,29 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
         output = {field:'name', text:Q.name};
         reason = 'name_readback_retry';
       }
+    } else if (reconcile && field && (EXPLAIN(text) || REPEAT_REQUEST(text) || /^i already answered[.! ]*please check the result[.! ]*$/i.test(text))) {
+      if (row.attempts[field] || current?.retry?.promptId === row.pending.id) boundedRecovery(field);
+      else {
+        row.attempts[field] = 1;
+        output = ['permission','recap','pricingApproval'].includes(field) ? {...row.pending} : explain(row.pending);
+        reason = 'clarification_requested';
+      }
     } else if (field && EXPLAIN(text)) {
       output = explain(row.pending);
       reason = 'explanation_requested';
     } else if (cityEdit) {
+      delete row.confirmedDetails;
       row.prepared = null;
       if (cityEdit.value) {
         resolveDispute(row,'city');
         row.fields.city = cityEdit.value;
         row.attempts.permission = 0;
+        if (reconcile) row.attempts.recap = 0;
         row.attempts.city = 0;
         decisionRule = 'caller_correction_saved';
         output = next(row, context);
       } else if (field === 'city' && row.attempts.city) {
-        output = offerRecovery(row, field);
-        reason = 'recovery_offered';
+        boundedRecovery(field);
       } else {
         dispute(row,'city');
         row.attempts.city = 1;
@@ -1130,8 +1250,9 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       } else {row.attempts.recoveryChoice=1;output=explain(row.pending);reason='recovery_choice_needed';}
     } else {
       const correction = text.match(/^(?:(?:actually|no|correction)[,.: ]+(?:(?:the|my) )?|change (?:(?:the|my) )?)(city|name|street address|address|callback (?:time|preference)|work start(?: date)?) (?:is |to )?(.+)$/i)
-        || (field==='permission' && text.match(/^(?:my |the )?(name|street address|address|callback (?:time|preference)|work start(?: date)?) is (.+)$/i));
+        || (['permission','recap'].includes(field) && text.match(/^(?:my |the )?(name|street address|address|callback (?:time|preference)|work start(?: date)?) is (.+)$/i));
       const workCorrection = /\b(?:actually|instead|i meant|change the work)\b/i.test(text) ? work(text, row.fields) : {};
+      if (workCorrection.requestType || correction) delete row.confirmedDetails;
       if (workCorrection.requestType) {
         decisionRule = 'work_correction_saved';
         Object.assign(row.fields, workCorrection); row.prepared = null; row.pricingDone = false; delete row.fields.pricingDiscussed;
@@ -1141,6 +1262,21 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
         applyCorrection(target, correction[2]);
       } else if (field && row.disputedFields?.includes(field) && DETAIL_FIELDS.has(field)) {
         applyCorrection(field, text);
+      } else if (field === 'recap') {
+        if (!row.pending.edit && YES(text) && affirmativeProof(row, evidenceBroker, h, check)) {
+          check.reason = 'details_verified';
+          row.confirmedDetails = hash(row.fields);
+          decisionRule = 'details_confirmed';
+          row.attempts.recap = 0;
+        } else if (!row.pending.edit && NO(text)) {
+          delete row.confirmedDetails;
+          output = {field:'recap', edit:true, text:'Which detail should I change, and what should it be?'};
+          reason = 'correction_clarification';
+        } else if (!row.pending.edit && YES(text) && performance.now() < end) {
+          return {waitForPrompt:row.pending.id};
+        } else if (row.pending.edit) {
+          output = {field:'recap', edit:true, text:'What should I change?'};
+        }
       } else if (field === 'permission') {
         if (NO(text)) close('I will not submit or send those texts. Goodbye.', 'text_permission_declined');
         else if (YES(text) && permissionProof(row, evidenceBroker, h, check)) {
@@ -1157,7 +1293,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
           ].includes(check.reason)) return {waitForPrompt:row.pending.id};
           if (check.reason === 'question_matched') check.reason = 'permission_answer_unclear';
           const attempts = row.attempts.permission || 0; row.attempts.permission = attempts + 1;
-          if (attempts) {output=offerRecovery(row,field);reason='recovery_offered';}
+          if (attempts || reconcile && current?.retry?.promptId === row.pending.id) boundedRecovery(field);
           else { output = {field: 'permission', text: retryQuestion(row.pending)}; reason = 'permission_completion_unproven'; }
         }
       } else if (field === 'pricingApproval') {
@@ -1175,7 +1311,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       if (!output && !shouldSend) output = next(row, context);
       if (reason === 'next_missing_fact' && !shouldSend && output && output.field === field && hash(before) === hash(row.fields) && field !== 'permission') {
         const attempts = row.attempts[field] || 0; row.attempts[field] = attempts + 1;
-        if (attempts) {output=offerRecovery(row,field);reason='recovery_offered';}
+        if (attempts || reconcile && current?.retry?.promptId === row.pending.id) boundedRecovery(field);
         else if (DETAIL_FIELDS.has(field) && REPEAT_REQUEST(text)) {
           output = withPreface(explain(row.pending), 'Sorry, I missed that.');
           reason = 'clarification_requested';
@@ -1190,6 +1326,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     function applyCorrection(target, value) {
       row.prepared = null;
       row.attempts.permission = 0;
+      if (reconcile) row.attempts.recap = 0;
       const patch = extract(value, target, row.fields);
       if (['preferredStartDate','bestCallbackTime'].includes(target) &&
         /\b(?:wrong|incorrect|mistake|change|unsure|instead|either|or|not right|isn['’]t right)\b/i.test(value)) delete patch[target];
@@ -1205,8 +1342,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
           output = row.pending ? {...row.pending,text:retryQuestion(row.pending)} : {field:'requestType',text:Q.requestType};
           reason = 'correction_clarification';
         } else if (row.disputedFields?.includes(target) && row.pending?.field === target) {
-          output = offerRecovery(row,target);
-          reason = 'recovery_offered';
+          boundedRecovery(target);
         } else {
           dispute(row,target);
           output = withPreface({field:target,text:Q[target]}, 'Sorry, I missed that correction.');
@@ -1229,15 +1365,19 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
         fixture: 'ceiling fan', intent: row.fields.requestType || null, jobDuty: row.fields.requestType || null,
         symptom: row.fields.jobDetails.match(/isn['’]t working|is not working|not working|doesn['’]t work|no power|broken/i)?.[0] || null,
         source: 'caller_work_description'};
+      if (separatedExchange && reconcile && check.reason === 'question_matched') check.reason = 'exchange_reconciled';
       const diagnostics = snapshotEvidence(row, evidenceBroker, h, check);
       row.revision++; row.operations.push(operation);
       // Deduplicate both the merged request and the original separate turns.
-      if (separatedCallback) row.operations.push(hash(words(h)));
-      if (output && !shouldSend) row.pending = {...output, id: randomUUID(), at: Date.now(), endCall};
+      if (separatedExchange) row.operations.push(hash(words(h)));
+      if (reconcile && output && !shouldSend && reason === 'bounded_clarification' &&
+        ['preferredStartDate','bestCallbackTime'].includes(output.field)) output.text = output.text.split('?')[0] + '?';
+      if (output && !shouldSend) row.pending = {...output, id: randomUUID(),
+        at: reconcile ? Math.max(Date.now(), (evidenceBroker?.final?.timestamp ?? 0) + 1) : Date.now(), endCall};
       const changedFields = [...new Set([...Object.keys(before), ...Object.keys(row.fields)])].filter(k => hash([Object.hasOwn(before,k),before[k]]) !== hash([Object.hasOwn(row.fields,k),row.fields[k]]));
       if (callbackBefore !== (row.callbackConfirmed === true)) changedFields.push('callbackNumberConfirmed');
       const stepBefore = field || 'requestType', stepAfter = shouldSend ? 'submission' : output?.field || stepBefore;
-      const decision = {version:1, diagnostics, rulesVersion:RULES_VERSION, policyVersion:context.controlledPolicy.version,
+      const decision = {version:1, diagnostics, rulesVersion:rulesVersion(row), policyVersion:context.controlledPolicy.version,
         policySha256:hash(context.controlledPolicy), backendRelease:/^[a-f0-9]{40}$/.test(env.RENDER_GIT_COMMIT||'')?env.RENDER_GIT_COMMIT:null,
         revision:row.revision, stepBefore, stepAfter, ...(evidence ? {questionEvidence:evidence} : {}),
         outcome:endCall?'stopped':stepBefore===stepAfter?'stayed':'advanced',
@@ -1263,7 +1403,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
   if (result.rejected) throw result.rejected;
   const message = {call, timestamp: broker?.final?.timestamp ?? body.timestamp ?? Date.now(), artifact: {messages: h}, toolCallList: [{}]};
   // Keep the model's original input alongside the live exchange in the audit.
-  if (separatedCallback) message.messages = incoming;
+  if (separatedExchange) message.messages = incoming;
   if (result.shouldSend) {
     const toolCall = {id: 'controlled-' + hash([call.id, result.row.revision]).slice(0, 40), name: context.controlledSummaryToolName, parameters: {}};
     const receipt = await send({message, toolCall});

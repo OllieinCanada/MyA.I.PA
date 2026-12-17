@@ -80,8 +80,9 @@ async function main(){
  const out=process.argv.find(x=>x.startsWith('--out='))?.slice(6)||fs.mkdtempSync(path.join(os.tmpdir(),'controlled-voice-'));
  fs.mkdirSync(out,{recursive:true,mode:0o700});
  const scenario=process.argv.find(x=>x.startsWith('--scenario='))?.slice(11)||'bounded-stop';
- if(!['call-334','clipped-name','clipped-safety','bounded-stop','decision-tracker','timeline-rejection','timeline-success','safety-explanation','confusion-recovery'].includes(scenario))throw Error('Unknown synthetic call scenario.');
+ if(!['call-339','call-334','clipped-name','clipped-safety','bounded-stop','decision-tracker','timeline-rejection','timeline-success','safety-explanation','confusion-recovery'].includes(scenario))throw Error('Unknown synthetic call scenario.');
  const f=fixture(),app=express();app.use(express.json({limit:'128kb'}));
+ if(scenario==='call-339')f.context.turnPolicy=2;
  const opening=Date.now()-100;
  f.rows.push({role:'bot',message:'How can I help you today?',time:opening,endTime:opening+20});
  registerControlledVoice({app,authenticate:(req,res,next)=>{if(req.headers['x-vapi-secret']!=='synthetic-only')return res.sendStatus(401);req.vapiWebhookAuthenticated=true;next();},
@@ -92,6 +93,11 @@ async function main(){
   const inputs=scenario==='clipped-safety'?['I need a new electrical panel installed in my garage.','Hello?','No.']:scenario==='confusion-recovery'?[installation[0],'Maybe.','Maybe.','Yes.','No.',...installation.slice(2)]:scenario==='safety-explanation'?[installation[0],'Like what?',"No. No. There's no",...installation.slice(2)]:['decision-tracker','timeline-success'].includes(scenario)?[...installation.slice(0,4),'Hi',...installation.slice(4),'Yes, you may.']:scenario==='timeline-rejection'?installation.slice(0,2):[...installation.slice(0,4),'Hi','Hi'];
   async function request(input,options){
    const body={...await f.prepare(input,options),stream:false};
+   if (scenario==='call-339' && exchanges.length===5) {
+     for (const m of body.messages) {delete m.time; delete m.endTime;}
+     body.messages.splice(-2);
+     body.messages.at(-1).message='Welland. Yes.';
+   }
    if(scenario==='clipped-safety'&&exchanges.length===2){
     // The live request is shorter than the independently observed conversation.
     body.messages.at(-2).message="I'm here. Got it. A panel installation in the garage.";
@@ -102,7 +108,22 @@ async function main(){
    const result=await response.json();exchanges.push({input,output:result.choices[0].message});
    return result.choices[0].message;
   }
-  const rehearsal=scenario==='call-334'?await replayCorrection(f,request)
+  async function replay339(){
+    const assert=require('node:assert/strict');
+    for(const value of [...installation.slice(0,5),'Yes. You may.',...installation.slice(6),'Actually, city is Thorold.','Yes.']){
+      await request(value,{});
+      assert.equal(f.posts.length,0);
+    }
+    const row=f.stub.rows.get(runtime.keyFor(f.call.id)).data;
+    assert.equal(row.fields.city,'Thorold');
+    assert.equal(row.pending.field,'permission');
+    assert.equal(row.audit[5].decision.diagnostics.reason,'exchange_reconciled');
+    assert.equal(row.audit.at(-1).decision.rule,'details_confirmed');
+    await request('Yes. You may.',{});
+    assert.deepEqual(f.posts.map(p=>p.To).sort(),[f.context.owner,f.call.customer.number].sort());
+    return {id:'call-339',version:1,synthetic:true,customerStubPosts:1,ownerStubPosts:1,deliveryVerified:false};
+  }
+  const rehearsal=scenario==='call-339'?await replay339():scenario==='call-334'?await replayCorrection(f,request)
     :scenario==='clipped-name'?await replayName(f,request):null;
   if(!rehearsal)for(const input of inputs){
    const options=scenario==='timeline-rejection'&&exchanges.length===1?{questionTransform:()=> 'Is the ceiling fan already installed?'}:{};

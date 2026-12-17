@@ -244,7 +244,7 @@ function messaging({file, turns, saved, memory, messages, complete, mark}) {
       mark('NEW-02', 'pass', 'The callback advanced once and a later decision granted text permission.', callback, [permission.id,...customerRefs]);
     else mark('NEW-02', 'unknown', 'Repeated callback turns need a complete decision and message history.', callbacks.at(-1));
   }
-  const corrected = saved.findLast(t => field(t) === 'permission' && rule(t) === 'caller_correction_saved' &&
+  const corrected = saved.findLast(t => ['permission','recap'].includes(field(t)) && rule(t) === 'caller_correction_saved' &&
     (changed(t,'streetAddress') || changed(t,'city')));
   if (corrected && submitted) {
     if (complete && (!permission || permission.saved.revision <= corrected.saved.revision))
