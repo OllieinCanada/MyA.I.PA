@@ -65,6 +65,7 @@ function project(file){
   const completeSave=saved.length===d.changedFields.length;
   const backendRelease=/^[a-f0-9]{40}$/.test(d.backendRelease||'')?d.backendRelease:null;
   const proof=d.questionEvidence==='conversation_update'?'A timed transcript confirmed the clipped question. '
+   :d.questionEvidence==='speech_turn'?'Speech events matched the question to this reply. '
    :d.questionEvidence==='speech_progress'?'Speech progress confirmed the clipped question. ':'';
   steps.push({revision:d.revision,evidence:c.id,...(proof?{questionEvidence:d.questionEvidence}:{}),input:clean(input),inputTruncated:input.trim().length>180,stepBefore:d.stepBefore,stepAfter:d.stepAfter,
    from:STEPS[d.stepBefore],to:STEPS[d.stepAfter],outcome:d.outcome,rule:typeof d.rule==='string'&&Object.hasOwn(RULES,d.rule)?d.rule:null,
