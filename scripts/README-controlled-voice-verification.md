@@ -93,6 +93,7 @@ Use a new private output directory for each rehearsal.
 ```sh
 npm run test:voice-matrix
 npm run test:voice-qa
+node --test tests/voice-release-checks.test.js tests/voice-turn-evidence.test.js
 npm run rehearse:controlled-voice -- --scenario=clipped-name --out="$(mktemp -d)"
 npm run rehearse:controlled-voice -- --scenario=call-334 --out="$(mktemp -d)"
 npm run test:controlled-voice
@@ -120,6 +121,27 @@ history and reply. A conflicting detail stays open. A repeated uncertain
 name gets a spelling option. Safety, prices, callback confirmation and
 permission for texts cannot be supplied by this recovery path.
 
+### How to check a clipped question
+
+The two turn tests above also run in the voice QA and backend suites. The
+release file holds the 20 stress cases. The evidence file includes the
+call 335 timing pattern and a full simulated intake.
+
+- A question may arrive in growing pieces. Check that each piece builds
+  on the last in one turn, ends with the whole question and has a matching
+  stop. A timestamp offset alone does not prove the caller heard anything.
+- For a clipped safety question, look for the completed assistant turn
+  followed by one fresh caller answer. A report of danger takes priority.
+- The controller can wait up to 1.2 seconds for matching live evidence.
+  A missing final or unverifiable clipped prompt gets one repeat, then a
+  choice to try again or stop. Unrelated question mismatches have a separate
+  limit of three re-asks. A duplicate request does not use another attempt.
+- For texts, require the full consent question and fresh agreement. Verify
+  timing with a matching live history or separate caller speech boundaries.
+  An interruption, correction or refusal cancels the approval. The sender
+  checks again immediately before dispatch. A transcript produced after the
+  call cannot approve a text.
+
 Inspect `call-check.pdf`, `full-record.txt` and `full-record.json` together.
 Compare builds using the same scenario version and caller script. Record the
 runtime hash, rule version, every attempt, any incomplete run, correction count,
@@ -128,7 +150,7 @@ final fields, fresh permission and separate customer and owner send counts.
 | ID | What to check |
 |---|---|
 | QA-01 | Save every required detail before asking for permission. |
-| QA-02 | A clipped safety question needs a clear retry and a fresh answer. |
+| QA-02 | Recover a verified safety turn or retry for a fresh answer. |
 | QA-03 | Distinguish partial and full word progress from missing text. |
 | QA-04 | Read back a changed city and get new consent. Reject old assent. |
 | QA-05 | Ask about competing cities without guessing. |

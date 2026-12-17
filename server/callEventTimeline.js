@@ -55,7 +55,7 @@ function delivery(file,steps,rows){
 // A rejected turn has a read of the last decision in database.decision. It is
 // never the decision for this attempt. A missing snapshot stays missing.
 const playbackStates = new Set(['segment','words_complete','interrupted','provider_failed','ambiguous']);
-const sources = new Set(['history','conversation_update','speech_progress','pending_field','mismatch','unchecked']);
+const sources = new Set(['history','conversation_update','speech_turn','speech_progress','pending_field','mismatch','unchecked']);
 const detailCodes = new Set([
  'initial','question_matched','question_mismatch','missing_timing','history_mismatch','event_conflict',
  'speech_incomplete','final_pending','connection_check','joined_answer_unproven','turn_limit',
