@@ -39,6 +39,7 @@ const RULES=Object.freeze({callback_assent_accepted:'The caller agreed to use th
  clarification_limit:'The system could not confirm the required answer and stopped at its clarification limit; no request was submitted.',
  permission_completion_unproven:'A complete permission question and clear answer were not proven.',
  permission_unconfirmed:'Permission was still unproven after clarification, so submission stopped.',
+ city_spelling_matched:'The spelling matched the saved city. The caller still needs to confirm all details.',
  details_confirmed:'The caller confirmed the readback. Permission for texting is still required.',
  preference_unavailable:'The timing preference remained unclear and was left unspecified.',
  fresh_permission:'The complete current permission question and clear answer were verified.',

@@ -73,6 +73,7 @@ function explain(turn) {
   if (!decision.rule && saved.state === 'verified') return 'Save checked. Decision rule missing.';
   if (decision.rule === 'name_from_context') return 'The reply fit the open name question.';
   if (decision.rule === 'context_recovered') return 'Matched the reply to the open question.';
+  if (decision.rule === 'city_spelling_matched') return 'City spelling matched. Confirm all details.';
   if (decision.rule === 'details_confirmed') return 'Details confirmed. Texts still need consent.';
   if (decision.rule === 'text_permission_declined') return 'Caller declined both texts.';
   if (decision.rule === 'fresh_permission') return 'Confirmed permission for both texts.';
@@ -458,7 +459,7 @@ function verifiedOutcome(file, timeline, brief, checks, audience) {
 function technicalNotes(p, file, brief, checks, extra, numbered) {
   const {line, box} = p;
   const repeats = checks.map(r => r.turn.receipt?.repeat).filter(Boolean);
-  const labels = {overlap:'overlap', correction:'after edit', waiting_for_final:'waiting for a full answer',
+  const labels = {overlap:'overlap', correction:'after edit', spelling:'after spelling', waiting_for_final:'waiting for a full answer',
     question_mismatch:'mismatch', interruption:'interruption', clarification:'clarification', unclassified:'unclear'};
   const counts = Object.entries(labels).map(([key,label]) => {
     const count = repeats.filter(r => r.why === key).length;
@@ -471,7 +472,7 @@ function technicalNotes(p, file, brief, checks, extra, numbered) {
   if (counts.length) notes.push('Repeat checks - ' + counts.join(', ') + '.');
   if (file.findings?.some(f => f.code === 'INPUT_ENVELOPES_DISAGREE')) notes.push('Transcript versions differ.');
   else if (extra.length) notes.push('Extra transcript rows may repeat a saved reply.');
-  if (brief.score && checks.some(isCorrection)) notes.push('Check the updated details and consent.');
+  if (brief.score && checks.some(isCorrection)) notes.push('Check edits and consent.');
   if (!notes.length && brief.issues.length) notes.push(brief.issues[0].title + '.');
   line(notes.join(' ') || 'See the full record for the words behind each step.', 44, 75, 526, 10);
   if (brief.score) line('Guardrails   /   ' + brief.score, 44, 61, 526, 10, true, muted);

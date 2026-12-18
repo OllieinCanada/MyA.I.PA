@@ -242,3 +242,101 @@ for(const mode of ['complete','interrupted','wrong prefix','different question',
       assert.equal(f.posts.length,0);
     }
   });
+
+// The recap transcript can mishear the city even when the speech event
+// contains the saved spelling. A spelling is not a yes to either question.
+async function cityRecap() {
+  const f = await ready();
+  await f.input('Actually, the city is Thorold.');
+  assert.equal(state(f).pending.field,'recap');
+  return f;
+}
+async function spellingTurn(f, reply='The spelling is t h o r o l d.', mode='reported') {
+  const body=await f.prepare(reply,{
+    interrupted:mode==='interrupted',
+    questionTransform:q=>mode==='exact'?q:q.replace('Thorold','Thirold').replace('Callback,','Call back'),
+    speechTransform:q=>mode==='changed'?q.replace('Thorold','Toronto'):q
+  });
+  const q=body.messages.at(-2);
+  if (!['exact','missing start'].includes(mode))
+    await f.observe({type:'speech-update',role:'assistant',status:'started',turn:f.rows.length-1,timestamp:q.time-1});
+  if (mode==='other answer') await f.observe({type:'transcript',role:'user',transcriptType:'final',
+    transcript:'No.',timestamp:q.endTime});
+  const model=body.messages.map(({role,message})=>({role,message}));
+  if (mode==='stale') model[0].message='Other work.';
+  return model;
+}
+
+for (const allow of [true,false]) test('350 spelling shortens the recap, separate text approval '+allow,async()=>{
+  const f=await cityRecap();
+  const before=structuredClone(state(f).fields);
+  const model=await spellingTurn(f);
+  const result=await run(f,model);
+  assert.equal(result.text,'Thanks, the city spelling matches. Are all the details correct?');
+  assert.equal(result.row.pending.field,'recap');
+  assert.deepEqual(result.row.fields,before);
+  assert.equal(result.row.confirmedDetails,undefined);
+  assert.equal(result.row.audit.at(-1).decision.rule,'city_spelling_matched');
+  assert.equal((await run(f,model)).duplicate,true);
+  assert.equal((await f.input('Yes.')).row.pending.field,'permission');
+  assert.equal(f.posts.length,0);
+  const end=await f.input(allow?'Yes, you may.':'No.');
+  if (!allow) assert.equal(end.reason,'text_permission_declined');
+  assert.deepEqual(f.posts.map(p=>p.To).sort(),allow?[f.call.customer.number,f.context.owner].sort():[]);
+});
+
+test('350 exact recap without a start marker still allows a correction',async()=>{
+  const f=await cityRecap();
+  await run(f,await spellingTurn(f,'T-H-O-R-O-L-D.','exact'));
+  assert.equal(state(f).audit.at(-1).decision.rule,'city_spelling_matched');
+  assert.equal((await f.input('No.')).row.pending.edit,true);
+  const edit=await f.input('Actually, the city is Welland.');
+  assert.match(edit.text,/^For .*Welland.*Is that correct\?$/);
+  assert.equal(edit.row.confirmedDetails,undefined);
+  assert.equal(f.posts.length,0);
+});
+
+test('350 changed facts invalidate the short question',async()=>{
+  const f=await cityRecap();
+  await run(f,await spellingTurn(f,"It's spelled T H O R O L D."));
+  assert.equal(state(f).audit.at(-1).decision.rule,'city_spelling_matched');
+  state(f).fields.bestCallbackTime='Monday';
+  const result=await f.input('Yes.');
+  assert.match(result.text,/^For .*Monday.*Is that correct\?$/);
+  assert.equal(result.row.confirmedDetails,undefined);
+  assert.equal(f.posts.length,0);
+});
+
+for (const [mode,reply] of [
+  ['different spelling','The spelling is T H O R A L D.'],['partial','T H O R.'],
+  ['mixed','T H O R O L D. Yes.'],['interrupted'],['missing start'],['changed'],['stale'],['other answer']
+]) test('350 no shortcut / '+mode,async()=>{
+  const f=await cityRecap();
+  const model=await spellingTurn(f,reply,mode);
+  await assert.rejects(run(f,model),e=>['controlled_answer_question_mismatch','controlled_final_transcript_pending'].includes(e.code));
+  assert.equal(state(f).fields.city,'Thorold');
+  assert.match(state(f).pending.text,/^For /);
+  assert.equal(state(f).confirmedDetails,undefined);
+  assert.equal(f.posts.length,0);
+});
+
+test('350 spelling also matches a city saved on the first try, never grants text consent',async()=>{
+  const f=await ready();
+  const result=await f.input('The city is spelled w e l l a n d.');
+  assert.equal(result.row.audit.at(-1).decision.rule,'city_spelling_matched');
+  assert.equal(result.row.fields.city,'Welland');
+  assert.equal((await f.input('Yes.')).row.pending.field,'permission');
+  const repeated=await f.input('The spelling is W-E-L-L-A-N-D.');
+  assert.notEqual(repeated.row.audit.at(-1).decision.rule,'city_spelling_matched');
+  assert.equal(repeated.shouldSend,false);
+  assert.equal(f.posts.length,0);
+});
+
+test('350 a direct refusal after spelling still stops immediately',async()=>{
+  const f=await cityRecap();
+  await run(f,await spellingTurn(f));
+  const end=await f.input('No, do not text me.');
+  assert.equal(end.reason,'text_permission_declined');
+  assert.equal(end.row.confirmedDetails,undefined);
+  assert.equal(f.posts.length,0);
+});

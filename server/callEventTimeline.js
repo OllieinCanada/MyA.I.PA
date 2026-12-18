@@ -158,6 +158,7 @@ function project(file={}){
      start >= Date.parse(prior.receipt.timing.requestAt) && start < end;
    const why = overlap ? 'overlap'
      : ['caller_correction_saved','correction_clarification','work_correction_saved'].includes(prior.decision.rule) ? 'correction'
+     : prior.decision.rule === 'city_spelling_matched' ? 'spelling'
      : prior.decision.rule === 'controlled_final_transcript_pending' ? 'waiting_for_final'
      : prior.decision.rule === 'controlled_answer_question_mismatch' ? 'question_mismatch'
      : prior.receipt.playback === 'interrupted' ? 'interruption'
