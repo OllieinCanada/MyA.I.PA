@@ -281,3 +281,127 @@ for (const mode of ['city','retry','large gap','early final','interrupted','obje
     assert.equal(f.posts.length,0);
   });
 }
+
+// The short request drops the question and appends the new answer to the
+// previous one. Only the independent timed exchange may supply an answer.
+function foldLast(full) {
+  const body = untimed(full);
+  const answer = body.messages.at(-1).message;
+  body.messages.splice(-2);
+  body.messages.at(-1).message += ' ' + answer;
+  return body;
+}
+
+for (const mode of ['first','full first','retry','conflicting retry']) {
+  test('348 folded additions / '+mode, async()=>{
+    const f = await ready(8);
+    if (mode.includes('retry')) {
+      const incomplete = untimed(await f.prepare(mode==='retry'?'No.':'Yes.'));
+      incomplete.messages.at(-1).message = 'Unclear.';
+      await assert.rejects(run(f,incomplete),pending);
+    }
+    const full = await f.prepare('No.');
+    const short = foldLast(full);
+    if (mode==='conflicting retry') {
+      assert.equal((await run(f,short)).reason,'clarification_limit');
+      assert.notEqual(state(f).additionsDone,true);
+      assert.equal(f.posts.length,0);
+      return;
+    }
+    const result = await run(f,mode==='full first'?full:short);
+    assert.equal(result.row.pending.field,'recap');
+    assert.equal(result.row.audit.at(-1).input,'No.');
+    assert.equal(result.row.audit.at(-1).decision.rule,'no_additions');
+    assert.equal((await run(f,short)).duplicate,true);
+    assert.equal((await run(f,full)).duplicate,true);
+    assert.equal(state(f).revision,9);
+    assert.equal((await f.input('Yes.')).row.pending.field,'permission');
+    assert.equal((await f.input('No.')).reason,'text_permission_declined');
+    assert.equal(f.posts.length,0);
+  });
+}
+
+for (const [field,inputs,answer,next] of [
+  ['requestType',['Ceiling fan.'],'I need it installed.','safetyConcern'],
+  ['jobDetails',['I need an installation.'],'A garage outlet.','safetyConcern'],
+  ['message',['I want to leave a message.','Synthetic Caller'],'Please ask Alex to return my call.','callbackNumber'],
+  ['additions',installation.slice(0,8),'Yes.','additionText'],
+  ['additions',installation.slice(0,8),'Use the side door.','recap'],
+  ['additionText',[...installation.slice(0,8),'Yes.'],'Use the side door.','recap']
+]) test('folded ordinary reply / '+field+' to '+next, async()=>{
+  const f = await ready(0);
+  for (const t of inputs) await f.input(t);
+  assert.equal(state(f).pending.field,field);
+  const full = await f.prepare(answer);
+  const result = await run(f,foldLast(full));
+  assert.equal(result.row.pending.field,next);
+  assert.equal(result.row.audit.at(-1).input,answer);
+  assert.equal(result.row.audit.at(-1).decision.diagnostics.reason,'exchange_reconciled');
+  if (field==='message' || next==='recap') assert.equal(result.row.fields.message,answer);
+  assert.equal((await run(f,full)).duplicate,true);
+  assert.equal(f.posts.length,0);
+});
+
+for (const mode of ['partial','interrupted','wrong prompt','wrong prefix','short note','no boundary','no playback']) {
+  test('folded additions reject / '+mode, async()=>{
+    const f = await ready(8);
+    const full = await f.prepare(mode==='short note'?'Use the side door.':'No.',{
+      final:mode!=='partial', interrupted:mode==='interrupted',
+      questionTransform:q=>mode==='wrong prompt'?'What time?':q,
+      speechTransform:q=>mode==='no playback'?'Is there':q
+    });
+    const body = foldLast(full);
+    if (mode==='wrong prefix') body.messages.at(-1).message='Next week. No.';
+    if (mode==='short note') body.messages.at(-1).message='After lunch. Use the side';
+    if (mode==='no boundary') body.messages.at(-1).message='After lunchNo.';
+    await assert.rejects(run(f,body),pending);
+    assert.equal(state(f).revision,8);
+    assert.equal(state(f).pending.field,'additions');
+    assert.equal(f.posts.length,0);
+  });
+}
+
+for (const [field,inputs,value] of [
+  ['safetyConcern',installation.slice(0,1),'No.'],
+  ['pricingApproval',['I need a repair.','Kitchen sockets are broken.','No.'],'Yes.'],
+  ['recap',installation,'Yes.'],
+  ['permission',answers.slice(0,10),'Yes.']
+]) test('folded answers cannot approve / '+field, async()=>{
+  const f = await ready(0);
+  for (const t of inputs) await f.input(t);
+  assert.equal(state(f).pending.field,field);
+  const body = foldLast(await f.prepare(value));
+  await assert.rejects(run(f,body),pending);
+  assert.equal(state(f).revision,inputs.length);
+  assert.equal(f.posts.length,0);
+});
+
+// In 348 the speech stop arrived 42 ms after the independent final.
+// Exercise both speech clocks and the edge of the ordinary-field allowance.
+for (const lag of [42,250,251]) test('348 caller stop after final / '+lag+' ms',async()=>{
+  const f = await ready(8);
+  const row = state(f), stream = f.stub.rows.get(runtime.eventKey(f.call.id)).data;
+  const base = Date.now()-7000;
+  row.pending.at = base;
+  for (const m of f.rows) {m.time -= 9000; m.endTime -= 9000;}
+  const question = row.pending.text;
+  f.rows.push({role:'bot',message:question,time:base+1657,endTime:base+3497},
+    {role:'user',message:'No.',time:base+5827,endTime:base+6227});
+  const bound = (ms,role,status,turn) => ({type:'speech-update',timestamp:base+ms,role,status,turn});
+  stream.final = {type:'transcript',text:'No.',timestamp:base+6004};
+  stream.events = [bound(331,'assistant','started',9),
+    {type:'assistant.speechStarted',source:'model',turn:9,text:question,timestamp:base+380},
+    bound(2586,'assistant','stopped',9),bound(5351,'user','started',7),
+    stream.final,bound(6004+lag,'user','stopped',7)];
+  stream.historyAt = base+6003;
+  stream.history = runtime.history(f.rows);
+  const short = foldLast({call:f.call,messages:f.rows});
+  if (lag>250) {
+    await assert.rejects(run(f,short),pending);
+    assert.equal(state(f).pending.field,'additions');
+  } else {
+    assert.equal((await run(f,short)).row.pending.field,'recap');
+    assert.equal(state(f).audit.at(-1).decision.diagnostics.reason,'exchange_reconciled');
+  }
+  assert.equal(f.posts.length,0);
+});

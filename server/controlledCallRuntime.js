@@ -711,10 +711,29 @@ function timedClippedTurn(row, broker, input, expected) {
 // The independently observed question AND playback must still finish
 // before the reply. This allowance cannot authorize safety, callback,
 // pricing, a name readback or texting.
+const DETAIL_CLOCK_SKEW_MS = 250;
 const detailSkewMs = row => row?.turnPolicy === 2 && row.pending &&
   (row.pending.field === 'recap' || DETAIL_FIELDS.has(row.pending.field)) &&
-  !row.pending.nameCandidate && !row.pending.edit ? 250 : 0;
-const exchangeField = field => field === 'callbackNumber' || DETAIL_FIELDS.has(field);
+  !row.pending.nameCandidate && !row.pending.edit ? DETAIL_CLOCK_SKEW_MS : 0;
+// These steps collect facts. Unlike a clipped prompt, a combined reply can
+// only be recovered from a separately recorded, complete question and answer.
+// Never include handoff/retry choices, safety, pricing, readback or permission.
+const ORDINARY_FIELDS = new Set([...DETAIL_FIELDS, 'requestType', 'jobDetails', 'message', 'additions', 'additionText']);
+const exchangeField = field => field === 'callbackNumber' || ORDINARY_FIELDS.has(field);
+
+function fitsExchange(row, text) {
+  const {field, nameCandidate, spellCity, edit} = row.pending;
+  if (!text || nameCandidate || spellCity || edit || row.disputedFields?.length) return false;
+  if (field === 'callbackNumber') return YES(text);
+  if (DETAIL_FIELDS.has(field)) return fitsPendingDetail(row, text);
+  if (field === 'additions' && (YES(text) || NO(text))) return true;
+  if (YES(text) || NO(text) || UNKNOWN(text) || EXPLAIN(text) || REPEAT_REQUEST(text)
+    || contactCheck(text) || reviewRequest(text) || text.includes('?')) return false;
+  // Reuse normal intake validation. Free-form notes share the message field.
+  const target = ['additions','additionText'].includes(field) ? 'message' : field;
+  const patch = extract(text, field === 'additions' ? 'additionText' : field, row.fields);
+  return Boolean(patch[target]);
+}
 
 // A short model request sometimes arrives alongside a complete timed
 // exchange. Consume only the latter. Require a matching prefix, the exact
@@ -725,8 +744,9 @@ function completedExchange(row, broker, input) {
   if (!pending || !exchangeField(pending.field)
     || !live || !fresh(broker.historyAt) || !freshSingleAnswer(broker,row,live,broker.final?.timestamp)) return false;
   const [prior, q, a] = live.slice(-3), part = input.at(-1);
-  const since = attemptStart(row,broker), skew = detailSkewMs(row);
-  if (DETAIL_FIELDS.has(pending.field) && (!a || !fitsPendingDetail(row,a.content.trim()))) return false;
+  const callback = pending.field === 'callbackNumber';
+  const since = attemptStart(row,broker), skew = callback ? 0 : DETAIL_CLOCK_SKEW_MS;
+  if (!a || !fitsExchange(row,a.content.trim())) return false;
   if (!prior || prior.role !== 'user' || q.role !== 'assistant' || !matchesPending(q.content,pending)
     || part.time != null || part.endTime != null || explicitStop(part.content) || explicitStop(a.content)
     || ![prior.endTime,q.time,q.endTime,a.time,a.endTime].every(Number.isFinite)
@@ -737,23 +757,21 @@ function completedExchange(row, broker, input) {
   // A retry can contain the same answer twice with the intervening
   // question omitted. Require both independent finals, one per window.
   const retry = broker.retry?.promptId === pending.id;
-  const callback = pending.field === 'callbackNumber';
   let previous = row.audit.at(-1)?.input;
   if (retry && live.length === input.length + 2) {
     const earlier = broker.events.filter(e => e.type.startsWith('transcript')
       && e.timestamp >= pending.at && e.timestamp < since);
-    previous = earlier.at(-1)?.text;
-    if (callback) {
-      // The omitted question on a retry follows the first callback answer,
-      // not the city. Verify that answer against its own timed prompt.
-      const first = live.at(-4);
-      if (earlier.length !== 1 || !YES(prior.content) || prior.content !== previous ||
-          first?.role !== 'assistant' || !matchesPending(first.content,pending) ||
-          ![first.time,first.endTime,prior.time].every(Number.isFinite) ||
-          first.time < pending.at || first.time >= first.endTime || first.endTime > prior.time ||
-          prior.time >= prior.endTime || prior.endTime > since ||
-          earlier[0].timestamp < prior.time || earlier[0].timestamp > prior.endTime + 1200) return false;
-    }
+    // The reply before a repeated question belongs to the previous
+    // attempt. Check both windows instead of treating it as a saved field.
+    const first = live.at(-4);
+    if (earlier.length !== 1 || earlier[0].text !== prior.content ||
+        first?.role !== 'assistant' || !matchesPending(first.content,pending) ||
+        ![first.time,first.endTime,prior.time].every(Number.isFinite) ||
+        first.time < pending.at || first.time >= first.endTime || first.endTime > prior.time ||
+        prior.time >= prior.endTime || prior.endTime > since ||
+        earlier[0].timestamp + skew < prior.time || earlier[0].timestamp > prior.endTime + 1200 ||
+        explicitStop(prior.content) || (callback ? !YES(prior.content) : prior.content !== a.content)) return false;
+    previous = prior.content;
   }
   if (callback && broker.events.some(e => e.objectionAt >= pending.at)) return false;
   if (!sameFragment(input,live,previous,pending.field)) return false;
@@ -774,6 +792,7 @@ function completedExchange(row, broker, input) {
 }
 
 function sameFragment(input,live,previous,field) {
+  if (live.length < 3 || !input.length) return false;
   const [prior,q,a] = live.slice(-3), part = input.at(-1);
   if (prior?.role !== 'user' || q.role !== 'assistant' || a.role !== 'user'
     || part.time != null || part.endTime != null) return false;
@@ -781,7 +800,11 @@ function sameFragment(input,live,previous,field) {
   const prefix = prior.content.replace(/[.!?]+$/, '');
   if ((!merged && live.length !== input.length) || !sameHistoryPrefix(input,live,input.length-1)
     || (merged && (previous !== prior.content || !part.content.startsWith(prefix)))) return false;
-  const fragment = merged ? part.content.slice(prefix.length).replace(/^[.!?]?\s+/, '') : part.content;
+  const tail = merged ? part.content.slice(prefix.length) : part.content;
+  if (merged && !/^[.!?]?\s+/.test(tail)) return false;
+  const fragment = merged ? tail.replace(/^[.!?]?\s+/, '') : tail;
+  // Never interpret a short prefix of a note or a yes/no answer as complete.
+  if (!DETAIL_FIELDS.has(field) && field !== 'callbackNumber') return fragment === a.content;
   return Boolean(fragment && (a.content === fragment || a.content.startsWith(fragment + ' '))
     && (field !== 'callbackNumber' || YES(fragment) && YES(a.content)));
 }
@@ -1083,7 +1106,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       const lastField = row.audit.at(-1)?.decision.stepBefore;
       if (current?.history && exchangeField(lastField)
         && row.operations.includes(hash(words(current.history)))
-        && sameFragment(incoming,current.history,row.audit.at(-2)?.input,lastField))
+        && sameFragment(incoming,current.history,current.history.at(-3)?.content,lastField))
         return {duplicate:true, text:'', row};
       // A final or timed history can arrive between polling and taking the lock.
       if (fullPermission) {
@@ -1237,7 +1260,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       } else if (field === 'permission'
         && otherReplies(current, YES, since).some(value => explicitStop(value) === 'safety_stop')) {
         stopReason = 'safety_stop';
-      } else if (cityEdit || DETAIL_FIELDS.has(field) || stopReason || ['callbackNumber','pricingApproval','safetyConcern','recap'].includes(field)) {
+      } else if (cityEdit || DETAIL_FIELDS.has(field) || (separatedExchange && ORDINARY_FIELDS.has(field)) || stopReason || ['callbackNumber','pricingApproval','safetyConcern','recap'].includes(field)) {
         if (!question || (at != null && (!Number.isFinite(at) || at < attemptStart(row, current) || at < question.endTime))
           || !freshSingleAnswer(current, row, h, broker.final.timestamp)) pending = true;
         if (!pending) {
