@@ -435,13 +435,23 @@ function spelledCity(text) {
   return letters[0].toUpperCase() + letters.slice(1).join('').toLowerCase();
 }
 
+// Spelling one saved city is neither an edit nor approval of the recap.
+// Only shorten a full readback of these same facts, once.
+function matchesSavedCity(row, text) {
+  if (row.pending?.field !== 'recap' || row.pending.edit || row.pending.spellingFor
+    || row.fields.requestType === 'message' || !row.fields.city) return false;
+  const letters = spelledCity(text.trim().replace(/^(?:(?:the )?(?:city )?spelling is|(?:the )?city is spelled|it['’]s spelled)[:,]?\s+/i, ''));
+  return Boolean(letters) && letters.toLowerCase() === row.fields.city.toLowerCase()
+    && row.audit.at(-1)?.decision?.fieldsSha256 === hash(row.fields);
+}
+
 // At a recap, an explicit city edit is independent of the permission question.
 // A bare city is meaningful only after we asked for that specific correction.
 function recapCityEdit(row, text) {
   const field = row.pending?.field;
   if (!row.fields.city || row.fields.requestType === 'message' || !['permission', 'recap', 'city'].includes(field)) return null;
   const explicit = text.match(/^(?:(?:actually|correction)[.,:\s]+|change\s+)(?:the\s+)?city\b(?:\s+(?:is|to)\b)?/i)
-    || text.match(/^(?:the\s+)?city\s+is\b/i);
+    || text.match(/^(?:the\s+)?city\s+is\b(?!\s+spelled\b)/i);
   // A homophone is a reason to clarify, never evidence for a replacement
   // city or for continuing to ask permission on the original address.
   // A caller disputing the readback also needs a new city, even if the
@@ -832,12 +842,18 @@ function completedExchange(row, broker, input) {
   // after the word starts and after the entire question has played.
   const stopGap = callback && live.length === input.length + 2 ? 50 : 0;
   if (spokenTurn(row,broker,live,q.content,{},skew,stopGap)) return true;
+  return Boolean(singleSpeechWithStop(events,q,a));
+}
+
+// An exact timed question can have speech and a stop but no separate start marker.
+function singleSpeechWithStop(events,q,a) {
   const speech = events.filter(e => e.type === 'assistant.speechStarted');
   const bounds = events.filter(e => e.type === 'speech-update');
   return speech.length === 1 && completeSpeech(speech,q.content)
     && speech[0].timestamp >= q.time && bounds.length === 1 && bounds[0].role === 'assistant'
     && bounds[0].status === 'stopped' && Number.isSafeInteger(speech[0].turn)
-    && bounds[0].turn === speech[0].turn && bounds[0].timestamp > speech[0].timestamp && bounds[0].timestamp <= a.time;
+    && bounds[0].turn === speech[0].turn && bounds[0].timestamp > speech[0].timestamp && bounds[0].timestamp <= a.time
+    ? {turn:speech[0].turn, speechAt:speech[0].timestamp, stopAt:bounds[0].timestamp} : null;
 }
 
 function sameFragment(input,live,previous,field) {
@@ -983,13 +999,19 @@ function recordedReadback(row, broker, incoming) {
   const since = attemptStart(row,broker);
   const {question:q,answers,valid} = answerPair(live);
   const model = answerPair(incoming), a = answers.at(-1);
-  if (!q || !valid || !model.question || model.answers.length !== 1 || !answers.every(r=>YES(r.content))
+  const citySpelling = answers.length === 1 && matchesSavedCity(row,a.content);
+  const sameAnswer = citySpelling ? value => value === a.content : YES;
+  if (!q || !valid || !model.question || model.answers.length !== 1 || !answers.every(r=>sameAnswer(r.content))
     || a.content !== broker.final.text || ![q.time,q.endTime,a.time,a.endTime].every(Number.isFinite)
     || !answers.every(r=>r.time >= q.endTime) || broker.historyAt + detailSkewMs(row) < a.time || broker.historyAt < q.endTime || q.time < since
-    || otherReplies(broker,YES,since).length || broker.events.some(e=>e.objectionAt >= since)) return null;
+    || otherReplies(broker,sameAnswer,since).length
+    // The broker flags every non-yes, including this spelling. Other objections still veto it.
+    || broker.events.some(e=>e.objectionAt >= since && !(citySpelling && e.objectionAt === a.time))) return null;
   const transcription = spokenQuestionKey(q.content);
   const modelText = spokenQuestionKey(model.question.content);
-  if (!transcription?.startsWith('for ') || !transcription.endsWith(' is that correct')
+  const recapMatches = row.pending.spellingFor ? sameSpokenQuestion(q.content,row.pending.text)
+    : transcription?.startsWith('for ') && transcription.endsWith(' is that correct');
+  if (!recapMatches
     || !modelText || !(transcription + ' ').startsWith(modelText + ' ')
     || /\b(?:not|never|incorrect|wrong|cancel)\b/.test(transcription)
     || /\b(?:text|send|permission)\b/i.test(transcription)
@@ -1008,10 +1030,23 @@ function recordedReadback(row, broker, incoming) {
   const single = [...live.slice(0,count+1),a];
   // Vapi can omit the speech source. In either case require the exact
   // planned words, one provider turn, matching start/stop and timed history.
-  const turn = spokenTurn(row, {...broker,history:single}, single, row.pending.text,{},detailSkewMs(row));
+  let turn = spokenTurn(row, {...broker,history:single}, single, row.pending.text,{},detailSkewMs(row));
+  // A spelling alone can only prompt a new question. With no start marker,
+  // require both transcripts to match the full recap without any ASR repair.
+  if (!turn && citySpelling && sameSpokenQuestion(q.content,row.pending.text)
+    && modelText === transcription && q.time < q.endTime && a.time < a.endTime
+    && broker.final.timestamp >= a.time && broker.final.timestamp <= a.endTime + 1200
+    && freshSingleAnswer(broker,row,live,broker.final.timestamp)) {
+    const events = broker.events.filter(e => e.timestamp >= since);
+    const speech = singleSpeechWithStop(events,q,a);
+    if (speech && speech.turn >= 0 && speech.speechAt < q.endTime && speech.stopAt >= q.endTime
+      && !events.some(e => ['user-interrupted','provider.failed'].includes(e.type))
+      && events.filter(e => e.type.startsWith('transcript')).length === 1)
+      turn = {...speech,finalAt:broker.final.timestamp};
+  }
   if (!turn || answers.some(r=>r.time < turn.stopAt)
     || broker.events.some(e=>e.timestamp>=since && e.type==='assistant.speechStarted' && !['model','unknown'].includes(e.source))) return null;
-  return {turn,history:single};
+  return {turn,history:single,citySpelling};
 }
 
 function affirmativeProof(row, broker, h, check = {}) {
@@ -1149,7 +1184,8 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       && !matchesPending(answerPair(incoming).question?.content,row.pending)
       && row.revision === initial?.revision && performance.now() < end) return {waitForPrompt:row.pending.id};
     if (reconcile && field === 'recap' && !readback && !checking && !incomingHazard && !current?.hazardKind
-      && YES(latest.content) && !matchesPending(answerPair(incoming).question?.content,row.pending)
+      && (matchesSavedCity(row,latest.content)
+        || YES(latest.content) && !matchesPending(answerPair(incoming).question?.content,row.pending))
       && row.revision === initial?.revision && performance.now() < end) return {waitForPrompt:row.pending.id};
     if (reconcile && !checking && !incomingHazard && !current?.hazardKind && !explicitStop(latest.content)) {
       if (row.revision !== (initial?.revision || 0)) return {duplicate:true, text:'', row};
@@ -1461,6 +1497,12 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     } else if (field && EXPLAIN(text)) {
       output = explain(row.pending);
       reason = 'explanation_requested';
+    } else if (readback?.citySpelling) {
+      delete row.confirmedDetails;
+      row.prepared = null;
+      decisionRule = 'city_spelling_matched';
+      output = {field:'recap', spellingFor:hash(row.fields),
+        text:'Thanks, the city spelling matches. Are all the details correct?'};
     } else if (cityEdit) {
       delete row.confirmedDetails;
       row.prepared = null;
@@ -1508,7 +1550,11 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       } else if (field && row.disputedFields?.includes(field) && DETAIL_FIELDS.has(field)) {
         applyCorrection(field, text);
       } else if (field === 'recap') {
-        if (!row.pending.edit && YES(text) && (readback || affirmativeProof(row, evidenceBroker, h, check))) {
+        if (row.pending.spellingFor && row.pending.spellingFor !== hash(row.fields)) {
+          reason = 'correction_clarification';
+          delete row.confirmedDetails;
+          output = next(row, context);
+        } else if (!row.pending.edit && YES(text) && (readback || affirmativeProof(row, evidenceBroker, h, check))) {
           check.reason = 'details_verified';
           row.confirmedDetails = hash(row.fields);
           decisionRule = 'details_confirmed';
@@ -1621,7 +1667,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
         fixture: 'ceiling fan', intent: row.fields.requestType || null, jobDuty: row.fields.requestType || null,
         symptom: row.fields.jobDetails.match(/isn['’]t working|is not working|not working|doesn['’]t work|no power|broken/i)?.[0] || null,
         source: 'caller_work_description'};
-      if (separatedExchange && reconcile && check.reason === 'question_matched') check.reason = 'exchange_reconciled';
+      if (separatedExchange && reconcile && !readback?.citySpelling && check.reason === 'question_matched') check.reason = 'exchange_reconciled';
       const diagnostics = snapshotEvidence(row, evidenceBroker, h, check);
       row.revision++; row.operations.push(operation);
       // Deduplicate both the merged request and the original separate turns.

@@ -156,3 +156,21 @@ test('a blocked turn with no earlier prompt still prints a PDF without inventing
   assert.match(body, /Question missing/);
   assert.match(body, /Waiting for final words/);
 });
+
+test('350 HTTP replay labels the spelling follow-up and separate refusal on one page', () => {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(),'voice350-'));
+  try {
+    const run = spawnSync(process.execPath,['scripts/replay-controlled-voice.js','--scenario=call-350','--out='+out],
+      {cwd:path.resolve(__dirname,'..'),env:{PATH:process.env.PATH,NODE_ENV:'test'},encoding:'utf8',timeout:20000});
+    assert.equal(run.status,0,run.stderr);
+    const meta = JSON.parse(run.stdout);
+    const {audit} = JSON.parse(fs.readFileSync(meta.fullRecord));
+    assert.equal(meta.actualSmsSent,0);
+    assert.equal(audit.decisionTracker.coverageComplete,true);
+    assert.equal(audit.eventTimeline.turns.find(t=>t.decision.rule==='details_confirmed').receipt.repeat.why,'spelling');
+    const pdf = fs.readFileSync(meta.pdf);
+    assert.equal(renderedPageCount(pdf),1);
+    for(const label of ['City spelling matched','1 after spelling','Texts still need consent','Caller declined both texts'])
+      assert.ok(pdf.includes(label),label);
+  } finally { fs.rmSync(out,{recursive:true,force:true}); }
+});
