@@ -340,3 +340,78 @@ test('350 a direct refusal after spelling still stops immediately',async()=>{
   assert.equal(end.row.confirmedDetails,undefined);
   assert.equal(f.posts.length,0);
 });
+
+// Call 353: two distinct speech turns, one untimed model answer. The first
+// final arrived during the next turn and the second led its stop by 533 ms.
+async function splitOpening(f, {lead=533, first='Hello. This is a private phone test.',
+  second='For the owner with no dispatch requested, and I need a ceiling fan installed.',
+  change=()=>{}, model}={}) {
+  const t=Date.now()-9200;
+  const speech=(role,status,turn,ms)=>({type:'speech-update',role,status,turn,timestamp:t+ms});
+  const final=(transcript,ms)=>({type:'transcript',role:'user',transcriptType:'final',transcript,timestamp:t+ms});
+  const events=[speech('assistant','stopped',0,0),speech('user','started',0,2009),
+    speech('user','stopped',0,3850),speech('user','started',1,4090),
+    final(first,4276),final(second,9177-lead),speech('user','stopped',1,9177)];
+  change(events,t);
+  for(const event of events) await f.observe(event);
+  f.rows.push({role:'bot',message:'How can we help you today?',time:t-1000,endTime:t},
+    {role:'user',message:model ?? first+' '+second,time:t+2797,endTime:t+9537});
+  await f.observe({type:'conversation-update',timestamp:t+8641,artifact:{messages:f.rows}});
+  return f.rows.map(({role,message})=>({role,message}));
+}
+
+test('353 split opening advances directly to safety, then spelling and text refusal stay separate',async()=>{
+  const f=await ready(0);
+  const input=await splitOpening(f);
+  const start=await run(f,input);
+  assert.equal(start.row.pending.field,'safetyConcern');
+  assert.equal(start.row.fields.requestType,'installation');
+  assert.equal(start.row.fields.jobDetails,input[1].message);
+  assert.equal(start.row.fields.safetyConcern,undefined);
+  assert.equal(start.row.audit[0].decision.rule,'work_intent_identified');
+  assert.doesNotMatch(start.text,/missed part|what work/i);
+  assert.equal((await run(f,input)).duplicate,true);
+  for(const answer of installation.slice(1)) await f.input(answer);
+  assert.equal(state(f).fields.safetyConcern,'none');
+  await f.input('Actually, the city is Thorold.');
+  const short=await run(f,await spellingTurn(f));
+  assert.match(short.text,/city spelling matches/);
+  assert.equal((await f.input('Yes.')).row.pending.field,'permission');
+  assert.equal((await f.input('No.')).reason,'text_permission_declined');
+  assert.equal(f.posts.length,0);
+});
+
+for(const lead of [-200,0,600]) test('353 opening final before stop in ms: '+lead,async()=>{
+  const f=await ready(0);
+  const reply=await run(f,await splitOpening(f,{lead,first:'Hi there.',second:'I need a broken outlet fixed.'}));
+  assert.equal(reply.row.fields.requestType,'repair');
+  assert.equal(reply.row.pending.field,'safetyConcern');
+});
+
+for (const [mode,options] of [
+  ['too early',{lead:601}], ['too late',{lead:-1201}],
+  ['final before speech',{change:(e,t)=>{e[3].timestamp=t+9000;}}],
+  ['missing stop',{change:e=>e.pop()}],
+  ['missing final',{change:e=>e.splice(4,1)}],
+  ['assistant intervenes',{change:(e,t)=>e.push({type:'speech-update',role:'assistant',status:'started',turn:1,timestamp:t+4000})}],
+  ['wrong turn',{change:e=>{e.at(-1).turn=4;}}],
+  ['interruption',{change:(e,t)=>e.push({type:'user-interrupted',timestamp:t+4000})}],
+  ['different words',{model:'Hello. I need a ceiling fan installed.'}],
+  ['changed intent',{first:'I need a repair.'}],
+  ['correction',{second:'Actually, I need a ceiling fan installed.'}],
+  ['prior answer',{}], ['legacy policy',{}]
+]) test('353 do not join / '+mode,async()=>{
+  const f=mode==='legacy policy'?fixture():await ready(0);
+  const input=await splitOpening(f,options);
+  if(mode==='prior answer') input.unshift({role:'user',message:'Yes.'});
+  await assert.rejects(run(f,input),{code:'controlled_final_transcript_pending'});
+  assert.equal(f.stub.rows.has(runtime.keyFor(f.call.id)),false);
+  assert.equal(f.posts.length,0);
+});
+
+test('353 a hazard in the first fragment overrides the job request', async()=>{
+  const f=await ready(0);
+  const result=await run(f,await splitOpening(f,{first:'There are sparks.'}));
+  assert.equal(result.reason,'safety_stop');
+  assert.equal(f.posts.length,0);
+});

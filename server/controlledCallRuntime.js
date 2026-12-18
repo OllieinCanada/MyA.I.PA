@@ -162,8 +162,8 @@ function corroborated(broker, h) {
 const fresh = timestamp => Number.isSafeInteger(timestamp) && Date.now() - timestamp <= 60000 && timestamp <= Date.now() + 5000;
 // A call may deliver one answer as several final events, including a last
 // fragment just after speech stopped. Never infer a missing word or combine
-// across another speaker, interruption, or caller turn.
-function joinedAnswer(broker, incoming, pendingAt = 0, field) {
+// across another speaker or interruption. Two turns require explicit proof below.
+function joinedAnswer(broker, incoming, pendingAt = 0, saved, reconcile) {
   if (!broker?.final || broker.clipped || !fresh(broker.final.timestamp)) return null;
   const {question, answers} = answerPair(incoming);
   if (!question || !answers.length || answers.length > 6 || answers.some(a => !a.content.trim())) return null;
@@ -176,15 +176,23 @@ function joinedAnswer(broker, incoming, pendingAt = 0, field) {
   // A pause can split an initial job description into two consecutive
   // caller turns. Both finals must exactly reproduce the single request.
   // Never join a change of intent, a gate answer or a correction this way.
-  if (field === 'requestType' && starts.length === 2 && stops.length === 2 && answers.length === 1) {
+  // Before the first save there is no pending question. Only the first
+  // caller reply to the greeting can stand in for the initial work prompt.
+  const opening = !saved && incoming.findIndex(r => r.role === 'user') === incoming.length - 1;
+  if (reconcile && (opening || saved?.pending?.field === 'requestType')
+    && starts.length === 2 && stops.length === 2 && answers.length === 1) {
+    // Call 353's final led its stop by 533 ms. Both stops must already
+    // exist, and a final must never predate its own speech start.
+    const maxLeadMs = opening ? 600 : 0;
     const parts = turn.filter(e => e.type.startsWith('transcript'));
     if (parts.length !== 2 || parts[1].timestamp !== broker.final.timestamp
       || parts[1].text !== broker.final.text || parts.map(e=>e.text).join(' ') !== answers[0].content
       || turn.some(e => e.role === 'assistant' || ['assistant.speechStarted','user-interrupted','provider.failed'].includes(e.type))
       || starts[0].timestamp <= events[boundary].timestamp || stops[0].timestamp >= starts[1].timestamp
       || starts[0].turn === starts[1].turn || parts[0].timestamp >= parts[1].timestamp
-      || parts.some((p,i)=> !Number.isSafeInteger(starts[i].turn) || starts[i].turn !== stops[i].turn
-        || starts[i].timestamp >= stops[i].timestamp || p.timestamp < stops[i].timestamp
+      || parts.some((p,i)=> !p.text.trim() || !Number.isSafeInteger(starts[i].turn) || starts[i].turn !== stops[i].turn
+        || starts[i].timestamp >= stops[i].timestamp || p.timestamp < starts[i].timestamp
+        || p.timestamp < stops[i].timestamp - maxLeadMs
         || p.timestamp > stops[i].timestamp + 1200 || !fresh(p.timestamp)
         || explicitStop(p.text) || /\b(?:actually|instead|cancel|stop|correction|never mind)\b/i.test(p.text))) return null;
     const intent = work(answers[0].content,{}).requestType;
@@ -1143,7 +1151,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       restored = omittedQuestion(broker, incoming);
       if (restored) break;
       if (corroborated(broker,candidate) && fresh(broker.final.timestamp)) break;
-      joined = joinedAnswer(broker, incoming, since, reconcile ? initial?.pending?.field : undefined);
+      joined = joinedAnswer(broker, incoming, since, initial, reconcile);
       if (joined) break;
       if (reconcile && initial && completedExchange(initial, broker, incoming)) { pending = true; break; }
     }
@@ -1383,7 +1391,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       const descriptive = ['requestType','jobDetails','streetAddress','city','name','message','additionText'];
       if (checking || pending || pendingName || !descriptive.includes(field || 'requestType')
         || current?.scope !== row.scope || current.expiresAt < Date.now()
-        || current.final?.timestamp !== broker.final.timestamp || !joinedAnswer(current, incoming, attemptStart(row, current), reconcile ? field : undefined)) {
+        || current.final?.timestamp !== broker.final.timestamp || !joinedAnswer(current, incoming, attemptStart(row, current), saved?.data, reconcile)) {
         const error = rejectTurn('controlled_final_transcript_pending',
           checking ? 'connection_check' : pending ? 'final_pending' : 'joined_answer_unproven', incoming, body.timestamp ?? null);
         const rejection = rejectedTurns.get(error).rejection;
