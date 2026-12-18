@@ -405,3 +405,136 @@ for (const lag of [42,250,251]) test('348 caller stop after final / '+lag+' ms',
   }
   assert.equal(f.posts.length,0);
 });
+
+// Call 349. The model omitted the retry and folded its answer into a
+// previous reply. The independent final clock led the word clock by 71 ms.
+async function safetyRetry(mode) {
+  const f = await ready(1);
+  const row = state(f), stream = f.stub.rows.get(runtime.eventKey(f.call.id)).data;
+  const base = Date.now()-18000;
+  const first = row.pending.text, question = row.pending.retryText;
+  const answer = mode==='positive'?'Yes.':mode==='uncertain'?'Maybe.':'No.';
+  const prior = mode==='simple'?'No.':mode==='prior yes'?'Yes.':'Yeah. No.';
+  for (const m of f.rows) {m.time -= 20000; m.endTime -= 20000;}
+  row.pending.at = base;
+  stream.retry = {promptId:row.pending.id,at:base+10000,operations:['first']};
+  const event = (ms,type,data={})=>({timestamp:base+ms,type,...data});
+  const bound = (ms,status,turn)=>event(ms,'speech-update',{role:'assistant',status,turn});
+  const speech = (ms,turn,text)=>event(ms,'assistant.speechStarted',{turn,text,source:'model'});
+  const transcript = (ms,text)=>event(ms,'transcript',{text});
+  f.rows.push({role:'bot',message:first,time:base+1201,endTime:base+5631},
+    {role:'user',message:prior,time:base+(prior==='Yeah. No.'?4631:6900),endTime:base+7671},
+    {role:'bot',message:question.slice(3),time:base+11751,endTime:base+13911},
+    {role:'user',message:answer,time:base+15141,endTime:base+15541});
+  const final = transcript(15070,answer), stop = bound(12894,'stopped',2);
+  const playback = speech(10329,2,question);
+  stream.events = [bound(32,'started',1),speech(34,1,first),bound(4655,'stopped',1),
+    ...(prior==='Yeah. No.'?[transcript(mode==='late yeah'?6650:4492,'Yeah.')]:[]),
+    transcript(7771,prior==='Yes.'?'Yes.':'No.'),
+    bound(10327,'started',2),playback,stop,final];
+  stream.historyAt = base+15067;
+  stream.final = {...final};
+  const full = {call:f.call,messages:f.rows};
+  const body = foldLast(full);
+  if (mode==='early') stream.final.timestamp = final.timestamp = base+13800;
+  if (mode==='excess skew') stream.final.timestamp = final.timestamp = base+14890;
+  if (mode==='missing final') stream.events.pop();
+  if (mode==='stale') stream.historyAt = base-61000;
+  if (mode==='wrong retry') stream.retry.promptId = 'previous';
+  if (mode==='wrong turn') stop.turn = 3;
+  if (mode==='reused turn') for (const event of stream.events) if (event.turn===2) event.turn=1;
+  if (mode==='no stop') stream.events.splice(-2,1);
+  if (mode==='interrupted') stream.events.push(event(12000,'user-interrupted'));
+  if (mode==='provider error') stream.events.push(event(12000,'provider.failed'));
+  if (mode==='extra final') stream.events.push(transcript(14800,'Yes.'));
+  if (mode==='hazard') stream.events.push(transcript(8010,'There are sparks.'));
+  if (mode==='late hazard') stream.events.push(transcript(15100,'I smell gas.'));
+  if (mode==='partial speech') playback.completeWords = false;
+  if (mode==='wrong speech') playback.text = 'Can we call you back?';
+  if (mode==='wrong question') f.rows.at(-2).message = 'Can we call you back?';
+  if (mode==='overlap') f.rows.at(-1).time = base+12500;
+  if (mode==='no timing') delete f.rows.at(-1).endTime;
+  if (mode==='wrong prefix') body.messages[0].message = 'Different work.';
+  if (mode==='wrong suffix') body.messages.at(-1).message = prior+' Yes.';
+  if (mode==='clipped buffer') stream.clipped = true;
+  stream.history = runtime.history(f.rows);
+  return {f,full,body};
+}
+
+for (const mode of ['overlapping yeah','simple','full first','positive','hazard','late hazard',
+  'prior yes','late yeah','early','excess skew','missing final','stale','wrong retry','wrong turn','reused turn',
+  'no stop','interrupted','provider error','extra final','uncertain','partial speech','wrong speech',
+  'wrong question','overlap','no timing','wrong prefix','wrong suffix','clipped buffer']) {
+  test('349 safety retry / '+mode,async()=>{
+    const {f,full,body} = await safetyRetry(mode);
+    if (['overlapping yeah','simple','full first'].includes(mode)) {
+      const {row} = await run(f,mode==='full first'?full:body);
+      assert.equal(row.pending.field,'name');
+      assert.equal(row.fields.safetyConcern,'none');
+      assert.equal(row.audit.at(-1).input,'No.');
+      assert.equal(row.audit.at(-1).decision.rule,'safety_answer_accepted');
+      if (mode!=='full first') {
+        assert.equal(row.audit.at(-1).decision.questionEvidence,'speech_turn');
+        assert.equal(row.audit.at(-1).decision.diagnostics.reason,'exchange_reconciled');
+      }
+      assert.equal((await run(f,body)).duplicate,true);
+      assert.equal((await run(f,full)).duplicate,true);
+      assert.equal(state(f).revision,2);
+      for (const value of [...installation.slice(2),'Yes.']) await f.input(value);
+      assert.equal(state(f).pending.field,'permission');
+      assert.equal((await f.input('No.')).reason,'text_permission_declined');
+    } else if (['positive','hazard','late hazard'].includes(mode)) {
+      assert.equal((await run(f,body)).reason,'safety_stop');
+      assert.equal(state(f).fields.safetyConcern,'reported_hazard');
+    } else {
+      if (mode==='wrong retry') await assert.rejects(run(f,body),pending);
+      else assert.equal((await run(f,body)).reason,'clarification_limit');
+      assert.equal(state(f).fields.safetyConcern,undefined);
+      assert.notEqual(state(f).pending.field,'name');
+    }
+    assert.equal(f.posts.length,0);
+  });
+}
+
+// Exercise the actual retry marker and event collector, including an update
+// that arrives after the short request has started waiting.
+test('349 recover a late safety retry once after a rejected model request',async()=>{
+  const f = await ready(1);
+  const {text:first,retryText:question,at} = state(f).pending;
+  const base = Math.max(Date.now(),at)+10;
+  const speak = async (offset,turn,text)=>{
+    await f.observe({type:'speech-update',role:'assistant',status:'started',turn,timestamp:base+offset});
+    await f.observe({type:'assistant.speechStarted',turn,text,timestamp:base+offset+1});
+    await f.observe({type:'speech-update',role:'assistant',status:'stopped',turn,timestamp:base+offset+300});
+  };
+  const final = (offset,transcript)=>f.observe({type:'transcript',role:'user',transcriptType:'final',
+    transcript,timestamp:base+offset});
+  const history = offset=>f.observe({type:'conversation-update',artifact:{messages:structuredClone(f.rows)},timestamp:base+offset});
+  await speak(0,1,first);
+  await final(270,'Yeah.');
+  await final(600,'No.');
+  f.rows.push({role:'bot',message:first,time:base+50,endTime:base+350},
+    {role:'user',message:'Yeah. No.',time:base+280,endTime:base+590});
+  await history(599);
+  const initial = untimed({call:f.call,messages:f.rows});
+  initial.messages.at(-2).message = 'Got it. A ceiling fan installation.';
+  await assert.rejects(run(f,initial),pending);
+  assert.equal(state(f).fields.safetyConcern,undefined);
+  await speak(800,2,question);
+  f.rows.push({role:'bot',message:question.slice(3),time:base+900,endTime:base+1200},
+    {role:'user',message:'No.',time:base+1500,endTime:base+1650});
+  const full = {call:f.call,messages:f.rows};
+  const short = foldLast(full);
+  const waiting = run(f,short,500);
+  await new Promise(resolve=>setTimeout(resolve,10));
+  await final(1429,'No.');
+  await history(1426);
+  const result = await waiting;
+  assert.equal(result.row.fields.safetyConcern,'none');
+  assert.equal(result.row.pending.field,'name');
+  assert.equal(result.message.messages.at(-1).content,'Yeah. No. No.');
+  assert.equal(result.message.artifact.messages.at(-1).content,'No.');
+  assert.equal((await run(f,full)).duplicate,true);
+  assert.equal(state(f).revision,2);
+  assert.equal(f.posts.length,0);
+});

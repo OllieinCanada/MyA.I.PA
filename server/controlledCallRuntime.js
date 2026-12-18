@@ -735,6 +735,55 @@ function fitsExchange(row, text) {
   return Boolean(patch[target]);
 }
 
+// A retry can be missing from the model request even when its question,
+// playback bounds and answer are all present in the live event stream.
+// Only use the independent retry. Never split the request to infer safety.
+function safetyRetryTurn(row, broker, input) {
+  const pending = row.pending, live = broker?.history, retry = broker?.retry;
+  if (row.turnPolicy !== 2 || pending?.field !== 'safetyConcern' || !pending.id
+    || pending.edit || row.disputedFields?.length || row.fields.safetyConcern
+    || retry?.promptId !== pending.id || retry.operations?.length !== 1
+    || !Number.isSafeInteger(retry.at) || retry.at <= pending.at || broker.hazardKind
+    || !live || live.length < 4 || !fresh(broker.historyAt)) return null;
+  const [first, prior, q, a] = live.slice(-4);
+  // The complete copy can also arrive first, just ahead of the word clock.
+  const sameRequest = live.length === input.length ? sameHistoryPrefix(input,live,input.length)
+    : live.length === input.length + 2 && sameFragment(input,live,prior.content,pending.field);
+  if (!sameRequest || first.role !== 'assistant' || prior.role !== 'user' || q.role !== 'assistant'
+    || !matchesPending(first.content,pending) || !matchesPending(q.content,pending)
+    || ![first.time,first.endTime,prior.time,prior.endTime,q.time,q.endTime,a.time,a.endTime].every(Number.isFinite)
+    || first.time < pending.at || first.time >= first.endTime || prior.time < first.time
+    || prior.time >= prior.endTime || prior.endTime > retry.at || first.endTime >= retry.at
+    || broker.historyAt < q.endTime || broker.historyAt + DETAIL_CLOCK_SKEW_MS < a.time
+    || explicitStop(a.content) || !(SAFETY_NO(a.content) || YES(a.content))) return null;
+
+  // In call 349 "Yeah" arrived during the first question. Only discount
+  // that overlap when both clocks agree and a separate negative followed.
+  const earlier = broker.events.filter(e => e.timestamp >= pending.at && e.timestamp < retry.at)
+    .sort((x,y) => x.timestamp-y.timestamp);
+  const finals = earlier.filter(e => e.type.startsWith('transcript'));
+  const last = finals.at(-1);
+  if (!last || finals.length > 2 || !SAFETY_NO(last.text) || last.timestamp < first.endTime
+    || last.timestamp < prior.time || last.timestamp > prior.endTime + 1200
+    || finals.map(e => e.text).join(' ') !== prior.content
+    || earlier.some(e => ['provider.failed','user-interrupted'].includes(e.type))) return null;
+  if (finals.length === 2) {
+    const bounds = earlier.filter(e => e.type === 'speech-update' && e.role === 'assistant');
+    const [start,stop] = bounds;
+    if (!/^yeah[.!]?$/i.test(finals[0].text) || bounds.length !== 2
+      || start.status !== 'started' || stop.status !== 'stopped' || start.turn !== stop.turn
+      || finals[0].timestamp <= Math.max(first.time,start.timestamp)
+      || finals[0].timestamp >= Math.min(first.endTime,stop.timestamp)
+      || prior.time >= first.endTime || last.timestamp <= stop.timestamp) return null;
+  }
+  const final = broker.events.find(e => e.type.startsWith('transcript') && e.timestamp >= retry.at);
+  if (!final || final.timestamp !== broker.final?.timestamp || final.text !== a.content) return null;
+  const turn = spokenTurn(row,broker,live,retryQuestion(pending),{},DETAIL_CLOCK_SKEW_MS);
+  if (!turn || earlier.some(e => e.turn === turn.turn &&
+    (e.type === 'assistant.speechStarted' || e.type === 'speech-update' && e.role === 'assistant'))) return null;
+  return turn;
+}
+
 // A short model request sometimes arrives alongside a complete timed
 // exchange. Consume only the latter. Require a matching prefix, the exact
 // current question, one stopped playback and one independently final reply.
@@ -1063,6 +1112,8 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       if (joined) break;
       if (reconcile && initial && completedExchange(initial, broker, incoming)) { pending = true; break; }
     }
+    // Retry speech and final timestamps can lead the model's word clock.
+    if (reconcile && initial && safetyRetryTurn(initial,broker,incoming)) { pending = true; break; }
     if (performance.now() >= end) { pending = true; break; }
     await new Promise(resolve => setTimeout(resolve, 30));
   } while (true);
@@ -1104,11 +1155,12 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       if (row.revision !== (initial?.revision || 0)) return {duplicate:true, text:'', row};
       // A complete request can also win the lock before its shorter copy.
       const lastField = row.audit.at(-1)?.decision.stepBefore;
-      if (current?.history && exchangeField(lastField)
+      if (current?.history && (exchangeField(lastField) || lastField === 'safetyConcern')
         && row.operations.includes(hash(words(current.history)))
         && sameFragment(incoming,current.history,current.history.at(-3)?.content,lastField))
         return {duplicate:true, text:'', row};
       // A final or timed history can arrive between polling and taking the lock.
+      const safetyRetry = pending && safetyRetryTurn(row,current,incoming);
       if (fullPermission) {
         broker = current;
         h = fullPermission;
@@ -1130,13 +1182,14 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
         broker = current;
         pending = false;
         h = current.history && hash(words(current.history)) === operation ? current.history : incoming;
-      } else if (pending && completedExchange(row, current, incoming)) {
+      } else if (pending && (safetyRetry || completedExchange(row, current, incoming))) {
         broker = current;
         h = current.history;
         if (row.operations.includes(hash(words(h)))) return {duplicate:true, text:'', row};
         separatedExchange = true;
         pending = false;
-        check.source = 'conversation_update';
+        if (safetyRetry) check.turn = safetyRetry;
+        check.source = safetyRetry ? 'speech_turn' : 'conversation_update';
       }
     }
     if (!reconcile && pending && field === 'callbackNumber' && current?.final && current.final.timestamp === broker?.final?.timestamp) {
