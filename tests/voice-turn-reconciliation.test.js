@@ -538,3 +538,39 @@ test('349 recover a late safety retry once after a rejected model request',async
   assert.equal(state(f).revision,2);
   assert.equal(f.posts.length,0);
 });
+
+// #360 submitted two views of one reply before the retry timer expired.
+// The model appended "Yeah" to the saved city. Only the independent "Yes"
+// following the callback question may be consumed. Exercise both lock orders.
+for (const first of ['folded','complete']) test('360 callback consumes one timed answer / '+first, async()=>{
+  const {f,body}=await foldedCallback('city');
+  body.messages.at(-1).message=body.messages.at(-1).message.replace(/Yes\.$/,'Yeah.');
+  const full={call:f.call,messages:f.rows};
+  const result=await run(f,first==='folded'?body:full);
+  assert.equal(result.row.callbackConfirmed,true);
+  assert.equal(result.row.pending.field,'preferredStartDate');
+  assert.equal(result.row.audit.at(-1).input,'Yes.');
+  assert.equal((await run(f,first==='folded'?full:body)).duplicate,true);
+  assert.equal(state(f).revision,6);
+  assert.equal(f.posts.length,0);
+  for(const answer of [...installation.slice(6),'Yes.']) await f.input(answer);
+  assert.equal(state(f).pending.field,'permission');
+  assert.equal((await f.input('No.')).reason,'text_permission_declined');
+  assert.equal(f.posts.length,0);
+});
+for (const mode of ['No.','Yeah?','Yeah, but not this number.','not folded','wrong city','no start',
+  'large gap','early final','interrupted','objection']) test('360 callback preserves rejection / '+mode,async()=>{
+  const {f,body}=await foldedCallback(mode);
+  const stream=f.stub.rows.get(runtime.eventKey(f.call.id)).data;
+  if (mode==='no start') stream.events.shift();
+  if (mode==='not folded') {
+    body.messages=untimed({messages:f.rows}).messages;
+    body.messages.at(-1).message='Yeah.';
+  } else {
+    body.messages.at(-1).message=body.messages.at(-1).message.replace(/Yes\.$/,
+      ['No.','Yeah?','Yeah, but not this number.'].includes(mode)?mode:'Yeah.');
+  }
+  await assert.rejects(run(f,body),pending);
+  assert.notEqual(state(f).callbackConfirmed,true);
+  assert.equal(f.posts.length,0);
+});
