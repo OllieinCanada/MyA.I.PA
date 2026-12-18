@@ -392,6 +392,7 @@ const {
 const { resolveVapiWebhookSecret } = require("./vapiWebhookAuth");
 const { mapCallStatus, runAssistantRequest, shouldReportCallSetupFailure, withCallSetupFailureHook } = require("./voiceCallReliability");
 const { reserveCall } = require("./trialCallReservation");
+const privateQa = require("./privateQaAllowance");
 const { parseToolResult, notificationEvidence, enrichNotificationEvidence } = require('./callNotificationEvidence');
 const postCallIntakeReport = require('./postCallIntakeReport');
 const { publishTrialSnapshot } = require('./trialSnapshotPublication');
@@ -8904,6 +8905,12 @@ async function getTrialCallUsage(signup, businessId, db = prisma) {
     gte: new Date(lifecycle.startAt),
     ...(lifecycle.endAt ? { lte: new Date(lifecycle.endAt) } : {}),
   };
+  const key = getTrialReservationKey(signup, businessId);
+  if (privateQa.isPrivateAccount(key)) {
+    const [usage] = await privateQa.readUsage(db, key, businessId, startedAt.gte, startedAt.lte || null);
+    const usedSeconds = Number(usage.usedSeconds), callCount = Number(usage.callCount);
+    return { usedSeconds, callCount, averageCallSeconds: callCount ? Math.max(1, Math.round(usedSeconds / callCount)) : 0 };
+  }
   const aggregate = await db.call.aggregate({
     where: {
       businessId: Number(businessId),
@@ -9353,8 +9360,8 @@ async function getTrialUsageDashboard() {
   };
 }
 
-async function reserveTrialCall({ signup, config, callId, guard }) {
-  return reserveCall({ db: prisma, signup, config, callId,
+async function reserveTrialCall({ signup, config, callId, guard, call, authenticated }) {
+  return reserveCall({ db: prisma, signup, config, callId, call, authenticated,
     key: getTrialReservationKey(signup, Number(config.businessId)), callIndexKey: getTrialCallIndexKey(callId),
     getLifecycle: getTrialLifecycle, decide: decideTrialCall,
     guard,
@@ -9403,7 +9410,7 @@ function buildVerifiedTestoneSavedResponse(config) {
   }};
 }
 
-async function handleTrialAssistantRequest(message, guard) {
+async function handleTrialAssistantRequest(message, guard, authenticated = false) {
   if (!TRIAL_USAGE_LIMIT_ENABLED) {
     return { error: "This phone assistant is not available right now. Please try again later." };
   }
@@ -9431,8 +9438,8 @@ async function handleTrialAssistantRequest(message, guard) {
   let decision;
   try {
     decision = guard
-      ? await guard.stage("trialReservation", () => reserveTrialCall({ signup, config, callId, guard }))
-      : await reserveTrialCall({ signup, config, callId });
+      ? await guard.stage("trialReservation", () => reserveTrialCall({ signup, config, callId, guard, call, authenticated }))
+      : await reserveTrialCall({ signup, config, callId, call, authenticated });
   } catch (error) {
     // A commit and an HTTP disconnect/deadline can cross. Reconcile the exact
     // call lease after the bounded transaction settles, never authorize late.
@@ -9444,6 +9451,12 @@ async function handleTrialAssistantRequest(message, guard) {
     throw error;
   }
   console.info("[trial-usage] call route decision", { callId, businessId: config.businessId, action: decision.action, reason: decision.reason || "", lifecycle: lifecycle.state });
+  if (decision.privateQa) {
+    if (decision.action !== "allow-saved") return { error: "Private testing is unavailable right now." };
+    const response = controlledResponse(buildVerifiedTestoneSavedResponse(config) || { assistantId: config.assistantId });
+    response.assistantOverrides = { ...response.assistantOverrides, maxDurationSeconds: decision.allowanceSeconds };
+    return response;
+  }
   if (decision.action === "block") {
     setImmediate(() => {
       evaluateTrialUsageForSignup(signup, config.businessId).catch((error) => {
@@ -14334,7 +14347,7 @@ app.post(
             elapsedMs: guard.elapsedMs(), stages: guard.stages,
             outcome: guard.responseOutcome || "unknown",
           })));
-          return handleTrialAssistantRequest(vapiMessage, guard);
+          return handleTrialAssistantRequest(vapiMessage, guard, req.vapiWebhookAuthenticated === true);
         },
         onFailure: (error, guard) => {
           console.warn("[voice:assistant-failure]", JSON.stringify({ callId, code: error.code || "UNKNOWN", elapsedMs: guard.elapsedMs(), stages: guard.stages,
@@ -19996,6 +20009,8 @@ module.exports = {
     summarizeVapiToolResults,
     summarizeCompositeNotificationHealth,
     handleTrialAssistantRequest,
+    getTrialCallUsage,
+    releaseTrialCallReservation,
     reserveTrialCall,
     readTrialGateConfiguration,
     writeTrialGateConfiguration,
