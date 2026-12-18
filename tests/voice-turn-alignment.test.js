@@ -169,3 +169,64 @@ test('354 separate text permission still requires complete playback after groupe
   assert.notEqual(result.row.audit.at(-1).decision.rule,'fresh_permission');
   assert.equal(f.posts.length,0);
 });
+
+// Call 355 had two final transcripts and two timed caller rows, but only
+// the first speech interval. A partial request arrived before the second final.
+async function splitJob(f, mode='') {
+  const t=Date.now()-16000;
+  const first=mode==='other job'?'I need a repair.':mode==='cancel'?'Cancel.':
+    mode==='objection'?'No texts.':mode==='danger'?'There are sparks.':'No dispatch.';
+  const second=mode==='negated'?"I don't need a ceiling fan installed.":mode==='ambiguous'?'Maybe install a ceiling fan.':'Requested, and I need a ceiling fan installed.';
+  f.rows.push({role:'bot',message:'How can we help you today?',time:t+1348,endTime:t+11398},
+    {role:'user',message:first,time:t+11608,endTime:t+12328});
+  for (const e of [speech('assistant','started',0,t),speech('assistant','stopped',0,t+10416),
+    speech('user','started',0,t+10736),speech('user','stopped',0,t+11615),final(first,t+12500)]) await f.observe(e);
+  await update(f,t+12499);
+  if(mode==='partial') {
+    await assert.rejects(run(f,[f.rows[0],{role:'user',message:'No dispatch. Requested.'}]),
+      {code:'controlled_final_transcript_pending'});
+    assert.equal(state(f),undefined);
+  }
+  f.rows.push({role:'user',message:second,time:t+12678,endTime:t+16358});
+  const input=model(f.rows);
+  if(mode==='changed') f.rows[2].message='Different job.';
+  if(mode==='timing') input[1].time=t;
+  if(mode==='overlap') f.rows[2].time=t+12100;
+  if(mode==='late') f.rows[2].endTime=t+14600;
+  if(mode==='gap') f.rows[2].time=t+14500;
+  if(mode==='no timing') delete f.rows[2].time;
+  if(mode==='prompt') f.rows[0].message='Can we send a text?';
+  if(mode==='interrupted') await f.observe({type:'user-interrupted',timestamp:t+13000});
+  if(mode==='speech') await f.observe(speech('assistant','started',1,t+13000));
+  if(mode==='extra final') await f.observe(final('No.',t+13000));
+  if(mode!=='missing history') await update(f,t+15887);
+  await f.observe(final(second,t+15890));
+  return run(f,input);
+}
+
+for(const mode of ['partial','complete']) test('355 verifies split job / '+mode,async()=>{
+  const f=await ready();
+  const result=await splitJob(f,mode);
+  assert.equal(result.row.pending.field,'safetyConcern');
+  assert.equal(result.row.fields.requestType,'installation');
+  assert.equal(result.row.fields.safetyConcern,undefined);
+  assert.equal(result.row.fields.jobDetails,'No dispatch. Requested, and I need a ceiling fan installed.');
+  assert.doesNotMatch(result.text,/what work|missed part/i);
+  assert.equal((await f.input('No.')).row.fields.safetyConcern,'none');
+  for(const text of installation.slice(2)) await f.input(text);
+  assert.equal((await f.input('Yes.')).row.pending.field,'permission');
+  assert.equal((await f.input('No.')).reason,'text_permission_declined');
+  assert.equal(f.posts.length,0);
+});
+for(const mode of ['other job','ambiguous','negated','cancel','objection','changed','timing','overlap','late','gap',
+  'no timing','prompt','interrupted','speech','extra final','missing history']) test('355 rejects split job / '+mode,async()=>{
+  const f=await ready();
+  await assert.rejects(splitJob(f,mode),{code:'controlled_final_transcript_pending'});
+  assert.equal(state(f),undefined);
+  assert.equal(f.posts.length,0);
+});
+test('355 split job cannot overrule a danger report',async()=>{
+  const f=await ready();
+  assert.equal((await splitJob(f,'danger')).reason,'safety_stop');
+  assert.equal(f.posts.length,0);
+});

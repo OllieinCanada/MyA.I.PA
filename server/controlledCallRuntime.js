@@ -183,6 +183,33 @@ function openingGreeting(broker, reply, starts, stops, parts) {
   return true;
 }
 
+// The second final in call 355 had its own timed conversation row, but
+// no second speech interval. Keep the normal deadline for the first stop.
+// Only an opening job can use the second row as a separate time anchor.
+function timedJobContinuation(broker, incoming, parts, start, stop) {
+  const live = broker.history;
+  if (parts.length !== 2 || incoming.length !== 2 || live?.length !== 3
+    || !fresh(broker.historyAt) || !sameHistoryPrefix(incoming, live, 1)
+    || incoming[1].time != null || incoming[1].endTime != null
+    || incoming[1].content !== parts[0].text + ' ' + parts[1].text) return false;
+  const [, first, last] = live;
+  if (first.time < start || first.time > stop || first.endTime < stop
+    || parts[0].timestamp < stop || parts[0].timestamp > stop + 1200
+    || Math.max(first.endTime, parts[0].timestamp) >= last.time
+    || last.time - first.endTime > 1200 || broker.historyAt < last.time
+    || Math.abs(broker.historyAt - parts[1].timestamp) > 1200) return false;
+  for (const [i, row] of [first, last].entries()) {
+    const part = parts[i];
+    if (row.role !== 'user' || row.content !== part.text || !fresh(row.time) || !fresh(row.endTime)
+      || row.time >= row.endTime || part.timestamp < row.time || Math.abs(part.timestamp - row.endTime) > 1200
+      || explicitStop(row.content) || /\b(?:actually|instead|cancel|stop|correction|never mind)\b/i.test(row.content)) return false;
+  }
+  if (/\b(?:do not|don['’]t|not|no longer|skip|changed my mind)\b/i.test(incoming[1].content)) return false;
+  const job = work(last.content, {});
+  return Boolean(job.jobDetails && job.requestType && job.requestType !== 'message'
+    && !work(first.content, {}).requestType && work(incoming[1].content, {}).requestType === job.requestType);
+}
+
 // A call may deliver one answer as several final events, including a last
 // fragment just after speech stopped. Never infer a missing word or combine
 // across another speaker or interruption. Two turns require explicit proof below.
@@ -230,9 +257,11 @@ function joinedAnswer(broker, incoming, pendingAt = 0, saved, reconcile) {
     || turn.some(e => e.role === 'assistant' || ['assistant.speechStarted','user-interrupted','provider.failed'].includes(e.type))) return null;
   const parts = turn.filter(e => e.type.startsWith('transcript'));
   if (parts.length < 2 || parts.length > 6 || parts.at(-1).timestamp !== broker.final.timestamp
-    || parts.at(-1).text !== broker.final.text || parts.at(-1).timestamp > stops[0].timestamp + 1200
+    || parts.at(-1).text !== broker.final.text
     || parts.some((e,i) => !fresh(e.timestamp) || !e.text.trim() || e.timestamp < starts[0].timestamp
       || i && e.timestamp <= parts[i-1].timestamp)) return null;
+  if (parts.at(-1).timestamp > stops[0].timestamp + 1200
+    && !(reconcile && opening && timedJobContinuation(broker, incoming, parts, starts[0].timestamp, stops[0].timestamp))) return null;
   const join = values => values.join(' ').trim().replace(/\s+/g,' ');
   const content = join(parts.map(e => e.text));
   if (content.length > 1600 || content !== join(answers.map(a => a.content))) return null;
