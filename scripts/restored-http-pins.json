@@ -87,7 +87,7 @@
   "sha256": {
     "scripts/run-composite-recovery-ci.js": "9a3c2069cb268c25d8add52cbf4884d076cca9a7f4e8db55b9d4ee3d60d4c4ae",
     "scripts/composite-recovery-fixture.js": "46085044ab3ef3df77401c0c7f954691206ea52d5d71893a5f7ed1f02cd1d4e7",
-    "server/index.js": "5c30106705813a57afb2d5cf4f470c613e6d0bb0b5e5f3fdd59109b288861454",
+    "server/index.js": "aba53ee42893dac4ee870afd73a3a830821cf22b13d9974a70eb9a178419071f",
     "server/provisioningRequestTrace.js": "4b417465c2ea5898a9b868b95921e0b07f54cd7de593fc72c39d13e7685b3c4a",
     "server/signupFailureDiagnosis.js": "1894fb8efeeccbeb999923d4430944466dd21e23105a358af8e8007b2d1c7f75",
     "server/signupExecutionEvidence.js": "341b1f57e0ee5df59fa83e2c68a8d87cf3894f287e949d3d5e40a8c25a8d1ccc",
