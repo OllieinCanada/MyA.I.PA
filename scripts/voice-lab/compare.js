@@ -128,8 +128,8 @@ async function main(args) {
     console.log(JSON.stringify({source:report.source,count:report.count,externalRequests:0}));
     return;
   }
-  if(args[0]==='export'&&args.length===1){
-    console.log(JSON.stringify({tester,smoke:[refusal,danger],targets:['classic','gpt-live-1.1'].map(target),scenarios:cases.map(voiceScenario)},null,2));
+  if(args[0]==='export'&&args.length<=2){
+    console.log(JSON.stringify({tester,smoke:[refusal,danger],targets:['classic','gpt-live-1.1'].map(arm=>target(arm,args[1])),scenarios:cases.map(voiceScenario)},null,2));
     return;
   }
   if(args[0]!=='shadow'||args.length!==4)throw Error('Use shadow ARM synthetic-messages.json NEW-DIRECTORY');

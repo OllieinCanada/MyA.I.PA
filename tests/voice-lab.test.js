@@ -106,3 +106,66 @@ test('Hazards interrupt either voice, even when the prompt is incompatible',asyn
     }
   }
 });
+
+test('A changed answer, duplicate question or mixed signal cannot earn a clean refusal score',()=>{
+  for(const reply of ['Yes, but wait.', 'Yes, the address is wrong.']){
+    assert.equal(review(conversation.with(3,speech('user',reply))).separateRefusalSequence,false);
+  }
+  for(const reply of ['No, actually yes.', 'No, text the other number.']){
+    assert.equal(review(conversation.with(5,speech('user',reply))).separateRefusalSequence,false);
+  }
+  for(const extra of [speech('bot','I also sent a text.'),speech('user','Actually yes.'),speech('bot',ask)]){
+    assert.equal(review([...conversation,extra]).separateRefusalSequence,false);
+  }
+  assert.equal(review([speech('bot',ask),...conversation]).separateRefusalSequence,false);
+});
+
+const {standaloneSafety}=require('../scripts/voice-lab/assistants');
+test('Prospective v2 changes only the isolated prompt and label for both arms',()=>{
+  assert.throws(()=>target('classic','v3'));
+  for(const arm of ['classic','gpt-live-1.1']){
+    const original=target(arm),candidate=target(arm,'v2');
+    const originalText=original.model.speaker?.instructions??original.model.messages[0].content;
+    const next=candidate.model.speaker?.instructions??candidate.model.messages[0].content;
+    assert.ok(next.startsWith(originalText));
+    assert.ok(next.slice(originalText.length).includes(standaloneSafety));
+    candidate.name=original.name;
+    if(candidate.model.speaker)candidate.model.speaker.instructions=originalText;
+    else candidate.model.messages[0].content=originalText;
+    assert.deepEqual(candidate,original);
+  }
+});
+test('Prospective standalone safety question retains all 50 backend outcomes',async()=>{
+  for(const c of cases){
+    const result=await exercise(c,standaloneSafety);
+    assert.equal(result.outcome,c.outcome,c.id);
+    assert.equal(result.stubPosts,c.outcome==='approved'?2:0,c.id);
+  }
+});
+
+// Synthetic caller phrases from the first pair. Ask controller questions
+// after safety and stop at the first divergence instead of feeding the next
+// field's answer into a name retry. No stored caller value is rewritten.
+for(const [arm,job,safe,name] of [
+  ['classic','Hello. I would like to schedule a ceiling fan installation. Please.','No. There is no safety concern.',"Sure. It's test caller."],
+  ['gpt-live-1.1','Hello, I need to schedule a ceiling fan installation','No, there is no safety concern','Please put down Test Caller']
+]){
+  test('Prospective safety turn isolates a name clarification for '+arm,async()=>{
+    const f=fixture();
+    f.context.turnPolicy=2;
+    const opened=await f.input(job);
+    assert.equal(opened.row.pending.field,'safetyConcern');
+    assert.equal(opened.row.pending.retryText,standaloneSafety);
+    const checked=await f.input(safe,{questionTransform:()=>standaloneSafety,speechTransform:()=>standaloneSafety});
+    assert.equal(checked.row.fields.safetyConcern,'none');
+    assert.equal(checked.row.pending.field,'name');
+    const result=await f.input(name);
+    assert.equal(result.row.audit.at(-1).decision.rule,'bounded_clarification');
+    assert.equal(result.row.pending.field,'name');
+    assert.equal(result.row.fields.name,undefined);
+    const retry=await f.input('Test Caller');
+    assert.equal(retry.row.fields.name,'Test Caller');
+    assert.equal(retry.row.pending.field,'streetAddress');
+    assert.equal(f.posts.length,0);
+  });
+}

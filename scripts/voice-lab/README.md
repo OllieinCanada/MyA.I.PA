@@ -54,3 +54,19 @@ text permission separate. Require evidence from an integrated test route for
 saved values, the audit, the refusal with zero sends, and an independently
 approved positive test with one message per intended recipient. Use repeated
 paired samples before drawing latency or cost conclusions.
+
+## Next isolated variant
+
+Use `npm run --silent lab:voice -- export v2` for the prospective pair.
+Keep v1 as the original comparison. V2 requests one standalone safety
+question on a routine fan installation. It keeps the emergency override
+and changes no runtime validation or evidence. Neither v2 voice has run.
+
+With the short question supplied as a synthetic future utterance, the
+controller reached the intended outcome in all 50 fixtures. In a separate
+probe, both simulated callers' first three replies reached a name retry.
+“Please put down Test Caller” and “Sure. It's test caller.” needed another
+answer. A new, plain “Test Caller” advanced to the street question in each
+case. Keep the name retry visible until tested with real speech. Never
+substitute a new prompt in a past recording or feed a street address into
+a pending name retry.
