@@ -160,6 +160,29 @@ function corroborated(broker, h) {
     || pair.answers.length === 2 && pair.answers.some(r => r.content === broker?.final?.text)));
 }
 const fresh = timestamp => Number.isSafeInteger(timestamp) && Date.now() - timestamp <= 60000 && timestamp <= Date.now() + 5000;
+// The conversation update can separate an initial line check from the
+// request while the model includes both in one answer. Only account for
+// the extra speech interval if the same greeting is independently timed.
+function openingGreeting(broker, reply, starts, stops, parts) {
+  const live = broker.history, greeting = live?.[1], job = live?.[2];
+  // An assistant transcript can be nested entirely inside the caller's
+  // words. It must not be another spoken turn (checked by joinedAnswer).
+  if (live?.length === 4) {
+    const aside = live[3];
+    if (aside.role !== 'assistant' || !(aside.time >= job.time && aside.time < aside.endTime
+      && aside.endTime <= job.endTime)) return false;
+  } else if (live?.length !== 3) return false;
+  if (live[0].role !== 'assistant' || greeting.role !== 'user' || job.role !== 'user'
+    || !/^(?:hello|hi|hey)[.?!]*$/i.test(greeting.content)
+    || !fresh(broker.historyAt) || broker.historyAt < job.time
+    || ![greeting.time,greeting.endTime,job.time,job.endTime].every(Number.isFinite)
+    || greeting.time >= greeting.endTime || greeting.time < starts[0].timestamp || greeting.endTime > stops[0].timestamp
+    || job.time < greeting.time || job.time > parts[0].timestamp || job.time >= job.endTime || job.endTime < starts.at(-1).timestamp
+    || broker.final.timestamp > job.endTime + 1200
+    || job.content !== parts.map(e=>e.text).join(' ') || greeting.content+' '+job.content !== reply) return false;
+  return true;
+}
+
 // A call may deliver one answer as several final events, including a last
 // fragment just after speech stopped. Never infer a missing word or combine
 // across another speaker or interruption. Two turns require explicit proof below.
@@ -173,30 +196,33 @@ function joinedAnswer(broker, incoming, pendingAt = 0, saved, reconcile) {
   const turn = events.slice(boundary + 1);
   const starts = turn.filter(e => e.type === 'speech-update' && e.role === 'user' && e.status === 'started');
   const stops = turn.filter(e => e.type === 'speech-update' && e.role === 'user' && e.status === 'stopped');
-  // A pause can split an initial job description into two consecutive
-  // caller turns. Both finals must exactly reproduce the single request.
-  // Never join a change of intent, a gate answer or a correction this way.
-  // Before the first save there is no pending question. Only the first
-  // caller reply to the greeting can stand in for the initial work prompt.
+  // Account for every turn. Only the opening job can include a separate
+  // greeting without a final. Neither consent nor safety uses this path.
   const opening = !saved && incoming.findIndex(r => r.role === 'user') === incoming.length - 1;
   if (reconcile && (opening || saved?.pending?.field === 'requestType')
-    && starts.length === 2 && stops.length === 2 && answers.length === 1) {
-    // Call 353's final led its stop by 533 ms. Both stops must already
-    // exist, and a final must never predate its own speech start.
-    const maxLeadMs = opening ? 600 : 0;
+    && starts.length >= 2 && starts.length === stops.length && answers.length === 1) {
     const parts = turn.filter(e => e.type.startsWith('transcript'));
-    if (parts.length !== 2 || parts[1].timestamp !== broker.final.timestamp
-      || parts[1].text !== broker.final.text || parts.map(e=>e.text).join(' ') !== answers[0].content
+    const offset = starts.length - parts.length;
+    const reply = answers[0].content;
+    if (!parts.length || parts.length > 2 || parts.at(-1).timestamp !== broker.final.timestamp
+      || parts.at(-1).text !== broker.final.text || starts[0].timestamp <= events[boundary].timestamp
       || turn.some(e => e.role === 'assistant' || ['assistant.speechStarted','user-interrupted','provider.failed'].includes(e.type))
-      || starts[0].timestamp <= events[boundary].timestamp || stops[0].timestamp >= starts[1].timestamp
-      || starts[0].turn === starts[1].turn || parts[0].timestamp >= parts[1].timestamp
-      || parts.some((p,i)=> !p.text.trim() || !Number.isSafeInteger(starts[i].turn) || starts[i].turn !== stops[i].turn
-        || starts[i].timestamp >= stops[i].timestamp || p.timestamp < starts[i].timestamp
-        || p.timestamp < stops[i].timestamp - maxLeadMs
-        || p.timestamp > stops[i].timestamp + 1200 || !fresh(p.timestamp)
-        || explicitStop(p.text) || /\b(?:actually|instead|cancel|stop|correction|never mind)\b/i.test(p.text))) return null;
-    const intent = work(answers[0].content,{}).requestType;
-    if (!intent || work(parts[1].text,{}).requestType !== intent || work(parts[0].text,{}).requestType) return null;
+      || new Set(starts.map(e=>e.turn)).size !== starts.length
+      || starts.some((start,i) => !Number.isSafeInteger(start.turn) || start.turn < 0 || start.turn !== stops[i].turn
+        || start.timestamp >= stops[i].timestamp || i && stops[i-1].timestamp >= start.timestamp)) return null;
+    if (offset === 0) {
+      if (parts.map(e=>e.text).join(' ') !== reply) return null;
+    } else if (!opening || offset !== 1 || !openingGreeting(broker,reply,starts,stops,parts)) return null;
+    // Call 353's final led its stop by 533 ms. Both stops must exist.
+    for (const [index,p] of parts.entries()) {
+      const i = index + offset;
+      if (!p.text.trim() || !fresh(p.timestamp) || p.timestamp < starts[i].timestamp
+        || p.timestamp < stops[i].timestamp - (opening ? 600 : 0) || p.timestamp > stops[i].timestamp + 1200
+        || index && parts[index-1].timestamp >= p.timestamp
+        || explicitStop(p.text) || /\b(?:actually|instead|cancel|stop|correction|never mind)\b/i.test(p.text)) return null;
+    }
+    const intent = work(reply,{}).requestType;
+    if (!intent || work(parts.at(-1).text,{}).requestType !== intent || parts.slice(0,-1).some(p=>work(p.text,{}).requestType)) return null;
     return incoming;
   }
   if (starts.length !== 1 || stops.length !== 1 || !Number.isSafeInteger(starts[0].turn)
@@ -609,9 +635,12 @@ function questionEvidence(current, row, h, expected, finalAt, check) {
     || !fresh(finalAt) || current.final?.timestamp !== finalAt || current.final.text !== h.at(-1).content
     || !fresh(current.historyAt) || !Number.isSafeInteger(row.pending.at)) return reject('history_mismatch');
   const observed = current.history;
-  if (!observed || observed.length !== h.length || observed.at(-2)?.role !== 'assistant'
+  if (!observed || observed.at(-2)?.role !== 'assistant'
     || observed.at(-1)?.role !== 'user' || observed.at(-1).content !== current.final.text
-    || !h.slice(0,-2).every((r,i) => r.role === observed[i].role && r.content === observed[i].content)) return reject('history_mismatch');
+    || !(row.turnPolicy === 2 && ORDINARY_FIELDS.has(row.pending.field)
+      ? samePriorTurns(h.slice(0,-2),observed.slice(0,-2))
+      : observed.length === h.length && h.slice(0,-2).every((r,i) => r.role === observed[i].role && r.content === observed[i].content)))
+    return reject('history_mismatch');
   const q = observed.at(-2), a = observed.at(-1);
   if (![q.time,q.endTime,a.time,a.endTime].every(Number.isFinite)
     || q.time < attemptStart(row, current) || q.time >= q.endTime || q.endTime > a.time || a.time >= a.endTime
@@ -712,13 +741,64 @@ function sameHistoryPrefix(input, observed, count) {
     && (r.endTime == null || r.endTime === observed[i].endTime));
 }
 
+// Compare only the completed prefix. Vapi coalesces adjacent rows by
+// speaker in model requests. Never fold the active question or answer,
+// change a word, cross speakers, or discard timestamps supplied by the model.
+function samePriorTurns(input, observed) {
+  if (input.length === observed.length && sameHistoryPrefix(input,observed,input.length)) return true;
+  if (input.some(r=>r.time != null || r.endTime != null)) return false;
+  function groups(rows) {
+    const result = [];
+    for (const {role,content} of rows) {
+      if (!content.trim()) return null;
+      const last = result.at(-1);
+      if (last?.role === role) last.content += ' '+content;
+      else result.push({role,content});
+    }
+    return result;
+  }
+  const left = groups(input), right = groups(observed);
+  return Boolean(left && right && left.length === right.length && sameHistoryPrefix(left,right,left.length));
+}
+
+// A conversational acknowledgement before a full prompt is not a second
+// question. Require exact planned speech and a single independent caller
+// turn after playback. Never use this proof for consent, prices or callback.
+function acknowledgedPrompt(row, broker, input) {
+  const pending = row.pending, live = broker?.history;
+  const safety = pending.field === 'safetyConcern';
+  if (row.turnPolicy !== 2 || !live || live.length < 2 || !fresh(broker.historyAt) || !broker.final
+    || pending.edit || pending.nameCandidate || row.disputedFields?.length || broker.hazardKind
+    || !samePriorTurns(input.slice(0,-2),live.slice(0,-2))) return null;
+  const [q,a] = live.slice(-2), [model,reply] = input.slice(-2);
+  if (q.role !== 'assistant' || a.role !== 'user' || model?.role !== 'assistant'
+    || (safety ? !SAFETY_NO(a.content) : !ORDINARY_FIELDS.has(pending.field) || !fitsExchange(row,a.content))
+    || ![q.time,q.endTime,a.time,a.endTime].every(Number.isFinite)
+    || (live.at(-3)?.endTime ?? 0) > q.time || broker.historyAt < q.endTime
+    || !sameHistoryPrefix([model,reply],[q,a],2)) return null;
+  const since = attemptStart(row,broker);
+  const events = broker.events.filter(e=>e.timestamp >= since);
+  if (events.filter(e=>e.type === 'speech-update' && e.role === 'user').length !== 2
+    || events.some(e=>e.type==='assistant.speechStarted' && !['unknown','model'].includes(e.source))
+    || otherReplies(broker,v=>v===a.content,since).length) return null;
+  // Compare the full suffix, including all qualifiers, after removing
+  // standalone courtesy sentences only. Preserve the original audit text.
+  const plain = q.content.replace(/^(?:(?:okay|ok|thanks|thank you|all right)[.!]\s+){1,4}/i,'');
+  if (plain === q.content || !sameSpokenQuestion(plain,pending.text)) return null;
+  // Only the transcript clock may lead the saved prompt (66 ms in call
+  // 354). Both speech pairs are mandatory, with zero early-final allowance
+  // relative to the actual caller stop.
+  return spokenTurn(row,broker,live,pending.text,{},{transcriptLead:100});
+}
+
 function timedClippedTurn(row, broker, input, expected) {
   const live = broker.history;
   const detail = row.turnPolicy === 2 && fitsPendingDetail(row,input.at(-1).content.trim());
-  if (!(row.pending.field === 'safetyConcern' || detail) || live?.length !== input.length
+  if (!(row.pending.field === 'safetyConcern' || detail) || !live
     || !fresh(broker.historyAt) || broker.historyAt < attemptStart(row, broker)
     || !input.slice(-2).every(r => r.time == null && r.endTime == null)
-    || !sameHistoryPrefix(input, live, input.length-2)
+    || !(detail ? samePriorTurns(input.slice(0,-2),live.slice(0,-2))
+      : live.length === input.length && sameHistoryPrefix(input, live, input.length-2))
     || live.at(-2)?.role !== 'assistant' || !sameSpokenQuestion(live.at(-2).content, expected)
     || live.at(-1)?.role !== 'user' || live.at(-1).content !== input.at(-1).content
     || !(broker.historyAt >= live.at(-1).time)) return null;
@@ -796,7 +876,7 @@ function safetyRetryTurn(row, broker, input) {
   }
   const final = broker.events.find(e => e.type.startsWith('transcript') && e.timestamp >= retry.at);
   if (!final || final.timestamp !== broker.final?.timestamp || final.text !== a.content) return null;
-  const turn = spokenTurn(row,broker,live,retryQuestion(pending),{},DETAIL_CLOCK_SKEW_MS);
+  const turn = spokenTurn(row,broker,live,retryQuestion(pending),{},{skew:DETAIL_CLOCK_SKEW_MS});
   if (!turn || earlier.some(e => e.turn === turn.turn &&
     (e.type === 'assistant.speechStarted' || e.type === 'speech-update' && e.role === 'assistant'))) return null;
   return turn;
@@ -825,7 +905,7 @@ function completedExchange(row, broker, input) {
   // question omitted. Require both independent finals, one per window.
   const retry = broker.retry?.promptId === pending.id;
   let previous = row.audit.at(-1)?.input;
-  if (retry && live.length === input.length + 2) {
+  if (retry && foldedReply(input,live,pending.field)) {
     const earlier = broker.events.filter(e => e.type.startsWith('transcript')
       && e.timestamp >= pending.at && e.timestamp < since);
     // The reply before a repeated question belongs to the previous
@@ -849,7 +929,7 @@ function completedExchange(row, broker, input) {
   // allow a small gap on a folded callback. The final must still arrive
   // after the word starts and after the entire question has played.
   const stopGap = callback && live.length === input.length + 2 ? 50 : 0;
-  if (spokenTurn(row,broker,live,q.content,{},skew,stopGap)) return true;
+  if (spokenTurn(row,broker,live,q.content,{},{skew,stopGap})) return true;
   return Boolean(singleSpeechWithStop(events,q,a));
 }
 
@@ -864,15 +944,22 @@ function singleSpeechWithStop(events,q,a) {
     ? {turn:speech[0].turn, speechAt:speech[0].timestamp, stopAt:bounds[0].timestamp} : null;
 }
 
+function foldedReply(input,live,field) {
+  if (!ORDINARY_FIELDS.has(field)) return live.length === input.length + 2;
+  return samePriorTurns(input.slice(0,-1),live.slice(0,-3));
+}
+
 function sameFragment(input,live,previous,field) {
   if (live.length < 3 || !input.length) return false;
   const [prior,q,a] = live.slice(-3), part = input.at(-1);
   if (prior?.role !== 'user' || q.role !== 'assistant' || a.role !== 'user'
     || part.time != null || part.endTime != null) return false;
-  const merged = live.length === input.length + 2;
+  const merged = foldedReply(input,live,field);
   const prefix = prior.content.replace(/[.!?]+$/, '');
-  if ((!merged && live.length !== input.length) || !sameHistoryPrefix(input,live,input.length-1)
-    || (merged && (previous !== prior.content || !part.content.startsWith(prefix)))) return false;
+  const aligned = ORDINARY_FIELDS.has(field)
+    ? merged || samePriorTurns(input.slice(0,-1),live.slice(0,-1))
+    : (merged || live.length === input.length) && sameHistoryPrefix(input,live,input.length-1);
+  if (!aligned || (merged && (previous !== prior.content || !part.content.startsWith(prefix)))) return false;
   const tail = merged ? part.content.slice(prefix.length) : part.content;
   if (merged && !/^[.!?]?\s+/.test(tail)) return false;
   const fragment = merged ? tail.replace(/^[.!?]?\s+/, '') : tail;
@@ -912,7 +999,7 @@ function separateCallback(row, broker, input) {
 // Match one uninterrupted assistant turn to one subsequent caller answer.
 // Vapi's speech and transcript clocks can differ. Never pair turns by proximity
 // alone, or treat the model's planned prompt as evidence of playback.
-function spokenTurn(row, broker, h, expected, check = {}, skew = 0, stopGap = 0) {
+function spokenTurn(row, broker, h, expected, check = {}, {skew=0, stopGap=0, transcriptLead=0} = {}) {
   const miss = code => { check.turnFailure = code; return null; };
   const since = attemptStart(row, broker), finalAt = broker.final?.timestamp;
   if (!Number.isSafeInteger(since) || !Array.isArray(broker.events) || !freshSingleAnswer(broker, row, h, finalAt)) return null;
@@ -934,16 +1021,16 @@ function spokenTurn(row, broker, h, expected, check = {}, skew = 0, stopGap = 0)
   const timed = [q.time,q.endTime,a.time,a.endTime].every(Number.isFinite);
   if (timed) {
     // Both intervals must describe the same playback, before the answer.
-    if (q.time < since || q.time >= q.endTime || q.endTime > a.time || a.time >= a.endTime
+    if (q.time < since - transcriptLead || q.time >= q.endTime || q.endTime > a.time || a.time >= a.endTime
       || q.time >= stop.timestamp || q.endTime <= start.timestamp || stop.timestamp > a.time
-      || finalAt + skew < a.time || finalAt < q.endTime || finalAt > a.endTime + 1200) return miss('permission_turn_timing');
+      || finalAt + Math.max(skew,transcriptLead) < a.time || finalAt < q.endTime || finalAt > a.endTime + 1200) return miss('permission_turn_timing');
   } else if ([q.time,q.endTime,a.time,a.endTime].some(t => t != null)) return miss('permission_turn_timing');
   if (!timed || caller.length) {
     const [begin, end] = caller;
     if (caller.length !== 2 || begin.status !== 'started' || end.status !== 'stopped'
       || !Number.isSafeInteger(begin.turn) || begin.turn < 0 || begin.turn !== end.turn
       || begin.timestamp <= stop.timestamp || begin.timestamp >= end.timestamp || end.timestamp > finalAt + skew
-      || (timed && (begin.timestamp < q.endTime || end.timestamp + Math.max(skew, stopGap) < a.time || begin.timestamp > a.endTime))) return miss('permission_caller_bounds');
+      || (timed && (begin.timestamp < q.endTime || end.timestamp + Math.max(skew, stopGap, transcriptLead) < a.time || begin.timestamp > a.endTime))) return miss('permission_caller_bounds');
   }
   // A later update can carry a correction or refusal missing from the request.
   if (broker.historyAt >= start.timestamp && broker.history?.length) {
@@ -953,7 +1040,7 @@ function spokenTurn(row, broker, h, expected, check = {}, skew = 0, stopGap = 0)
     if (question < 0 || (!sameSpokenQuestion(observed, expected) && !sameSpokenQuestion(observed, q.content))
       || history.length > question + 2 || history.slice(question + 1).some(r => r.role !== 'user' || r.content !== a.content)
       || history.slice(0,question).some(r => r.endTime >= start.timestamp)
-      || (history[question].time != null && (history[question].time < since || history[question].time >= stop.timestamp))
+      || (history[question].time != null && (history[question].time < since - transcriptLead || history[question].time >= stop.timestamp))
       || (history[question+1]?.time != null && history[question+1].time < stop.timestamp)) return miss('permission_turn_history');
   }
   return {turn:start.turn, speechAt:last.timestamp, stopAt:stop.timestamp, finalAt};
@@ -1025,7 +1112,7 @@ function recordedReadback(row, broker, incoming) {
     || /\b(?:text|send|permission)\b/i.test(transcription)
     || /\?[^\s]/.test(q.content.replace(/\s+/g,''))) return null;
   const count = live.length-answers.length-1;
-  if (incoming.length !== count+2 || !sameHistoryPrefix(incoming,live,count)
+  if (!samePriorTurns(incoming.slice(0,-2),live.slice(0,count))
     || model.question.time != null && model.question.time !== q.time
     || model.question.endTime != null && model.question.endTime !== q.endTime
     || model.answers[0].time != null && model.answers[0].time !== a.time
@@ -1038,7 +1125,7 @@ function recordedReadback(row, broker, incoming) {
   const single = [...live.slice(0,count+1),a];
   // Vapi can omit the speech source. In either case require the exact
   // planned words, one provider turn, matching start/stop and timed history.
-  let turn = spokenTurn(row, {...broker,history:single}, single, row.pending.text,{},detailSkewMs(row));
+  let turn = spokenTurn(row, {...broker,history:single}, single, row.pending.text,{},{skew:detailSkewMs(row)});
   // A spelling alone can only prompt a new question. With no start marker,
   // require both transcripts to match the full recap without any ASR repair.
   if (!turn && citySpelling && sameSpokenQuestion(q.content,row.pending.text)
@@ -1396,7 +1483,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
           checking ? 'connection_check' : pending ? 'final_pending' : 'joined_answer_unproven', incoming, body.timestamp ?? null);
         const rejection = rejectedTurns.get(error).rejection;
         rejection.recoveryKind = checking ? 'connection_check' : 'repeat_answer';
-        rejection.recoveryText = checking ? HEARING + (row.pending?.text || Q.requestType)
+        rejection.recoveryText = checking ? HEARING + (row.pending?.text || (reconcile ? 'Go ahead.' : Q.requestType))
           : REPEAT + (row.pending ? retryQuestion(row.pending) : Q.requestType);
         return failedAttempt(error);
       }
@@ -1410,7 +1497,12 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
         : !joined && !pendingName && clippedPrompt(h, row, evidenceBroker);
       check.source = 'mismatch';
       check.reason = 'question_mismatch';
-      if (expected && !stopReason) {
+      const acknowledged = !joined && !stopReason && acknowledgedPrompt(row,current,incoming);
+      if (acknowledged) {
+        evidence = check.source = 'speech_turn';
+        check.turn = acknowledged;
+        check.reason = 'question_matched';
+      } else if (expected && !stopReason) {
         const turn = spokenTurn(row, current, h, expected) || timedClippedTurn(row, current, h, expected);
         if (turn) {
           evidence = 'speech_turn';
