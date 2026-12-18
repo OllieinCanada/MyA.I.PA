@@ -1133,7 +1133,13 @@ function recordedReadback(row, broker, incoming) {
     || broker.events.some(e=>e.objectionAt >= since && !(citySpelling && e.objectionAt === a.time))) return null;
   const transcription = spokenQuestionKey(q.content);
   const modelText = spokenQuestionKey(model.question.content);
-  const recapMatches = row.pending.spellingFor ? sameSpokenQuestion(q.content,row.pending.text)
+  // #356 transcribed the introductory "Thanks" as "Banks". Only the
+  // transcript may differ here. The speech check below still needs the
+  // exact full question, same turn, stop and a fresh answer. Never apply
+  // this to a permission prompt or normalize the caller's actual words.
+  const recapMatches = row.pending.spellingFor
+    ? sameSpokenQuestion(q.content,row.pending.text)
+      || sameSpokenQuestion(q.content.replace(/^banks\b/i,'Thanks'),row.pending.text)
     : transcription?.startsWith('for ') && transcription.endsWith(' is that correct');
   if (!recapMatches
     || !modelText || !(transcription + ' ').startsWith(modelText + ' ')
