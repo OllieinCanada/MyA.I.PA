@@ -643,6 +643,11 @@ function clippedPrompt(h, row, broker) {
   const {field, text} = row.pending;
   const {question, answers} = answerPair(h);
   if (!question || answers.length !== 1 || question.content.includes('?')) return null;
+  // A rejected shared proof must not fall through to a speech-only match
+  // against a different conversation prefix.
+  if (row.turnPolicy === 2 && broker?.historyAt >= attemptStart(row,broker)
+    && broker.history?.at(-2)?.role === 'assistant'
+    && !samePriorTurns(h.slice(0,-2),broker.history.slice(0,-2))) return null;
   const answer = answers[0].content.trim();
   if (field === 'safetyConcern') {
     if (!SAFETY_NO(answer) && !YES(answer)) return null;
@@ -1110,6 +1115,83 @@ function permissionProof(row, broker, h, check = {}) {
     (row.confirmedDetails !== hash(row.fields) || !row.callbackConfirmed)) return false;
   return affirmativeProof(row, broker, h, check);
 }
+// A request can contain a proper fragment of the spoken question. Permit
+// one contiguous omission, including a cut inside the last word. Never
+// accept a substitution, reorder tokens, or infer what the caller said.
+function questionFragment(part, full) {
+  if (!part || !full || part === full || !part.includes(' ')) return false;
+  if (full.startsWith(part)) return true;
+  const tokens = part.split(' '), expected = full.split(' ');
+  if (tokens.length >= expected.length) return false;
+  let i = 0;
+  while (tokens[i] === expected[i]) i++;
+  return tokens.slice(i).every((word,j) => word === expected[expected.length - tokens.length + i + j]);
+}
+
+// Two transcript views can share the same cut word (#358). The independent
+// timed copy must continue with *every* remaining word of the prompt. This
+// exception never repairs a price, a customer detail, or a permission.
+function continuedFragment(part, observed, planned) {
+  if (!part || !observed || !planned || !planned.startsWith(part)
+    || !observed.startsWith(part + ' ') || !/ [a-z]{4,}$/.test(part)) return false;
+  const tail = planned.slice(part.length);
+  return /^[a-z]{1,3} /.test(tail) && observed.slice(part.length) === tail.slice(tail.indexOf(' '));
+}
+
+// One entry point for reconciling single answers at every pending step.
+// The controller still owns interpretation and saving. SMS keeps its own
+// proof, including a second check immediately before dispatch.
+function verifiedExchange(row, broker, input) {
+  const pending = row.pending, live = broker?.history;
+  if (row.turnPolicy !== 2 || !pending?.id || !live || !fresh(broker.historyAt)
+    || broker.hazardKind || explicitStop(input.at(-1).content)) return null;
+  const {field} = pending;
+  if (field === 'permission') {
+    const history = fullPermissionExchange(row,broker,input);
+    return history ? {history} : null;
+  }
+  if (field === 'recap') {
+    const verified = recordedReadback(row,broker,input);
+    if (verified) return verified;
+  }
+  const model = input.at(-2), reply = input.at(-1);
+  const q = live.at(-2), a = live.at(-1);
+  if (model?.role !== 'assistant' || q?.role !== 'assistant' || a.role !== 'user'
+    || pending.edit || pending.nameCandidate || pending.spellCity || row.disputedFields?.length
+    || !freshSingleAnswer(broker,row,live,broker.final?.timestamp)
+    || !samePriorTurns(input.slice(0,-2),live.slice(0,-2))
+    || reply.content !== a.content || !sameHistoryPrefix([reply],[a],1)) return null;
+
+  const since = attemptStart(row,broker);
+  if (![q.time,q.endTime,a.time,a.endTime].every(Number.isFinite)
+    || q.time < since || broker.historyAt < q.endTime || broker.historyAt + detailSkewMs(row) < a.time
+    || model.time != null && model.time !== q.time
+    || model.endTime != null && !(model.endTime > q.time && model.endTime <= q.endTime)
+    || broker.events.some(e => e.timestamp >= since && e.type === 'assistant.speechStarted'
+      && !['model','unknown'].includes(e.source))) return null;
+  const part = spokenQuestionKey(model.content), observed = spokenQuestionKey(q.content);
+  const planned = spokenQuestionKey(pending.text);
+  if (!questionFragment(part,planned)
+    || observed !== planned && !(field === 'safetyConcern' && continuedFragment(part,observed,planned))) return null;
+
+  // Only one explicit answer to this question can move the call forward.
+  // Reject earlier or contradictory responses even if a later update hid them.
+  const text = a.content.trim();
+  if (field === 'safetyConcern') {
+    if (row.fields.safetyConcern || !(SAFETY_NO(text) || YES(text))) return null;
+  } else if (field === 'recap') {
+    if (!row.callbackConfirmed || !YES(text)
+      || pending.spellingFor && pending.spellingFor !== hash(row.fields)) return null;
+  } else if (['pricingApproval','handoffChoice','recoveryChoice'].includes(field)) {
+    if (!YES(text) && !NO(text)) return null;
+  } else if (!exchangeField(field) || !fitsExchange(row,text)) return null;
+  if (!broker.events.some(e=>e.type.startsWith('transcript') && e.timestamp === broker.final.timestamp && e.text === a.content)
+    || otherReplies(broker,value=>value===a.content,since).length
+    || broker.events.some(e=>e.objectionAt >= since && (YES(text) || e.objectionAt !== a.time))) return null;
+  const turn = spokenTurn(row,broker,live,pending.text,{}, {skew:detailSkewMs(row)});
+  return turn ? {history:live,turn} : null;
+}
+
 // The recap contains names and addresses. The provider's parallel
 // transcript can spell them differently from the exact spoken line.
 // Only reconcile an answer to the details readback, never a text approval.
@@ -1268,7 +1350,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     if (reconcile && initial?.operations.includes(hash(words(incoming)))) break;
     if (checking || incomingHazard || broker?.hazardKind) break;
     const since = reconcile && initial ? attemptStart(initial, broker) : 0;
-    if (reconcile && initial && recordedReadback(initial,broker,incoming)) { pending = true; break; }
+    if (reconcile && initial && verifiedExchange(initial,broker,incoming)) { pending = true; break; }
     if (!reconcile || broker?.final?.timestamp >= Math.max(since, latest.time ?? 0)) {
       restored = omittedQuestion(broker, incoming);
       if (restored) break;
@@ -1307,9 +1389,9 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       throw fail('controlled_event_scope_changed');
     evidenceBroker = current;
     // Reprove under the call lock even if the poll observed a good answer.
-    const readback = !checking && !incomingHazard && recordedReadback(row,current,incoming);
-    const fullPermission = fullPermissionExchange(row,current,incoming);
-    if (reconcile && field === 'permission' && !fullPermission && !checking && !incomingHazard && !current?.hazardKind
+    const exchange = reconcile && !checking && !incomingHazard && verifiedExchange(row,current,incoming);
+    const readback = field === 'recap' && exchange;
+    if (reconcile && field === 'permission' && !exchange && !checking && !incomingHazard && !current?.hazardKind
       && !permissionRefused(row,current) && YES(latest.content)
       && !matchesPending(answerPair(incoming).question?.content,row.pending)
       && row.revision === initial?.revision && performance.now() < end) return {waitForPrompt:row.pending.id};
@@ -1327,19 +1409,12 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
         return {duplicate:true, text:'', row};
       // A final or timed history can arrive between polling and taking the lock.
       const safetyRetry = pending && safetyRetryTurn(row,current,incoming);
-      if (fullPermission) {
+      if (exchange) {
         broker = current;
-        h = fullPermission;
-        if (row.operations.includes(hash(words(h)))) return {duplicate:true,text:'',row};
-        separatedExchange = true;
-        pending = false;
-        check.source = 'conversation_update';
-      } else if (readback) {
-        broker = current;
-        h = readback.history;
+        h = exchange.history;
         if (row.operations.includes(hash(words(h)))) return {duplicate:true, text:'', row};
-        check.turn = readback.turn;
-        check.source = 'speech_turn';
+        check.turn = exchange.turn;
+        check.source = exchange.turn ? 'speech_turn' : 'conversation_update';
         separatedExchange = true;
         pending = false;
       } else if (!joined && !restored && current?.final && fresh(current.final.timestamp)
@@ -1435,7 +1510,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     }
     let stopReason = explicitStop(text);
     // A reported danger preempts a retry even for split replies.
-    const matches = Boolean(readback) || row.pending && matchesPending(question?.content, row.pending);
+    const matches = Boolean(exchange) || row.pending && matchesPending(question?.content, row.pending);
     const openedAt = row.pending?.at ?? Date.now() - 60000;
     // Also honor events stored before the hazard marker was introduced.
     const hazard = incomingHazard || current?.hazardKind || current?.events
