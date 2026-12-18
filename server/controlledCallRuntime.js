@@ -955,7 +955,8 @@ function completedExchange(row, broker, input) {
     previous = prior.content;
   }
   if (callback && broker.events.some(e => e.objectionAt >= pending.at)) return false;
-  if (!sameFragment(input,live,previous,pending.field)) return false;
+  const exact = sameFragment(input,live,previous,pending.field);
+  if (!exact && !(callback && sameFragment(input,live,previous,pending.field,true))) return false;
   const events = broker.events.filter(e => e.timestamp >= since);
   if (events.some(e => ['user-interrupted','provider.failed'].includes(e.type))
     || events.filter(e => e.type.startsWith('transcript')).length !== 1) return false;
@@ -964,7 +965,7 @@ function completedExchange(row, broker, input) {
   // after the word starts and after the entire question has played.
   const stopGap = callback && live.length === input.length + 2 ? 50 : 0;
   if (spokenTurn(row,broker,live,q.content,{},{skew,stopGap})) return true;
-  return Boolean(singleSpeechWithStop(events,q,a));
+  return exact && Boolean(singleSpeechWithStop(events,q,a));
 }
 
 // An exact timed question can have speech and a stop but no separate start marker.
@@ -983,7 +984,7 @@ function foldedReply(input,live,field) {
   return samePriorTurns(input.slice(0,-1),live.slice(0,-3));
 }
 
-function sameFragment(input,live,previous,field) {
+function sameFragment(input,live,previous,field,allowCallbackVariant=false) {
   if (live.length < 3 || !input.length) return false;
   const [prior,q,a] = live.slice(-3), part = input.at(-1);
   if (prior?.role !== 'user' || q.role !== 'assistant' || a.role !== 'user'
@@ -997,6 +998,11 @@ function sameFragment(input,live,previous,field) {
   const tail = merged ? part.content.slice(prefix.length) : part.content;
   if (merged && !/^[.!?]?\s+/.test(tail)) return false;
   const fragment = merged ? tail.replace(/^[.!?]?\s+/, '') : tail;
+  // #360 folded "Yeah." into the saved city while the independently timed
+  // callback transcript said "Yes." Only reconcile bare assent after a
+  // matching prior reply. The timed exchange remains the sole answer.
+  if (allowCallbackVariant && merged && field === 'callbackNumber'
+    && [fragment,a.content].every(value=>/^(?:yes|yeah)[.!]?$/i.test(value) && YES(value))) return true;
   // Never interpret a short prefix of a note or a yes/no answer as complete.
   if (!DETAIL_FIELDS.has(field) && field !== 'callbackNumber') return fragment === a.content;
   return Boolean(fragment && (a.content === fragment || a.content.startsWith(fragment + ' '))
@@ -1405,7 +1411,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       const lastField = row.audit.at(-1)?.decision.stepBefore;
       if (current?.history && (exchangeField(lastField) || lastField === 'safetyConcern')
         && row.operations.includes(hash(words(current.history)))
-        && sameFragment(incoming,current.history,current.history.at(-3)?.content,lastField))
+        && sameFragment(incoming,current.history,current.history.at(-3)?.content,lastField,true))
         return {duplicate:true, text:'', row};
       // A final or timed history can arrive between polling and taking the lock.
       const safetyRetry = pending && safetyRetryTurn(row,current,incoming);
