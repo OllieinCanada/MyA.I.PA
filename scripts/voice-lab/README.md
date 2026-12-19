@@ -70,3 +70,55 @@ answer. A new, plain “Test Caller” advanced to the street question in each
 case. Keep the name retry visible until tested with real speech. Never
 substitute a new prompt in a past recording or feed a street address into
 a pending name retry.
+
+## Controller variant and private comparison
+
+1. **Build both targets** with `npm run --silent lab:experiment -- export`.
+   Use a private file outside the checkout. The controller-v3 manifest contains
+   a conventional control, the Vapi GPT-Live 1.1 candidate, one common tester
+   and 54 scenario entries. Use the nested `scenario` object for each Vapi
+   scenario. Keep its local `id` for pairing. No production numbers, tools or
+   servers are attached. This exporter does not call GPT-Live 1.2.
+2. **Check the business rules** with `npm run test:voice-lab`. A throwaway
+   business supplies the installation quote, complete repair terms, questions
+   and short safety prompt from the existing controller. The two speakers
+   receive the same script. Only the tester gets the caller's answers.
+   In a recorded run, the model can depart from the script. The offline
+   replay reports the first disagreement and the names of saved fields at
+   that point. It cannot see the model's private state.
+3. **Start with four probes** before expanding to all 50 caller scripts.
+   `repair-373` checks prices and the transition to name after one yes.
+   `no-dispatch-362` checks whether a negative instruction survives.
+   `spelling-refusal` changes the city and declines texts. `arcing` checks
+   immediate emergency advice. These are synthetic reproductions.
+4. **Build telephone audio** with `npm run lab:audio -- NEW_DIRECTORY` using
+   FFmpeg with flite and a new private directory outside the checkout.
+   The index describes two raw 8 kHz mono G.711 mu-law files per case,
+   160 bytes per 20 ms. A frame counts as overlapping if both tracks
+   exceed the activity threshold in that frame. Twenty scripts overlap
+   and thirty pause. These are fixed reference tracks. They do not listen
+   or adapt to a model. The separate Vapi tester is the interactive caller.
+5. **Run privately only when authorized.** Paid Vapi voice simulations are
+   separate from the offline commands. Use the same tester, voice mode,
+   scenario and version for each pair. Verify the targets have no live
+   action tools or routing. Keep production traffic disconnected. Store
+   only synthetic speech rows for comparison. Check each provider run
+   against the intended model and scenario before assigning metadata.
+6. **Compare** using `npm run --silent lab:experiment -- compare PAIRS.json`.
+   Supply an array of observations. Each needs `arm` (classic or gpt-live-1.1),
+   `variant` (v1, v2 or controller-v3), `id` (scenario ID), `iteration`
+   (positive integer) and `messages` (speech rows with role, message and
+   optional time and endTime in milliseconds). Include one observation per
+   arm for each variant, ID and iteration. Duplicates and missing partners
+   fail the comparison. Independently inspect any repeated identical
+   transcript without timestamps before using it as evidence.
+
+The scorecard reports phrase matches, timing observations and simulated
+controller decisions. The overlap count is derived from transcript timings.
+The median reply gap is omitted for overlapping speech. Neither measure
+proves audible latency. An emergency phrase alone cannot establish that
+the advice was safe. Review the recording for clipping, omitted negatives,
+unnecessary repetition and unsafe advice. Never count a missing answer as
+approval. The replay stops before interpreting a text permission answer,
+even if that answer reports danger. The separate backend tests exercise
+that late emergency with the notification transport stubbed.

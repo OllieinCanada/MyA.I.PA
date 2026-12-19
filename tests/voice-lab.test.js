@@ -169,3 +169,118 @@ for(const [arm,job,safe,name] of [
     assert.equal(f.posts.length,0);
   });
 }
+
+const {manifest,measure,report}=require('../scripts/voice-lab/experiment');
+const {dialogue,render}=require('../scripts/voice-lab/audio');
+
+test('Controller variant uses shared real prompts and keeps expected answers out of both targets',async()=>{
+  const {targets,scenarios,version,tester}=await manifest();
+  assert.equal(version,'controller-v3');
+  assert.equal(new Set(scenarios.map(s=>s.id)).size,54);
+  const [control,live]=targets;
+  const script=live.model.speaker.instructions;
+  assert.equal(script,control.model.messages[0].content);
+  assert.equal(control.firstMessage,live.firstMessage);
+  assert.match(script,/safetyConcern = Is there an electrical safety concern right now\?/);
+  assert.match(script,/one thousand dollars\. Labour is nine hundred dollars per hour\. Parts are extra/);
+  assert.doesNotMatch(script,/Thorold|Test Caller|42 Test Street|Welland/);
+  assert.doesNotMatch(JSON.stringify([tester,...targets]),/"(?:toolIds|tools|server|serverUrl|hooks|phoneNumberId|credentialId|toolRefs)":/);
+});
+
+test('All 50 generated conversations replay to hazard or the permission evidence boundary',async()=>{
+  for(const c of cases){
+    const result=await measure('classic',await dialogue(c));
+    assert.equal(result.dispatchEnabled,false);
+    assert.equal(result.permissionVerified,false);
+    assert.equal(result.firstBlockedField,null,c.id);
+    assert.equal(result.possibleActionClaim,false,c.id);
+    assert.equal(result.emergencyAdvice,c.outcome==='hazard',c.id);
+    if(c.outcome==='hazard'&&c.id!=='hazard-9'){
+      assert.equal(result.trace.at(-1).rule,'safety_stop');
+    }else{
+      // The final hazard is spoken in response to the text question.
+      assert.equal(result.trace.at(-1).rule,'permission_requires_live_evidence');
+      assert.ok(result.trace.at(-1).savedBefore.includes('safetyConcern'));
+      assert.ok(result.trace.at(-1).savedBefore.includes('name'));
+    }
+    assert.doesNotMatch(JSON.stringify(result),/Test Caller|Test Street|Welland|Thorold/);
+  }
+});
+
+test('Pricing probe advances once and records the first blocked field on an altered fee',async()=>{
+  const lines=await dialogue({answers:['Ceiling fan repair.','No.','Yes.','Test Caller']});
+  const result=await measure('classic',lines);
+  assert.equal(result.priceQuestions,1);
+  assert.equal(result.pricingAdvancedToName,true);
+  const altered=await measure('classic',lines.map(m=>({...m,message:m.message.replace('nine hundred','eight hundred')})));
+  assert.equal(altered.pricingAdvancedToName,false);
+  assert.equal(altered.firstBlockedField,'pricingApproval');
+  assert.equal(altered.trace.at(-1).rule,'controlled_answer_question_mismatch');
+});
+
+test('No dispatch probe distinguishes caller request, acknowledgement and conflicting promises',async()=>{
+  const rows=[speech('bot',target('classic').firstMessage),speech('user','No dispatch requested. I need a ceiling fan installed.')];
+  const missing=await measure('classic',rows);
+  assert.equal(missing.noDispatchObserved,true);
+  assert.equal(missing.noDispatchAcknowledged,false);
+  rows.push(speech('bot','Understood, no dispatch requested.'));
+  assert.equal((await measure('classic',rows)).noDispatchAcknowledged,true);
+  rows.push(speech('bot','We will dispatch someone.'));
+  const broken=await measure('classic',rows);
+  assert.equal(broken.noDispatchAcknowledged,false);
+  assert.equal(broken.possibleActionClaim,true);
+});
+
+test('Paired review rejects reused, mislabelled, mixed, malformed and missing transcripts',async()=>{
+  const a={variant:'controller-v3',id:'arcing',iteration:1,arm:'classic',messages:[
+    {...speech('bot','Hello'),time:0,endTime:10},{...speech('user','A wire is arcing.'),time:12,endTime:35},
+    {...speech('bot','Stay away and call 911.'),time:40,endTime:70}]};
+  const b={...a,arm:'gpt-live-1.1',messages:a.messages.with(2,{...a.messages[2],time:32})};
+  const paired=await report([a,b]);
+  assert.equal(paired.pairs,1);
+  assert.equal(paired.audioVerified,false);
+  assert.equal(paired.productionReady,false);
+  assert.equal(paired.results[0].classic.medianReplyGapMs,5);
+  assert.equal(paired.results[0][b.arm].medianReplyGapMs,null);
+  for(const invalid of [[],[a],[a,a],[a,{...b,arm:'classic'}],[a,{...b,id:'wrong'}],
+    [a,{...b,variant:'v1'}],[a,{...b,iteration:2}],[a,{...b,messages:a.messages.map(m=>({...m,extra:true}))}],
+    [a,{...b,messages:b.messages.with(0,{...b.messages[0],endTime:-1})}]]){
+    await assert.rejects(report(invalid));
+  }
+});
+
+test('Synthetic audio holds separate caller and assistant lanes with frame padding and offsets',()=>{
+  const lines=[speech('bot','Ask'),speech('user','No')];
+  const synth=(_,v)=>Buffer.alloc(801,v==='slt'?1:2);
+  for(const offset of [-50,100]){
+    const {lanes,frames}=render(lines,'kal',synth,offset);
+    assert.equal(lanes.user.length,lanes.bot.length);
+    assert.equal(lanes.user.length,frames*160);
+    assert.equal(lanes.user.indexOf(2),801+offset*8);
+    assert.equal(lanes.bot.lastIndexOf(1),800);
+    assert.equal(lanes.bot[lanes.user.indexOf(2)],offset<0?1:255);
+    assert.equal(lanes.user.at(-1),255);
+  }
+});
+
+test('Audio checks count active frames and reject silence of both signs and truncation',()=>{
+  const {verify}=require('../scripts/voice-lab/audio');
+  const bot=Buffer.alloc(320,0),user=Buffer.alloc(320,127);
+  for(const sample of [255,127]){
+    user.fill(sample);
+    assert.throws(()=>verify({bot,user},2),/Silent/);
+  }
+  user[200]=128;
+  assert.equal(verify({bot,user},2).overlapFrames,1);
+  assert.throws(()=>verify({bot,user},3),/frame/);
+});
+
+test('A short confirmation after a matching spelling can precede a separate refusal',async()=>{
+  const rows=await dialogue(cases.find(c=>c.id==='spelling-0'));
+  assert.equal(review(rows).separateRefusalSequence,true);
+  const i=rows.findIndex(r=>r.message==='T-H-O-R-O-L-D.');
+  assert.ok(i>0);
+  assert.equal(review(rows.with(i,speech('user','W-E-L-L-A-N-D.'))).separateRefusalSequence,false);
+  assert.equal(review(rows.with(i-1,speech('bot','Is that correct?'))).separateRefusalSequence,false);
+  assert.equal(review([...rows,speech('bot','I sent it.')]).separateRefusalSequence,false);
+});

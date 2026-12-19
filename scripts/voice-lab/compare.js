@@ -66,10 +66,10 @@ async function exercise(c,safetyPrompt) {
 // Import only the speech rows of a synthetic simulation. No provider system
 // prompts, tool payloads, URLs, phone numbers or external identifiers are needed.
 // Preserve missing proof. Post-call words never imply playback or authority.
-async function shadow(arm,rows) {
+async function shadow(arm,rows,makeFixture=fixture) {
   target(arm);
   if(!Array.isArray(rows)||!rows.length||rows.length>500)throw Error('Expected simulation messages');
-  const f=fixture(); f.context.turnPolicy=2;
+  const f=makeFixture(); f.context.turnPolicy=2;
   const history=[];
   const messages=rows.filter(r=>['bot','assistant','user'].includes(r.role)).map(r=>{
     const message=r.message??r.content;
@@ -81,13 +81,15 @@ async function shadow(arm,rows) {
   // Replay the prefix until the first divergence. This is a compatibility
   // probe with synthetic timing, never evidence of a real event or send.
   let divergence=null;
-  const decisions=[];
+  const decisions=[], trace=[];
   let mismatch=null;
   for(const m of messages) {
     if(m.role==='bot'){ history.push(m.message); continue; }
     const question=history.join(' '); history.length=0;
     const prior=f.stub.rows.get(runtime.keyFor(f.call.id))?.data;
     if(prior?.phase==='closed')break;
+    const point={field:prior?.pending?.field||'job',savedBefore:Object.keys(prior?.fields||{})};
+    trace.push(point);
     if(prior?.pending?.field==='permission'){
       divergence='permission_requires_live_evidence';
       break;
@@ -97,7 +99,9 @@ async function shadow(arm,rows) {
       const body=await f.prepare(m.message,{questionTransform:()=>question,speechTransform:()=>question});
       const result=await runtime.run({prisma:f.stub.db,authenticated:true,body,readContext:f.readContext,
         env:f.env,waitMs:0,send:async()=>{throw Error('Dispatch disabled');}});
-      decisions.push(result.row.audit.at(-1).decision.rule);
+      point.rule=result.row.audit.at(-1).decision.rule;
+      point.next=result.row.pending?.field||null;
+      decisions.push(point.rule);
     }catch(error){
       if(!['controlled_final_transcript_pending','controlled_answer_question_mismatch'].includes(error.code))throw error;
       divergence=error.code;
@@ -105,6 +109,7 @@ async function shadow(arm,rows) {
       break;
     }
   }
+  if(divergence)trace.at(-1).rule=divergence;
   const observed=audit.buildAudit({...f.call,artifact:{messages}},{businessId:f.context.businessId});
   const file=audit.exportAudit({id:1,businessId:f.context.businessId,externalId:f.call.id,
     toolCallSummary:{intakeReport:{version:1,audit:observed}}});
@@ -112,7 +117,7 @@ async function shadow(arm,rows) {
   const pages=renderedPageCount(pdf);
   assert.ok(pages>=1&&pages<=3);
   const state=f.stub.rows.get(runtime.keyFor(f.call.id))?.data;
-  return {pdf,file,mismatch,summary:{arm,source:'simulation transcript',turns:messages.length,
+  return {pdf,file,mismatch,trace,summary:{arm,source:'simulation transcript',turns:messages.length,
     transcriptChecks:review(messages),simulatedRules:decisions,pending:state?.pending?.field||null,divergence,
     observedBackend:false,permissionVerified:false,dispatchEnabled:false,pages}};
 }
