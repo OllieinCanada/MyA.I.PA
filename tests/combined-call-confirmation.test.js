@@ -44,3 +44,11 @@ test('393 replay: correction plus permission in one reply requires a fresh recap
  rows.push({role:'assistant',content:'Ceiling fan repair at 280 Maple Street, Grimsby. '+question},{role:'user',content:'Yes.'});
  assert.equal(allowed(),true);
 });
+
+test('404 natural assent must stand alone immediately after full number-bound SMS permission',()=>{
+ const check=(content,ask=question)=>assessConfirmationHistory(normalizeCombinedConfirmation([
+  {role:'assistant',content:ask},{role:'user',content}],number)).allowed;
+ assert.equal(check('You sure can.'),true);
+ for(const reply of ['You sure can?', 'You sure can, but wait.', 'No, you sure can’t.', 'You sure can. Actually change the street.', 'You sure can, just the team.'])assert.equal(check(reply),false);
+ for(const ask of ['Should I send this request to the team now?',QUESTION_PREFIX+'905',QUESTION_PREFIX+'9055550103?', 'Would you like to continue?'])assert.equal(check('You sure can.',ask),false);
+});

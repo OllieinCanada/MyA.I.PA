@@ -108,3 +108,11 @@ test('authenticated outcome alerts and saved-receipt inspection are read-only; a
  assert.equal(JSON.stringify([...gate.rows]),before);assert.equal(posts.length,count);
  assert.doesNotMatch(JSON.stringify(report),/Synthetic Caller|Fictitious request|190555501/);
 });
+
+test('404 blocked confirmation gives truthful closing instructions without an action',async()=>{
+ const {result}=await request({answer:'Maybe.'});
+ assert.equal(result.actionAttempted,false);
+ assert.match(result.receptionistGuidance,/Never promise a callback/);
+ assert.match(result.receptionistGuidance,/I could not submit this request/);
+ assert.equal(posts.length,0);
+});

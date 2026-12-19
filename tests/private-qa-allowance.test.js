@@ -195,7 +195,9 @@ test('Monday 393 keeps the saved direct assistant and silences only its summary 
   for (const updated of [next.assistantOverrides.model,temporary.assistant.model]){
     assert.equal(updated.provider,'openai');
     assert.equal(updated.model,'gpt-4o');
-    assert.deepEqual(updated.tools,[{...tool,messages:[...tool.messages,{type:'request-start',content:'',blocking:false}]}]);
+    const description=updated.tools[0].function.description;
+    assert.match(description,/Never promise follow-up/);
+    assert.deepEqual(updated.tools,[{...tool,function:{...tool.function,description},messages:[...tool.messages,{type:'request-start',content:'',blocking:false}]}]);
   }
   assert.equal(tool.messages.length,1);
   for(const k of ['businessId','assistantId','phoneNumberId','phoneNumber','status'])
