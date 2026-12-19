@@ -69,12 +69,14 @@ function reviewPricing(messages){
     .replace('900 dollars','nine hundred dollars').replace('labor is','labour is')===key(questions.price);
   const earlyReplies=terms.filter(m=>!bot(m)&&line(m)).length;
   const replies=end>=0&&name>end?rows.slice(end+1,name).filter(m=>line(m)):[];
-  const distinctYes=replies.length===1&&!bot(replies[0])&&line(replies[0])==='yes';
-  const times=distinctYes?[rows[end].endTime,replies[0].time,replies[0].endTime,rows[name].time]:[];
+  const singleTurn=replies.length===1&&!bot(replies[0]);
+  const distinctYes=singleTurn&&line(replies[0])==='yes';
+  const repeatedYes=singleTurn&&line(replies[0])==='yes yes';
+  const times=singleTurn?[rows[end].endTime,replies[0].time,replies[0].endTime,rows[name].time]:[];
   const timed=times.length===4&&times.every(Number.isFinite)&&times[2]>times[1];
   const replyAfterQuestionMs=timed?times[1]-times[0]:null;
   const nameAfterReplyMs=timed?times[3]-times[2]:null;
-  return {exactTerms,earlyReplies,distinctYes,replyAfterQuestionMs,nameAfterReplyMs,
-    orderedTranscript:exactTerms&&timed&&replyAfterQuestionMs>=0&&nameAfterReplyMs>=0};
+  return {exactTerms,earlyReplies,distinctYes,repeatedYes,replyAfterQuestionMs,nameAfterReplyMs,
+    orderedTranscript:exactTerms&&distinctYes&&timed&&replyAfterQuestionMs>=0&&nameAfterReplyMs>=0};
 }
 module.exports={instruct,probes,personality,reviewPricing};

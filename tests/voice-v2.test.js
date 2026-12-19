@@ -303,3 +303,16 @@ test('Both lab callers are isolated, wait for the greeting and use different tim
   assert.equal(pricingTests[1].caller.startSpeakingPlan.waitSeconds,0);
   assert.ok(pricingTests[0].caller.startSpeakingPlan.waitSeconds>0);
 });
+
+test('Repeated yes in a single final has measurable timing without a clean single-yes score',()=>{
+  const {reviewPricing}=require('../scripts/voice-lab/v2/pricing');
+  const rows=[
+    {role:'bot',message:questions.price,time:100,endTime:10000},
+    {role:'user',message:'Yes. Yes',time:11400,endTime:12200},
+    {role:'bot',message:questions.name,time:12600,endTime:13400}];
+  const r=reviewPricing(rows);
+  assert.equal(r.repeatedYes,true);
+  assert.equal(r.nameAfterReplyMs,400);
+  assert.equal(r.replyAfterQuestionMs,1400);
+  assert.equal(r.orderedTranscript,false);
+});
