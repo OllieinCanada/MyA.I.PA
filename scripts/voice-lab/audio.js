@@ -101,4 +101,4 @@ async function build(out){
 }
 if(require.main===module)build(process.argv[2]).then(r=>console.log('Synthetic audio cases:',r.index.length))
   .catch(e=>{console.error(e.message);process.exitCode=1;});
-module.exports={dialogue,render,verify};
+module.exports={dialogue,render,verify,synthesize};
