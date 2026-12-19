@@ -132,8 +132,18 @@ function assessSignupAssistantContentWithReceipt({
   const automatic = receiptData.status === 'completed' && result.notificationMode === 'automatic_after_caller_approval'
     && receiptAssistantId === expectedAssistantId && /^\+1[2-9]\d{9}$/.test(result.assignedPhone || '');
   const originalExpectedConfig = expectedConfig;
-  if (automatic) expectedConfig = require('./newSignupAutomaticNotifications').automaticExpectedConfig(expectedConfig, expectedAssistantId, result.assignedPhone);
+  const direct = automatic && result.receptionistVersion === require('./directSignupReceptionist').DIRECT_VERSION;
+  if (automatic) expectedConfig = require('./newSignupAutomaticNotifications').automaticExpectedConfig(expectedConfig, expectedAssistantId, result.assignedPhone, {direct});
   const assessment = assessSignupAssistantContent({ expectedConfig, liveAssistant });
+  if (direct) {
+    // Content fingerprints omit tool bindings. A direct assistant must also keep
+    // the tenant's only authorized SMS function, endCall and silent invocation.
+    const { isDeepStrictEqual } = require('node:util');
+    const passed = assessment.passed && isDeepStrictEqual(expectedConfig.model.messages, liveAssistant.model.messages)
+      && isDeepStrictEqual(expectedConfig.model.tools, liveAssistant.model.tools)
+      && isDeepStrictEqual(expectedConfig.model.toolIds, liveAssistant.model.toolIds);
+    return {...assessment,passed,verificationSource:passed?'durable_automatic_signup_receipt':'mismatch'};
+  }
   if (assessment.passed) return {...assessment,verificationSource:automatic?'durable_automatic_signup_receipt':'dashboard_reconstruction'};
   // Accept only the exact previous managed automatic template, reconstructed
   // from the same current business facts. A prompt upgrade must not disable an

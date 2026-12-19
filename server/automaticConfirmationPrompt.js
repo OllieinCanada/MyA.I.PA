@@ -5,6 +5,9 @@ const {confirmationConversationPolicy}=require('./confirmationConversationPolicy
 const {RESIDENTIAL_CONVERSATION_POLICY}=require('./signupSpeechPolicy');
 const oldResidentialConsent="After additions are finished, follow the current workflow's separate recap, confirmation and standalone permission question.";
 const newResidentialConsent="After additions are finished, follow the current workflow's one combined recap and text-permission question, including this call's full number.";
+function combinedResidentialPolicy(prompt){
+ return prompt.replace(oldResidentialConsent,newResidentialConsent);
+}
 function restoreAutomaticResidentialPolicy(prompt){
  return prompt.replace(RESIDENTIAL_CONVERSATION_POLICY.replace(oldResidentialConsent,newResidentialConsent),RESIDENTIAL_CONVERSATION_POLICY);
 }
@@ -31,7 +34,7 @@ function automaticConfirmationPrompt(prompt,name,{combined=true,legacyCombined=f
    updated=updated.replace(INTAKE_POLICY,policy);
  }
  if(['Should I save this request for review?','spoken yes never authorizes','saved for manual review','An authenticated human must'].some(text=>updated.includes(text)))throw Error('AUTOMATIC_CONNECTION_PROMPT_REVIEW_REQUIRED');
- if(combined) updated=updated.replace(oldResidentialConsent,newResidentialConsent);
+ if(combined) updated=combinedResidentialPolicy(updated);
  return updated;
 }
 
@@ -59,4 +62,4 @@ function refreshAutomaticConfirmationSnapshot(assistant) {
      ? {...t,function:{...t.function,parameters:automaticSummaryToolDefinition(t.function.name).function.parameters}}:t)}};
 }
 
-module.exports={automaticConfirmationPrompt,restoreAutomaticResidentialPolicy,refreshAutomaticConfirmationSnapshot};
+module.exports={combinedResidentialPolicy,automaticConfirmationPrompt,restoreAutomaticResidentialPolicy,refreshAutomaticConfirmationSnapshot};
