@@ -29,12 +29,17 @@ function normalizeCombinedConfirmation(messages, callerNumber) {
     {role:'assistant',content:'Should I send this request to the team now?'},
     {role:'user',content},
   ]).allowed;
+  let afterBoundQuestion = false;
   for (const row of messages) {
-    let next = row.role === 'assistant' && matchesCombinedQuestion(row.content, callerNumber)
+    // Scope this assent to the very next reply to the complete two-text
+    // question. It must not approve a callback, pricing or a generic send.
+    const assent = afterBoundQuestion && row.role === 'user' && /^you sure can[.!]?$/i.test(row.content.trim());
+    afterBoundQuestion = row.role === 'assistant' && matchesCombinedQuestion(row.content, callerNumber);
+    let next = afterBoundQuestion
       ? {...row,content:'Should I send this request to the team now?'} : row;
     // A narrowly bounded courtesy after a clear yes is not changed details.
     // Do not normalize arbitrary trailing speech (e.g. "Yes. I've got ...").
-    if (next.role === 'user' && /^(?:yes|yeah|sure)[.! ,]+that would be great[.!\s]*$/i.test(next.content.trim())) {
+    if (assent || next.role === 'user' && /^(?:yes|yeah|sure)[.! ,]+that would be great[.!\s]*$/i.test(next.content.trim())) {
       next = {...next,content:'Yes.'};
     }
     const previous = rows.at(-1);

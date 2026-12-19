@@ -171,7 +171,9 @@ function mondayVoiceResponse(gate, response) {
   if (digest(content) !== previousMondayPrompt && content !== mondayPrompt) return response;
   // Missing request-start permits Vapi to synthesize filler even if GPT stays silent.
   const messages = (tool.messages || []).filter(message => message.type !== 'request-start');
-  const tools = [{...tool, messages:[...messages, {type:'request-start',content:'',blocking:false}]}];
+  const description = [tool.function.description,
+    'After a correction, use a short corrected recap and ask the full permission question with every digit. If submission fails, never claim the request was noted, saved or sent. Never promise follow-up. After one failed clarification explain submission was unsuccessful and close.'].filter(Boolean).join(' ');
+  const tools = [{...tool, function:{...tool.function,description}, messages:[...messages, {type:'request-start',content:'',blocking:false}]}];
   if (response.assistant) {
     return {...response, assistant:{...source,model:{...model,tools,messages:[{role:'system',content:mondayPrompt}]}}};
   }

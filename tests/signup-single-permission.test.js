@@ -116,3 +116,27 @@ test('only exact managed snapshots refresh; business facts, unrelated tools and 
  const custom=structuredClone(a);custom.model.tools[0].function.parameters.required.push('customField');assert.equal(refresh(custom),custom);
  const unknown=structuredClone(a);unknown.model.messages[0].content='Unmanaged custom policy.';assert.equal(refresh(unknown),unknown);
 });
+
+for(const answer of ['Yes.', 'You sure can.'])test('404 long corrected recap requires the same completed question before '+answer,async()=>{
+ const f=fixture({answer,fragment:QUESTION_PREFIX+'9 0 5'});
+ for(const m of [f.message,f.update]){
+  const [job,q,user]=m.artifact.messages;
+  q.message='Thank you for the correction. '+job.message+' '+q.message;
+  q.time=f.now-17315;
+  q.endTime=f.now-(m===f.message?2800:1675);
+  user.time=f.now-845;user.endTime=f.now-285;
+  m.artifact.messages=[{role:'bot',message:QUESTION_PREFIX+f.call.customer.number+'?',time:f.now-40000,endTime:f.now-25000},
+   {role:'user',message:'Actually it is Fixture Road.',time:f.now-24000,endTime:f.now-19000},q,user];
+ }
+ const pending=send(f.options);await tick();assert.equal(f.posts.length,0);
+ f.observe();const result=await pending;assert.equal(result.complete,true,JSON.stringify(result));
+ assert.equal(f.captured.length,1);assert.equal(f.posts.length,2);
+ await send({...f.options,toolCall:{...f.options.toolCall,id:'duplicate'}});assert.equal(f.posts.length,2);
+});
+
+test('404 never wait for stale speech or extend the whole turn indefinitely',()=>{
+ for(const [start,end] of [[31000,3000],[20000,15001]]){
+  const f=fixture();Object.assign(f.message.artifact.messages[1],{time:f.now-start,endTime:f.now-end});
+  assert.equal(f.history.canWait(f.options),false);
+ }
+});

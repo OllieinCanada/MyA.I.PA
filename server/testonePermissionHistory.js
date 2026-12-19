@@ -68,7 +68,13 @@ function plan(message,combined=false) {
   const full=combined
     ? !matchesCombinedQuestion(fragment,message.call.customer.number) ? combinedParts(fragment,message.call.customer.number)?.full : null
     : textQuestion(fragment,true);
-  if(!full||message.timestamp-question.time>QUESTION_MAX_AGE_MS||![question,...users].every(r=>Number.isFinite(r.time)&&Number.isFinite(r.endTime)&&r.time>0&&r.time<r.endTime&&r.endTime<=message.timestamp)
+  // A combined recap can itself take over 15 seconds (#404). Bound the
+  // entire turn as well as the age of the last observed speech. Completion
+  // still requires independent evidence ending before the caller answered.
+  const stale = combined
+    ? message.timestamp-question.endTime>QUESTION_MAX_AGE_MS || message.timestamp-question.time>30000
+    : message.timestamp-question.time>QUESTION_MAX_AGE_MS;
+  if(!full||stale||![question,...users].every(r=>Number.isFinite(r.time)&&Number.isFinite(r.endTime)&&r.time>0&&r.time<r.endTime&&r.endTime<=message.timestamp)
     || users.some(r=>r.time<question.endTime))return null;
   const patched=structuredClone(rows);const key=patched[question.index].message!=null?'message':'content';patched[question.index][key]=full;
   if(patched[question.index].message!=null&&patched[question.index].content!=null)patched[question.index].content=full;

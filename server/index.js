@@ -14506,6 +14506,9 @@ app.post(
           const alert = automaticNotificationAlert(result, vapiMessage.call?.id);
           console.info('[sms:outcome]', JSON.stringify(alert));
           result.outcomeAlert = alert;
+          if (result.complete === false && result.actionAttempted === false && result.needsClarification === true) {
+            result.receptionistGuidance = "This attempt submitted nothing. Do not claim the request was saved or passed on. Never promise a callback. Respect refusal. Only if clarification is allowed and has not already been tried, clarify once and request fresh permission. If still blocked, say 'I could not submit this request. Please contact the business directly.' Then close without retrying.";
+          }
           results.push({ name: toolCall.name, toolCallId: toolCall.id, result: JSON.stringify(result) });
         } else if (isVapiNotificationTool(toolName)) {
           const routedBusinessId = await resolveBusinessIdForVapiCall(vapiMessage.call || vapiMessage);
