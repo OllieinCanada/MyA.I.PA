@@ -165,16 +165,18 @@ async function main(){
       const hash=value=>require('node:crypto').createHash('sha256').update(value).digest('hex');
       const key='trial-call-reservations:'+hash(s.subscriptionId).slice(0,32)+':'+s.businessId;
       const number='+15555550107';
-      const pin=hash(['qa-v1',s.businessId,s.subscriptionId,s.signupAttemptId,s.vapiAssistantId,
-        s.vapiPhoneNumberId,s.twilioPhoneNumber,number].join('|'));
+      const manualNumber='+15555550109';
+      const pins=new Set([number,manualNumber].map(n=>hash(['qa-v1',s.businessId,s.subscriptionId,s.signupAttemptId,s.vapiAssistantId,
+        s.vapiPhoneNumberId,s.twilioPhoneNumber,n].join('|'))));
       // Replace only the private pins in this isolated process. Exercise the
       // actual webhook, route matcher, transaction, lock and usage query.
       const {isPrivateAccount,matchesRoute}=qa;
       qa.isPrivateAccount=value=>value===key;
-      qa.matchesRoute=input=>matchesRoute(input,pin);
+      qa.matchesRoute=input=>matchesRoute(input,pins);
       try {
         const ids=Array.from({length:3},()=>require('node:crypto').randomUUID());
         const caller={type:'inboundPhoneCall',customer:{number},transport:{}};
+        const manual={...caller,customer:{number:manualNumber}};
         assert.ok((await request(s,ids[2],{...caller,customer:{number:'+15555550108'}})).body.error);
         const results=await Promise.all(ids.slice(0,2).map(id=>request(s,id,caller)));
         const winner=results.findIndex(r=>r.body.assistantId===s.vapiAssistantId);
@@ -195,7 +197,7 @@ async function main(){
         assert.ok((await request(s,id,caller)).body.error);
         for(let i=1;i<6;i++){
           const next=require('node:crypto').randomUUID();
-          assert.equal((await request(s,next,caller)).body.assistantId,s.vapiAssistantId);
+          assert.equal((await request(s,next,i%2?manual:caller)).body.assistantId,s.vapiAssistantId);
           await __test.releaseTrialCallReservation(next);
         }
         const another=()=>request(s,require('node:crypto').randomUUID(),caller);
@@ -206,7 +208,22 @@ async function main(){
         // to the customer pool. An ordinary caller can still use that pool.
         await control.query('UPDATE "Call" SET "durationSec"=3200 WHERE "businessId"=$1 AND "externalId" IS NULL',[s.businessId]);
         assert.ok((await another()).body.error);
+        assert.ok((await request(s,require('node:crypto').randomUUID(),manual)).body.error);
         assert.equal((await request(s,'ordinary-after-qa')).body.assistantId,s.vapiAssistantId);
+        // Age only the synthetic grants. Prior QA calls must stay excluded,
+        // and a closed call cannot be replayed to claim a fresh slot.
+        const ledger=await prisma.runtimeStore.findUnique({where:{key}});
+        const times=ledger.data.privateQaAdmittedAt;
+        assert.equal(Object.keys(times).length,6);
+        for(const previous of Object.keys(times))times[previous]-=48*3600000;
+        await prisma.runtimeStore.update({where:{key},data:{data:ledger.data}});
+        assert.ok((await request(s,id,caller)).body.error);
+        const renewed=require('node:crypto').randomUUID();
+        assert.equal((await request(s,renewed,manual)).body.assistantId,s.vapiAssistantId);
+        assert.equal((await leases(renewed))[0].data.privateQaCallIds.length,7);
+        await __test.releaseTrialCallReservation(renewed);
+        assert.deepEqual(await __test.getTrialCallUsage(s,s.businessId),
+          {usedSeconds:3200,callCount:1,averageCallSeconds:3200});
       } finally {qa.isPrivateAccount=isPrivateAccount;qa.matchesRoute=matchesRoute;}
     });
     assert.equal(report.cases.length,12);report.passed=true;delete report.currentCase;

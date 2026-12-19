@@ -103,7 +103,7 @@ async function reserveCall({ db, signup, config, callId, key, callIndexKey, getL
         createdAt: new Date(now).toISOString(),
         expiresAt: now + (result.allowanceSeconds + limits.reservationGraceSeconds) * 1000 };
       const next = { ...data, reservations, updatedAt: new Date(now).toISOString() };
-      if (result.privateQa) next.privateQaCallIds = [...(data.privateQaCallIds || []), callId];
+      if (result.privateQa) Object.assign(next, qa.recordAdmission(data, callId, now));
       const index = { reservationKey: key, callId, businessId: Number(config.businessId) };
       await step('write', () => tx.$executeRaw`INSERT INTO "RuntimeStore" ("key", "data", "createdAt", "updatedAt") VALUES
         (${key}, ${JSON.stringify(next)}::jsonb, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
