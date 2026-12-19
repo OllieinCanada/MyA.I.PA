@@ -77,6 +77,7 @@ function reviewPricing(messages){
   const replyAfterQuestionMs=timed?times[1]-times[0]:null;
   const nameAfterReplyMs=timed?times[3]-times[2]:null;
   return {exactTerms,earlyReplies,distinctYes,repeatedYes,replyAfterQuestionMs,nameAfterReplyMs,
+    oneSecondPause:timed?nameAfterReplyMs>=1000:null,
     orderedTranscript:exactTerms&&distinctYes&&timed&&replyAfterQuestionMs>=0&&nameAfterReplyMs>=0};
 }
 module.exports={instruct,probes,personality,reviewPricing};

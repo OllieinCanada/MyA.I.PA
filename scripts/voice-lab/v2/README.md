@@ -3,7 +3,38 @@
 This branch includes the shared voice lab from PR #365. Run from the project root
 with Node 24. Nothing here is imported by the phone handler, signup or server.
 
-## What is connected
+## Controller-driven repair tests
+
+Run `npm run lab:v2:connected -- offline` with FFmpeg and flite. The two
+synthetic callers use a virtual clock and scripted model proposals. Run
+`npm run test:voice-v2` for the fault tests and mock WebSocket checks.
+
+For paid, isolated GPT-Live tests configure VAPI_LAB_PRIVATE_KEY in the lab
+environment. Each command creates one transient Vapi WebSocket session.
+
+```sh
+npm run lab:v2:connected -- --paid-synthetic cooperative
+npm run lab:v2:connected -- --paid-synthetic interrupting
+```
+
+The private driver streams generated caller speech to Vapi. A matching
+assistant final unlocks the greeting, name or address question. V2 controls
+safety and pricing. The virtual caller receives local flite speech throughout.
+Raw model audio stays muted. Vapi receives caller audio only, so its own
+conversation history may diverge from what the virtual caller received.
+A missing or unexpected final fails the trial. A different caller transcript
+cannot be replaced with the planned answer.
+
+The receiver checks ordered 20 ms frames. After the final frame drains,
+V2 compares the received bytes, clip ID, duration and active turn before
+issuing a receipt. A cut clears partial audio. The test interrupts sentence
+two after 300 ms, resumes that sentence and requires a fresh yes after all
+five clips. V2 holds the name prompt for at least 1000 ms after the last
+caller frame. Both scripts cancel at the address question. No requests
+are submitted. A pass establishes delivery to the in-memory receiver only.
+It cannot verify physical speakers, a phone line or Vapi-hosted playback.
+
+## Comparison runners
 
 - The private Vapi assistant uses GPT-Live 1.1, the model available in the
   checked Vapi schema. It gets synthetic business rules and pricing from the
@@ -105,4 +136,4 @@ a model will obey the requested pause. `reviewPricing` in pricing.js checks
 speech order independently of Vapi's grade. A negative nameAfterReplyMs
 means the reported name question began before the answer ended. A missing
 timestamp leaves timing unverified. Neither result proves what was audible.
-The independent session and the Vapi assistant are separate in this lab.
+Hosted simulations run independently of the controller-driven tests above.
