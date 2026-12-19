@@ -36,3 +36,11 @@ test('only assistant turns can supply a question, even when other roles quote it
   const rows=[{role,content:question}];assert.deepEqual(normalizeCombinedConfirmation(rows,number),rows);
  }
 });
+
+test('393 replay: correction plus permission in one reply requires a fresh recap',()=>{
+ const rows=[{role:'assistant',content:question},{role:'user',content:'Actually, the address is 280 Maple Street, Grimsby. Yes. You may text the team and send my confirmation to that number.'}];
+ const allowed=()=>assessConfirmationHistory(normalizeCombinedConfirmation(rows,number)).allowed;
+ assert.equal(allowed(),false);
+ rows.push({role:'assistant',content:'Ceiling fan repair at 280 Maple Street, Grimsby. '+question},{role:'user',content:'Yes.'});
+ assert.equal(allowed(),true);
+});

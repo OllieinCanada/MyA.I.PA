@@ -9478,7 +9478,8 @@ async function handleTrialAssistantRequest(message, guard, authenticated = false
   }
 
   if (guard) { guard.businessId = config.businessId; guard.businessName = signup.businessName; guard.check(); }
-  const controlledResponse = response => require('./controlledConversationPolicy').responseFor({response, gate:config,
+  const controlledResponse = response => require('./controlledConversationPolicy').responseFor({
+    response:privateQa.mondayVoiceResponse(config, response), gate:config,
     webhookUrl:TRIAL_USAGE_GATE_WEBHOOK_URL, webhookSecret:getVapiWebhookSecret()});
   const lifecycle = getTrialLifecycle(signup);
   if (lifecycle.state === "paid") return controlledResponse(buildVerifiedTestoneSavedResponse(config) || { assistantId: config.assistantId });

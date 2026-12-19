@@ -169,13 +169,14 @@
     "250": "b7180d6e7529d408fbcf56d135e0f4ed217dff1b"
   },
   "runtimeSha256": {
+    "server/mondayElectricalPrompt.js": "614bdbf3c7bb0de4caa97fb0299e411d973a1bbc3d1766f76b4302266f0c6655",
     "server/trialGateOwnership.js": "aea2bacdece07f63019c250aef828677cf79e322aadb7dde1e2f8293a60d3da7",
-    "server/privateQaAllowance.js": "b12fbcd2c9a5e61c3fe00f708433fed79d845f221221f340e43914e1d12494ca",
+    "server/privateQaAllowance.js": "d1eb1f3f751aaad87596c18b2976464827f91bb78320e4a5b1d4bbc9376510f6",
     "server/signupAssociationRepair.js": "118feb9b7ecfbecc08f0fabfa7394be4a7ba3254feb1e9f3b06517d807b05a40",
     "server/boundedBusinessMappingAdapters.js": "69cc5596edc20e8a2e689ff826bb2e424e4beaff8f41fa970ee40efa4aed3744",
     "server/boundedBusinessMappingWriter.js": "c8b129211d807e780d55600695362cbcb813c29ac784a147dbed1b9ca746db6a",
     "server/boundedMappingControl.js": "6bdf571cea3fc1d2a52c20e8bc89a49d10ffbe069a7d2fd463eaadb25354b36a",
-    "server/index.js": "78ddb25083c106f836e35be68eb9dc1b9a2358df40ef7308fb9c51ee2233bff2",
+    "server/index.js": "fc8ba3e2c741ba86adf171d7b97cd0d484e0eee3191d26b8b633c50b74013fc4",
     "server/provisioningRequestTrace.js": "4b417465c2ea5898a9b868b95921e0b07f54cd7de593fc72c39d13e7685b3c4a",
     "server/signupFailureDiagnosis.js": "1894fb8efeeccbeb999923d4430944466dd21e23105a358af8e8007b2d1c7f75",
     "server/signupExecutionEvidence.js": "341b1f57e0ee5df59fa83e2c68a8d87cf3894f287e949d3d5e40a8c25a8d1ccc",
