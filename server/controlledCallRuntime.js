@@ -471,13 +471,21 @@ function snapshotEvidence(row, broker, h, check) {
   }
 }
 
-// Compare the complete pricing line only. Convert digit amounts at the
-// two known price slots using the controller's exact money formatter.
-// Never apply this to caller text, identifiers, safety or SMS permission.
+// #374: final and history preceded the word clock by 23 and 25 ms.
+// Only pricing can use this margin. Playback must still precede both.
+const PRICE_LEAD_MS = 50;
+const PRICE_ASK = ' Would you like to continue?';
+// Normalize only the two amount slots in assistant speech.
+function priceWords(text) {
+  return text.replace(/\blabor is /gi,'Labour is ')
+    .replace(/\b(minimum service visit is |labour is )([1-9]\d{0,6}) (dollars?)\b/gi,
+      (raw,prefix,n,unit)=>unit.toLowerCase()===(n==='1'?'dollar':'dollars') ? prefix+money(n) : raw);
+}
+
 function pricingTurn(row, broker, input) {
   const live = broker?.history, pending = row.pending;
-  if (row.turnPolicy !== 2 || pending?.field !== 'pricingApproval' || !fresh(broker?.historyAt)
-    || !live?.length || (!YES(input.at(-1).content) && !NO(input.at(-1).content))) return null;
+  if (row.turnPolicy!==2 || pending?.field!=='pricingApproval' || !live?.length || !fresh(broker.historyAt)
+    || (!YES(input.at(-1).content) && !NO(input.at(-1).content))) return null;
   const split = rows => {
     let i = rows.length - 1;
     while (i && rows[i-1].role === 'assistant') i--;
@@ -488,22 +496,33 @@ function pricingTurn(row, broker, input) {
   if (!a.parts.length || !b.parts.length || line(b.parts).length > 5000 || !samePriorTurns(a.prior,b.prior)
     || !sameHistoryPrefix([a.answer],[b.answer],1) || b.answer.role !== 'user'
     || !Number.isFinite(b.answer.time) || !Number.isFinite(b.answer.endTime)
-    || broker.historyAt < b.answer.time || !sameSpokenQuestion(line(a.parts),line(b.parts))
+    || broker.historyAt + (row.pricingRecovery ? PRICE_LEAD_MS : 0) < b.answer.time
     || (a.parts.some(r=>r.time!=null || r.endTime!=null)
       && (a.parts.length !== b.parts.length || !sameHistoryPrefix(a.parts,b.parts,b.parts.length)))) return null;
   const since = attemptStart(row,broker);
   if (b.parts.some((r,i)=> !Number.isFinite(r.time) || !Number.isFinite(r.endTime)
-    || r.time < since || r.time >= r.endTime || r.endTime > (b.parts[i+1] || b.answer).time)
-    || otherReplies(broker,v=>v===b.answer.content,since).length) return null;
+    || r.time < since || r.time >= r.endTime || r.endTime > (b.parts[i+1] || b.answer).time)) return null;
   const q = {...b.parts[0],endTime:b.parts.at(-1).endTime,content:line(b.parts)};
-  const normalized = q.content.replace(/\blabor is /gi,'Labour is ')
-    .replace(/\b(minimum service visit is |labour is )([1-9]\d{0,6}) (dollars?)\b/gi,
-      (raw,prefix,n,unit)=>unit.toLowerCase()===(n==='1'?'dollar':'dollars') ? prefix+money(n) : raw);
-  if (!sameSpokenQuestion(normalized,pending.text)) return null;
-  // Require one uninterrupted playback of the original terms and one
-  // independent final, even if the transcript split the assistant line.
   const history = [...b.prior,q,b.answer];
-  return spokenTurn(row,{...broker,history},history,pending.text);
+  if (!row.pricingRecovery) {
+    if (!sameSpokenQuestion(line(a.parts),q.content) || !sameSpokenQuestion(priceWords(q.content),pending.text)
+      || otherReplies(broker,v=>v===b.answer.content,since).length) return null;
+    return spokenTurn(row,{...broker,history},history,pending.text);
+  }
+  const terms = pending.text.endsWith(PRICE_ASK) ? pending.text.slice(0,-PRICE_ASK.length) : null;
+  const full = text => sameSpokenQuestion(priceWords(text),pending.text);
+  const termsOnly = text => terms && sameSpokenQuestion(priceWords(text),terms);
+  // Either source may lose the final question, never a fee, unit or condition.
+  if (![line(a.parts),q.content].every(text=>full(text)||termsOnly(text))
+    || broker.historyAt < q.endTime) return null;
+  const turn = validateRecordedTurn(row,broker,history);
+  if (!turn) return null;
+  // The transcript can end at the last term. A speech start alone cannot
+  // prove the caller heard the question. Ask it separately on a new turn.
+  const progress = broker.events.find(e=>e.type==='assistant.speechStarted'
+    && e.timestamp===turn.speechAt && e.turn===turn.turn);
+  const confirmOnly = !full(q.content) && YES(b.answer.content) && progress?.completeWords!==true;
+  return {history,turn,confirmOnly};
 }
 
 function matchesPending(spoken, pending) {
@@ -792,7 +811,7 @@ function next(row, context) {
   if (f.requestType !== 'message' && !f.safetyConcern) return safetyPrompt(f);
   if (!row.pricingDone && f.requestType !== 'message') {
     const line = prices(context.controlledPolicy.pricing, f.requestType);
-    if (!['installation', 'quote'].includes(f.requestType) && line) return {field: 'pricingApproval', text: line + ' Would you like to continue?'};
+    if (!['installation', 'quote'].includes(f.requestType) && line) return {field: 'pricingApproval', text: line + PRICE_ASK};
     row.pricingDone = true; f.pricingDiscussed = false;
     return withPreface(next(row, context), line);
   }
@@ -1105,7 +1124,7 @@ function separateCallback(row, broker, input) {
 // Match one uninterrupted assistant turn to one subsequent caller answer.
 // Vapi's speech and transcript clocks can differ. Never pair turns by proximity
 // alone, or treat the model's planned prompt as evidence of playback.
-function spokenTurn(row, broker, h, expected, check = {}, {skew=0, stopGap=0, transcriptLead=0} = {}) {
+function spokenTurn(row, broker, h, expected, check = {}, {skew=0, stopGap=0, transcriptLead=0, finalLead=0} = {}) {
   const miss = code => { check.turnFailure = code; return null; };
   const since = attemptStart(row, broker), finalAt = broker.final?.timestamp;
   if (!Number.isSafeInteger(since) || !Array.isArray(broker.events) || !freshSingleAnswer(broker, row, h, finalAt)) return null;
@@ -1129,7 +1148,7 @@ function spokenTurn(row, broker, h, expected, check = {}, {skew=0, stopGap=0, tr
     // Both intervals must describe the same playback, before the answer.
     if (q.time < since - transcriptLead || q.time >= q.endTime || q.endTime > a.time || a.time >= a.endTime
       || q.time >= stop.timestamp || q.endTime <= start.timestamp || stop.timestamp > a.time
-      || finalAt + Math.max(skew,transcriptLead) < a.time || finalAt < q.endTime || finalAt > a.endTime + 1200) return miss('permission_turn_timing');
+      || finalAt + Math.max(skew,transcriptLead,finalLead) < a.time || finalAt < q.endTime || finalAt > a.endTime + 1200) return miss('permission_turn_timing');
   } else if ([q.time,q.endTime,a.time,a.endTime].some(t => t != null)) return miss('permission_turn_timing');
   if (!timed || caller.length) {
     const [begin, end] = caller;
@@ -1210,6 +1229,23 @@ function continuedFragment(part, observed, planned) {
   return /^[a-z]{1,3} /.test(tail) && observed.slice(part.length) === tail.slice(tail.indexOf(' '));
 }
 
+// The same evidence contract applies to ordinary answers, pricing and
+// retries. Safety and SMS keep their additional field-specific checks.
+function validateRecordedTurn(row,broker,history) {
+  const answer = history.at(-1), since = attemptStart(row,broker);
+  if (!broker.final || answer?.role !== 'user' || !Array.isArray(broker.events)
+    || !broker.events.some(e=>e.type.startsWith('transcript') && e.timestamp===broker.final.timestamp && e.text===answer.content)
+    || otherReplies(broker,value=>value===answer.content,since).length
+    || broker.events.some(e=>e.objectionAt>=since && (YES(answer.content.trim()) || e.objectionAt!==answer.time)
+      || e.type==='assistant.speechStarted' && e.timestamp>=since && !['model','unknown'].includes(e.source))) return null;
+  const pricing = row.pricingRecovery && row.pending.field==='pricingApproval';
+  const turn = spokenTurn(row,{...broker,history},history,row.pending.text,{}, {
+    skew:detailSkewMs(row), finalLead:pricing ? PRICE_LEAD_MS : 0
+  });
+  if (pricing && turn && broker.historyAt < turn.stopAt) return null;
+  return turn;
+}
+
 // One entry point for reconciling single answers at every pending step.
 // The controller still owns interpretation and saving. SMS keeps its own
 // proof, including a second check immediately before dispatch.
@@ -1218,6 +1254,14 @@ function verifiedExchange(row, broker, input) {
   if (row.turnPolicy !== 2 || !pending?.id || !live || !fresh(broker.historyAt)
     || broker.hazardKind || explicitStop(input.at(-1).content)) return null;
   const {field} = pending;
+  if (row.pricingRecovery && field === 'pricingApproval') {
+    if (pending.edit || row.disputedFields?.length) return null;
+    const price = pricingTurn(row,broker,input);
+    if (price) return price;
+    // Preserve the older prefix recovery only against a complete live
+    // line. It must never provide a second, looser path for a clipped one.
+    if (!sameSpokenQuestion(live.at(-2)?.content,pending.text)) return null;
+  }
   if (field === 'permission') {
     const history = fullPermissionExchange(row,broker,input);
     return history ? {history} : null;
@@ -1238,9 +1282,7 @@ function verifiedExchange(row, broker, input) {
   if (![q.time,q.endTime,a.time,a.endTime].every(Number.isFinite)
     || q.time < since || broker.historyAt < q.endTime || broker.historyAt + detailSkewMs(row) < a.time
     || model.time != null && model.time !== q.time
-    || model.endTime != null && !(model.endTime > q.time && model.endTime <= q.endTime)
-    || broker.events.some(e => e.timestamp >= since && e.type === 'assistant.speechStarted'
-      && !['model','unknown'].includes(e.source))) return null;
+    || model.endTime != null && !(model.endTime > q.time && model.endTime <= q.endTime)) return null;
   const part = spokenQuestionKey(model.content), observed = spokenQuestionKey(q.content);
   const planned = spokenQuestionKey(pending.text);
   if (!questionFragment(part,planned)) return null;
@@ -1258,10 +1300,7 @@ function verifiedExchange(row, broker, input) {
   } else if (['pricingApproval','handoffChoice','recoveryChoice'].includes(field)) {
     if (!YES(text) && !NO(text)) return null;
   } else if (!exchangeField(field) || !fitsExchange(row,text)) return null;
-  if (!broker.events.some(e=>e.type.startsWith('transcript') && e.timestamp === broker.final.timestamp && e.text === a.content)
-    || otherReplies(broker,value=>value===a.content,since).length
-    || broker.events.some(e=>e.objectionAt >= since && (YES(text) || e.objectionAt !== a.time))) return null;
-  const turn = spokenTurn(row,broker,live,pending.text,{}, {skew:detailSkewMs(row)});
+  const turn = validateRecordedTurn(row,broker,live);
   return turn ? {history:live,turn} : null;
 }
 
@@ -1453,7 +1492,8 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
   const operation = hash(words(h));
   const applyTurn = async (tx, retryId) => {
     const key = keyFor(call.id), saved = await tx.runtimeStore.findUnique({where: {key}});
-    let row = saved?.data || {version: 1, ...(reconcile ? {turnPolicy:2} : {}), scope: authority(context, call), binding: binding(call), businessId: context.businessId, summaryToolName: context.controlledSummaryToolName,
+    let row = saved?.data || {version: 1, ...(reconcile ? {turnPolicy:2} : {}),
+      ...(reconcile && context.pricingRecovery===true ? {pricingRecovery:true} : {}), scope: authority(context, call), binding: binding(call), businessId: context.businessId, summaryToolName: context.controlledSummaryToolName,
       revision: 0, expiresAt: Date.now() + 2 * 3600000, fields: {}, operations: [], attempts: {}, audit: [], phase: 'intake'};
     if (row.scope !== authority(context, call) || row.expiresAt < Date.now()) throw fail('controlled_scope_changed');
     if (retryId && retryId !== row.pending?.id && !incomingHazard && !explicitStop(latest.content)) return {duplicate:true, text:'', row};
@@ -1476,6 +1516,12 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     // Reprove under the call lock even if the poll observed a good answer.
     const exchange = reconcile && !checking && !incomingHazard && verifiedExchange(row,current,incoming);
     const readback = field === 'recap' && exchange;
+    // The final often races the timed history or speech stop. Give the
+    // current prompt its existing wait budget, then recheck under the lock.
+    if (row.pricingRecovery && field === 'pricingApproval' && !exchange && YES(latest.content)
+      && !matchesPending(answerPair(incoming).question?.content,row.pending)
+      && !incomingHazard && !current?.hazardKind && row.revision===initial?.revision
+      && performance.now()<end) return {waitForPrompt:row.pending.id};
     if (reconcile && field === 'permission' && !exchange && !checking && !incomingHazard && !current?.hazardKind
       && !permissionRefused(row,current) && YES(latest.content)
       && !matchesPending(answerPair(incoming).question?.content,row.pending)
@@ -1550,6 +1596,15 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       const promptId = row.pending?.id || 'initial';
       const attempts = stream.retry?.promptId === promptId ? stream.retry.operations : [];
       if (attempts.includes(operation)) return reconcile ? {duplicate:true, text:'', row} : {rejected:error};
+      if (row.pricingRecovery && field === 'recoveryChoice' && !row.attempts.recoveryChoice && !stopReason) {
+        // The model can fold an old yes into the retry answer. Never
+        // reinterpret it or loop on a second identical yes/no prompt.
+        row.attempts.recoveryChoice = 1;
+        output = {field, text:'Please say try again or stop.', explicitRetry:true};
+        reason = 'recovery_choice_needed';
+        evidence = null;
+        return finish();
+      }
       // One automatic repeat for ordinary details, clipped questions and
       // missing finals. Keep mismatched high-risk turns isolated from the
       // yes/no recovery choice, so a late "yes" cannot switch their meaning.
@@ -1628,6 +1683,12 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       const last = current?.history?.at(-1);
       if (!current || current.final?.timestamp !== broker?.final?.timestamp || !corroborated(current,h)) {
         pending = true;
+      } else if (row.pricingRecovery && field === 'pricingApproval' && YES(text) && !exchange && matches
+        && current.historyAt >= since && current.history?.at(-2)?.role === 'assistant'
+        && last?.role === 'user' && last.content === text
+        && !matchesPending(current.history.at(-2).content,row.pending)) {
+        // A complete model prompt cannot override a different live price.
+        pending = true;
       } else if (field === 'permission' && last?.role === 'user' && current.historyAt >= since
         && (last.time == null || last.time >= since) && explicitStop(last.content) === 'text_permission_declined') {
         // A newer explicit refusal can only cancel, even without word times.
@@ -1641,7 +1702,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       } else if (field === 'permission'
         && otherReplies(current, YES, since).some(value => explicitStop(value) === 'safety_stop')) {
         stopReason = 'safety_stop';
-      } else if (cityEdit || DETAIL_FIELDS.has(field) || (separatedExchange && ORDINARY_FIELDS.has(field)) || stopReason || ['callbackNumber','pricingApproval','safetyConcern','recap'].includes(field)) {
+      } else if (cityEdit || DETAIL_FIELDS.has(field) || (separatedExchange && ORDINARY_FIELDS.has(field)) || stopReason || ['callbackNumber','pricingApproval','safetyConcern','recap'].includes(field) || (row.pricingRecovery && field === 'recoveryChoice')) {
         if (!question || (at != null && (!Number.isFinite(at) || at < attemptStart(row, current) || at < question.endTime))
           || !freshSingleAnswer(current, row, h, broker.final.timestamp)) pending = true;
         if (!pending) {
@@ -1658,7 +1719,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
             pending = true;
           }
           if (matches && !stopReason
-            && (['safetyConcern','callbackNumber','pricingApproval'].includes(field) || pendingName)
+            && (['safetyConcern','callbackNumber','pricingApproval'].includes(field) || (row.pricingRecovery && field === 'recoveryChoice') || pendingName)
             && current.events.some(e => e.timestamp >= since && e.timestamp <= current.final.timestamp
               && ['user-interrupted','provider.failed'].includes(e.type))) pending = true;
         }
@@ -1695,7 +1756,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       check.source = 'mismatch';
       check.reason = 'question_mismatch';
       const acknowledged = !joined && !stopReason &&
-        (pricingTurn(row,current,incoming) || acknowledgedPrompt(row,current,incoming));
+        ((!row.pricingRecovery && pricingTurn(row,current,incoming)) || acknowledgedPrompt(row,current,incoming));
       if (acknowledged) {
         evidence = check.source = 'speech_turn';
         check.turn = acknowledged;
@@ -1823,7 +1884,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       }
     } else if (field === 'recoveryChoice') {
       if (NO(text)) close('Okay, we can stop here. You can call back anytime. Goodbye.', 'recovery_declined');
-      else if (YES(text) || /^(?:try again|retry|go back)[.!\s]*$/i.test(text)) {
+      else if ((!row.pending.explicitRetry && YES(text)) || /^(?:try again|retry|go back)[.!\s]*$/i.test(text)) {
         const target=row.recovery.field;
         output=target === 'safetyConcern' ? {field:target, text:SIMPLE_SAFETY}
           : target === 'name' && row.attempts.nameReadback ? {field:target, text:'Could you spell your name for me?'}
@@ -1886,7 +1947,10 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
           else { output = {field: 'permission', text: retryQuestion(row.pending)}; reason = 'permission_completion_unproven'; }
         }
       } else if (field === 'pricingApproval') {
-        if (YES(text)) { row.pricingDone = true; row.fields.pricingDiscussed = true; decisionRule = 'pricing_accepted'; }
+        if (exchange?.confirmOnly) {
+          output = {field, text:Q.pricingApproval};
+          reason = 'pricing_question_needed';
+        } else if (YES(text)) { row.pricingDone = true; row.fields.pricingDiscussed = true; decisionRule = 'pricing_accepted'; }
         else if (NO(text)) close('I understand. I will stop here without submitting a request. Goodbye.', 'pricing_declined');
       } else if (field === 'callbackNumber') {
         if (require('./callbackSpokenNumber').confirmsSpokenCallbackNumber(text, call.customer.number) || YES(text) || /^(?:of course|course|(?:you can |please )?use this number)[.!\s]*$/i.test(text)) {row.callbackConfirmed = true; decisionRule = 'callback_assent_accepted';}

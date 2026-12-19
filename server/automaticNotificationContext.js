@@ -4,6 +4,13 @@ const { getTrialLifecycle } = require('./trialUsagePolicy');
 const { normalizeE164 } = require('./compositeCallNotifications');
 const { pricingSummaryOptionsFromAssistant } = require('../src/features/signup/pricingPolicy');
 const { snapshotMode } = require('./testoneTextConsent');
+// Opt in one verified business / assistant / receiving line. Never select
+// from caller input, a phone suffix, or a signup preference.
+const PRICE_ROUTE = '20326e8fb420839388123b5f60b8f74e39be84a83ad786efdc2fa0bc190a700d';
+function pricingRecoveryRoute(gate, from) {
+  const identity = [gate.businessId, gate.assistantId, gate.phoneNumberId, from];
+  return require('node:crypto').createHash('sha256').update(JSON.stringify(identity)).digest('hex') === PRICE_ROUTE;
+}
 const refuse = () => { throw Object.assign(new Error('notification_route_or_eligibility_unproven'), { code: 'notification_route_or_eligibility_unproven' }); };
 
 // Existing exact voice-gate and open-signup selection; no name/contact matching,
@@ -33,7 +40,9 @@ function createAutomaticNotificationContextReader({ prisma, readGate, listSignup
     const controlledVoiceEligible = controlled.eligibleGate(gate) && (intakeRecoveryMode || automaticSignupEnrolled);
     const summaryTools = gate.assistantSnapshot?.model?.tools?.filter(t=>/^send_call_summaries_auto_\d{4}_[a-f0-9]{8}_v\d+$/i.test(t.function?.name||'')) || [];
     const controlledSummaryToolName = automaticSignupEnrolled ? require('./newSignupAutomaticNotifications').toolName(gate.assistantId,from) : summaryTools.length === 1 ? summaryTools[0].function.name : '';
-    return { ...(includeControlled && controlledVoiceEligible && controlledSummaryToolName ? {controlledVoiceEligible:true,turnPolicy:2,controlledPolicy:controlled.policyForSignup(signup,gate.assistantSnapshot),controlledSummaryToolName} : {}), ...(intakeRecoveryMode?{intakeRecoveryMode:true}:{}), ...(timingQuestionsMode?{timingQuestionsMode:true}:{}), ...(requestRecordMode?{requestRecordMode:true}:{}), ...(textPermissionMode ? {textPermissionMode} : {}), ...(automaticSignupEnrolled ? {automaticSignupEnrolled:true,automaticSignupToolName:require('./newSignupAutomaticNotifications').toolName(gate.assistantId,from)} : {}), businessId: routed, businessName: business.name, assistantId: gate.assistantId,
+    return {
+      ...(includeControlled && controlledVoiceEligible && pricingRecoveryRoute(gate,from) ? {pricingRecovery:true} : {}),
+      ...(includeControlled && controlledVoiceEligible && controlledSummaryToolName ? {controlledVoiceEligible:true,turnPolicy:2,controlledPolicy:controlled.policyForSignup(signup,gate.assistantSnapshot),controlledSummaryToolName} : {}), ...(intakeRecoveryMode?{intakeRecoveryMode:true}:{}), ...(timingQuestionsMode?{timingQuestionsMode:true}:{}), ...(requestRecordMode?{requestRecordMode:true}:{}), ...(textPermissionMode ? {textPermissionMode} : {}), ...(automaticSignupEnrolled ? {automaticSignupEnrolled:true,automaticSignupToolName:require('./newSignupAutomaticNotifications').toolName(gate.assistantId,from)} : {}), businessId: routed, businessName: business.name, assistantId: gate.assistantId,
       phoneNumberId: gate.phoneNumberId, from, owner, eligible: true,
       signupAttemptId: signup.signupAttemptId, subscriptionId: signup.subscriptionId,
       lifecycle: lifecycle.state, periodEnd: lifecycle.endAt,

@@ -31,6 +31,7 @@ const RULES=Object.freeze({callback_assent_accepted:'The caller agreed to use th
  no_additions:'The caller had nothing else to add.',more_details_requested:'The caller wanted to add another detail.',addition_saved:'The extra detail was recorded.',
  recovery_offered:'The system offered another try without submitting or ending the call.',
  recovery_resumed:'The caller chose to retry; the original question was asked again without saving that choice as an answer.',
+ pricing_question_needed:'The pricing terms were verified. The system asked for a fresh answer because the continuation question was unconfirmed.',
  recovery_choice_needed:'The system is waiting for a choice to retry or stop; no detail or permission was assumed.',
  recovery_declined:'The caller chose to finish without submitting the request.',
  correction_clarification:'The correction was unclear; earlier details were kept and clarification was requested.',

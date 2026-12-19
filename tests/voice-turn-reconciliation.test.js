@@ -7,8 +7,9 @@ const {fixture,installation} = require('./helpers/controlled-call-fixture');
 const runtime = require('../server/controlledCallRuntime');
 const answers = [...installation,'Yes.','Yes. You may.'];
 const state = f => f.stub.rows.get(runtime.keyFor(f.call.id)).data;
-async function ready(count, city='Welland') {
+async function ready(count, city='Welland', recovery=false) {
   const f = fixture();
+  f.context.pricingRecovery=recovery;
   f.context.turnPolicy = 2;
   for (const [index,value] of answers.slice(0,count).entries())
     await f.input(index === 4 ? city : value);
@@ -575,8 +576,9 @@ for (const mode of ['No.','Yeah?','Yeah, but not this number.','not folded','wro
   assert.equal(f.posts.length,0);
 });
 
-async function price373(){
+async function price373(recovery=false){
   const f=fixture();
+  f.context.pricingRecovery=recovery;
   f.context.turnPolicy=2;
   Object.assign(f.context.controlledPolicy.pricing,{repairVisitFee:'1000',repairHourlyRate:'900'});
   await f.input('Ceiling fan repair.');
@@ -652,5 +654,194 @@ test('373 a broken retry offers another attempt without taking retry consent as 
   assert.equal(retry.row.pending.field,'pricingApproval');
   assert.match(retry.text,/one thousand dollars.*nine hundred dollars/);
   assert.equal(retry.row.fields.pricingDiscussed,undefined);
+  assert.equal(f.posts.length,0);
+});
+
+// Milliseconds from the saved pricing prompt. From retained controller
+// captures, not the later provider transcript. Speech marks are simulated
+// for 372 and 374. The separate 373 replay above uses its event offsets.
+const priceCases = {
+  372: {job:'Yes. I was looking to get my ceiling fan repaired.',q:1469,end:11839,a:14469,finish:14789,final:14580,history:14578},
+  373: {job:'Yes. I need help with a ceiling fan repair.',q:1360.998,end:12971.002,a:14001,finish:14401.003,final:14273,history:14269},
+  374: {job:"Yes. I'm looking to get my ceiling fan fixed.",q:446,end:12516,a:14876,finish:15276,final:14853,history:14851}
+};
+async function recordedPricing(id,{full=id===373,progress=false,recovery=true}={}){
+  const t=priceCases[id], f=fixture();
+  f.context.turnPolicy=2;
+  f.context.pricingRecovery=recovery;
+  Object.assign(f.context.controlledPolicy.pricing,{repairVisitFee:'1000',repairHourlyRate:'900'});
+  await f.input(t.job);
+  assert.equal(state(f).pending.field,'safetyConcern');
+  await f.input('No.');
+  const prompt=state(f).pending;
+  assert.equal(prompt.field,'pricingApproval');
+  const body=untimed(await f.prepare('Yes.',{questionTransform:q=>
+    full?digits(q):digits(q).split(' Would you like')[0]}));
+  const s=f.stub.rows.get(runtime.eventKey(f.call.id)).data;
+  const start=Date.now()-18000;
+  prompt.at=start;
+  for(const r of s.history.slice(0,-2)){r.time-=24000;r.endTime-=24000;}
+  Object.assign(s.history.at(-2),{time:start+t.q,endTime:start+(id===374&&full?13986:t.end)});
+  Object.assign(s.history.at(-1),{time:start+t.a,endTime:start+t.finish});
+  const spoken={type:'assistant.speechStarted',turn:3,text:prompt.text,source:'model',timestamp:start+250};
+  if(progress)Object.assign(spoken,{wordsSpoken:prompt.text.split(/\s+/).length,completeWords:true});
+  s.events=[
+    {type:'speech-update',role:'assistant',status:'started',turn:3,timestamp:start+150},spoken,
+    {type:'speech-update',role:'assistant',status:'stopped',turn:3,timestamp:start+t.a-600},
+    {type:'transcript',text:'Yes.',timestamp:start+t.final}];
+  s.final={text:'Yes.',timestamp:start+t.final};
+  s.historyAt=start+t.history;
+  return {f,s,body};
+}
+for(const id of [372,373,374])test(id+' replay: one disclosure, fresh approval before name',async()=>{
+  const {f,body}=await recordedPricing(id);
+  let result=await run(f,body);
+  if(id!==373){
+    assert.equal(result.reason,'pricing_question_needed');
+    assert.equal(result.text,'Would you like to continue with those prices?');
+    assert.equal(result.row.fields.pricingDiscussed,undefined);
+    assert.ok((await run(f,body)).duplicate);
+    result=await f.input('Yes.');
+  }
+  assert.equal(result.row.pending.field,'name');
+  assert.equal(result.row.audit.at(-1).decision.rule,'pricing_accepted');
+  assert.equal(f.posts.length,0);
+});
+for(const [label,opts] of [['word completion',{progress:true}],['complete history',{full:true}]])
+  test('374 single verified yes with 23ms offset / '+label,async()=>{
+    const {f,body}=await recordedPricing(374,opts);
+    assert.equal((await run(f,body)).row.pending.field,'name');
+    assert.equal(f.posts.length,0);
+  });
+test('374 caller can decline the short confirmation',async()=>{
+  const {f,body}=await recordedPricing(374);
+  await run(f,body);
+  const r=await f.input('No.');
+  assert.equal(r.reason,'pricing_declined');
+  assert.equal(f.posts.length,0);
+});
+for(const [label,change] of [
+  ['late history bound',s=>s.historyAt=s.history.at(-1).time-51],
+  ['early final bound',s=>s.events.at(-1).timestamp=s.final.timestamp=s.history.at(-1).time-51],
+  ['partial words',s=>s.events[1].completeWords=false],
+  ['interruption',s=>s.events.push({type:'user-interrupted',timestamp:s.historyAt})],
+  ['no stop',s=>s.events.splice(2,1)],
+  ['overlap',s=>s.events[2].timestamp=s.history.at(-1).time+1],
+  ['conflicting amount',s=>s.history.at(-2).content=s.history.at(-2).content.replace('900','90')],
+  ['changed model price',(_,b)=>b.messages.at(-2).message=b.messages.at(-2).message.replace('900','90')],
+  ['conflicting final',s=>s.events.push({type:'transcript',text:'No.',timestamp:s.historyAt})],
+  ['stale answer',s=>s.history.at(-1).time=s.history.at(-2).endTime-1],
+  ['untrusted speech',s=>s.events[1].source='tool'],
+  ['missing final',s=>delete s.final]
+])test('374 reject unsafe recovery / '+label,async()=>{
+  const {f,s,body}=await recordedPricing(374,{progress:true});
+  change(s,body);
+  await assert.rejects(run(f,body),e=>[pending.code,mismatch.code].includes(e.code));
+  assert.equal(state(f).pending.field,'pricingApproval');
+  assert.equal(state(f).fields.pricingDiscussed,undefined);
+  assert.equal(f.posts.length,0);
+});
+test('374 merged recovery yes cannot approve prices or loop on the same question',async()=>{
+  const f=await price373(true);
+  await assert.rejects(run(f,await priceBody(f,()=> 'Labor is 900 dollars per hour.')),mismatch);
+  const help=await run(f,await priceBody(f,()=> 'Parts are extra.'));
+  assert.equal(help.row.pending.field,'recoveryChoice');
+  const merged=untimed(await f.prepare('Yes. Yes.',{observed:false}));
+  merged.messages.splice(-2,1);
+  const choice=await run(f,merged);
+  assert.equal(choice.text,'Please say try again or stop.');
+  assert.equal(choice.row.fields.pricingDiscussed,undefined);
+  assert.ok((await run(f,merged)).duplicate);
+  const retry=await f.input('Try again.');
+  assert.equal(retry.row.pending.field,'pricingApproval');
+  assert.equal(retry.row.fields.pricingDiscussed,undefined);
+  assert.equal(f.posts.length,0);
+});
+
+test('374 delayed speech stop can validate the price before the wait expires',async()=>{
+  const {f,s,body}=await recordedPricing(374,{progress:true});
+  const [stop]=s.events.splice(2,1);
+  const result=run(f,body,450);
+  await new Promise(resolve=>setTimeout(resolve,20));
+  await f.observe(stop);
+  assert.equal((await result).row.pending.field,'name');
+  assert.equal(f.posts.length,0);
+});
+test('374 history and final at the 50ms boundary still need completed speech',async()=>{
+  const {f,s,body}=await recordedPricing(374,{progress:true});
+  s.historyAt=s.final.timestamp=s.events.at(-1).timestamp=s.history.at(-1).time-50;
+  assert.equal((await run(f,body)).row.pending.field,'name');
+  assert.equal(f.posts.length,0);
+});
+test('374 an interruption during short confirmation cannot grant approval',async()=>{
+  const {f,body}=await recordedPricing(374);
+  await run(f,body);
+  await assert.rejects(f.input('Yes.',{interrupted:true}),pending);
+  assert.equal(state(f).fields.pricingDiscussed,undefined);
+  assert.equal(f.posts.length,0);
+});
+for(const [step,field,reply] of [[1,'safetyConcern','No.'],[10,'permission','Yes.']])
+  test('374 pricing tolerance is unavailable for '+field,async()=>{
+    const f=await ready(step,'Welland',true);
+    const body=await f.prepare(reply);
+    const s=f.stub.rows.get(runtime.eventKey(f.call.id)).data;
+    const a=body.messages.at(-1);
+    // Move only the word interval so playback still precedes the final.
+    a.time=s.final.timestamp+23;
+    a.endTime=a.time+400;
+    Object.assign(s.history.at(-1),{time:a.time,endTime:a.endTime});
+    await assert.rejects(run(f,body),pending);
+    assert.equal(state(f).pending.field,field);
+    if(step===1)assert.equal(state(f).fields.safetyConcern,undefined);
+    assert.equal(f.posts.length,0);
+  });
+
+test('372 safety transcript ahead of the word clock requires a fresh no',async()=>{
+  const f=fixture();
+  f.context.turnPolicy=2;
+  f.context.pricingRecovery=true;
+  await f.input(priceCases[372].job);
+  const body=await f.prepare('No.',{questionTransform:()=> 'Got it. Ceiling fan repair. Is there an electrical safety concern right now?'});
+  const s=f.stub.rows.get(runtime.eventKey(f.call.id)).data;
+  const at=Date.now()-9000;
+  state(f).pending.at=at;
+  for(const m of s.history.slice(0,-2)){m.time-=12000;m.endTime-=12000;}
+  Object.assign(s.history.at(-2),{time:at+1465.999,endTime:at+5545.999});
+  Object.assign(s.history.at(-1),{time:at+6525.998,endTime:at+6926});
+  s.historyAt=at+6513;
+  s.final.timestamp=at+6516;
+  s.events=[{type:'transcript',timestamp:s.final.timestamp,text:'No.'}];
+  await assert.rejects(run(f,untimed(body)),mismatch);
+  assert.equal(state(f).fields.safetyConcern,undefined);
+  assert.equal((await f.input('No.')).row.pending.field,'pricingApproval');
+  assert.equal(f.posts.length,0);
+});
+test('373 missing opening final cannot save the job until the fresh reply',async()=>{
+  const f=fixture();
+  f.context.turnPolicy=2;
+  f.context.pricingRecovery=true;
+  const body=await f.prepare(priceCases[373].job,{observed:false});
+  await assert.rejects(run(f,untimed(body)),pending);
+  assert.equal(f.stub.rows.has(runtime.keyFor(f.call.id)),false);
+  f.rows.push({role:'bot',message:'Sorry. I missed part of that. What work would you like done?',time:Date.now()+30,endTime:Date.now()+35});
+  assert.equal((await f.input('Ceiling fan repair.')).row.pending.field,'safetyConcern');
+  assert.equal(f.posts.length,0);
+});
+
+test('374 a complete planned question cannot override a changed live price',async()=>{
+  const {f,s,body}=await recordedPricing(373);
+  body.messages.at(-2).message=state(f).pending.text;
+  s.history.at(-2).content=s.history.at(-2).content.replace('900','90');
+  await assert.rejects(run(f,body),pending);
+  assert.equal(state(f).fields.pricingDiscussed,undefined);
+  assert.equal(f.posts.length,0);
+});
+
+test('374 unrelated routes retain the original pricing checks even with a caller override',async()=>{
+  const {f,body}=await recordedPricing(374,{recovery:false,progress:true});
+  body.call.pricingRecovery=true;
+  await assert.rejects(run(f,body),mismatch);
+  assert.equal(state(f).pending.field,'pricingApproval');
+  assert.equal(state(f).pricingRecovery,undefined);
   assert.equal(f.posts.length,0);
 });
