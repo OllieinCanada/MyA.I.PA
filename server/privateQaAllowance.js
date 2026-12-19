@@ -153,6 +153,33 @@ function mondayDisplayName(gate, name) {
   return mondayLine(gate) && gate.assistantId === LIVE_ID && name === 'Monday electrical services Tuesday too'
     ? 'Monday Electrical' : name;
 }
+// Only upgrade the reviewed historical prompt. Later edits must survive.
+const previousMondayPrompt = '262ea672b5876d86a0010c0e157bd19c8ef9167f3c92d76311f4ae2f3b12f753';
+const mondayPrompt = require('./mondayElectricalPrompt');
+function mondayVoiceResponse(gate, response) {
+  if (!mondayLine(gate) || gate.assistantId !== LIVE_ID ||
+      (response.assistantId && response.assistantId !== LIVE_ID)) return response;
+  const source = response.assistant || gate.assistantSnapshot;
+  const model = source?.model;
+  const tool = model?.tools?.[0];
+  if (model?.provider !== 'openai' || model.model !== 'gpt-4o' ||
+      model.tools?.length !== 1 || tool?.type !== 'function' ||
+      tool.function?.name !== 'send_call_summaries_auto_7242_4290b698_v1' ||
+      model.messages?.length !== 1 || model.messages[0]?.role !== 'system' ||
+      typeof model.messages[0].content !== 'string' || response.assistantOverrides?.model) return response;
+  const content = model.messages[0].content;
+  if (digest(content) !== previousMondayPrompt && content !== mondayPrompt) return response;
+  // Missing request-start permits Vapi to synthesize filler even if GPT stays silent.
+  const messages = (tool.messages || []).filter(message => message.type !== 'request-start');
+  const tools = [{...tool, messages:[...messages, {type:'request-start',content:'',blocking:false}]}];
+  if (response.assistant) {
+    return {...response, assistant:{...source,model:{...model,tools,messages:[{role:'system',content:mondayPrompt}]}}};
+  }
+  // Keep the saved assistant's live instructions. Override only the inline tool.
+  return {...response,assistantOverrides:{...response.assistantOverrides,
+    model:{provider:model.provider,model:model.model,tools}}};
+}
+
 function assertMondayAssistant(assistant) {
   const model = assistant?.model;
   if (assistant?.id !== LIVE_ID || model?.provider !== 'openai' || model.model !== 'gpt-4o'
@@ -161,10 +188,10 @@ function assertMondayAssistant(assistant) {
     || model.tools?.length !== 1 || model.tools[0].function?.name !== 'send_call_summaries_auto_7242_4290b698_v1'
     || model.toolRefs?.length || model.toolIds?.length !== 1 || model.toolIds[0] !== 'b0375da8-188c-44fd-90b3-c95877c6433a'
     || model.messages?.length !== 1 || model.messages[0].role !== 'system'
-    || digest(model.messages[0].content) !== '262ea672b5876d86a0010c0e157bd19c8ef9167f3c92d76311f4ae2f3b12f753'
+    || model.messages[0].content !== mondayPrompt
     || assistant.firstMessage !== 'Thanks for calling Monday Electrical. This call will be recorded for service quality and accurate follow-up. We handle residential electrical work. How can we help you today?') {
     throw new Error('MONDAY_LIVE_ASSISTANT_UNVERIFIED');
   }
 }
 
-module.exports = {productionLimit, mondayPaidCandidate, mondayRestore, mondayDisplayName, assertMondayAssistant, isDedicatedRoute, isPrivateAccount, matchesRoute, readUsage, decide, recordAdmission};
+module.exports = {mondayVoiceResponse, productionLimit, mondayPaidCandidate, mondayRestore, mondayDisplayName, assertMondayAssistant, isDedicatedRoute, isPrivateAccount, matchesRoute, readUsage, decide, recordAdmission};
