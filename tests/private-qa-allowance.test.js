@@ -132,3 +132,47 @@ test('trial reconciliation preserves only the verified dedicated assistant and r
   assert.equal(isDedicatedRoute(gate,'other',gate.assistantId),false);
   assert.equal(verify(null),false);
 });
+
+test('Monday restoration only targets the enrolled line and exact signup, including a retry after publication',()=>{
+  const {mondayRestore,mondayDisplayName,assertMondayAssistant}=require('../server/privateQaAllowance');
+  const qa='9d000b9f-fd6e-45e9-8629-54946daaf991', live='4a6af5b2-9f8a-4a9f-8809-660135442f6e';
+  const gate={...config,businessId:72,phoneNumberId:'4a7c867a-be33-42e3-b176-48d58ffe914a',phoneNumber:'+13658327242',assistantId:qa};
+  const signup={businessId:72,signupAttemptId:gate.signupAttemptId,subscriptionId:gate.subscriptionId,
+    vapiPhoneNumberId:gate.phoneNumberId,vapiAssistantId:live};
+  for (const assistantId of [qa,live]) {
+    const saved={...gate,assistantId};
+    assert.equal(mondayRestore(saved,signup,qa),true);
+    for(const key of Object.keys(saved))assert.ok(!mondayRestore({...saved,[key]:'other'},signup,qa),key);
+    for(const key of Object.keys(signup))assert.ok(!mondayRestore(saved,{...signup,[key]:'other'},qa),key);
+    assert.ok(!mondayRestore(saved,signup,live));
+    assert.ok(!mondayRestore(saved,signup,''));
+  }
+  const old='Monday electrical services Tuesday too';
+  assert.equal(mondayDisplayName({...gate,assistantId:live},old),'Monday Electrical');
+  assert.equal(mondayDisplayName({...gate,assistantId:live},'New name'),'New name');
+  assert.equal(mondayDisplayName(gate,old),old);
+  assert.throws(()=>assertMondayAssistant({id:live,model:{provider:'openai',model:'gpt-4o'}}),/UNVERIFIED/);
+});
+
+test('production credit is fixed, subscription-bound and expires with the trial',t=>{
+  const qa=require('../server/privateQaAllowance');
+  const {decideTrialCall,getTrialLifecycle}=require('../server/trialUsagePolicy');
+  const signup={businessId:72,subscriptionId:'sub_example',subscriptionStatus:'trialing',
+    trialStartAt:Date.now()-10000,trialEndAt:Date.now()+86400000,twilioPhoneNumber:'+13658327242',
+    vapiPhoneNumberId:'4a7c867a-be33-42e3-b176-48d58ffe914a',vapiAssistantId:'4a6af5b2-9f8a-4a9f-8809-660135442f6e'};
+  const limit=(fields={},id=72,key='synthetic')=>qa.productionLimit({...signup,...fields},id,key,3600);
+  assert.equal(limit(),3600);
+  t.mock.method(qa,'isPrivateAccount',key=>key==='synthetic');
+  for(let i=0;i<3;i++)assert.equal(limit(),7200);
+  for(const field of ['businessId','subscriptionId','twilioPhoneNumber','vapiPhoneNumberId','vapiAssistantId'])
+    assert.equal(limit({[field]:null}),3600);
+  assert.equal(limit({},73),3600);
+  assert.equal(limit({},72,'other'),3600);
+  assert.equal(limit({trialEndAt:Date.now()-1}),3600);
+  assert.equal(limit({subscriptionStatus:'active'}),3600);
+  const check=(usedSeconds,reservedSeconds)=>decideTrialCall({lifecycle:getTrialLifecycle(signup),
+    usedSeconds,reservedSeconds,limitSeconds:limit(),completionReserveSeconds:300,assistantMaxSeconds:300});
+  assert.equal(check(4122,300).action,'allow-saved');
+  assert.equal(check(6900,0).action,'block');
+  assert.equal(check(6800,400).action,'block');
+});
