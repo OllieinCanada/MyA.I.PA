@@ -2,6 +2,10 @@ name: Read post-release verification evidence
 on:
   workflow_dispatch:
     inputs:
+      activation_preview:
+        description: Read-only encrypted activation diagnostics
+        type: boolean
+        default: false
       inspection_public_key:
         description: Optional RSA3072/4096 public key; detailed evidence is encrypted for its owner
         required: false
@@ -25,3 +29,48 @@ jobs:
           MONITOR_API_KEY: ${{ secrets.MONITOR_API_KEY }}
           INSPECTION_PUBLIC_KEY: ${{ inputs.inspection_public_key }}
         run: node scripts/verify-postrelease.js
+  backend-access:
+    # Bootstrap the fixed read-only probe before its standalone workflow is
+    # registered on main. Never expose this credential to pull-request events.
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'OllieinCanada/MyA.I.PA' && github.ref == 'refs/heads/codex/private-backend-access-check-20261202'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24.22.3'
+      - name: Test the credential and read-only boundaries
+        run: node --test tests/private-backend-access.test.js
+      - name: Verify access to exact backend service
+        env:
+          RENDER_DIAGNOSTICS_API_KEY: ${{ secrets.RENDER_DIAGNOSTICS_API_KEY }}
+        run: node scripts/check-private-backend-access.js --check-control-access
+      - name: Prepare encrypted notification settings without applying
+        if: inputs.inspection_public_key != ''
+        env:
+          RENDER_DIAGNOSTICS_API_KEY: ${{ secrets.RENDER_DIAGNOSTICS_API_KEY }}
+          INSPECTION_PUBLIC_KEY: ${{ inputs.inspection_public_key }}
+        run: node scripts/prepare-automatic-notification-settings.js
+
+      - name: Check out exact deployed activation source for read-only diagnosis
+        if: inputs.activation_preview
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v4
+        with:
+          ref: dbc432f626b83b89ef8bb70286f709d872d95525
+          path: activation-source
+          persist-credentials: false
+      - name: Install exact deployed operator dependencies
+        if: inputs.activation_preview
+        working-directory: activation-source
+        run: npm ci --include=dev --legacy-peer-deps --ignore-scripts --no-audit --no-fund
+      - name: Verify and run read-only encrypted activation diagnosis
+        if: inputs.activation_preview
+        env:
+          RENDER_DIAGNOSTICS_API_KEY: ${{ secrets.RENDER_DIAGNOSTICS_API_KEY }}
+          INSPECTION_PUBLIC_KEY: ${{ inputs.inspection_public_key }}
+        run: |
+          node --test tests/private-activation-diagnosis.test.js
+          node scripts/diagnose-private-activation.js
