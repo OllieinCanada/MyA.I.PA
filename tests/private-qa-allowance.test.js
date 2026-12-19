@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {createHash, randomUUID} = require('node:crypto');
-const {isPrivateAccount, matchesRoute, decide, readUsage} = require('../server/privateQaAllowance');
+const {isPrivateAccount, matchesRoute, decide, readUsage, recordAdmission} = require('../server/privateQaAllowance');
 
 const config = {businessId:42, subscriptionId:'sub-test', signupAttemptId:'attempt',
   assistantId:'assistant', phoneNumberId:'line', phoneNumber:'+15555550100', status:'active'};
@@ -10,23 +10,25 @@ const callId = randomUUID();
 const call = {id:callId, type:'inboundPhoneCall', phoneNumberId:'line',
   customer:{number:'+15555550101'}, phoneNumber:{id:'line',number:config.phoneNumber}};
 const pin = createHash('sha256').update('qa-v1|42|sub-test|attempt|assistant|line|+15555550100|+15555550101').digest('hex');
+const secondPin = createHash('sha256').update('qa-v1|42|sub-test|attempt|assistant|line|+15555550100|+15555550103').digest('hex');
+const pins = new Set([pin, secondPin]);
 const input = {authenticated:true, call, callId, config};
 
 test('A synthetic account never matches production and an exact test tuple matches its own pin',()=>{
   assert.equal(isPrivateAccount('trial-call-reservations:test:42'),false);
   assert.equal(matchesRoute(input),false);
-  assert.equal(matchesRoute(input,pin),true);
+  assert.equal(matchesRoute(input,pins),true);
   for(const key of Object.keys(config)){
-    assert.equal(matchesRoute({...input,config:{...config,[key]:'other'}},pin),false,key);
+    assert.equal(matchesRoute({...input,config:{...config,[key]:'other'}},pins),false,key);
   }
 });
 test('A phone number or caller-provided flag cannot grant QA access',()=>{
-  assert.equal(matchesRoute({...input,authenticated:false},pin),false);
+  assert.equal(matchesRoute({...input,authenticated:false},pins),false);
   for(const change of [{type:'outboundPhoneCall'},{phoneNumberId:'wrong'},{phoneNumber:{id:'wrong'}},
     {phoneNumber:{number:'+15555550109'}},{customer:{number:'+15555550102'},privateQa:true},
     {customer:null},{transport:{forwardedFrom:'+15555550106'}},{forwardedFrom:'+15555550107'},
     {assistantId:'wrong'},{assistant:{id:'different'}},{callId:randomUUID()},{id:'bad'}]){
-    assert.equal(matchesRoute({...input,call:{...call,...change}},pin),false);
+    assert.equal(matchesRoute({...input,call:{...call,...change}},pins),false);
   }
 });
 const lifecycle={state:'trial',startAt:100,endAt:300};
@@ -47,7 +49,7 @@ test('Six slots survive hangups, replay and the normal trial cutoff',()=>{
     const id=randomUUID();
     const next={...base,callId:id,data};
     assert.equal(decide(next).action,'allow-saved');
-    data.privateQaCallIds.push(id);
+    Object.assign(data,recordAdmission(data,id,base.now));
     const reservations={[id]:{allowanceSeconds:300}};
     assert.equal(decide({...next,reservations}).duplicateReservation,true);
     assert.equal(decide({...next,reservations,eligible:false}).action,'block');
@@ -61,5 +63,53 @@ test('Invalid QA state cannot reset the counter or give minutes back',async()=>{
   for(const privateQaCallIds of [null,{},['bad'],[callId,callId],Array.from({length:7},()=>randomUUID())]){
     const db={$queryRaw:async()=>[{data:{privateQaCallIds},usedSeconds:'1',callCount:'1'}]};
     await assert.rejects(readUsage(db,'test',42,new Date(),null),{code:'VOICE_TRIAL_USAGE_UNPROVEN'});
+  }
+});
+
+test('Both direct callers need the same verified account and destination',()=>{
+  const manual={...input,call:{...call,customer:{number:'+15555550103'}}};
+  assert.equal(matchesRoute(manual,pins),true);
+  assert.equal(matchesRoute({...manual,authenticated:false},pins),false);
+  assert.equal(matchesRoute({...manual,config:{...config,businessId:43}},pins),false);
+  assert.equal(matchesRoute({...manual,call:{...manual.call,forwardedFrom:'+15555550104'}},pins),false);
+});
+
+for(const midnight of ['2026-12-19T05:00:00Z','2026-03-09T04:00:00Z','2026-11-02T05:00:00Z']){
+  test('Legacy grants count once, then renew at Toronto midnight '+midnight,async()=>{
+    const now=Date.parse(midnight);
+    const ids=Array.from({length:5},()=>randomUUID());
+    const data={privateQaCallIds:ids,updatedAt:new Date(now-60000).toISOString()};
+    const args={...base,data,now:now-1,lifecycle:{...lifecycle,endAt:now+86400000}};
+    assert.equal(decide(args).action,'allow-saved');
+    Object.assign(data,recordAdmission(data,callId,now-1));
+    const fresh={...args,callId:randomUUID()};
+    assert.equal(decide(fresh).reason,'qa-limit-reached');
+    fresh.now=now;
+    assert.equal(decide({...fresh,reservations:{[callId]:{allowanceSeconds:300}}}).reason,'qa-in-progress');
+    assert.equal(decide({...fresh,callId:ids[0]}).reason,'qa-replay-closed');
+    assert.equal(decide({...fresh,lifecycle:{...args.lifecycle,endAt:now}}).reason,'qa-route-unavailable');
+    for(let i=0;i<6;i++){
+      const next=randomUUID();
+      assert.equal(decide({...fresh,callId:next}).action,'allow-saved');
+      Object.assign(data,recordAdmission(data,next,now));
+    }
+    assert.equal(data.privateQaCallIds.length,12);
+    assert.equal(decide(fresh).reason,'qa-limit-reached');
+    assert.equal(decide({...fresh,eligible:false}),null);
+    await readUsage({$queryRaw:async()=>[{data,usedSeconds:'0',callCount:'0'}]},'test',42,new Date(),null);
+  });
+}
+
+test('Missing, inconsistent or over-limit admission times cannot replenish a day',async()=>{
+  const ids=Array.from({length:7},()=>randomUUID());
+  for(const data of [
+    {privateQaCallIds:[callId]},
+    {privateQaCallIds:[callId],privateQaAdmittedAt:{}},
+    {privateQaCallIds:[callId],privateQaAdmittedAt:{[randomUUID()]:100}},
+    {privateQaCallIds:[callId],privateQaAdmittedAt:{[callId]:null}},
+    {privateQaCallIds:ids,privateQaAdmittedAt:Object.fromEntries(ids.map(id=>[id,100]))},
+  ]){
+    await assert.rejects(readUsage({$queryRaw:async()=>[{data,usedSeconds:'0',callCount:'0'}]},
+      'test',42,new Date(),null),{code:'VOICE_TRIAL_USAGE_UNPROVEN'});
   }
 });
