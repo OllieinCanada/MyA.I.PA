@@ -195,7 +195,7 @@ async function main(){
         await __test.releaseTrialCallReservation(id);
         assert.equal((await indexes(id)).length,0);
         assert.ok((await request(s,id,caller)).body.error);
-        for(let i=1;i<6;i++){
+        for(let i=1;i<30;i++){
           const next=require('node:crypto').randomUUID();
           assert.equal((await request(s,next,i%2?manual:caller)).body.assistantId,s.vapiAssistantId);
           await __test.releaseTrialCallReservation(next);
@@ -214,13 +214,13 @@ async function main(){
         // and a closed call cannot be replayed to claim a fresh slot.
         const ledger=await prisma.runtimeStore.findUnique({where:{key}});
         const times=ledger.data.privateQaAdmittedAt;
-        assert.equal(Object.keys(times).length,6);
+        assert.equal(Object.keys(times).length,30);
         for(const previous of Object.keys(times))times[previous]-=48*3600000;
         await prisma.runtimeStore.update({where:{key},data:{data:ledger.data}});
         assert.ok((await request(s,id,caller)).body.error);
         const renewed=require('node:crypto').randomUUID();
         assert.equal((await request(s,renewed,manual)).body.assistantId,s.vapiAssistantId);
-        assert.equal((await leases(renewed))[0].data.privateQaCallIds.length,7);
+        assert.equal((await leases(renewed))[0].data.privateQaCallIds.length,31);
         await __test.releaseTrialCallReservation(renewed);
         assert.deepEqual(await __test.getTrialCallUsage(s,s.businessId),
           {usedSeconds:3200,callCount:1,averageCallSeconds:3200});

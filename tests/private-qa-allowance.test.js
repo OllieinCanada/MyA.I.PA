@@ -43,9 +43,9 @@ test('A shorter assistant cap wins and no QA call gets more than five minutes',(
   for(const maxSeconds of [90,300,900])assert.equal(decide({...base,maxSeconds}).allowanceSeconds,Math.min(300,maxSeconds));
   for(const maxSeconds of [0,undefined,NaN,-1])assert.equal(decide({...base,maxSeconds}).action,'block');
 });
-test('Six slots survive hangups, replay and the normal trial cutoff',()=>{
+test('Thirty slots survive hangups, replay and the normal trial cutoff',()=>{
   const data={privateQaCallIds:[]};
-  for(let n=0;n<6;n++){
+  for(let n=0;n<30;n++){
     const id=randomUUID();
     const next={...base,callId:id,data};
     assert.equal(decide(next).action,'allow-saved');
@@ -83,17 +83,22 @@ for(const midnight of ['2026-12-19T05:00:00Z','2026-03-09T04:00:00Z','2026-11-02
     assert.equal(decide(args).action,'allow-saved');
     Object.assign(data,recordAdmission(data,callId,now-1));
     const fresh={...args,callId:randomUUID()};
+    for(let i=6;i<30;i++){
+      const next=randomUUID();
+      assert.equal(decide({...fresh,callId:next}).action,"allow-saved");
+      Object.assign(data,recordAdmission(data,next,now-1));
+    }
     assert.equal(decide(fresh).reason,'qa-limit-reached');
     fresh.now=now;
     assert.equal(decide({...fresh,reservations:{[callId]:{allowanceSeconds:300}}}).reason,'qa-in-progress');
     assert.equal(decide({...fresh,callId:ids[0]}).reason,'qa-replay-closed');
     assert.equal(decide({...fresh,lifecycle:{...args.lifecycle,endAt:now}}).reason,'qa-route-unavailable');
-    for(let i=0;i<6;i++){
+    for(let i=0;i<30;i++){
       const next=randomUUID();
       assert.equal(decide({...fresh,callId:next}).action,'allow-saved');
       Object.assign(data,recordAdmission(data,next,now));
     }
-    assert.equal(data.privateQaCallIds.length,12);
+    assert.equal(data.privateQaCallIds.length,60);
     assert.equal(decide(fresh).reason,'qa-limit-reached');
     assert.equal(decide({...fresh,eligible:false}),null);
     await readUsage({$queryRaw:async()=>[{data,usedSeconds:'0',callCount:'0'}]},'test',42,new Date(),null);
@@ -101,7 +106,7 @@ for(const midnight of ['2026-12-19T05:00:00Z','2026-03-09T04:00:00Z','2026-11-02
 }
 
 test('Missing, inconsistent or over-limit admission times cannot replenish a day',async()=>{
-  const ids=Array.from({length:7},()=>randomUUID());
+  const ids=Array.from({length:31},()=>randomUUID());
   for(const data of [
     {privateQaCallIds:[callId]},
     {privateQaCallIds:[callId],privateQaAdmittedAt:{}},
