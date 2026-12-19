@@ -41,7 +41,7 @@ async function main(){
     assert.equal(Number((await control.query("SELECT count(*) AS n FROM information_schema.tables WHERE table_schema='public'")).rows[0].n),0,
       'Refuse any existing schema; the drill only owns a fresh disposable database');
     await control.query('CREATE TABLE "RuntimeStore" ("key" TEXT PRIMARY KEY,"data" JSONB NOT NULL,"createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,"updatedAt" TIMESTAMP(3) NOT NULL)');
-    await control.query('CREATE TABLE "Call" ("businessId" INTEGER NOT NULL,"externalProvider" TEXT,"startedAt" TIMESTAMP(3) NOT NULL,"durationSec" INTEGER)');
+    await control.query('CREATE TABLE "Call" ("businessId" INTEGER NOT NULL,"externalProvider" TEXT,"startedAt" TIMESTAMP(3) NOT NULL,"durationSec" INTEGER,"externalId" TEXT)');
     await control.query(`CREATE FUNCTION reject_synthetic_index() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
       IF NEW.data->>'callId' LIKE 'reject-index-%' AND NEW.data->>'reservationKey' IS NOT NULL THEN
         RAISE EXCEPTION 'synthetic index rejection' USING ERRCODE='23514'; END IF; RETURN NEW; END $$`);
@@ -85,11 +85,11 @@ async function main(){
       if(used)await control.query('INSERT INTO "Call" VALUES ($1,\'vapi\',$2,$3)',[signup.businessId,new Date(),used]);
       return signup;
     }
-    async function request(signup,id){
+    async function request(signup,id,caller={}){
       const started=Date.now();const r=await fetch(base+'/api/webhooks/voice',{method:'POST',
         headers:{'content-type':'application/json','x-vapi-secret':'synthetic-trial-drill-secret'},
         body:JSON.stringify({message:{type:'assistant-request',phoneNumber:{id:signup.vapiPhoneNumberId,number:signup.twilioPhoneNumber},
-          call:{id,phoneNumberId:signup.vapiPhoneNumberId,customer:{number:'+15555550102'},transport:{forwardedFrom:signup.ownerPhone}}}}),
+          call:{id,phoneNumberId:signup.vapiPhoneNumberId,customer:{number:'+15555550102'},transport:{forwardedFrom:signup.ownerPhone},...caller}}}),
         signal:AbortSignal.timeout(7000)});
       assert.equal(r.status,200);const body=await r.json();await new Promise(resolve=>setImmediate(resolve));
       return{body,elapsedMs:Date.now()-started,diagnostic:responses.get(id),failure:failures.get(id)};
@@ -159,7 +159,74 @@ async function main(){
         [s.businessId+10000,new Date(),s.businessId,new Date(s.trialStartAt-1000)]);
       assert.deepEqual((await request(s,'scoped-usage')).body,{assistantId:s.vapiAssistantId});
     });
-    assert.equal(report.cases.length,11);report.passed=true;delete report.currentCase;
+    await check('private_qa_admissions_are_serialized_and_excluded_from_trial_usage',async()=>{
+      const s=await seed({used:3325});
+      const qa=require('../server/privateQaAllowance');
+      const hash=value=>require('node:crypto').createHash('sha256').update(value).digest('hex');
+      const key='trial-call-reservations:'+hash(s.subscriptionId).slice(0,32)+':'+s.businessId;
+      const number='+15555550107';
+      const manualNumber='+15555550109';
+      const pins=new Set([number,manualNumber].map(n=>hash(['qa-v1',s.businessId,s.subscriptionId,s.signupAttemptId,s.vapiAssistantId,
+        s.vapiPhoneNumberId,s.twilioPhoneNumber,n].join('|'))));
+      // Replace only the private pins in this isolated process. Exercise the
+      // actual webhook, route matcher, transaction, lock and usage query.
+      const {isPrivateAccount,matchesRoute}=qa;
+      qa.isPrivateAccount=value=>value===key;
+      qa.matchesRoute=input=>matchesRoute(input,pins);
+      try {
+        const ids=Array.from({length:3},()=>require('node:crypto').randomUUID());
+        const caller={type:'inboundPhoneCall',customer:{number},transport:{}};
+        const manual={...caller,customer:{number:manualNumber}};
+        assert.ok((await request(s,ids[2],{...caller,customer:{number:'+15555550108'}})).body.error);
+        const results=await Promise.all(ids.slice(0,2).map(id=>request(s,id,caller)));
+        const winner=results.findIndex(r=>r.body.assistantId===s.vapiAssistantId);
+        assert.ok(winner>=0);
+        assert.ok(results[1-winner].body.error);
+        const id=ids[winner];
+        assert.equal(results[winner].body.assistantOverrides.maxDurationSeconds,300);
+        assert.equal((await request(s,id,caller)).body.assistantId,s.vapiAssistantId);
+        assert.deepEqual((await leases(id))[0].data.privateQaCallIds,[id]);
+        await control.query(`INSERT INTO "Call" VALUES ($1,'vapi',$2,125,$3)`,[s.businessId,new Date(),id]);
+        const [usage]=await qa.readUsage(prisma,key,s.businessId,new Date(s.trialStartAt),new Date(s.trialEndAt));
+        assert.equal(usage.usedSeconds,'3325');
+        assert.equal(usage.callCount,'1');
+        assert.equal((await indexes(id)).length,1);
+        await __test.releaseTrialCallReservation(id);
+        await __test.releaseTrialCallReservation(id);
+        assert.equal((await indexes(id)).length,0);
+        assert.ok((await request(s,id,caller)).body.error);
+        for(let i=1;i<30;i++){
+          const next=require('node:crypto').randomUUID();
+          assert.equal((await request(s,next,i%2?manual:caller)).body.assistantId,s.vapiAssistantId);
+          await __test.releaseTrialCallReservation(next);
+        }
+        const another=()=>request(s,require('node:crypto').randomUUID(),caller);
+        assert.ok((await another()).body.error);
+        assert.deepEqual(await __test.getTrialCallUsage(s,s.businessId),
+          {usedSeconds:3325,callCount:1,averageCallSeconds:3325});
+        // Even with regular trial capacity, the QA caller cannot fall back
+        // to the customer pool. An ordinary caller can still use that pool.
+        await control.query('UPDATE "Call" SET "durationSec"=3200 WHERE "businessId"=$1 AND "externalId" IS NULL',[s.businessId]);
+        assert.ok((await another()).body.error);
+        assert.ok((await request(s,require('node:crypto').randomUUID(),manual)).body.error);
+        assert.equal((await request(s,'ordinary-after-qa')).body.assistantId,s.vapiAssistantId);
+        // Age only the synthetic grants. Prior QA calls must stay excluded,
+        // and a closed call cannot be replayed to claim a fresh slot.
+        const ledger=await prisma.runtimeStore.findUnique({where:{key}});
+        const times=ledger.data.privateQaAdmittedAt;
+        assert.equal(Object.keys(times).length,30);
+        for(const previous of Object.keys(times))times[previous]-=48*3600000;
+        await prisma.runtimeStore.update({where:{key},data:{data:ledger.data}});
+        assert.ok((await request(s,id,caller)).body.error);
+        const renewed=require('node:crypto').randomUUID();
+        assert.equal((await request(s,renewed,manual)).body.assistantId,s.vapiAssistantId);
+        assert.equal((await leases(renewed))[0].data.privateQaCallIds.length,31);
+        await __test.releaseTrialCallReservation(renewed);
+        assert.deepEqual(await __test.getTrialCallUsage(s,s.businessId),
+          {usedSeconds:3200,callCount:1,averageCallSeconds:3200});
+      } finally {qa.isPrivateAccount=isPrivateAccount;qa.matchesRoute=matchesRoute;}
+    });
+    assert.equal(report.cases.length,12);report.passed=true;delete report.currentCase;
   }catch(error){report.failureCode=/^[A-Z0-9_]+$/.test(String(error.code||''))?error.code:'trial_drill_failed';throw error;}
   finally{
     delayMs=0;mode='';global.fetch=originalFetch;console.info=originalInfo;console.warn=originalWarn;

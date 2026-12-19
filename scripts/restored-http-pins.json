@@ -87,7 +87,7 @@
   "sha256": {
     "scripts/run-composite-recovery-ci.js": "9a3c2069cb268c25d8add52cbf4884d076cca9a7f4e8db55b9d4ee3d60d4c4ae",
     "scripts/composite-recovery-fixture.js": "46085044ab3ef3df77401c0c7f954691206ea52d5d71893a5f7ed1f02cd1d4e7",
-    "server/index.js": "5c30106705813a57afb2d5cf4f470c613e6d0bb0b5e5f3fdd59109b288861454",
+    "server/index.js": "aba53ee42893dac4ee870afd73a3a830821cf22b13d9974a70eb9a178419071f",
     "server/provisioningRequestTrace.js": "4b417465c2ea5898a9b868b95921e0b07f54cd7de593fc72c39d13e7685b3c4a",
     "server/signupFailureDiagnosis.js": "1894fb8efeeccbeb999923d4430944466dd21e23105a358af8e8007b2d1c7f75",
     "server/signupExecutionEvidence.js": "341b1f57e0ee5df59fa83e2c68a8d87cf3894f287e949d3d5e40a8c25a8d1ccc",
@@ -180,7 +180,7 @@
     "server/callAuditVerification.js": "009424fa13b5174e6a4131cbc47aa0d5f556776b5e52a659700fb16caa68727f",
     "server/callRecordVerification.js": "d25d2a3e9cefbf88e705882dd3c852aa499f35c05dc180c63b7f44bf0d58ff10",
     "scripts/verify-saved-call-record.js": "ad7bcfec67d03450ba82ad24c333cd199e3e202b5c535f84dc8246805ccebfb8",
-    "server/controlledCallRuntime.js": "2aea4afab5ecd94b7c2901000dbc26c225faaeafcd7a4489d9f49e2ed6de997d",
+    "server/controlledCallRuntime.js": "aaed26fd3b1df9c6260e3064cb25939520175de92ff83128e9cb96f709cc09b8",
     "server/controlledConversationPolicy.js": "7e624912dcc44962bbb36970595b632987ba95b6047a24132f31e98f70c4c6f9",
     "server/controlledVoiceRoutes.js": "a858393d84e4422f519a46a4cceec5799a79cbe65d52f188f2185fc5184495c8",
     "server/callDecisionTracker.js": "a376234cd162a15d5fa19527cdbc785c34176dfb19899ccc7433be1def7293de",

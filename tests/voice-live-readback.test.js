@@ -415,3 +415,37 @@ test('353 a hazard in the first fragment overrides the job request', async()=>{
   assert.equal(result.reason,'safety_stop');
   assert.equal(f.posts.length,0);
 });
+
+// #356 had "Banks" only in the transcript. The speech events still
+// identified the complete planned short question and its stop.
+async function shortConfirmation(f, mode) {
+  const body=await f.prepare('Yes.',{
+    interrupted:mode==='interrupt',
+    questionTransform:q=>q.replace('Thanks','Banks')
+      .replace('all the details',mode==='different'?'the texts':'all the details'),
+    speechTransform:q=>mode==='wrong speech'?q.replace('Thanks','Banks'):q
+  });
+  const q=body.messages.at(-2);
+  if(mode!=='missing start') await f.observe({type:'speech-update',role:'assistant',
+    status:'started',turn:f.rows.length-1,timestamp:q.time-1});
+  const model=body.messages.map(({role,message})=>({role,message}));
+  if(mode==='prefix')model.at(-2).message='Banks, the city spelling matches,';
+  return run(f,model);
+}
+for(const mode of ['prefix','complete','interrupt','different','wrong speech','missing start']) {
+  test('356 verify short confirmation independently / '+mode, async()=>{
+    const f=await cityRecap();
+    await run(f,await spellingTurn(f));
+    if(['prefix','complete'].includes(mode)) {
+      const result=await shortConfirmation(f,mode);
+      assert.equal(result.row.pending.field,'permission');
+      assert.equal(result.row.audit.at(-1).decision.rule,'details_confirmed');
+      assert.equal(f.posts.length,0);
+      assert.equal((await f.input('No.')).reason,'text_permission_declined');
+    } else {
+      await assert.rejects(shortConfirmation(f,mode),{code:'controlled_answer_question_mismatch'});
+      assert.equal(state(f).confirmedDetails,undefined);
+    }
+    assert.equal(f.posts.length,0);
+  });
+}

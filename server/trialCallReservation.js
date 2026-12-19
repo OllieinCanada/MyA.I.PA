@@ -1,3 +1,4 @@
+const qa = require('./privateQaAllowance');
 const { setupError, ASSISTANT_REQUEST_BUDGET_MS } = require('./voiceCallReliability');
 
 // Reserve response/commit headroom inside the existing 4.5s answering budget.
@@ -32,7 +33,7 @@ function reservationFailure(error, stage) {
 
 // The database stays authoritative. Under one bounded transaction-scoped lock,
 // read usage + leases together and write the lease + call index together.
-async function reserveCall({ db, signup, config, callId, key, callIndexKey, getLifecycle, decide, limits, guard }) {
+async function reserveCall({ db, signup, config, callId, key, callIndexKey, getLifecycle, decide, limits, guard, call, authenticated }) {
   guard?.check();
   const options = reservationBudget(guard?.remainingMs() ?? ASSISTANT_REQUEST_BUDGET_MS);
   let stage = 'acquire';
@@ -53,7 +54,10 @@ async function reserveCall({ db, signup, config, callId, key, callIndexKey, getL
       const window = getLifecycle(signup);
       const start = window.startAt ? new Date(window.startAt) : null;
       const end = window.endAt ? new Date(window.endAt) : null;
-      const rows = await step('read', () => tx.$queryRaw`SELECT
+      const privateAccount = qa.isPrivateAccount(key);
+      const rows = await step('read', () => privateAccount
+        ? qa.readUsage(tx, key, config.businessId, start, end)
+        : tx.$queryRaw`SELECT
         (SELECT "data" FROM "RuntimeStore" WHERE "key" = ${key}) AS data,
         (SELECT COALESCE(SUM("durationSec"), 0)::text FROM "Call"
           WHERE "businessId" = ${Number(config.businessId)} AND "externalProvider" = 'vapi'
@@ -69,14 +73,20 @@ async function reserveCall({ db, signup, config, callId, key, callIndexKey, getL
       const reservations = Object.fromEntries(Object.entries(data.reservations || {})
         .filter(([, entry]) => Number(entry?.expiresAt || 0) > now));
       const lifecycle = getLifecycle(signup); // Recheck expiration after DB waits.
-      const reservedSeconds = Object.values(reservations)
-        .reduce((total, entry) => total + Math.max(0, Number(entry?.allowanceSeconds || 0)), 0);
-      if (reservations[callId] && lifecycle.state === 'trial') {
+      const qaDecision = privateAccount && qa.decide({
+        eligible: qa.matchesRoute({authenticated, call, callId, config}),
+        callId, data, reservations, lifecycle, now, maxSeconds: config.assistantMaxSeconds,
+      });
+      if (qaDecision?.duplicateReservation) return prepareCommit(qaDecision);
+      const reservedSeconds = Object.entries(reservations)
+        .filter(([id]) => !privateAccount || !data.privateQaCallIds?.includes(id))
+        .reduce((total, [, entry]) => total + Math.max(0, Number(entry?.allowanceSeconds || 0)), 0);
+      if (!qaDecision && reservations[callId] && lifecycle.state === 'trial') {
         const allowanceSeconds = Number(reservations[callId].allowanceSeconds || 0);
         return prepareCommit({ action: allowanceSeconds < Number(config.assistantMaxSeconds || limits.maxCallSeconds)
           ? 'allow-transient' : 'allow-saved', allowanceSeconds, duplicateReservation: true });
       }
-      const result = decide({ lifecycle, usedSeconds, reservedSeconds,
+      const result = qaDecision || decide({ lifecycle, usedSeconds, reservedSeconds,
         assistantMaxSeconds: config.assistantMaxSeconds || limits.maxCallSeconds,
         warningSeconds: limits.warningSeconds, limitSeconds: limits.limitSeconds,
         completionReserveSeconds: limits.completionReserveSeconds, minCallSeconds: limits.minCallSeconds });
@@ -93,6 +103,7 @@ async function reserveCall({ db, signup, config, callId, key, callIndexKey, getL
         createdAt: new Date(now).toISOString(),
         expiresAt: now + (result.allowanceSeconds + limits.reservationGraceSeconds) * 1000 };
       const next = { ...data, reservations, updatedAt: new Date(now).toISOString() };
+      if (result.privateQa) Object.assign(next, qa.recordAdmission(data, callId, now));
       const index = { reservationKey: key, callId, businessId: Number(config.businessId) };
       await step('write', () => tx.$executeRaw`INSERT INTO "RuntimeStore" ("key", "data", "createdAt", "updatedAt") VALUES
         (${key}, ${JSON.stringify(next)}::jsonb, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
