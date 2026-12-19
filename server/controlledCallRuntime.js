@@ -614,9 +614,24 @@ function completeSpeech(speech, expected) {
   return prefix === key && progress !== false;
 }
 
+// Apply the same narrow preference vocabulary when validating, comparing
+// retries and saving. Keep original provider words in history and the audit.
+function timingPhrase(field, text) {
+  if (!['preferredStartDate','bestCallbackTime'].includes(field)) return null;
+  const m = /^(after lunch|before lunch|next week|tomorrow|this (?:morning|afternoon|evening))[.?!]?$/i.exec(text);
+  return m?.[1].toLowerCase() || null;
+}
+
+function samePreference(field, first, second) {
+  const phrase = timingPhrase(field,first);
+  return Boolean(phrase && phrase === timingPhrase(field,second));
+}
+
 // This is evidence about the caller's answer, never about playback. Restrict
 // recovery to ordinary details that fit the exact field we requested.
 function detailText(row, text) {
+  if (row.turnPolicy === 2 && text.endsWith('?') && timingPhrase(row.pending?.field,text))
+    return text.slice(0,-1);
   // A labelled city with rising intonation is still provisional. The
   // readback must be confirmed before any text can be authorized.
   if (row.turnPolicy !== 2 || row.pending?.field !== 'city' || row.pending.spellCity ||
@@ -916,6 +931,14 @@ function safetyRetryTurn(row, broker, input) {
   return turn;
 }
 
+// An omitted auxiliary in the transcript needs independent proof of the
+// complete additions question. This cannot stand in for any other prompt.
+function clippedAdditionsPrompt(pending, question, answer) {
+  return pending.field === 'additions' && pending.text === Q.additions
+    && sameSpokenQuestion(question,Q.additions.slice('Is '.length))
+    && (YES(answer) || NO(answer));
+}
+
 // A short model request sometimes arrives alongside a complete timed
 // exchange. Consume only the latter. Require a matching prefix, the exact
 // current question, one stopped playback and one independently final reply.
@@ -928,7 +951,10 @@ function completedExchange(row, broker, input) {
   const callback = pending.field === 'callbackNumber';
   const since = attemptStart(row,broker), skew = callback ? 0 : DETAIL_CLOCK_SKEW_MS;
   if (!a || !fitsExchange(row,a.content.trim())) return false;
-  if (!prior || prior.role !== 'user' || q.role !== 'assistant' || !matchesPending(q.content,pending)
+  // #361 dropped the first word of the additions prompt in timed history.
+  // Require the full planned speech and stop below, even for a bare "No".
+  const clippedAdditions = clippedAdditionsPrompt(pending,q?.content,a.content);
+  if (!prior || prior.role !== 'user' || q.role !== 'assistant' || !(clippedAdditions || matchesPending(q.content,pending))
     || part.time != null || part.endTime != null || explicitStop(part.content) || explicitStop(a.content)
     || ![prior.endTime,q.time,q.endTime,a.time,a.endTime].every(Number.isFinite)
     || prior.endTime > q.time || q.time < since || q.time >= q.endTime || q.endTime > a.time
@@ -951,7 +977,8 @@ function completedExchange(row, broker, input) {
         first.time < pending.at || first.time >= first.endTime || first.endTime > prior.time ||
         prior.time >= prior.endTime || prior.endTime > since ||
         earlier[0].timestamp + skew < prior.time || earlier[0].timestamp > prior.endTime + 1200 ||
-        explicitStop(prior.content) || (callback ? !YES(prior.content) : prior.content !== a.content)) return false;
+        explicitStop(prior.content) || (callback ? !YES(prior.content)
+          : prior.content !== a.content && !samePreference(pending.field,prior.content,a.content))) return false;
     previous = prior.content;
   }
   if (callback && broker.events.some(e => e.objectionAt >= pending.at)) return false;
@@ -964,8 +991,11 @@ function completedExchange(row, broker, input) {
   // allow a small gap on a folded callback. The final must still arrive
   // after the word starts and after the entire question has played.
   const stopGap = callback && live.length === input.length + 2 ? 50 : 0;
-  if (spokenTurn(row,broker,live,q.content,{},{skew,stopGap})) return true;
-  return exact && Boolean(singleSpeechWithStop(events,q,a));
+  if (clippedAdditions && events.some(e=>e.type==='assistant.speechStarted'
+    && !['model','unknown'].includes(e.source))) return false;
+  const turn = spokenTurn(row,broker,live,clippedAdditions ? pending.text : q.content,{},{skew,stopGap});
+  if (turn) return {turn};
+  return !clippedAdditions && exact && singleSpeechWithStop(events,q,a) ? {} : false;
 }
 
 // An exact timed question can have speech and a stop but no separate start marker.
@@ -1005,6 +1035,7 @@ function sameFragment(input,live,previous,field,allowCallbackVariant=false) {
     && [fragment,a.content].every(value=>/^(?:yes|yeah)[.!]?$/i.test(value) && YES(value))) return true;
   // Never interpret a short prefix of a note or a yes/no answer as complete.
   if (!DETAIL_FIELDS.has(field) && field !== 'callbackNumber') return fragment === a.content;
+  if (samePreference(field,fragment,a.content)) return true;
   return Boolean(fragment && (a.content === fragment || a.content.startsWith(fragment + ' '))
     && (field !== 'callbackNumber' || YES(fragment) && YES(a.content)));
 }
@@ -1177,8 +1208,9 @@ function verifiedExchange(row, broker, input) {
       && !['model','unknown'].includes(e.source))) return null;
   const part = spokenQuestionKey(model.content), observed = spokenQuestionKey(q.content);
   const planned = spokenQuestionKey(pending.text);
-  if (!questionFragment(part,planned)
-    || observed !== planned && !(field === 'safetyConcern' && continuedFragment(part,observed,planned))) return null;
+  if (!questionFragment(part,planned)) return null;
+  if (observed !== planned && !(field === 'safetyConcern' && continuedFragment(part,observed,planned))
+    && !(part === observed && clippedAdditionsPrompt(pending,q.content,a.content))) return null;
 
   // Only one explicit answer to this question can move the call forward.
   // Reject earlier or contradictory responses even if a later update hid them.
@@ -1196,6 +1228,18 @@ function verifiedExchange(row, broker, input) {
     || broker.events.some(e=>e.objectionAt >= since && (YES(text) || e.objectionAt !== a.time))) return null;
   const turn = spokenTurn(row,broker,live,pending.text,{}, {skew:detailSkewMs(row)});
   return turn ? {history:live,turn} : null;
+}
+
+// Exempt only the controller's own placeholder in the corresponding slot.
+// Still check the original planned speech and reject any additional negation.
+function recapContradiction(row, transcription) {
+  const planned = spokenQuestionKey(row.pending.text);
+  let remaining = transcription;
+  if (row.fields.preferredStartDate === 'Not provided' && planned?.includes('your preferred start is not provided'))
+    remaining = remaining.replace(/\byour preferred start is not provided(?= call ?back\b)/,'');
+  if (row.fields.bestCallbackTime === 'Not provided' && planned?.includes('callback not provided'))
+    remaining = remaining.replace(/\bcall ?back not provided(?= (?:additional note|is that correct)\b)/,'');
+  return /\b(?:not|never|incorrect|wrong|cancel)\b/.test(remaining);
 }
 
 // The recap contains names and addresses. The provider's parallel
@@ -1231,7 +1275,7 @@ function recordedReadback(row, broker, incoming) {
     : transcription?.startsWith('for ') && transcription.endsWith(' is that correct');
   if (!recapMatches
     || !modelText || !(transcription + ' ').startsWith(modelText + ' ')
-    || /\b(?:not|never|incorrect|wrong|cancel)\b/.test(transcription)
+    || recapContradiction(row,transcription)
     || /\b(?:text|send|permission)\b/i.test(transcription)
     || /\?[^\s]/.test(q.content.replace(/\s+/g,''))) return null;
   const count = live.length-answers.length-1;
@@ -1415,6 +1459,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
         return {duplicate:true, text:'', row};
       // A final or timed history can arrive between polling and taking the lock.
       const safetyRetry = pending && safetyRetryTurn(row,current,incoming);
+      const completed = pending && !exchange && !safetyRetry && completedExchange(row,current,incoming);
       if (exchange) {
         broker = current;
         h = exchange.history;
@@ -1429,14 +1474,14 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
         broker = current;
         pending = false;
         h = current.history && hash(words(current.history)) === operation ? current.history : incoming;
-      } else if (pending && (safetyRetry || completedExchange(row, current, incoming))) {
+      } else if (safetyRetry || completed) {
         broker = current;
         h = current.history;
         if (row.operations.includes(hash(words(h)))) return {duplicate:true, text:'', row};
         separatedExchange = true;
         pending = false;
-        if (safetyRetry) check.turn = safetyRetry;
-        check.source = safetyRetry ? 'speech_turn' : 'conversation_update';
+        check.turn = safetyRetry || completed.turn;
+        check.source = check.turn ? 'speech_turn' : 'conversation_update';
       }
     }
     if (!reconcile && pending && field === 'callbackNumber' && current?.final && current.final.timestamp === broker?.final?.timestamp) {
@@ -1516,7 +1561,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     }
     let stopReason = explicitStop(text);
     // A reported danger preempts a retry even for split replies.
-    const matches = Boolean(exchange) || row.pending && matchesPending(question?.content, row.pending);
+    const matches = Boolean(exchange || field === 'additions' && check.turn) || row.pending && matchesPending(question?.content, row.pending);
     const openedAt = row.pending?.at ?? Date.now() - 60000;
     // Also honor events stored before the hazard marker was introduced.
     const hazard = incomingHazard || current?.hazardKind || current?.events
@@ -1815,11 +1860,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
         else if (YES(text)) {output = {field: 'additionText', text: Q.additionText}; decisionRule = 'more_details_requested';}
         else { const patch=extract(text,'additionText',row.fields);Object.assign(row.fields,patch);if(patch.message){row.additionsDone=true;decisionRule='addition_saved';} }
       } else {
-        // ASR punctuation alone can turn a plain timing phrase into a
-        // question. Never strip punctuation from an actual request.
-        const timing = reconcile && ['preferredStartDate','bestCallbackTime'].includes(field)
-          && /^(?:after lunch|before lunch|next week|tomorrow|this (?:morning|afternoon|evening))\?$/i.test(text);
-        const patch = extract(timing ? text.slice(0,-1) : detailText(row,text),field,row.fields);
+        const patch = extract(detailText(row,text),field,row.fields);
         Object.assign(row.fields,patch);
         if (field==='additionText') {
           if (patch.message) row.additionsDone=true;
