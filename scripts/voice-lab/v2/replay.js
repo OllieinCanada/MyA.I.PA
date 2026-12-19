@@ -76,6 +76,15 @@ function replay({id,msgs},assumePlayback=false){
     prompts.length=0;
     if(turn.field==='permission'){stop='sms_evidence_required';break;}
     if(!assumePlayback){stop='no_media_receipt';break;}
+    if(turn.field==='price'){
+      // A new question that starts during the final answer isn't evidence
+      // the speaker waited. Keep the price pending in this review.
+      const following=lines[lines.indexOf(m)+1];
+      if(Number.isFinite(m.end)&&Number.isFinite(following?.time)&&following.time<m.end){
+        stop='response_before_final';
+        break;
+      }
+    }
     const gap=review[events.length].gapMs;
     if(gap!==null&&gap<0){stop='overlapping_speech';break;}
     step(s,m.message,'ordered',gap??200);
@@ -91,9 +100,12 @@ function replay({id,msgs},assumePlayback=false){
 async function config(){
   const {targets,tester,scenarios}=await manifest();
   const assistant=targets.find(t=>t.model.model==='gpt-live-1.1');
-  assistant.name='MyAIPA V2 private GPT-Live';
+  assistant.name='MyAIPA V2 pricing recovery';
   assistant.model.speaker.instructions+='\nUse the greeting once. If the job and name were volunteered, remember them. Never tell the caller a message was sent. If a question fails twice, stop and request human review. Never enter a retry loop.';
-  return {assistant,tester,scenarios:scenarios.filter(s=>cases.some(c=>c.id===s.id)),
+  const {instruct,probes,personality}=require('./pricing');
+  instruct(assistant);
+  const pricingTests=probes().map((scenario,i)=>({scenario,caller:personality(tester,scenario,i===1)}));
+  return {assistant,tester,pricingTests,scenarios:scenarios.filter(s=>cases.some(c=>c.id===s.id)),
     probes:scenarios.filter(s=>!cases.some(c=>c.id===s.id))};
 }
 async function main([cmd,file]){

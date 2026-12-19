@@ -221,3 +221,85 @@ test('An earlier playback timestamp cannot authorize a new price turn',()=>{
   assert.equal(s.snapshot().turn.retry,true);
   assert.equal(s.snapshot().fields.price,undefined);
 });
+
+const {pricing}=require('../scripts/voice-lab/v2/session');
+function clause(s,i){
+  const start=50000+i*1000;
+  send(s,'clause',{id:'clause'+i,index:i,script:pricing[i],start,end:start+800,at:start+900});
+}
+for(const text of ['No, there is no danger','No. There is no danger.',"There's no danger.",'No, there are sparks.','No, there is no danger but I smell gas.','There is no danger?','No, there is no danger I think.']){
+  test('V2 safety / '+text,()=>{
+    const r=simulate([repair,text]);
+    if(/sparks|gas/.test(text))assert.equal(r.closed?.reason,'hazard');
+    else if(/think|\?/.test(text))assert.equal(r.turn.field,'safety');
+    else assert.equal(r.turn.field,'price');
+    assert.equal(r.fields.price,undefined);
+  });
+}
+for(let cut=0;cut<pricing.length;cut++){
+  test('V2 resumes only after verified pricing clauses / '+cut,()=>{
+    const s=atPrice(),token=s.snapshot().turn.token;
+    for(let i=0;i<cut;i++)clause(s,i);
+    send(s,'interrupt',{at:56000,start:55000});
+    assert.equal(s.snapshot().turn.text,pricing.slice(cut).join(' '));
+    send(s,'final',{token,id:'early',at:56100,start:55000});
+    assert.equal(s.snapshot().fields.price,undefined);
+    send(s,'played',{script:s.snapshot().turn.text});
+    assert.equal(s.snapshot().fields.price,undefined);
+    send(s,'final');
+    assert.equal(s.snapshot().turn.field,'name');
+  });
+}
+test('V2 misordered clause and another interruption end without approval',()=>{
+  const s=atPrice();
+  clause(s,2);
+  assert.equal(s.snapshot().turn.text,questions.price);
+  send(s,'interrupt');
+  assert.equal(s.snapshot().closed.reason,'needs_review');
+  assert.equal(s.snapshot().fields.price,undefined);
+});
+test('V2 price completed clause by clause still requires a distinct final',()=>{
+  const s=atPrice();
+  pricing.forEach((_,i)=>clause(s,i));
+  assert.equal(s.snapshot().fields.price,undefined);
+  send(s,'final');
+  assert.equal(s.snapshot().fields.price,true);
+});
+
+test('Voice review rejects name starting during the answer, even with every price term present',()=>{
+  const {reviewPricing}=require('../scripts/voice-lab/v2/pricing');
+  const rows=[
+    {role:'bot',message:questions.price.split(' the final price')[0],time:100,endTime:9000},
+    {role:'user',message:'Yes, I understand',time:9600,endTime:10400},
+    {role:'bot',message:'the final price before starting. Would you like to continue?',time:10400,endTime:13600},
+    {role:'user',message:'Yes',time:16200,endTime:16400},
+    {role:'bot',message:'What is your name',time:16200,endTime:17000}];
+  const r=reviewPricing(rows);
+  assert.equal(r.earlyReplies,1);
+  assert.equal(r.nameAfterReplyMs,-200);
+  assert.equal(r.orderedTranscript,false);
+  rows[4].time=16600;
+  assert.ok(reviewPricing(rows).orderedTranscript);
+  assert.equal(reviewPricing(rows.filter((_,i)=>i!==3)).orderedTranscript,false);
+  rows[0].message=rows[0].message.replace('Parts are extra.','');
+  assert.equal(reviewPricing(rows).orderedTranscript,false);
+});
+
+test('Voice review preserves timestamps and reports early progression without approving the price',async()=>{
+  const msgs=[...recording.slice(0,4),{...recording[4],endTime:100},
+    {...recording[5],time:3700,endTime:3900},
+    {role:'bot',message:questions.name,time:3700,endTime:4700},
+    {role:'user',message:'Test Caller.',time:5500,endTime:5900}];
+  const result=await observe('cooperative',msgs);
+  assert.equal(result.pricing.nameAfterReplyMs,-200);
+  assert.equal(result.shadow.stop,'response_before_final');
+  assert.equal(result.shadow.expected,'price');
+});
+test('Both lab callers are isolated, wait for the greeting and use different timing',async()=>{
+  const {pricingTests,assistant}=await config();
+  assert.ok(assistant.model.speaker.instructions.includes(questions.price));
+  assert.equal(pricingTests.length,2);
+  for(const {caller} of pricingTests)assert.equal(caller.firstMessageMode,'assistant-waits-for-user');
+  assert.equal(pricingTests[1].caller.startSpeakingPlan.waitSeconds,0);
+  assert.ok(pricingTests[0].caller.startSpeakingPlan.waitSeconds>0);
+});

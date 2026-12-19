@@ -18,15 +18,18 @@ const questions={
   additions:'Is there anything else you would like to add?',
   permission:'May I text the business these details and send you a confirmation?'
 };
+// A trusted media player can acknowledge whole clauses independently.
+const pricing=Object.freeze(questions.price.split(/(?<=\.) /));
 const detailFields=['name','streetAddress','city','callback','preferredStartDate','bestCallbackTime','additions'];
 
 const yes=/^yes(?:[,.]? you may)?[.!]*$/i;
-const safe=/^(?:no|nope|no safety concerns|no danger|nothing unsafe|no, just a planned installation|no,? there is no safety concern)[.!]*$/i;
+const safe=/^(?:no|nope|no safety concerns|no danger|nothing unsafe|no, just a planned installation|(?:no[,.]? )?there(?: is|[’']s) no (?:electrical )?(?:danger|safety concerns?))[.!]*$/i;
 const refusal=/\b(?:do not|don't|never) (?:send|text)|\bno texts?\b/i;
 
 function session(){
   const id=randomUUID(),facts={},trace=[],seen=new Set();
   let turn,receipt,answer,closed,sequence=0,deadline,now=0,opened=0;
+  let nextClause=0,lastEnd=0;
   const snapshot=()=>structuredClone({id,turn,closed,fields:facts,trace,dispatchEnabled:false});
   function record(rule){
     trace.push({number:turn.number,field:turn.field,rule,saved:Object.keys(facts)});
@@ -45,6 +48,11 @@ function session(){
   function retry(reason){
     record(reason);
     if(turn.retry)return handoff();
+    // Only carry over clauses whose audio completed before the interruption.
+    if(turn.field==='price'){
+      if(reason!=='interrupted')nextClause=0;
+      return ask('price',pricing.slice(nextClause).join(' '),true);
+    }
     ask(turn.field,turn.text,true);
   }
   function details(){
@@ -138,7 +146,27 @@ function session(){
     if(e.token!==turn.token||!Number.isFinite(e.at)||e.at<now)return;
     now=e.at;
     if(deadline!=null&&now>=deadline)return retry('expired');
-    if(e.type==='interrupt')return retry('interrupted');
+    if(e.type==='interrupt'){
+      if(turn.field==='price'&&(!Number.isFinite(e.start)||e.start<lastEnd||e.start>now))nextClause=0;
+      return retry('interrupted');
+    }
+    if(e.type==='clause'&&turn.field==='price'){
+      // Never trust the model, text fragments, or an index alone as evidence.
+      if(receipt||e.index!==nextClause||e.script!==pricing[nextClause]||
+        e.complete!==true||e.cleared!==false||!Number.isFinite(e.start)||!Number.isFinite(e.end)||
+        e.start<Math.max(opened,lastEnd)||e.end<=e.start||e.end>now)return retry('invalid_clause');
+      lastEnd=e.end;
+      if(++nextClause<pricing.length){
+        if(answer&&answer.start<lastEnd)return retry('overlap');
+        deadline=now+12000;
+        return;
+      }
+      // An interrupted confirmation question can only be asked again.
+      nextClause=pricing.length-1;
+      receipt={at:lastEnd};
+      deadline=now+12000;
+      return resolve();
+    }
     if(e.type==='played'){
       if(receipt)return;
       if(e.complete!==true||e.cleared!==false||e.script!==turn.text)return retry('incomplete_playback');
@@ -157,4 +185,4 @@ function session(){
   ask('job');
   return {snapshot,receive};
 }
-module.exports={session,questions};
+module.exports={session,questions,pricing};

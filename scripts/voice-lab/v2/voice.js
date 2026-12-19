@@ -109,9 +109,9 @@ function stream(url,clips,answers){
 }
 async function observe(id,messages){
   const msgs=messages.filter(m=>['assistant','bot','user'].includes(m.role))
-    .map(({role,message})=>({role,message}));
+    .map(({role,message,time,endTime})=>({role,message,time,endTime,end:endTime}));
   const observations=await measure('gpt-live-1.1',msgs);
-  return {id,observations,shadow:replay({id,msgs},true),audioVerified:false,productionReady:false};
+  return {id,observations,pricing:require('./pricing').reviewPricing(msgs),shadow:replay({id,msgs},true),audioVerified:false,productionReady:false};
 }
 async function run(args){
   const [flag,id]=args;

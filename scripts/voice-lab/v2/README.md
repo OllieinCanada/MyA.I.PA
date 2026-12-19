@@ -7,7 +7,7 @@ with Node 24. Nothing here is imported by the phone handler, signup or server.
 
 - The private Vapi assistant uses GPT-Live 1.1, the model available in the
   checked Vapi schema. It gets synthetic business rules and pricing from the
-  reference controller. It has no saved assistant ID, phone number, webhook
+  reference controller. The local runner uses a transient assistant. The managed simulations use a separate saved lab assistant. Neither has a phone number, webhook
   or action tools. It cannot book work, dispatch a technician or send SMS.
 - The scripted caller runs a separate V2 session to predict the next question.
   It requires both incoming audio and a matching final assistant transcript
@@ -80,3 +80,29 @@ and notification records before scoring. Missing evidence remains unverified.
 Require at least 20 calls including hazard and pricing coverage, zero critical
 errors, fewer than 2% repeats and at least 95% routine completion. This
 score depends on reviewer input and cannot enable a production route.
+
+## Repair interruption tests
+
+The export includes two pricingTests. Each has a Vapi scenario and a tester
+assistant. Use the matching caller for each scenario with one voice iteration.
+The patient caller waits 1.5 seconds. The other attempts to interrupt at
+the minimum fee. Check the actual transcript and timing before counting an
+interruption. Caller instructions alone do not prove it happened.
+
+The V2 reference controller can consume an ordered clause event from a
+trusted media player. Supply session, token, unique id, at, zero-based index
+in the full pricing array, exact script, start, end, complete true and cleared
+false. All times share one monotonic millisecond clock. An interrupt includes
+the caller speech start. Only completed clauses before that time survive.
+An unknown boundary requires a full replay. An unfinished sentence restarts
+at the beginning of that sentence. Recovery rotates the token and requires
+a new answer. A second failure ends without action. No Vapi transcript
+is converted into a trusted clause event.
+
+The GPT-Live simulation uses the same four terms and explicit continuation
+question through its speaker and reasoner instructions. There is no guarantee
+a model will obey the requested pause. `reviewPricing` in pricing.js checks
+speech order independently of Vapi's grade. A negative nameAfterReplyMs
+means the reported name question began before the answer ended. A missing
+timestamp leaves timing unverified. Neither result proves what was audible.
+The independent session and the Vapi assistant are separate in this lab.
