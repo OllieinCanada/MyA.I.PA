@@ -23,6 +23,8 @@ function isPrivateAccount(key) {
 }
 
 function matchesRoute({authenticated, call, callId, config}, pins = ROUTES) {
+  // Historical QA entries remain excluded, but all new live calls share one production budget.
+  if (mondayLine(config) && config.assistantId === LIVE_ID) return false;
   if (authenticated !== true || config.status !== 'active' || call?.type !== 'inboundPhoneCall'
     || !UUID.test(callId) || call.id !== callId || (call.callId && call.callId !== callId)
     || call.forwardedFrom || call.transport?.forwardedFrom
@@ -118,4 +120,51 @@ function isDedicatedRoute(gate, phoneId, assistantId) {
     && gate.assistantId === assistantId && assistantId === '9d000b9f-fd6e-45e9-8629-54946daaf991';
 }
 
-module.exports = {isDedicatedRoute, isPrivateAccount, matchesRoute, readUsage, decide, recordAdmission};
+// One-way transition out of the dedicated rehearsal. Never accept identities
+// from a caller. A retry after publishing both aliases must prove the same route.
+const LIVE_ID = '4a6af5b2-9f8a-4a9f-8809-660135442f6e';
+function mondayLine(gate) {
+  return gate?.status === 'active' && gate.businessId === 72
+    && gate.phoneNumberId === '4a7c867a-be33-42e3-b176-48d58ffe914a' && gate.phoneNumber === '+13658327242';
+}
+// Fixed credit, never a balance increment. Reconciliation and retries cannot
+// add time twice. The existing account pin binds the subscription and tenant.
+function productionLimit(signup, businessId, key, baseSeconds) {
+  if (businessId !== 72 || !module.exports.isPrivateAccount(key) || !signup.subscriptionId ||
+      !mondayLine({status:'active', businessId:signup.businessId,
+        phoneNumberId:signup.vapiPhoneNumberId, phoneNumber:signup.twilioPhoneNumber}) ||
+      signup.vapiAssistantId !== LIVE_ID ||
+      require('./trialUsagePolicy').getTrialLifecycle(signup).state !== 'trial') return baseSeconds;
+  return baseSeconds + 60 * 60;
+}
+function mondayPaidCandidate(signup) {
+  return signup.businessId === 72 && signup.vapiAssistantId === LIVE_ID
+    && signup.vapiPhoneNumberId === '4a7c867a-be33-42e3-b176-48d58ffe914a'
+    && require('./trialUsagePolicy').getTrialLifecycle(signup).state === 'paid';
+}
+function mondayRestore(gate, signup, currentId) {
+  return mondayLine(gate) && [LIVE_ID,'9d000b9f-fd6e-45e9-8629-54946daaf991'].includes(gate.assistantId)
+    && currentId === '9d000b9f-fd6e-45e9-8629-54946daaf991' && signup.businessId === gate.businessId
+    && gate.signupAttemptId && signup.signupAttemptId === gate.signupAttemptId
+    && gate.subscriptionId && signup.subscriptionId === gate.subscriptionId
+    && signup.vapiPhoneNumberId === gate.phoneNumberId && signup.vapiAssistantId === LIVE_ID;
+}
+function mondayDisplayName(gate, name) {
+  return mondayLine(gate) && gate.assistantId === LIVE_ID && name === 'Monday electrical services Tuesday too'
+    ? 'Monday Electrical' : name;
+}
+function assertMondayAssistant(assistant) {
+  const model = assistant?.model;
+  if (assistant?.id !== LIVE_ID || model?.provider !== 'openai' || model.model !== 'gpt-4o'
+    || assistant.server?.url !== 'https://api.myaipa.ca/api/webhooks/voice'
+    || !assistant.serverMessages?.includes('tool-calls')
+    || model.tools?.length !== 1 || model.tools[0].function?.name !== 'send_call_summaries_auto_7242_4290b698_v1'
+    || model.toolRefs?.length || model.toolIds?.length !== 1 || model.toolIds[0] !== 'b0375da8-188c-44fd-90b3-c95877c6433a'
+    || model.messages?.length !== 1 || model.messages[0].role !== 'system'
+    || digest(model.messages[0].content) !== '262ea672b5876d86a0010c0e157bd19c8ef9167f3c92d76311f4ae2f3b12f753'
+    || assistant.firstMessage !== 'Thanks for calling Monday Electrical. This call will be recorded for service quality and accurate follow-up. We handle residential electrical work. How can we help you today?') {
+    throw new Error('MONDAY_LIVE_ASSISTANT_UNVERIFIED');
+  }
+}
+
+module.exports = {productionLimit, mondayPaidCandidate, mondayRestore, mondayDisplayName, assertMondayAssistant, isDedicatedRoute, isPrivateAccount, matchesRoute, readUsage, decide, recordAdmission};

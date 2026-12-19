@@ -201,3 +201,25 @@ test('repeated sweeps leave the dedicated direct line in place without changing 
     assert.deepEqual(rows.get(keys[1]),saved);
   }
 });
+
+test('Monday activation cannot switch regular callers onto an exhausted trial',async()=>{
+  const id='4a7c867a-be33-42e3-b176-48d58ffe914a';
+  const number='+13658327242';
+  const assistantId='9d000b9f-fd6e-45e9-8629-54946daaf991';
+  const saved={...gate,businessId:72,phoneNumberId:id,phoneNumber:number,assistantId};
+  const account={...signup,businessId:72,vapiPhoneNumberId:id,twilioPhoneNumber:number,
+    vapiAssistantId:'4a6af5b2-9f8a-4a9f-8809-660135442f6e'};
+  rows.clear();
+  rows.set('trial-voice-gate:phone-id:'+id,saved);
+  rows.set('trial-voice-gate:number:'+number,saved);
+  __test.upsertSignupDashboardRecord(account);
+  usedSeconds=4122;
+  const result=await __test.configureTrialGateForSignup(account,[{id,number,assistantId}]);
+  assert.equal(result.reason,'live-capacity-unavailable');
+  assert.deepEqual(rows.get('trial-voice-gate:phone-id:'+id),saved);
+  const {mondayPaidCandidate}=require('../server/privateQaAllowance');
+  assert.equal(mondayPaidCandidate(account),false);
+  assert.equal(mondayPaidCandidate({...account,subscriptionStatus:'active'}),true);
+  assert.equal(mondayPaidCandidate({...account,subscriptionStatus:'active',businessId:73}),false);
+  assert.equal(mondayPaidCandidate({...account,subscriptionStatus:'active',archivedAt:'2026-01-01'}),false);
+});

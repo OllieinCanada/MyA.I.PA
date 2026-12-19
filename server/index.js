@@ -8933,6 +8933,10 @@ async function getTrialUsedSeconds(signup, businessId, db = prisma) {
   return (await getTrialCallUsage(signup, businessId, db)).usedSeconds;
 }
 
+function accountLimitSeconds(signup, businessId) {
+  return privateQa.productionLimit(signup, businessId, getTrialReservationKey(signup, businessId), TRIAL_USAGE_LIMIT_SECONDS);
+}
+
 async function getTrialUsageSnapshot(signup, businessId) {
   const lifecycle = getTrialLifecycle(signup);
   const callUsage = businessId
@@ -8941,7 +8945,7 @@ async function getTrialUsageSnapshot(signup, businessId) {
   const usage = getTrialUsage({
     usedSeconds: callUsage.usedSeconds,
     warningSeconds: TRIAL_USAGE_WARNING_SECONDS,
-    limitSeconds: TRIAL_USAGE_LIMIT_SECONDS,
+    limitSeconds: accountLimitSeconds(signup, businessId),
     completionReserveSeconds: TRIAL_USAGE_COMPLETION_RESERVE_SECONDS,
   });
   const planningCallSeconds = callUsage.averageCallSeconds || 96;
@@ -9016,7 +9020,7 @@ async function readTrialGateConfiguration(call = {}) {
 async function configureTrialGateForSignup(signup, phoneInventory = null) {
   if (!TRIAL_USAGE_LIMIT_ENABLED) return { configured: false, skipped: true, reason: "disabled" };
   const lifecycle = getTrialLifecycle(signup);
-  if (lifecycle.state !== "trial") return { configured: false, skipped: true, reason: lifecycle.state };
+  if (lifecycle.state !== "trial" && !privateQa.mondayPaidCandidate(signup)) return { configured: false, skipped: true, reason: lifecycle.state };
   const aiNumber = normalizePhoneForMatch(signup.twilioPhoneNumber || "");
   if (!aiNumber) return { configured: false, skipped: true, reason: "missing-ai-number" };
 
@@ -9029,13 +9033,28 @@ async function configureTrialGateForSignup(signup, phoneInventory = null) {
     phoneNumber: { id: phone.id, number: aiNumber },
   });
   assertTrialGateOwnership(signup, existingConfig, listSignupDashboardRecords());
-  const currentAssistantId = getVapiAssistantId(phone);
-  // Preserve only the dedicated no-send QA route. The enclosing policy
-  // still evaluates usage. Never infer this exception from a caller or suffix.
-  if (privateQa.isDedicatedRoute(existingConfig, phone.id, currentAssistantId)
+  const attached = getVapiAssistantId(phone);
+  const restore = privateQa.mondayRestore(existingConfig, signup, attached);
+  if (!restore && lifecycle.state === 'paid') return {configured:false, skipped:true, reason:'paid'};
+  if (restore) {
+    if (lifecycle.state === 'trial') {
+      const usage = await getTrialUsageSnapshot(signup, existingConfig.businessId);
+      if (!usage.trialStartAt || !usage.trialEndAt || usage.newCallsPaused !== false ||
+          !(usage.newCallSecondsRemaining >= TRIAL_USAGE_MIN_CALL_SECONDS)) {
+        return {configured:false, skipped:true, reason:'live-capacity-unavailable', businessId:existingConfig.businessId};
+      }
+    }
+    assertRoutableGate(signup, {...existingConfig, assistantId:signup.vapiAssistantId}, listSignupDashboardRecords());
+    const enrolled = await require('./newSignupAutomaticNotifications').newSignupAutomaticPolicy({
+      prisma, signup, assistantId:signup.vapiAssistantId, aiNumber,
+    });
+    if (!enrolled || process.env.SMS_AUTOMATIC_NOTIFICATION_ENABLED !== 'true'
+        || process.env.SMS_NOTIFICATION_DISPATCH_ENABLED !== 'true') throw new Error('MONDAY_SMS_NOT_READY');
+  } else if (privateQa.isDedicatedRoute(existingConfig, phone.id, attached)
       && normalizePhoneForMatch(existingConfig.phoneNumber) === aiNumber) {
     return { configured: false, skipped: true, reason: 'dedicated-native-qa', businessId: existingConfig.businessId };
   }
+  const currentAssistantId = restore ? signup.vapiAssistantId : attached;
   const target = {
     ...existingConfig,
     businessId: existingConfig?.businessId || signup.businessId,
@@ -9046,7 +9065,7 @@ async function configureTrialGateForSignup(signup, phoneInventory = null) {
   };
   const checkLivePhone = () => verifyCurrentRoute(phone, id =>
     requestVapiResource(`phone-number/${encodeURIComponent(String(id))}`));
-  if (existingConfig?.assistantId) {
+  if (!restore && existingConfig?.assistantId) {
     assertRoutableGate(signup, existingConfig, listSignupDashboardRecords());
   }
   if (!currentAssistantId && existingConfig?.assistantId) {
@@ -9113,6 +9132,7 @@ async function configureTrialGateForSignup(signup, phoneInventory = null) {
     throw createAgentRouteError({status:"conflict", code:"TRIAL_GATE_ROUTE_CONFLICT"});
   }
   const assistant = await requestVapiResource(`assistant/${encodeURIComponent(currentAssistantId)}`);
+  if (restore) privateQa.assertMondayAssistant(assistant);
   const assistantMaxSeconds = Math.min(
     DEFAULT_MAX_CALL_SECONDS,
     Math.max(TRIAL_USAGE_MIN_CALL_SECONDS, Number(assistant.maxDurationSeconds || DEFAULT_MAX_CALL_SECONDS))
@@ -9123,7 +9143,7 @@ async function configureTrialGateForSignup(signup, phoneInventory = null) {
   if (assistantSnapshot.server && typeof assistantSnapshot.server === "object") {
     delete assistantSnapshot.server.secret;
   }
-  const business = await ensureTrialBusinessAndMappings(signup, phone);
+  const business = await ensureTrialBusinessAndMappings(signup, restore ? {...phone, assistantId:currentAssistantId} : phone);
   const config = {
     version: 1,
     businessKey: signupBusinessKey(signup),
@@ -9180,7 +9200,7 @@ async function configureTrialGateForSignup(signup, phoneInventory = null) {
     }),
     agentRouteBindingVerifiedAt: activated.activatedAt,
     agentRouteBindingErrorCode: "",
-    trialUsageLimitMinutes: Number((TRIAL_USAGE_LIMIT_SECONDS / 60).toFixed(1)),
+    trialUsageLimitMinutes: Number((accountLimitSeconds(signup, business.id) / 60).toFixed(1)),
     trialUsageWarningMinutes: Number((TRIAL_USAGE_WARNING_SECONDS / 60).toFixed(1)),
     trialUsageCompletionReserveMinutes: Number((TRIAL_USAGE_COMPLETION_RESERVE_SECONDS / 60).toFixed(1)),
   });
@@ -9302,7 +9322,7 @@ async function evaluateTrialUsageForSignup(signup, businessId) {
     fiveRemainingSentAt: snapshot.fiveRemainingSentAt,
     limitSentAt: snapshot.limitSentAt,
     warningSeconds: TRIAL_USAGE_WARNING_SECONDS,
-    limitSeconds: TRIAL_USAGE_LIMIT_SECONDS,
+    limitSeconds: snapshot.limitSeconds,
     completionReserveSeconds: TRIAL_USAGE_COMPLETION_RESERVE_SECONDS,
   });
   if (!pending.milestone) return snapshot;
@@ -9324,7 +9344,7 @@ async function evaluateTrialUsageForSignup(signup, businessId) {
 
 async function processTrialUsagePolicies() {
   if (!TRIAL_USAGE_LIMIT_ENABLED) return { enabled: false, processed: 0, configured: 0, errors: [] };
-  const signups = listSignupDashboardRecords().filter((signup) => getTrialLifecycle(signup).state === "trial");
+  const signups = listSignupDashboardRecords().filter((signup) => getTrialLifecycle(signup).state === "trial" || privateQa.mondayPaidCandidate(signup));
   if (!signups.length) return { enabled: true, processed: 0, configured: 0, errors: [] };
   const phones = await fetchVapiCollection("phone-number", ["phoneNumbers", "phone_numbers"]);
   const results = [];
@@ -9395,7 +9415,7 @@ async function reserveTrialCall({ signup, config, callId, guard, call, authentic
     getLifecycle: getTrialLifecycle, decide: decideTrialCall,
     guard,
     limits: { maxCallSeconds: DEFAULT_MAX_CALL_SECONDS, warningSeconds: TRIAL_USAGE_WARNING_SECONDS,
-      limitSeconds: TRIAL_USAGE_LIMIT_SECONDS, completionReserveSeconds: TRIAL_USAGE_COMPLETION_RESERVE_SECONDS,
+      limitSeconds: accountLimitSeconds(signup, config.businessId), completionReserveSeconds: TRIAL_USAGE_COMPLETION_RESERVE_SECONDS,
       minCallSeconds: TRIAL_USAGE_MIN_CALL_SECONDS, reservationGraceSeconds: TRIAL_USAGE_RESERVATION_GRACE_SECONDS } });
 }
 
