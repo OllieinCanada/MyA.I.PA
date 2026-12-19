@@ -176,3 +176,30 @@ test('production credit is fixed, subscription-bound and expires with the trial'
   assert.equal(check(6900,0).action,'block');
   assert.equal(check(6800,400).action,'block');
 });
+
+test('Monday 393 keeps the saved direct assistant and silences only its summary tool',()=>{
+  const {mondayVoiceResponse}=require('../server/privateQaAllowance');
+  const content=require('../server/mondayElectricalPrompt');
+  const tool={type:'function',function:{name:'send_call_summaries_auto_7242_4290b698_v1',parameters:{type:'object'}},
+    messages:[{type:'request-complete',content:'Done.'}]};
+  const model={provider:'openai',model:'gpt-4o',messages:[{role:'system',content}],tools:[tool]};
+  const gate={...config,businessId:72,phoneNumberId:'4a7c867a-be33-42e3-b176-48d58ffe914a',phoneNumber:'+13658327242',
+    assistantId:'4a6af5b2-9f8a-4a9f-8809-660135442f6e',assistantSnapshot:{model}};
+  const saved={assistantId:gate.assistantId,assistantOverrides:{maxDurationSeconds:90}};
+  const next=mondayVoiceResponse(gate,saved);
+  assert.equal(next.assistantId,gate.assistantId);
+  assert.equal(next.assistantOverrides.maxDurationSeconds,90);
+  assert.equal(next.assistantOverrides.model.messages,undefined);
+  const temporary=mondayVoiceResponse(gate,{assistant:{model,maxDurationSeconds:42}});
+  assert.equal(temporary.assistant.maxDurationSeconds,42);
+  for (const updated of [next.assistantOverrides.model,temporary.assistant.model]){
+    assert.equal(updated.provider,'openai');
+    assert.equal(updated.model,'gpt-4o');
+    assert.deepEqual(updated.tools,[{...tool,messages:[...tool.messages,{type:'request-start',content:'',blocking:false}]}]);
+  }
+  assert.equal(tool.messages.length,1);
+  for(const k of ['businessId','assistantId','phoneNumberId','phoneNumber','status'])
+    assert.equal(mondayVoiceResponse({...gate,[k]:'other'},saved),saved);
+  for(const delta of [{provider:'custom-llm'},{tools:[]},{tools:[tool,tool]},{messages:[{role:'system',content:'other'}]}])
+    assert.equal(mondayVoiceResponse({...gate,assistantSnapshot:{model:{...model,...delta}}},saved),saved);
+});
