@@ -388,6 +388,7 @@ function money(value) {
   const cents = Math.round(Number(value) * 100), dollars = Math.floor(cents / 100);
   return nwords(dollars) + (dollars === 1 ? ' dollar' : ' dollars') + (cents % 100 ? ' and ' + nwords(cents % 100) + (cents % 100 === 1 ? ' cent' : ' cents') : '');
 }
+const PRICE_ASSESSMENT = 'The technician will assess the work and confirm the final price before starting.';
 function prices(pricing, requestType) {
   if (requestType === 'message') return '';
   if (requestType === 'quote') return 'The team will confirm the price.';
@@ -396,7 +397,7 @@ function prices(pricing, requestType) {
   return [pricing.includeVisitFee ? 'The minimum service visit is ' + money(pricing.repairVisitFee) + '.' : '',
     pricing.includeHourlyRate ? 'Labour is ' + money(pricing.repairHourlyRate) + ' per hour.' : '',
     pricing.includePartsExtra ? 'Parts are extra.' : '',
-    pricing.includeAssessment ? 'The technician will assess the work and confirm the final price before starting.' : ''].filter(Boolean).join(' ');
+    pricing.includeAssessment ? PRICE_ASSESSMENT : ''].filter(Boolean).join(' ');
 }
 const SIMPLE_SAFETY = 'Is anything unsafe right now?';
 function safetyPrompt(f) {
@@ -512,9 +513,20 @@ function pricingTurn(row, broker, input) {
   const terms = pending.text.endsWith(PRICE_ASK) ? pending.text.slice(0,-PRICE_ASK.length) : null;
   const full = text => sameSpokenQuestion(priceWords(text),pending.text);
   const termsOnly = text => terms && sameSpokenQuestion(priceWords(text),terms);
-  // Either source may lose the final question, never a fee, unit or condition.
-  if (![line(a.parts),q.content].every(text=>full(text)||termsOnly(text))
-    || broker.historyAt < q.endTime) return null;
+  const model = line(a.parts);
+  // Call 376: only the untimed request lost the end of the disclosure.
+  // Require all charges and conditions before the assessment, an exact
+  // word prefix, and the complete question in independent timed history.
+  function clippedAssessment() {
+    if (!full(q.content) || !terms?.endsWith(' ' + PRICE_ASSESSMENT)
+      || a.parts.some(r=>r.time!=null || r.endTime!=null)) return false;
+    const prefix = spokenQuestionKey(priceWords(model));
+    const charges = spokenQuestionKey(terms.slice(0,-PRICE_ASSESSMENT.length));
+    return charges && prefix?.startsWith(charges + ' ')
+      && spokenQuestionKey(pending.text).startsWith(prefix + ' ');
+  }
+  if (broker.historyAt < q.endTime || !(full(q.content) || termsOnly(q.content))
+    || !(full(model) || termsOnly(model) || clippedAssessment())) return null;
   const turn = validateRecordedTurn(row,broker,history);
   if (!turn) return null;
   // The transcript can end at the last term. A speech start alone cannot

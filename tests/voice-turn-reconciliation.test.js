@@ -845,3 +845,50 @@ test('374 unrelated routes retain the original pricing checks even with a caller
   assert.equal(state(f).pricingRecovery,undefined);
   assert.equal(f.posts.length,0);
 });
+
+// Call 376. Relative offsets from the stored events before the retry.
+// The model request cut off inside the assessment, timed history did not.
+async function pricing376(){
+  const f=await price373(true);
+  const body=untimed(await f.prepare('Yes, please.',{questionTransform:digits}));
+  body.messages.at(-2).message=body.messages.at(-2).message.split(' price before')[0];
+  const s=f.stub.rows.get(runtime.eventKey(f.call.id)).data;
+  const start=Date.now()-18000, prompt=state(f).pending;
+  prompt.at=start;
+  for(const r of s.history.slice(0,-2)){r.time-=24000;r.endTime-=24000;}
+  Object.assign(s.history.at(-2),{time:start+1169,endTime:start+14419});
+  Object.assign(s.history.at(-1),{time:start+15439,endTime:start+16159});
+  const speech={type:'assistant.speechStarted',turn:3,text:prompt.text,source:'unknown'};
+  s.final={text:'Yes, please.',timestamp:start+15900};
+  s.historyAt=start+16025;
+  s.events=[
+    {type:'speech-update',role:'assistant',status:'started',turn:3,timestamp:start+320},
+    {...speech,timestamp:start+365},{...speech,timestamp:start+367},
+    {type:'speech-update',role:'assistant',status:'stopped',turn:3,timestamp:start+13753},
+    {type:'speech-update',role:'user',status:'started',turn:2,timestamp:start+14880},
+    {type:'speech-update',role:'user',status:'stopped',turn:2,timestamp:start+15760},
+    {type:'transcript',...s.final}];
+  return {f,s,body};
+}
+test('376 full live disclosure and clipped model assessment accept Yes, please once',async()=>{
+  const {f,body}=await pricing376();
+  const result=await run(f,body);
+  assert.equal(result.row.pending.field,'name');
+  assert.equal(result.row.audit.at(-1).decision.rule,'pricing_accepted');
+  assert.ok((await run(f,body)).duplicate);
+  assert.equal(f.posts.length,0);
+});
+for(const [label,change] of [
+  ['missing live question',s=>s.history.at(-2).content=s.history.at(-2).content.split(' Would')[0]],
+  ['changed price',(_,b)=>b.messages.at(-2).message=b.messages.at(-2).message.replace('900','90')],
+  ['missing terms',(_,b)=>b.messages.at(-2).message=b.messages.at(-2).message.split(' Parts')[0]],
+  ['different condition',(_,b)=>b.messages.at(-2).message+=' discount'],
+  ['interrupted',s=>s.events.push({type:'user-interrupted',timestamp:s.historyAt-2000})],
+  ['no stop',s=>s.events.splice(3,1)]
+])test('376 decline incomplete proof / '+label,async()=>{
+  const {f,s,body}=await pricing376();
+  change(s,body);
+  await assert.rejects(run(f,body),e=>[pending.code,mismatch.code].includes(e.code));
+  assert.equal(state(f).pending.field,'pricingApproval');
+  assert.equal(f.posts.length,0);
+});
