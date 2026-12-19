@@ -64,7 +64,7 @@ const { receiptFailureEnvelope } = require('./provisioningResultEvidence');
 const { createPendingSignupVerificationStore, tokenHash: hashPendingSignupToken } = require("./pendingSignupVerifications");
 const { createSignupAttemptStore, deriveSignupStatusAccess } = require("./signupAttemptStore");
 const { assertSignupOpen, isClosedSignup, signupBusinessKey } = require("./signupBusinessIdentity");
-const { assertTrialGateOwnership } = require("./trialGateOwnership");
+const { assertTrialGateOwnership, assertRoutableGate, verifyCurrentRoute } = require("./trialGateOwnership");
 const { identityFor: businessEditorIdentity, ownedReadyForwardingSetupUrl, publishedBusinessRevision, readBusinessDetails, readinessSignupForRevision, updateBusinessDetails } = require('./customerBusinessDetails');
 const { renderOnboardingReadyPage } = require('./onboardingReadyPage');
 const { verificationPageClientScript } = require("./signupVerificationPageClient");
@@ -9030,6 +9030,25 @@ async function configureTrialGateForSignup(signup, phoneInventory = null) {
   });
   assertTrialGateOwnership(signup, existingConfig, listSignupDashboardRecords());
   const currentAssistantId = getVapiAssistantId(phone);
+  // Preserve only the dedicated no-send QA route. The enclosing policy
+  // still evaluates usage. Never infer this exception from a caller or suffix.
+  if (privateQa.isDedicatedRoute(existingConfig, phone.id, currentAssistantId)
+      && normalizePhoneForMatch(existingConfig.phoneNumber) === aiNumber) {
+    return { configured: false, skipped: true, reason: 'dedicated-native-qa', businessId: existingConfig.businessId };
+  }
+  const target = {
+    ...existingConfig,
+    businessId: existingConfig?.businessId || signup.businessId,
+    subscriptionId: signup.subscriptionId || existingConfig?.subscriptionId || "",
+    phoneNumberId: phone.id,
+    phoneNumber: aiNumber,
+    assistantId: currentAssistantId || existingConfig?.assistantId,
+  };
+  const checkLivePhone = () => verifyCurrentRoute(phone, id =>
+    requestVapiResource(`phone-number/${encodeURIComponent(String(id))}`));
+  if (existingConfig?.assistantId) {
+    assertRoutableGate(signup, existingConfig, listSignupDashboardRecords());
+  }
   if (!currentAssistantId && existingConfig?.assistantId) {
     // CRM binding ownership must be proven before any provider route mutation.
     const business = await ensureTrialBusinessAndMappings(signup, {
@@ -9039,7 +9058,10 @@ async function configureTrialGateForSignup(signup, phoneInventory = null) {
     const currentServerUrl = getVapiNestedString(phone, ["server.url", "serverUrl"]);
     const protectedHooks = withCallSetupFailureHook(phone.hooks);
     const hooksChanged = JSON.stringify(protectedHooks) !== JSON.stringify(phone.hooks || []);
+    assertRoutableGate(signup, { ...target, businessId: business.id }, listSignupDashboardRecords());
     if (currentServerUrl !== TRIAL_USAGE_GATE_WEBHOOK_URL || hooksChanged) {
+      if (!getVapiWebhookSecret()) throw new Error("Trial webhook authentication missing.");
+      await checkLivePhone();
       await requestVapiResource(`phone-number/${encodeURIComponent(String(phone.id))}`, {
         method: "PATCH",
         body: {
@@ -9087,6 +9109,9 @@ async function configureTrialGateForSignup(signup, phoneInventory = null) {
     return { configured: false, skipped: true, reason: "dynamic-phone-missing-gate-backup" };
   }
 
+  if (String(signup.vapiPhoneNumberId || "") !== String(phone.id) || signup.vapiAssistantId !== currentAssistantId) {
+    throw createAgentRouteError({status:"conflict", code:"TRIAL_GATE_ROUTE_CONFLICT"});
+  }
   const assistant = await requestVapiResource(`assistant/${encodeURIComponent(currentAssistantId)}`);
   const assistantMaxSeconds = Math.min(
     DEFAULT_MAX_CALL_SECONDS,
@@ -9103,7 +9128,7 @@ async function configureTrialGateForSignup(signup, phoneInventory = null) {
     version: 1,
     businessKey: signupBusinessKey(signup),
     signupAttemptId: signup.signupAttemptId,
-    status: "prepared",
+    status: "active",
     businessId: business.id,
     subscriptionId: signup.subscriptionId || "",
     ownerEmail: signup.ownerEmail || "",
@@ -9115,10 +9140,14 @@ async function configureTrialGateForSignup(signup, phoneInventory = null) {
     assistantSnapshot,
     preparedAt: new Date().toISOString(),
   };
-  await writeTrialGateConfiguration(config);
 
   const webhookSecret = getVapiWebhookSecret();
   if (!webhookSecret) throw new Error("Vapi webhook authentication must be configured before enabling trial limits.");
+  assertRoutableGate(signup, config, listSignupDashboardRecords());
+  await checkLivePhone();
+  // Publish a usable gate before traffic can reach it. If the provider times
+  // out, both the original direct route and the webhook have the same owner.
+  await writeTrialGateConfiguration(config);
   await requestVapiResource(`phone-number/${encodeURIComponent(String(phone.id))}`, {
     method: "PATCH",
     body: {
@@ -20014,6 +20043,7 @@ module.exports = {
     reserveTrialCall,
     readTrialGateConfiguration,
     writeTrialGateConfiguration,
+    configureTrialGateForSignup,
     processVerifiedSignupJobs,
     processTwilioStatusInbox,
     signupDeliveryGatePassed,

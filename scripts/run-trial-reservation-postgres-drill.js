@@ -179,13 +179,16 @@ async function main(){
         const manual={...caller,customer:{number:manualNumber}};
         assert.ok((await request(s,ids[2],{...caller,customer:{number:'+15555550108'}})).body.error);
         const results=await Promise.all(ids.slice(0,2).map(id=>request(s,id,caller)));
-        const winner=results.findIndex(r=>r.body.assistantId===s.vapiAssistantId);
-        assert.ok(winner>=0);
-        assert.ok(results[1-winner].body.error);
-        const id=ids[winner];
-        assert.equal(results[winner].body.assistantOverrides.maxDurationSeconds,300);
+        for(const result of results){
+          assert.equal(result.body.assistantId,s.vapiAssistantId);
+          assert.equal(result.body.assistantOverrides.maxDurationSeconds,300);
+        }
+        const [id,other]=ids;
         assert.equal((await request(s,id,caller)).body.assistantId,s.vapiAssistantId);
-        assert.deepEqual((await leases(id))[0].data.privateQaCallIds,[id]);
+        assert.deepEqual(new Set((await leases(id))[0].data.privateQaCallIds),new Set([id,other]));
+        await __test.releaseTrialCallReservation(other);
+        assert.equal((await indexes(other)).length,0);
+        assert.equal((await request(s,id,caller)).body.assistantId,s.vapiAssistantId);
         await control.query(`INSERT INTO "Call" VALUES ($1,'vapi',$2,125,$3)`,[s.businessId,new Date(),id]);
         const [usage]=await qa.readUsage(prisma,key,s.businessId,new Date(s.trialStartAt),new Date(s.trialEndAt));
         assert.equal(usage.usedSeconds,'3325');
@@ -195,7 +198,7 @@ async function main(){
         await __test.releaseTrialCallReservation(id);
         assert.equal((await indexes(id)).length,0);
         assert.ok((await request(s,id,caller)).body.error);
-        for(let i=1;i<30;i++){
+        for(let i=2;i<30;i++){
           const next=require('node:crypto').randomUUID();
           assert.equal((await request(s,next,i%2?manual:caller)).body.assistantId,s.vapiAssistantId);
           await __test.releaseTrialCallReservation(next);

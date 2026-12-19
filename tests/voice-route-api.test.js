@@ -171,3 +171,33 @@ for(const withTools of [false,true])for(const paid of [false,true])test('verifie
  }else{assert.deepEqual(Object.keys(overrides).sort(),['model','modelOutputInMessagesEnabled','serverMessages']);assert.equal(overrides.modelOutputInMessagesEnabled,false);}
  assert.equal(transactions,paid?0:1);
 });
+
+test('scheduled reconciliation leaves an unexpected assignment and both working aliases intact', async () => {
+  const phone={id:gate.phoneNumberId,number:gate.phoneNumber,assistantId:'replacement'};
+  await assert.rejects(__test.configureTrialGateForSignup(signup,[phone]), {code:'TRIAL_GATE_ROUTE_CONFLICT'});
+  for(const key of keys) assert.deepEqual(rows.get(key),gate);
+  assert.equal((await (await call()).json()).assistantId,gate.assistantId);
+});
+
+test('first signup cannot install a gate for another assistant', async () => {
+  rows.clear();
+  const phone={id:gate.phoneNumberId,number:gate.phoneNumber,assistantId:'unassigned'};
+  await assert.rejects(__test.configureTrialGateForSignup(signup,[phone]), {code:'TRIAL_GATE_ROUTE_CONFLICT'});
+  assert.equal(rows.size,0);
+});
+
+test('repeated sweeps leave the dedicated direct line in place without changing the signup assistant', async () => {
+  const id='4a7c867a-be33-42e3-b176-48d58ffe914a';
+  const assistantId='9d000b9f-fd6e-45e9-8629-54946daaf991';
+  const saved={...gate,businessId:72,phoneNumberId:id,assistantId};
+  const account={...signup,businessId:72,vapiPhoneNumberId:id};
+  rows.clear();
+  rows.set('trial-voice-gate:phone-id:'+id,saved);
+  rows.set(keys[1],saved);
+  __test.upsertSignupDashboardRecord(account);
+  for(let i=0;i<3;i++){
+    const result=await __test.configureTrialGateForSignup(account,[{id,number:gate.phoneNumber,assistantId}]);
+    assert.equal(result.reason,'dedicated-native-qa');
+    assert.deepEqual(rows.get(keys[1]),saved);
+  }
+});

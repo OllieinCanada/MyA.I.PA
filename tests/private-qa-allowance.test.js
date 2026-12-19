@@ -53,7 +53,8 @@ test('Thirty slots survive hangups, replay and the normal trial cutoff',()=>{
     const reservations={[id]:{allowanceSeconds:300}};
     assert.equal(decide({...next,reservations}).duplicateReservation,true);
     assert.equal(decide({...next,reservations,eligible:false}).action,'block');
-    assert.equal(decide({...base,reservations,data}).reason,'qa-in-progress');
+    assert.equal(decide({...base,reservations,data}).action,n===29?'block':'allow-saved');
+    assert.equal(decide({...base,reservations:{[base.callId]:{allowanceSeconds:300}},data}).reason,'qa-in-progress');
     assert.equal(decide(next).reason,'qa-replay-closed');
   }
   assert.equal(decide({...base,data}).reason,'qa-limit-reached');
@@ -90,7 +91,7 @@ for(const midnight of ['2026-12-19T05:00:00Z','2026-03-09T04:00:00Z','2026-11-02
     }
     assert.equal(decide(fresh).reason,'qa-limit-reached');
     fresh.now=now;
-    assert.equal(decide({...fresh,reservations:{[callId]:{allowanceSeconds:300}}}).reason,'qa-in-progress');
+    assert.equal(decide({...fresh,reservations:{[callId]:{allowanceSeconds:300}}}).action,'allow-saved');
     assert.equal(decide({...fresh,callId:ids[0]}).reason,'qa-replay-closed');
     assert.equal(decide({...fresh,lifecycle:{...args.lifecycle,endAt:now}}).reason,'qa-route-unavailable');
     for(let i=0;i<30;i++){
@@ -117,4 +118,17 @@ test('Missing, inconsistent or over-limit admission times cannot replenish a day
     await assert.rejects(readUsage({$queryRaw:async()=>[{data,usedSeconds:'0',callCount:'0'}]},
       'test',42,new Date(),null),{code:'VOICE_TRIAL_USAGE_UNPROVEN'});
   }
+});
+
+test('trial reconciliation preserves only the verified dedicated assistant and receiving line',()=>{
+  const {isDedicatedRoute}=require('../server/privateQaAllowance');
+  const gate={status:'active',businessId:72,phoneNumberId:'4a7c867a-be33-42e3-b176-48d58ffe914a',
+    assistantId:'9d000b9f-fd6e-45e9-8629-54946daaf991'};
+  const verify=g=>isDedicatedRoute(g,gate.phoneNumberId,gate.assistantId);
+  assert.equal(verify(gate),true);
+  for(const patch of [{status:'prepared'},{businessId:73},{phoneNumberId:'different'},{assistantId:'different'}])
+    assert.equal(verify({...gate,...patch}),false);
+  assert.equal(isDedicatedRoute(gate,gate.phoneNumberId,'other'),false);
+  assert.equal(isDedicatedRoute(gate,'other',gate.assistantId),false);
+  assert.equal(verify(null),false);
 });
