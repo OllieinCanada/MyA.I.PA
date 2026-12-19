@@ -4,7 +4,7 @@ const {createHash} = require('node:crypto');
 const {setupError} = require('./voiceCallReliability');
 const digest = text => createHash('sha256').update(text).digest('hex');
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
-const MAX_CALLS_PER_DAY = 6;
+const MAX_CALLS_PER_DAY = 30;
 const day = new Intl.DateTimeFormat('en-CA', {
   timeZone: require('./trialCalendarPolicy').TIME_ZONE,
   year: 'numeric', month: '2-digit', day: '2-digit',
@@ -66,7 +66,7 @@ function admissions(data) {
       !ids.every(id => typeof id === 'string' && UUID.test(id))) invalid();
   let times = data.privateQaAdmittedAt;
   if (times === undefined) {
-    if (ids.length > MAX_CALLS_PER_DAY) invalid();
+    if (ids.length > 6) invalid();
     times = Object.fromEntries(ids.map(id => [id, Date.parse(data.updatedAt)]));
   }
   if (!times || typeof times !== 'object' || Array.isArray(times) ||
