@@ -574,3 +574,83 @@ for (const mode of ['No.','Yeah?','Yeah, but not this number.','not folded','wro
   assert.notEqual(state(f).callbackConfirmed,true);
   assert.equal(f.posts.length,0);
 });
+
+async function price373(){
+  const f=fixture();
+  f.context.turnPolicy=2;
+  Object.assign(f.context.controlledPolicy.pricing,{repairVisitFee:'1000',repairHourlyRate:'900'});
+  await f.input('Ceiling fan repair.');
+  await f.input('No.');
+  assert.equal(state(f).pending.field,'pricingApproval');
+  return f;
+}
+const digits=q=>q.replace('one thousand','1000').replace('nine hundred','900').replace('Labour','Labor');
+async function priceBody(f,transform=digits,options={}){
+  const body=await f.prepare('Yes.',{questionTransform:transform,...options});
+  const q=body.messages.at(-2);
+  await f.observe({type:'speech-update',role:'assistant',status:'started',turn:f.rows.length-1,timestamp:q.time-1});
+  return body;
+}
+test('373 first pricing reply survives digits and Labor with one verified spoken turn',async()=>{
+  const f=await price373();
+  const body=await priceBody(f);
+  const q=body.messages.at(-2), a=body.messages.at(-1);
+  assert.match(q.message,/1000 dollars. Labor is 900 dollars/);
+  const start=Date.now()-18000;
+  state(f).pending.at=start;
+  const stream=f.stub.rows.get(runtime.eventKey(f.call.id)).data;
+  for(const r of stream.history.slice(0,-2)){r.time-=20000;r.endTime-=20000;}
+  const speech=state(f).pending.text;
+  // Relative event times from the first complete pricing exchange.
+  Object.assign(stream.history.at(-2),{time:start+1360.998,endTime:start+12971.002});
+  Object.assign(stream.history.at(-1),{time:start+14001,endTime:start+14401.003});
+  stream.events=[
+    {type:'speech-update',role:'assistant',status:'started',turn:3,timestamp:start+328},
+    ...[377,378].map(offset=>({type:'assistant.speechStarted',turn:3,text:speech,source:'unknown',timestamp:start+offset})),
+    {type:'speech-update',role:'assistant',status:'stopped',turn:3,timestamp:start+12242},
+    {type:'transcript',text:a.message,timestamp:start+14273}];
+  stream.final={text:a.message,timestamp:start+14273};
+  stream.historyAt=start+14269;
+  const result=await run(f,untimed(body));
+  assert.equal(result.row.pending.field,'name');
+  assert.equal(result.row.audit.at(-1).decision.rule,'pricing_accepted');
+  assert.equal(f.posts.length,0);
+});
+test('373 adjacent pricing fragments with one playback and no intervening caller',async()=>{
+  const f=await price373(), body=await priceBody(f);
+  const h=f.stub.rows.get(runtime.eventKey(f.call.id)).data.history;
+  const q=h.at(-2), [first,rest]=q.content.split('Parts are extra.');
+  h.splice(-2,1,{...q,content:first.trim(),endTime:q.time+1},
+    {...q,content:'Parts are extra.'+rest,time:q.time+1});
+  assert.equal((await run(f,untimed(body))).row.pending.field,'name');
+});
+for(const [label,transform,options] of [
+  ['wrong hourly',q=>digits(q).replace('900','90')],
+  ['changed visit',q=>digits(q).replace('1000','100')],
+  ['negative',q=>digits(q).replace('900','-900')],
+  ['decimal',q=>digits(q).replace('900','9.00')],
+  ['missing terms',q=>digits(q).replace('Parts are extra.','')],
+  ['interrupted',digits,{interrupted:true}],
+  ['different spoken price',digits,{speechTransform:q=>q.replace('nine hundred','ninety')}],
+  ['partial reply',digits,{final:false}],
+]){
+  test('373 never grant pricing on '+label,async()=>{
+    const f=await price373(),body=await priceBody(f,transform,options);
+    await assert.rejects(run(f,body),e=>['controlled_answer_question_mismatch','controlled_final_transcript_pending'].includes(e.code));
+    assert.equal(state(f).pending.field,'pricingApproval');
+    assert.equal(state(f).fields.pricingDiscussed,undefined);
+    assert.equal(f.posts.length,0);
+  });
+}
+test('373 a broken retry offers another attempt without taking retry consent as pricing consent',async()=>{
+  const f=await price373();
+  await assert.rejects(run(f,await priceBody(f,()=> 'Labor is 900 dollars per hour.')),{code:'controlled_answer_question_mismatch'});
+  const r=await run(f,await priceBody(f,()=> 'Parts are extra. The technician will assess the work and confirm the final price'));
+  assert.equal(r.row.pending.field,'recoveryChoice');
+  assert.equal(r.endCall,false);
+  const retry=await f.input('Try again.');
+  assert.equal(retry.row.pending.field,'pricingApproval');
+  assert.match(retry.text,/one thousand dollars.*nine hundred dollars/);
+  assert.equal(retry.row.fields.pricingDiscussed,undefined);
+  assert.equal(f.posts.length,0);
+});

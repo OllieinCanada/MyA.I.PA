@@ -471,6 +471,41 @@ function snapshotEvidence(row, broker, h, check) {
   }
 }
 
+// Compare the complete pricing line only. Convert digit amounts at the
+// two known price slots using the controller's exact money formatter.
+// Never apply this to caller text, identifiers, safety or SMS permission.
+function pricingTurn(row, broker, input) {
+  const live = broker?.history, pending = row.pending;
+  if (row.turnPolicy !== 2 || pending?.field !== 'pricingApproval' || !fresh(broker?.historyAt)
+    || !live?.length || (!YES(input.at(-1).content) && !NO(input.at(-1).content))) return null;
+  const split = rows => {
+    let i = rows.length - 1;
+    while (i && rows[i-1].role === 'assistant') i--;
+    return {prior:rows.slice(0,i), parts:rows.slice(i,-1), answer:rows.at(-1)};
+  };
+  const a = split(input), b = split(live);
+  const line = parts => parts.map(r=>r.content.trim()).join(' ');
+  if (!a.parts.length || !b.parts.length || line(b.parts).length > 5000 || !samePriorTurns(a.prior,b.prior)
+    || !sameHistoryPrefix([a.answer],[b.answer],1) || b.answer.role !== 'user'
+    || !Number.isFinite(b.answer.time) || !Number.isFinite(b.answer.endTime)
+    || broker.historyAt < b.answer.time || !sameSpokenQuestion(line(a.parts),line(b.parts))
+    || (a.parts.some(r=>r.time!=null || r.endTime!=null)
+      && (a.parts.length !== b.parts.length || !sameHistoryPrefix(a.parts,b.parts,b.parts.length)))) return null;
+  const since = attemptStart(row,broker);
+  if (b.parts.some((r,i)=> !Number.isFinite(r.time) || !Number.isFinite(r.endTime)
+    || r.time < since || r.time >= r.endTime || r.endTime > (b.parts[i+1] || b.answer).time)
+    || otherReplies(broker,v=>v===b.answer.content,since).length) return null;
+  const q = {...b.parts[0],endTime:b.parts.at(-1).endTime,content:line(b.parts)};
+  const normalized = q.content.replace(/\blabor is /gi,'Labour is ')
+    .replace(/\b(minimum service visit is |labour is )([1-9]\d{0,6}) (dollars?)\b/gi,
+      (raw,prefix,n,unit)=>unit.toLowerCase()===(n==='1'?'dollar':'dollars') ? prefix+money(n) : raw);
+  if (!sameSpokenQuestion(normalized,pending.text)) return null;
+  // Require one uninterrupted playback of the original terms and one
+  // independent final, even if the transcript split the assistant line.
+  const history = [...b.prior,q,b.answer];
+  return spokenTurn(row,{...broker,history},history,pending.text);
+}
+
 function matchesPending(spoken, pending) {
   const retry = retryQuestion(pending);
   if (promptMatches(spoken, pending.text) || promptMatches(spoken, retry)) return true;
@@ -1539,7 +1574,8 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       return finish();
     }
     function boundedRecovery(target) {
-      if (!reconcile) {
+      if (!reconcile || target === 'pricingApproval' && !row.pricingRecoveryOffered) {
+        if (target === 'pricingApproval') row.pricingRecoveryOffered = true;
         output = offerRecovery(row, target);
         reason = 'recovery_offered';
         return;
@@ -1658,7 +1694,8 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
         : !joined && !pendingName && clippedPrompt(h, row, evidenceBroker);
       check.source = 'mismatch';
       check.reason = 'question_mismatch';
-      const acknowledged = !joined && !stopReason && acknowledgedPrompt(row,current,incoming);
+      const acknowledged = !joined && !stopReason &&
+        (pricingTurn(row,current,incoming) || acknowledgedPrompt(row,current,incoming));
       if (acknowledged) {
         evidence = check.source = 'speech_turn';
         check.turn = acknowledged;
