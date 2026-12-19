@@ -19,7 +19,7 @@ test('partial restored HTTP evidence cannot clear live or full recovery predicat
 });
 test('canonical pinned dependencies are exact; corruption refused',()=>{
  const pins=require('../scripts/restored-http-pins.json'),sha=require('../scripts/composite-recovery-fixture').sha;
- assert.equal(pins.reviewedHead,BASE_HEAD);assert.equal(Object.keys(pins.sha256).length,113);
+ assert.equal(pins.reviewedHead,BASE_HEAD);assert.equal(Object.keys(pins.sha256).length,114);
  for(const file of ['server/privateQaAllowance.js','server/trialGateOwnership.js','server/mondayElectricalPrompt.js'])assert.ok(pins.sha256[file],'Trial routing dependencies must remain pinned');
  for(const file of ['server/voiceHazards.js','server/callGuardrailCatalog.js','server/callGuardrails.js','server/callIntakeMemory.js','server/callMessageReview.js'])
   assert.ok(pins.sha256[file],'Guardrail dependencies must remain pinned');
@@ -32,7 +32,7 @@ test('canonical pinned dependencies are exact; corruption refused',()=>{
  assert.ok(pins.sha256['server/callDecisionTracker.js'],'The report decision projection must remain exact-source pinned');
  for(const file of ['server/controlledCallRuntime.js','server/controlledConversationPolicy.js','server/controlledVoiceRoutes.js'])assert.ok(pins.sha256[file]);
  for(const file of ['server/testoneTimingHistory.js','server/confirmationDecisionDiagnostics.js','server/callConfirmation.js','server/testoneTextConsent.js','server/testoneRequestRecord.js','server/testonePermissionHistory.js','server/testoneIntakeRecovery.js'])assert.ok(pins.sha256[file]);
- for(const file of ['server/newSignupAutomaticNotifications.js','server/automaticConfirmationPrompt.js','server/combinedCallConfirmation.js','server/signupAssistantVerification.js'])assert.ok(pins.sha256[file],'Automatic signup runtime dependencies must remain exact-source pinned');
+ for(const file of ['server/directSignupReceptionist.js','server/newSignupAutomaticNotifications.js','server/automaticConfirmationPrompt.js','server/combinedCallConfirmation.js','server/signupAssistantVerification.js'])assert.ok(pins.sha256[file],'Automatic signup runtime dependencies must remain exact-source pinned');
  for(const file of ['server/provisioningResultEvidence.js','server/signupDashboardIdentity.js'])assert.ok(pins.sha256[file],'New receipt and identity dependencies must remain exact-source pinned');
  for(const file of ['server/signupExecutionEvidence.js','server/signupExecutionCapture.js','server/signupExecutionWorkbook.js','server/makeExecutionError.js'])assert.ok(pins.sha256[file]);
  for(const file of ['server/provisioningRequestTrace.js','server/signupProvisioningContext.js','server/signupFailureDiagnosis.js','server/signupInputComparison.js'])assert.ok(pins.sha256[file]);

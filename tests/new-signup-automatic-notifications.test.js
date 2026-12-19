@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {MODE,MARKER,toolName,newSignupAutomaticPolicy,newSignupAutomaticPatch,provisionNewSignupAutomaticNotifications}=require('../server/newSignupAutomaticNotifications');
+const {MODE,MARKER,DIRECT_VERSION,newSignupAutomaticEnrollment,toolName,newSignupAutomaticPolicy,newSignupAutomaticPatch,provisionNewSignupAutomaticNotifications}=require('../server/newSignupAutomaticNotifications');
 const {buildExpectedSignupAssistantConfig,assessSignupAssistantContentWithReceipt}=require('../server/signupAssistantVerification');
 const {signupBusinessKey}=require('../server/signupBusinessIdentity');
 const {provisioningStateKey}=require('../server/provisioningState');
@@ -68,8 +68,13 @@ test('enrollment needs a completed exact assistant/number receipt and exact open
  f.db.rows.set(f.key,{key:f.key,data:f.receipt});assert.equal(await newSignupAutomaticPolicy({...input,signup:{...f.signup,businessName:'Other'}}),false);
  f.db.db.signupAttempt.findUnique=async()=>({status:'archived',payload:f.signup});assert.equal(await newSignupAutomaticPolicy(input),false);
 });
-for(const n of [7,8])test('new business '+n+' automatically sends to its owner and caller without the legacy allowlist, once only',async()=>{
- const f=fixture(n);await provisionNewSignupAutomaticNotifications(f.options);
+for(const direct of [false,true])for(const n of [7,8])test((direct?'direct':'controlled')+' new business '+n+' automatically sends to its owner and caller without the legacy allowlist, once only',async()=>{
+ const f=fixture(n);
+ if(direct){
+  f.receipt.result.receptionistVersion=DIRECT_VERSION;
+  f.live.metadata.myaipaReceptionist=DIRECT_VERSION;
+ }
+ await provisionNewSignupAutomaticNotifications({...f.options,direct});
  const gate={status:'active',businessId:n,assistantId:f.live.id,phoneNumberId:f.signup.vapiPhoneNumberId,phoneNumber:f.signup.twilioPhoneNumber,
   subscriptionId:f.signup.subscriptionId,signupAttemptId:f.signup.signupAttemptId,assistantSnapshot:f.live};
  const readContext=createAutomaticNotificationContextReader({prisma:f.db.db,readGate:async()=>gate,listSignups:()=>[f.signup],resolveBusinessId:async()=>n});
@@ -80,6 +85,22 @@ for(const n of [7,8])test('new business '+n+' automatically sends to its owner a
   toolCall:{id:'tool-'+n,name:toolName(f.live.id,f.signup.twilioPhoneNumber),parameters:{businessName:'untrusted',requestType:'message',name:'Fixture Caller',message:'Synthetic callback request',pricingDiscussed:false}},
   fetchImpl:async(url,request)=>{posts.push(Object.fromEntries(new URLSearchParams(request.body)));return {ok:true,status:201,json:async()=>({sid:'SM'+String(posts.length).padStart(32,'0'),status:'queued'})};}};
  assert.equal((await readContext(call)).automaticSignupEnrolled,true);
+ if(direct){
+  const withController=createAutomaticNotificationContextReader({prisma:f.db.db,readGate:async()=>gate,listSignups:()=>[f.signup],resolveBusinessId:async()=>n,includeControlled:true});
+  assert.equal((await withController(call)).controlledVoiceEligible,undefined);
+  for(const [question,answer] of [
+   ['Is there an electrical safety concern right now?','No.'],
+   ['Is the number you\'re calling from the best callback number?','Yes.'],
+   ['Would you like to continue?','Yes.'],
+   [options.message.artifact.messages[0].message,'No, please do not text me.'],
+   [options.message.artifact.messages[0].message,'Actually the address is 280 Maple Street, yes you may text.']
+  ]){
+   const message={...options.message,artifact:{messages:[{role:'bot',message:question},{role:'user',message:answer}]}};
+   const denied=await executeAutomaticCallNotifications({...options,message,readContext:withController});
+   assert.equal(denied.actionAttempted,false,question);
+   assert.equal(posts.length,0);
+  }
+ }
  const result=await executeAutomaticCallNotifications(options);assert.equal(result.complete,true);assert.equal(result.deliveryProven,false);
  assert.deepEqual(posts.map(p=>p.To),[f.signup.ownerPhone,call.customer.number]);assert.ok(posts.every(p=>p.From===f.signup.twilioPhoneNumber));
  await executeAutomaticCallNotifications(options);assert.equal(posts.length,2);
@@ -94,15 +115,24 @@ test('actual assistant creation marks only fresh assistants; old deterministic-n
  const start=source.indexOf('async function createSignupVapiAssistant('),end=source.indexOf('\nasync function reconcileVapiPhoneNumberImport',start);
  for(const existing of [null,{id:'existing-legacy'},{id:'existing-new',metadata:{myaipaSignupNotifications:MARKER}}]){
   const f=fixture();let created,live={...f.config,id:existing?.id||'new-provider',metadata:existing?.metadata};
-  const context={VAPI_API_KEY:'INERT',NEW_SIGNUP_SMS_MODE:MODE,NEW_SIGNUP_SMS_MARKER:MARKER,AUTOMATIC_SUMMARY_TOOL:/^send_call_summaries_auto_/,
+  const context={DIRECT_VERSION,VAPI_API_KEY:'INERT',NEW_SIGNUP_SMS_MODE:MODE,NEW_SIGNUP_SMS_MARKER:MARKER,AUTOMATIC_SUMMARY_TOOL:/^send_call_summaries_auto_/,
    buildSignupAssistantConfig:()=>structuredClone(f.config),findSignupVapiAssistantByResourceName:async()=>existing,
    requestVapiResource:async(path,options)=>{if(options?.method==='POST'){created=options.body;live={...options.body,id:'new-provider'};}return live;},
    assessSignupAssistantContent:()=>({passed:true,expectedFingerprint:'fixture-content'}),getVapiAssistantName:a=>a.name,String,Error};
   vm.createContext(context);vm.runInContext(source.slice(start,end),context);
-  const r=await context.createSignupVapiAssistant({normalizedPayload:{},assignedPhone:f.signup.twilioPhoneNumber,resourceName:'fixture'});
-  if(!existing){assert.equal(created.metadata.myaipaSignupNotifications,MARKER);assert.equal(r.notificationMode,MODE);}
+  const r=await context.createSignupVapiAssistant({newSignup:true,normalizedPayload:{},assignedPhone:f.signup.twilioPhoneNumber,resourceName:'fixture'});
+  if(!existing){
+   assert.equal(created.metadata.myaipaReceptionist,DIRECT_VERSION);
+   assert.equal(r.receptionistVersion,DIRECT_VERSION);
+   assert.equal(created.metadata.myaipaSignupNotifications,MARKER);assert.equal(r.notificationMode,MODE);}
   else if(existing.metadata){assert.equal(r.notificationMode,MODE);assert.equal(created,undefined);}
   else {assert.equal(r.notificationMode,undefined);assert.equal(created,undefined);}
+  if(existing) assert.equal(r.receptionistVersion,undefined);
+  else {
+   const repair=await context.createSignupVapiAssistant({normalizedPayload:{},assignedPhone:f.signup.twilioPhoneNumber,resourceName:'repair'});
+   assert.equal(repair.receptionistVersion,undefined);
+   assert.equal(created.metadata.myaipaReceptionist,undefined);
+  }
  }
 });
 
@@ -184,4 +214,70 @@ test('exact previous combined policy and its original model-output setting remai
  assert.equal(assessSignupAssistantContentWithReceipt(input).passed,true);
  input.liveAssistant=structuredClone(input.liveAssistant);input.liveAssistant.model.messages[0].content+=' Unreviewed instruction.';
  assert.equal(assessSignupAssistantContentWithReceipt(input).passed,false);
+});
+
+test('new direct assistants preserve tenant policies across saved calls, capped calls and setup retries',async()=>{
+ const {eligibleGate,responseFor}=require('../server/controlledConversationPolicy');
+ const {sanitizeTransientAssistant}=require('../server/trialUsagePolicy');
+ const {refreshAutomaticConfirmationSnapshot}=require('../server/automaticConfirmationPrompt');
+ const {confirmationConversationPolicy}=require('../server/confirmationConversationPolicy');
+ const tenants=[
+  {businessName:'North Power',businessType:'Electrical',serviceSummary:'Lighting and fan repairs',specializations:['Residential'],
+   pricing:{includeVisitFee:true,repairVisitFee:'137.25',includeHourlyRate:false,repairHourlyRate:'989',includeAssessment:true}},
+  {businessName:'South Water',businessType:'Plumbing',serviceSummary:'Water pipe repairs',
+   pricing:{includeHourlyRate:true,repairHourlyRate:'92.5',includePartsExtra:true}},
+  {businessName:'West Books',businessType:'Accounting',serviceSummary:'Payroll and bookkeeping'}
+ ];
+ for (const [i,tenant] of tenants.entries()) {
+  const f=fixture(5+i);
+  const config=buildExpectedSignupAssistantConfig({...f.signup,...tenant},{resourceName:'fixture-agent-'+i});
+  f.live={...f.live,...config,metadata:{...f.live.metadata,myaipaReceptionist:DIRECT_VERSION}};
+  f.receipt.result.receptionistVersion=DIRECT_VERSION;
+  const options={...f.options,assistant:f.live,direct:true};
+  await provisionNewSignupAutomaticNotifications(options);
+  const {model,firstMessage}=f.live;
+  assert.equal(model.provider,'openai');assert.equal(model.model,'gpt-4o');
+  assert.equal(firstMessage,config.firstMessage);assert.ok(firstMessage.includes(tenant.businessName));
+  const prompt=model.messages[0].content;
+  assert.ok(prompt.includes(tenant.serviceSummary));assert.ok(prompt.includes(confirmationConversationPolicy('automatic')));
+  assert.doesNotMatch(prompt,/Monday Electrical|7242_4290b698|MYAIPA CONTROLLED|standalone permission question|989 dollars/);
+  assert.match(prompt,/Never ask again after yes/);assert.match(prompt,/A pricing yes advances to name/);
+  assert.equal(model.tools.length,1);
+  assert.equal(model.tools[0].function.name,toolName(f.live.id,f.signup.twilioPhoneNumber));
+  assert.deepEqual(model.tools[0].messages,[{type:'request-start',content:'',blocking:false}]);
+  if(i===0) {
+   assert.match(prompt,/137\.25 dollars/);assert.doesNotMatch(prompt,/92\.5 dollars/);
+   assert.match(prompt,/A plain no here clears danger and keeps the job/);
+   assert.match(prompt,/Is there an electrical safety concern right now/);
+   assert.match(prompt,/downed, arcing, or sparking wire/);
+  } else if(i===1) {
+   assert.match(prompt,/92\.5 dollars per hour/);assert.doesNotMatch(prompt,/137\.25 dollars|Is there an electrical safety concern/);
+  } else assert.doesNotMatch(prompt,/electrical safety|Safety and priority gate|137\.25 dollars|92\.5 dollars/);
+  const gate={assistantId:f.live.id,assistantSnapshot:sanitizeTransientAssistant(f.live)};
+  assert.equal(eligibleGate(gate,{CONTROLLED_VOICE_ENABLED:'true'}),false);
+  for (const response of [{assistantId:gate.assistantId},{assistant:refreshAutomaticConfirmationSnapshot(gate.assistantSnapshot)}]) {
+   assert.equal(responseFor({response,gate}),response);
+   if(response.assistant) assert.deepEqual(response.assistant.model,model);
+  }
+  const input={expectedConfig:config,liveAssistant:f.live,durableReceipt:f.receipt,assistantId:f.live.id};
+  assert.equal(assessSignupAssistantContentWithReceipt(input).passed,true);
+  const swapped=structuredClone(f.live);
+  swapped.model.tools[0].function.name=toolName('another-assistant',f.signup.twilioPhoneNumber);
+  assert.equal(assessSignupAssistantContentWithReceipt({...input,liveAssistant:swapped}).passed,false);
+  const legacy=require('../server/newSignupAutomaticNotifications').automaticExpectedConfig(config,f.live.id,f.signup.twilioPhoneNumber);
+  assert.equal(assessSignupAssistantContentWithReceipt({...input,liveAssistant:legacy}).passed,false);
+  assert.equal((await provisionNewSignupAutomaticNotifications({...options,assistant:f.live})).reused,true);
+ }
+});
+
+test('the server receipt selects direct mode only for its exact assistant and phone',async()=>{
+ const f=fixture();
+ const input={prisma:f.db.db,signup:{...f.signup,receptionistVersion:DIRECT_VERSION},assistantId:f.live.id,aiNumber:f.signup.twilioPhoneNumber};
+ assert.equal((await newSignupAutomaticEnrollment(input)).receptionistVersion,undefined);
+ f.receipt.result.receptionistVersion=DIRECT_VERSION;
+ assert.equal((await newSignupAutomaticEnrollment(input)).receptionistVersion,DIRECT_VERSION);
+ for(const wrong of [{assistantId:'other'},{aiNumber:'+19055550888'}]) assert.equal(await newSignupAutomaticEnrollment({...input,...wrong}),null);
+ await assert.rejects(provisionNewSignupAutomaticNotifications({...f.options,direct:true}),/RECEIPT_MISMATCH/);
+ f.live.metadata.myaipaReceptionist=DIRECT_VERSION;
+ await assert.rejects(provisionNewSignupAutomaticNotifications(f.options),/RECEIPT_MISMATCH/);
 });

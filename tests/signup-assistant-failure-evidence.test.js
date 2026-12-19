@@ -26,6 +26,7 @@ function fixture(mode='valid',baseline=false){
   provisioningRequestTrace:require('../server/provisioningRequestTrace').createProvisioningRequestTrace({write(){}}),
   assistantErrorEvidence:baseline?()=>null:assistantErrorEvidence,privateStrings,
   getProvisioningAuthorizationInput:()=>payload.provisioning,
+  isTrustedSignupProvisioningCanary:require('../server/signupProvisioningCanary').isTrustedSignupProvisioningCanary,
   loadSignupProvisioningContextForAttempt:async()=>{if(mode==='missing-context')throw Object.assign(Error('private context'),{code:'PROVISIONING_CONTEXT_NOT_REGISTERED',statusCode:409});return {payload:mode==='bad-signature'?{...payload,business:{name:'tampered'}}:payload,eventKey:attemptId};},
   verifySignupProvisioningAuthorization,getProvisioningSigningSecret:()=>secret,
   prisma:{signupAttempt:{findUnique:async()=>({status:mode==='closed'?'archived':'setup_error'})},runtimeStore:{findUnique:async()=>null}},
@@ -75,6 +76,21 @@ test('missing phone, missing purchase receipt and mismatched number stop before 
  }
 });
 test('valid handoff uses completed purchase number and returns assistant ID',async()=>{const f=fixture(),r=await f.run();assert.equal(r.status,201);assert.equal(r.response.assistantId,'fixture-assistant');assert.equal(f.counts.execute,1);assert.equal(f.reports.length,0);});
+test('only real signup dispatch opts into the direct default, regardless of client input',async()=>{
+ for(const canary of [false,true]){
+  const f=fixture();
+  f.ctx.isTrustedSignupProvisioningCanary=()=>canary;
+  let selected;
+  f.ctx.createSignupVapiAssistant=async input=>{
+   if(input.reconcileOnly)return null;
+   selected=input.newSignup;
+   return {assistantId:'fixture-assistant'};
+  };
+  const result=await f.run({assignedPhone:'+12895550113',newSignup:canary});
+  assert.equal(result.status,201);
+  assert.equal(selected,!canary);
+ }
+});
 test('timeout and uncertain outcomes stay failures, with no automatic retry',async()=>{
  for(const [mode,code,dispatches] of [['provider-timeout','ETIMEDOUT',1],['uncertain','PROVISIONING_RECONCILIATION_REQUIRED',0]]){
   const f=fixture(mode),r=await f.run();assert.equal(r.response.code,code);assert.notEqual(r.response.success,true);assert.equal(f.counts.execute,dispatches);assert.equal(f.counts.claim,1);assert.equal(f.reports[0].diagnostic.code,code);

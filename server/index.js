@@ -1,4 +1,4 @@
-const {MODE: NEW_SIGNUP_SMS_MODE, MARKER: NEW_SIGNUP_SMS_MARKER, newSignupAutomaticPolicy, provisionNewSignupAutomaticNotifications} = require('./newSignupAutomaticNotifications');
+const {MODE: NEW_SIGNUP_SMS_MODE, MARKER: NEW_SIGNUP_SMS_MARKER, DIRECT_VERSION, newSignupAutomaticEnrollment, provisionNewSignupAutomaticNotifications} = require('./newSignupAutomaticNotifications');
 const dotenv = require("dotenv");
 if (process.env.DISABLE_LOCAL_ENV_FILES !== "1") {
   dotenv.config();
@@ -3018,7 +3018,7 @@ async function requestVapiResource(resourcePath, { method = "GET", body, signal,
   return data && typeof data === "object" ? data : {};
 }
 
-async function provisionIsolatedSmsForAssistant({ assistantId, aiNumber, ownerNumber, automaticSignup = false }) {
+async function provisionIsolatedSmsForAssistant({ assistantId, aiNumber, ownerNumber, automaticSignup = null }) {
   if (!TWILIO_ACCOUNT_SID || !TWILIO_AUTH_TOKEN) {
     const err = new Error("Twilio credentials are not configured.");
     err.statusCode = 503;
@@ -3037,11 +3037,14 @@ async function provisionIsolatedSmsForAssistant({ assistantId, aiNumber, ownerNu
   if (automaticSignup) {
     if (process.env.SMS_AUTOMATIC_NOTIFICATION_ENABLED !== 'true' || process.env.SMS_NOTIFICATION_DISPATCH_ENABLED !== 'true')
       throw Object.assign(new Error('Automatic notification runtime is disabled.'), {code:'NEW_SIGNUP_AUTOMATIC_RUNTIME_DISABLED'});
-    return provisionNewSignupAutomaticNotifications({assistant,aiNumber,tools,webhookUrl:TRIAL_USAGE_GATE_WEBHOOK_URL,
+    return provisionNewSignupAutomaticNotifications({assistant,aiNumber,tools,
+      direct:automaticSignup.receptionistVersion === DIRECT_VERSION,
+      webhookUrl:TRIAL_USAGE_GATE_WEBHOOK_URL,
       webhookSecret:getVapiWebhookSecret(),patchAssistant:patchVapiAssistant,
       fetchAssistant:id=>requestVapiResource(`assistant/${encodeURIComponent(id)}`)});
   }
-  if (assistant.model?.tools?.some(t=>AUTOMATIC_SUMMARY_TOOL.test(t.function?.name || '')))
+  if (assistant.metadata?.myaipaReceptionist === DIRECT_VERSION
+      || assistant.model?.tools?.some(t=>AUTOMATIC_SUMMARY_TOOL.test(t.function?.name || '')))
     throw Object.assign(new Error('Existing automatic configuration requires its verified signup receipt or separate activation inspection.'), {code:'SIGNUP_SMS_AUTOMATIC_IDENTITY_UNPROVEN'});
   const result = await provisionIsolatedSmsRouting({
     assistant,
@@ -3095,7 +3098,7 @@ async function provisionIsolatedSmsForSignup({ ownerEmail, assistantId, aiNumber
     assistantId: resolvedAssistantId,
     aiNumber: resolvedAiNumber,
     ownerNumber: resolvedOwnerNumber,
-    automaticSignup: await newSignupAutomaticPolicy({prisma,signup,assistantId:resolvedAssistantId,aiNumber:resolvedAiNumber}),
+    automaticSignup: await newSignupAutomaticEnrollment({prisma,signup,assistantId:resolvedAssistantId,aiNumber:resolvedAiNumber}),
   });
   return {
     skipped: false,
@@ -3209,7 +3212,7 @@ async function findSignupVapiAssistantByResourceName(resourceName) {
   return matches[0] || null;
 }
 
-async function createSignupVapiAssistant({ normalizedPayload, assignedPhone, resourceName, reconcileOnly = false }) {
+async function createSignupVapiAssistant({ normalizedPayload, assignedPhone, resourceName, reconcileOnly = false, newSignup = false }) {
   if (!VAPI_API_KEY) {
     const err = new Error("VAPI_API_KEY is not configured.");
     err.statusCode = 503;
@@ -3226,9 +3229,12 @@ async function createSignupVapiAssistant({ normalizedPayload, assignedPhone, res
       throw err;
     }
     let liveAssistant = await requestVapiResource(`assistant/${encodeURIComponent(assistantId)}`);
+    // A retried signup must recover the version on its original provider
+    // resource. Only a fresh creation below can select today's default.
+    const direct = liveAssistant.metadata?.myaipaReceptionist === DIRECT_VERSION;
     const expectedExisting = existing.metadata?.myaipaSignupNotifications === NEW_SIGNUP_SMS_MARKER
       && liveAssistant.model?.tools?.some(t=>AUTOMATIC_SUMMARY_TOOL.test(t.function?.name || ''))
-      ? require('./newSignupAutomaticNotifications').automaticExpectedConfig(config,assistantId,assignedPhone) : config;
+      ? require('./newSignupAutomaticNotifications').automaticExpectedConfig(config,assistantId,assignedPhone,{direct}) : config;
     let assessment = assessSignupAssistantContent({ expectedConfig: expectedExisting, liveAssistant });
     let updated = false;
     if (!assessment.passed) {
@@ -3252,12 +3258,17 @@ async function createSignupVapiAssistant({ normalizedPayload, assignedPhone, res
       reused: true,
       updated,
       contentFingerprint: assessment.expectedFingerprint,
+      ...(direct ? {receptionistVersion:DIRECT_VERSION} : {}),
       ...(existing.metadata?.myaipaSignupNotifications === NEW_SIGNUP_SMS_MARKER ? {notificationMode:NEW_SIGNUP_SMS_MODE,assignedPhone} : {}),
     };
   }
 
   if (reconcileOnly) return null;
-  const created = await requestVapiResource("assistant", { method: "POST", body: {...config,metadata:{myaipaSignupNotifications:NEW_SIGNUP_SMS_MARKER}} });
+  const metadata = {
+    myaipaSignupNotifications: NEW_SIGNUP_SMS_MARKER,
+    ...(newSignup ? {myaipaReceptionist: DIRECT_VERSION} : {}),
+  };
+  const created = await requestVapiResource("assistant", { method: "POST", body: {...config,metadata} });
   const assistantId = String(created?.id || "").trim();
   if (!assistantId) {
     const err = new Error("Vapi created no identifiable signup assistant.");
@@ -3280,6 +3291,7 @@ async function createSignupVapiAssistant({ normalizedPayload, assignedPhone, res
     updated: false,
     contentFingerprint: assessment.expectedFingerprint,
     notificationMode: NEW_SIGNUP_SMS_MODE, assignedPhone,
+    ...(newSignup ? {receptionistVersion:DIRECT_VERSION} : {}),
   };
 }
 
@@ -15289,6 +15301,7 @@ app.post(
         }));
       },
       execute: () => { assistantPhase='create'; return provisioningRequestTrace.step(req, 'provider_dispatch', () => createSignupVapiAssistant({
+        newSignup: !isTrustedSignupProvisioningCanary(trustedPayload),
         normalizedPayload: trustedPayload,
         assignedPhone,
         resourceName,
