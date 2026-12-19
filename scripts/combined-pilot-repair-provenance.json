@@ -169,11 +169,13 @@
     "250": "b7180d6e7529d408fbcf56d135e0f4ed217dff1b"
   },
   "runtimeSha256": {
+    "server/trialGateOwnership.js": "aea2bacdece07f63019c250aef828677cf79e322aadb7dde1e2f8293a60d3da7",
+    "server/privateQaAllowance.js": "da0bb1b5e5d0e16e00648905551658376dcbbaec5a0f88551e2767fb6b3d833e",
     "server/signupAssociationRepair.js": "118feb9b7ecfbecc08f0fabfa7394be4a7ba3254feb1e9f3b06517d807b05a40",
     "server/boundedBusinessMappingAdapters.js": "69cc5596edc20e8a2e689ff826bb2e424e4beaff8f41fa970ee40efa4aed3744",
     "server/boundedBusinessMappingWriter.js": "c8b129211d807e780d55600695362cbcb813c29ac784a147dbed1b9ca746db6a",
     "server/boundedMappingControl.js": "6bdf571cea3fc1d2a52c20e8bc89a49d10ffbe069a7d2fd463eaadb25354b36a",
-    "server/index.js": "aba53ee42893dac4ee870afd73a3a830821cf22b13d9974a70eb9a178419071f",
+    "server/index.js": "211e4ee31f95110307c6840f3b9db55473258ed1d965a118d0db706f5b888569",
     "server/provisioningRequestTrace.js": "4b417465c2ea5898a9b868b95921e0b07f54cd7de593fc72c39d13e7685b3c4a",
     "server/signupFailureDiagnosis.js": "1894fb8efeeccbeb999923d4430944466dd21e23105a358af8e8007b2d1c7f75",
     "server/signupExecutionEvidence.js": "341b1f57e0ee5df59fa83e2c68a8d87cf3894f287e949d3d5e40a8c25a8d1ccc",

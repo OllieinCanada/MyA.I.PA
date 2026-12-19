@@ -97,7 +97,7 @@ function decide({eligible, callId, data, reservations, lifecycle, now, maxSecond
     if (existing?.allowanceSeconds !== allowanceSeconds) return block('qa-replay-closed');
     return {action:'allow-saved', allowanceSeconds, privateQa:true, duplicateReservation:true};
   }
-  if (existing || ids.some(id => reservations[id])) return block('qa-in-progress');
+  if (existing) return block('qa-in-progress');
   const {counts} = admissions(data);
   if (counts.get(day.format(now)) >= MAX_CALLS_PER_DAY) return block('qa-limit-reached');
   return {action:'allow-saved', allowanceSeconds, privateQa:true};
@@ -112,4 +112,10 @@ function recordAdmission(data, callId, now) {
   };
 }
 
-module.exports = {isPrivateAccount, matchesRoute, readUsage, decide, recordAdmission};
+function isDedicatedRoute(gate, phoneId, assistantId) {
+  return gate?.status === 'active' && gate.businessId === 72
+    && gate.phoneNumberId === phoneId && phoneId === '4a7c867a-be33-42e3-b176-48d58ffe914a'
+    && gate.assistantId === assistantId && assistantId === '9d000b9f-fd6e-45e9-8629-54946daaf991';
+}
+
+module.exports = {isDedicatedRoute, isPrivateAccount, matchesRoute, readUsage, decide, recordAdmission};

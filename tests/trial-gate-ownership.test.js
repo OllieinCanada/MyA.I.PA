@@ -39,3 +39,32 @@ test("reused trial gate proves CRM ownership before patching provider routing", 
   assert.ok(branch.indexOf("ensureTrialBusinessAndMappings") < branch.indexOf("method: \"PATCH\""));
   assert.ok(branch.includes("...signup,"));
 });
+
+test('new and existing lines must pass the inbound selector before switching', () => {
+  const {assertRoutableGate} = require('../server/trialGateOwnership');
+  const row = {...signup, vapiPhoneNumberId:'line', vapiAssistantId:'expected'};
+  const gate = {businessId:22, subscriptionId:row.subscriptionId, phoneNumber:row.twilioPhoneNumber,
+    phoneNumberId:'line', assistantId:'expected'};
+  for (const current of [row, {...row, businessId:22}]) {
+    assertRoutableGate(current, gate, [current]);
+    for (const change of [{vapiAssistantId:'other'}, {vapiPhoneNumberId:'other'}, {businessId:23},
+      {signupAttemptId:'other'}, {subscriptionId:'other'}, {status:'superseded'}]) {
+      assert.throws(() => assertRoutableGate(current, gate, [{...current,...change}]), {code:'TRIAL_GATE_ROUTE_CONFLICT'});
+    }
+    assert.throws(() => assertRoutableGate(current, gate, [current, {...current,signupAttemptId:'second'}]),
+      {code:'TRIAL_GATE_ROUTE_CONFLICT'});
+  }
+});
+
+test('a scheduled sweep cannot clear a newly assigned assistant, squad, workflow or webhook', async () => {
+  const {verifyCurrentRoute} = require('../server/trialGateOwnership');
+  for (const assistantId of [null,'initial']) {
+    const line = {id:'phone', number:signup.twilioPhoneNumber, assistantId, updatedAt:'original'};
+    await verifyCurrentRoute(line, async id => { assert.equal(id,line.id); return {...line}; });
+    for (const change of [{assistantId:'new'}, {squadId:'group'}, {workflowId:'workflow'}, {id:'other'},
+      {number:'+12895550100'}, {server:{url:'https://example.test'}}, {hooks:[{}]}, {updatedAt:'later'}]) {
+      await assert.rejects(verifyCurrentRoute(line,async () => ({...line,...change})), {code:'TRIAL_GATE_ROUTE_CONFLICT'});
+    }
+    await assert.rejects(verifyCurrentRoute(line,async () => null), {code:'TRIAL_GATE_ROUTE_CONFLICT'});
+  }
+});

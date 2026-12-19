@@ -23,4 +23,28 @@ function assertTrialGateOwnership(signup, existing, records = []) {
   }
 }
 
-module.exports = { assertTrialGateOwnership };
+
+// Apply the same admission check used for inbound requests before switching
+// a line. An inventory match by number alone cannot prove the target works.
+function assertRoutableGate(signup, gate, records) {
+  const selected = require('./trialSignupSelection').selectTrialSignup(records, gate);
+  if (!selected || selected.signupAttemptId !== signup.signupAttemptId ||
+      signupBusinessKey(selected) !== signupBusinessKey(signup)) routeConflict();
+}
+
+function routeConflict() {
+  throw Object.assign(new Error('Voice routing changed or does not match one open signup. Check the phone and assistant binding.'),
+    {code:'TRIAL_GATE_ROUTE_CONFLICT', statusCode:409});
+}
+
+// A scheduled sweep may hold an old inventory page for several minutes.
+// Re-read the target immediately before patching and defer on any drift.
+async function verifyCurrentRoute(phone, loadPhone) {
+  const latest = await loadPhone(phone.id);
+  const fingerprint = p => JSON.stringify([p.id, p.number || p.phoneNumber || p.twilioPhoneNumber,
+    p.assistantId || p.assistant?.id || '', p.server?.url || p.serverUrl || '', p.hooks || [], p.updatedAt || '']);
+  if (!latest || latest.squadId || latest.workflowId || latest.squad?.id || latest.workflow?.id ||
+      fingerprint(phone) !== fingerprint(latest)) routeConflict();
+}
+
+module.exports = { assertTrialGateOwnership, assertRoutableGate, verifyCurrentRoute };
