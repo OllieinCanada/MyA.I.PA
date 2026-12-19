@@ -20,6 +20,7 @@ test('database-independent traces on real local HTTP',{timeout:45000},async t=>{
    route='/api/integrations/vapi/'+(operation==='assistant'?'create-signup-assistant':'import-twilio-number');
    const start=source.indexOf('app.post(\n  "'+route+'",'),end=source.indexOf('\napp.post(',start+1);assert.ok(start>0&&end>start);
    f.ctx.app={post:(_path,...all)=>{handlers=all;}};f.ctx.normalizeVapiImportPhone=v=>v;f.ctx.requireCompletedProvisioningStage=async()=>{};
+   f.ctx.isTrustedSignupProvisioningCanary=require('../server/signupProvisioningCanary').isTrustedSignupProvisioningCanary;
    f.ctx.createSignupVapiAssistant=async()=>{throw Object.assign(Error('private upstream secret'),{code:'ETIMEDOUT',statusCode:504,telegramIncidentHandled:true});};
    f.ctx.importTwilioPhoneNumberToVapi=async()=>{throw Object.assign(Error('private import secret'),{code:'P2028',statusCode:503,telegramIncidentHandled:true});};
    f.ctx.reconcileVapiPhoneNumberImport=async()=>null;
