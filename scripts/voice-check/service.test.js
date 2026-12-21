@@ -30,7 +30,7 @@ test('no unsigned, replayed or restarted action can initiate calls',async t=>{
   assert.deepEqual(ops,['preflight']);
   assert(!pins.publicKey.includes('PRIVATE'));
 });
-function mock(){
+function mock(early=false){
   const sid='AC'+'0'.repeat(32);
   const c={assistant:id(),prior:id(),phone:id(),toolIds:[id(),id()],to:'+12025550101',from:'+12025550102',
     name:'private',prompt:hash('prompt'),first:'hello',tools:[hash('a'),hash('b')],check:'check',stage:'stage',
@@ -57,7 +57,8 @@ function mock(){
         endedAt:new Date(time).toISOString(),artifact:{messages:[
           {role:'bot',message:c.permission,endTime:time-1000},
           {role:'user',message:'Yes',time:time-800,endTime:time-200},
-          {role:'tool_calls',time,toolCalls:[{id:id(),function:{name:'stage',arguments:'{}'}}]}]}};
+          {role:'tool_calls',time:early?time-236:time,toolCalls:[{id:'staged',function:{name:'stage',arguments:'{}'}}]},
+          {role:'tool_call_result',toolCallId:'staged',time:time+1,result:'ok'}]}};
       return {id:call.id};
     }
     if(path==='call/'+call?.id)return call;
@@ -126,4 +127,14 @@ test('quiet mode changes only the private assistant sound and verifies the resul
   a.server.url='https://example.invalid/other';
   await assert.rejects(run({action:'quiet'}));
   assert.equal(changes,1);
+});
+
+test('silent staging skew requires a completed turn and a later tool result',async()=>{
+  const m=mock(true);
+  await assert.rejects(m.post('recording'));
+  await m.post('preflight');
+  await m.post('dial');
+  const {call}=await m.post('poll');
+  await m.post('send',{leg:0,body:'TEST - team copy\nReply STOP to opt out.',expires:Date.now()+5000,proof:hash(JSON.stringify(call))});
+  assert.deepEqual(m.counts(),[1,1]);
 });

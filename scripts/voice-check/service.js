@@ -121,7 +121,13 @@ function operator(c,host,{sid,twilio,vapi}) {
     check(stages.length===1,'no-single-stage');
     const idx=rows.indexOf(stages[0]),answer=rows[idx-1],question=rows[idx-2];
     check(['assistant','bot'].includes(question?.role) && [normalize(c.permission),normalize(c.permission.replace('two texts','2 texts'))].includes(normalize(question.message||question.content))
-      && answer?.role==='user' && answer.time>=question.endTime && answer.endTime<=stages[0].time,'incomplete-permission');
+      && answer?.role==='user' && answer.time>=question.endTime && answer.time<stages[0].time && answer.endTime<=stages[0].time+100,'incomplete-permission');
+    // A provisional event cannot authorize sending before the full reply.
+    if(answer.endTime>stages[0].time){
+      const id=stages[0].toolCalls[0].id;
+      const replies=rows.slice(idx+1).filter(m=>m.role==='tool_call_result' && id && m.toolCallId===id);
+      check(replies.length===1 && replies[0].time>=answer.endTime,'premature-tool');
+    }
     consentExpires=answer.endTime+60000;
     check(consentExpires>Date.now() && consentExpires<=Date.now()+63000,'expired-permission');
     return hash(JSON.stringify(call));
@@ -175,6 +181,9 @@ function operator(c,host,{sid,twilio,vapi}) {
         claim.accepted=['accepted','queued','sending','sent','delivered'].includes(r.status);
         return {accepted:claim.accepted,status:r.status,code:r.error_code};
       }
+      case 'recording':
+        check(uuid.test(callId),'no-call');
+        return reviewOnly({...c,review:callId},vapi)({action:'preflight'});
       case 'receipts':
         return Promise.all(claims.map(async({id})=>{
           if(!id)return {status:'unknown'};
