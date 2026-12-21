@@ -67,9 +67,18 @@ function inspectIntake(input,book){
   if(/\b(?:steel and|sealing) fan\b/i.test(a.jobDetails||''))return hold('jobDetails','Which fixture do you mean?');
   const verified={name:clean(a.name)};
   if(a.requestType!=='message'){
-    const place=locate(a.city,a.streetAddress,book);
-    if(place.field==='city')return hold('city',place.suggestion?'Did you say '+place.suggestion+'?':'Could you spell the city or town for me?');
-    if(place.field)return hold('streetAddress','Could you confirm the house number and spell the street name?');
+    const streetAddress=clean(a.streetAddress),city=clean(a.city);
+    // Missing or explicitly uncertain fields are not an address. A directory
+    // miss, by contrast, tells us nothing about the caller's intent.
+    const incomplete=v=>!/\p{L}/u.test(v)||/^(?:unknown|not (?:known|provided|sure)|n a|none|yes|no|tbd|unsure|i don t know)$/.test(key(v))||v.includes('?');
+    if(incomplete(city)||city.length>120)return hold('city','Which city or town is the work in?');
+    if(incomplete(streetAddress)||streetAddress.length>180)return hold('streetAddress','What is the street address for the work?');
+    const place=locate(city,streetAddress,book);
+    if(place.field){
+      return {ready:true,actionAttempted:false,verified,
+        addressReview:{status:'needs_review',streetAddress,city},
+        receptionistGuidance:'Keep the address exactly as supplied. Flag it for review. Include street and city in the single recap, ask "Is that correct?" and wait for confirmation. Never guess a direction or promise coverage. Then ask separately for permission for both texts.'};
+    }
     Object.assign(verified,{city:place.city,streetAddress:place.streetAddress});
   }
   return {ready:true,actionAttempted:false,verified,

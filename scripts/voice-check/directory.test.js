@@ -27,8 +27,8 @@ test('only an exact verified civic address gets a single shared spelling',()=>{
 });
 test('municipality suggestions are not corrections or changes to coverage',()=>{
   const r=inspectIntake({...params,city:'Grins b'},book);
-  assert.equal(r.question,'Did you say Grimsby?');assert.equal(r.ready,false);assert.ok(!r.verified);
-  assert.equal(inspectIntake({...params,city:'Halifax'},book).question,'Could you spell the city or town for me?');
+  assert.equal(r.ready,true);assert.equal(r.addressReview.city,'Grins b');assert.ok(!r.verified.city);
+  assert.equal(inspectIntake({...params,city:'Halifax'},book).addressReview.city,'Halifax');
   assert.equal(cityChoices('Mills',['Hills','Wills']).length,2);
   assert.equal(inspectIntake({...params,nameUncertain:true},book).missingFields[0],'name');
   assert.equal(inspectIntake({...params,name:"Zoë O’Neal"},book).verified.name,"Zoë O’Neal");
@@ -50,4 +50,20 @@ test('intake tool cannot initiate an action or act as another business',()=>{
     const original=m.call[k];m.call[k]='other';assert.throws(invoke);m.call[k]=original;
   }
   m.toolCallList[0].function.name='send';assert.throws(invoke);
+});
+test('unlisted, ambiguous and out-of-index addresses are suggestions for review only',()=>{
+  for(const streetAddress of ['20 Maple Street','20 Mapel Street','270 Mud Street','Newtown Road, Lot A']){
+    const result=inspectIntake({...params,streetAddress},book);
+    assert.equal(result.ready,true);
+    assert.equal(result.actionAttempted,false);
+    assert.deepEqual(result.addressReview,{status:'needs_review',streetAddress,city:'Grimsby'});
+    assert.deepEqual(result.verified,{name:params.name});
+  }
+  for(const field of ['city','streetAddress'])for(const v of ['','unknown','?','not provided','123']){
+    assert.equal(inspectIntake({...params,[field]:v},book).ready,false);
+  }
+  for(const safetyConcern of [null,'reported_hazard','unknown']){
+    assert.equal(inspectIntake({...params,streetAddress:'270 Mud Street',safetyConcern},book).stop,true);
+  }
+  assert.equal(inspectIntake(params,book).addressReview,undefined);
 });
