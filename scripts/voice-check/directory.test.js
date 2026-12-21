@@ -131,3 +131,22 @@ test('private lookup guidance never instructs the assistant to announce staff no
     assert.doesNotMatch(input.receptionistGuidance,/\b(?:flag|flagged|review|withheld|unverified)\b/i);
   }
 });
+
+test('a full number repeated in overlapping Vapi rows does not double the house number',()=>{
+  const args={...params,streetAddress:'1212 Maple Street',city:'Welland'};
+  const fragment={role:'user',message:'12',time:1000,endTime:1320};
+  const full={role:'user',message:'12 Maple Street.',time:1060,endTime:2340};
+  const rows=[{role:'bot',message:'What is the street address?'},fragment,full];
+  const m={type:'tool-calls',call:{id:'current',assistantId:c.assistant,phoneNumberId:c.phone,type:'outboundPhoneCall'},
+    artifact:{messages:rows},toolCallList:[{id:'lookup',function:{name:'check',arguments:args}}]};
+  const run=()=>JSON.parse(checkEvent({message:m},c,'current',book).results[0].result);
+  assert.equal(run().addressReview.streetAddress,'12 Maple Street');
+  assert.equal(args.streetAddress,'1212 Maple Street');
+  fragment.endTime=1050;
+  assert.equal(run().ready,false);
+  rows.splice(1,1);
+  for(const number of ['1212','12 12']){
+    full.message=number+' Maple Street.';
+    assert.equal(run().addressReview.streetAddress,'1212 Maple Street');
+  }
+});

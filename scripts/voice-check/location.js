@@ -81,7 +81,9 @@ function streetAnswer(input,rows){
     const long=text(full).match(/^(\d+(?: \d+)*)\s+([^\d].*)$/);
     if(!long||!/^\d{1,5}$/.test(short)||streetKey(long[2])!==streetKey(target[2]))return input;
     const whole=long[1].replaceAll(' ','');
-    if(short.length>=whole.length||!whole.startsWith(short)||target[1].replaceAll(' ','')!==short+whole)return input;
+    // The overlapping fragment can contain every digit ("12" followed
+    // by "12 Maple Street"). Never collapse repeated digits in isolation.
+    if(!whole.startsWith(short)||target[1].replaceAll(' ','')!==short+whole)return input;
     const times=[partial.time,full.time,partial.endTime,full.endTime];
     if(!times.every(Number.isFinite)||!(partial.time<=full.time&&full.time<partial.endTime&&
        partial.endTime<=full.endTime&&full.time-partial.time<=500))return {...input,streetAddress:''};
