@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: myaipa-voice-audit
+    runtime: node
+    plan: free
+    region: ohio
+    branch: codex/isolated-voice-audit
+    autoDeployTrigger: 'off'
+    rootDir: scripts/voice-check
+    buildCommand: node --check service.js
+    startCommand: node service.js
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: '22'
+      - key: TWILIO_ACCOUNT_SID
+        fromService:
+          type: web
+          name: myaipa-api
+          envVarKey: TWILIO_ACCOUNT_SID
+      - key: TWILIO_AUTH_TOKEN
+        fromService:
+          type: web
+          name: myaipa-api
+          envVarKey: TWILIO_AUTH_TOKEN
+      - key: VAPI_API_KEY
+        fromService:
+          type: web
+          name: myaipa-api
+          envVarKey: VAPI_API_KEY

@@ -1,0 +1,98 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const crypto=require('node:crypto');
+const {makeServer,operator}=require('./service');
+const pins=require('./pins.json');
+const hash=v=>crypto.createHash('sha256').update(v).digest('hex');
+const id=()=>crypto.randomUUID();
+
+test('no unsigned, replayed or restarted action can initiate calls',async t=>{
+  const {privateKey,publicKey}=crypto.generateKeyPairSync('ed25519');
+  let ops=[];
+  const s=makeServer({publicKey,until:Date.now()+5000,config:hash('{}')},()=>async p=>{ops.push(p.action);return {ok:true};});
+  s.listen(0,'127.0.0.1');
+  await new Promise(r=>s.once('listening',r));t.after(()=>s.close());
+  const host='http://127.0.0.1:'+s.address().port;
+  const {boot}=await (await fetch(host+'/health')).json();
+  function send(p,signed=true){
+    const body=JSON.stringify(p);
+    return fetch(host+'/control',{method:'POST',body,headers:{'x-signature':signed?crypto.sign(null,Buffer.from(body),privateKey).toString('base64'):''}});
+  }
+  const p={action:'preflight',boot,at:Date.now(),nonce:id(),config:{}};
+  assert.equal((await send(p,false)).status,409);
+  assert.equal((await send({...p,boot:id()})).status,409);
+  assert.equal((await send({...p,nonce:id(),config:{x:1}})).status,409);
+  assert.equal((await send(p)).status,200);
+  assert.equal((await send(p)).status,409);
+  assert.equal((await send({...p,action:'close',nonce:id()})).status,200);
+  assert.equal((await send({...p,action:'dial',nonce:id()})).status,404);
+  assert.deepEqual(ops,['preflight']);
+  assert(!pins.publicKey.includes('PRIVATE'));
+});
+function mock(){
+  const sid='AC'+'0'.repeat(32);
+  const c={assistant:id(),prior:id(),phone:id(),toolIds:[id(),id()],to:'+12025550101',from:'+12025550102',
+    name:'private',prompt:hash('prompt'),first:'hello',tools:[hash('a'),hash('b')],check:'check',stage:'stage',
+    qaLabel:'TEST',permission:'May I send both texts?',assistantEnd:'Goodbye'};
+  const a={id:c.assistant,name:c.name,firstMessage:c.first,model:{provider:'openai',model:'gpt-4o',
+    messages:[{content:'prompt'}],toolIds:c.toolIds}};
+  const line={id:c.phone,number:c.from,status:'active',provider:'twilio'};
+  let stops=false,called=0,sent=0,call;
+  const vapi=async(path,method='GET',body)=>{
+    if(method==='PATCH'){assert.equal(path,'assistant/'+c.assistant);Object.assign(a,body);return a;}
+    if(path==='call/'+c.prior)return {id:c.prior,type:'outboundPhoneCall',status:'ended',customer:{number:c.to}};
+    if(path==='phone-number/'+c.phone)return line;
+    if(path==='assistant/'+c.assistant)return a;
+    if(path.startsWith('tool/')){
+      const i=c.toolIds.indexOf(path.slice(5));
+      return {type:'code',id:c.toolIds[i],function:{name:i?'stage':'check'},code:i?'b':'a'};
+    }
+    if(path==='call'){
+      called++;assert.equal(method,'POST');assert.deepEqual(body.customer,{number:c.to});
+      assert.deepEqual(body.assistantOverrides.serverMessages,[]);
+      const time=Date.now();
+      call={id:id(),assistantId:c.assistant,phoneNumberId:c.phone,type:'outboundPhoneCall',customer:body.customer,
+        status:'ended',endedReason:'customer-ended-call',startedAt:new Date(time-2000).toISOString(),
+        endedAt:new Date(time).toISOString(),artifact:{messages:[
+          {role:'bot',message:c.permission,endTime:time-1000},
+          {role:'user',message:'Yes',time:time-800,endTime:time-200},
+          {role:'tool_calls',time,toolCalls:[{id:id(),function:{name:'stage',arguments:'{}'}}]}]}};
+      return {id:call.id};
+    }
+    if(path==='call/'+call?.id)return call;
+    throw Error();
+  };
+  const twilio=async(path,args,send)=>{
+    const row={account_sid:sid,from:c.from,to:c.to};
+    if(path==='IncomingPhoneNumbers')return {incoming_phone_numbers:[{account_sid:sid,phone_number:c.from,capabilities:{sms:true,voice:true}}]};
+    if(!send && path==='Messages')return {messages:stops?[{account_sid:sid,to:c.from,from:c.to,direction:'inbound',body:'STOP'}]:[]};
+    if(send){sent++;assert.equal(args.To,c.to);assert.equal(args.From,c.from);
+      return {...row,sid:'SM'+String(sent).repeat(32),status:'queued'};}
+    return {...row,sid:path.split('/')[1],status:'delivered'};
+  };
+  const run=operator(c,'https://example.onrender.com',{sid,vapi,twilio});
+  const post=(action,args={})=>run({action,appEnabled:true,checkedAt:Date.now(),...args});
+  return {post,counts:()=>[called,sent],stop:()=>stops=true,line,a};
+}
+test('one outbound call, exact transcript, one send per leg, separate receipts',async()=>{
+  const m=mock();
+  await assert.rejects(m.post('dial'));
+  await m.post('preflight');
+  await m.post('dial');
+  await assert.rejects(m.post('dial'));
+  const {call}=await m.post('poll');
+  const first={leg:0,body:'TEST - team copy\nReply STOP to opt out.',expires:Date.now()+5000,proof:hash(JSON.stringify(call))};
+  await assert.rejects(m.post('send',{...first,proof:'bad'}));
+  await assert.rejects(m.post('send',{...first,appEnabled:false}));
+  await m.post('send',first);await assert.rejects(m.post('send',first));
+  await m.post('send',{...first,leg:1,body:'TEST - caller confirmation\nReply STOP to opt out.'});
+  assert.deepEqual(m.counts(),[1,2]);
+  assert.deepEqual((await m.post('receipts')).map(x=>x.status),['delivered','delivered']);
+});
+test('STOP, line reassignment and event leakage block dial',async()=>{
+  for(const change of [m=>m.stop(),m=>m.line.assistantId=id(),m=>m.a.serverMessages=['end-of-call-report']]){
+    const m=mock();await m.post('preflight');change(m);
+    await assert.rejects(m.post('dial'));assert.deepEqual(m.counts(),[0,0]);
+  }
+});
