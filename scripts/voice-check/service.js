@@ -30,11 +30,13 @@ function providers(env) {
     if(send)Object.assign(options,{method:'POST',body:query});
     return api(path+(send?'':'?'+query),options,'sms-'+resource.split('/')[0]);
   };
-  const vapi=(resource,method='GET',body)=>api('https://api.vapi.ai/'+resource,{
+  return {sid,twilio,vapi:voiceProvider(env)};
+}
+function voiceProvider(env){
+  return (resource,method='GET',body)=>api('https://api.vapi.ai/'+resource,{
     method,headers:{Authorization:'Bearer '+env.VAPI_API_KEY,'Content-Type':'application/json'},
     body:body?JSON.stringify(body):undefined
   },'voice-'+resource.split('/')[0]+'-'+method);
-  return {sid,twilio,vapi};
 }
 // Providers can add default fields (for example a generated hook name).
 // Compare every pinned field, including action counts and their order.
@@ -165,11 +167,13 @@ function operator(c,host,{sid,twilio,vapi},directoryBytes) {
     const idx=rows.indexOf(stages[0]),answer=rows[idx-1],question=rows[idx-2];
     check(['assistant','bot'].includes(question?.role) && ['two texts','2 texts','2 text'].some(words=>
       normalize(c.permission.replace('two texts',words))===normalize(question.message||question.content))
-      && answer?.role==='user' && answer.time>=question.endTime && answer.time<stages[0].time && answer.endTime<=stages[0].time+100,'incomplete-permission');
+      && answer?.role==='user' && answer.time>=question.endTime && answer.time<stages[0].time && (live || answer.endTime<=stages[0].time+100),'incomplete-permission');
     if(live)check(idx===rows.length-1 && stages[0].toolCalls[0].id===call.liveStage.toolCallId &&
-      stages[0].time<=call.liveStage.time && answer.endTime<=stages[0].time,'premature-tool');
+      stages[0].time<=call.liveStage.time && (answer.endTime<=stages[0].time ||
+        (call.liveStage.confirmation?.settledAt>=answer.endTime+300 &&
+         call.liveStage.confirmation.settledAt<=Date.now())),'premature-tool');
     // A provisional event cannot authorize sending before the full reply.
-    if(answer.endTime>stages[0].time){
+    if(!live && answer.endTime>stages[0].time){
       const id=stages[0].toolCalls[0].id;
       const replies=rows.slice(idx+1).filter(m=>m.role==='tool_call_result' && id && m.toolCallId===id);
       check(replies.length===1 && replies[0].time>=answer.endTime,'premature-tool');
@@ -343,6 +347,7 @@ function makeServer(keys=pins,create=cfg=>operator(cfg.config,cfg.host,providers
 }
 module.exports={makeServer,operator};
 if(require.main===module)makeServer(pins,({config,host,directoryBytes})=>{
+  if(pins.voiceLab===true)return require('./voiceLab').voiceLab({config,host,directoryBytes},voiceProvider(process.env));
   const api=providers(process.env);
   return config.review?reviewOnly(config,api.vapi,fetch,host):operator(config,host,api,directoryBytes);
 }).listen(Number(process.env.PORT||10000),'0.0.0.0');

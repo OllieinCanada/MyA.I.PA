@@ -37,14 +37,14 @@ function overrides(a,c,stage,server){
     ' immediately and silently once. It speaks the status and the full farewell. Do not add to it or repeat it. Never retry, even after a correction or a tool error. '+
     'After a refusal or unclear final answer do not invoke it. Say "I won’t send any texts. '+closing+'" '+
     'For every routine closing, the farewell is "'+closing+'" exactly once. When the final tool returns, it has already spoken this for you. Wait for the caller. Do not say goodbye or end the call yet. '+
-    'Allow a final reply. Acknowledge it briefly and naturally, then say Goodbye once to end the call. For "Thanks" say "You’re welcome. Goodbye." For "You too" say "Thank you. Goodbye." '+
-    'For silence after the farewell use endCall silently at the timeout. Never reopen intake or repeat the farewell. '+
-    'Answer a last question briefly. Do not promise to change a submitted text. Withdrawal and safety always take priority, even during closing.';
+    'Allow a final reply. After a courtesy reply such as "You too" or "Thanks", invoke endCall once. Its message acknowledges the caller aloud. Never say goodbye yourself. '+
+    'For silence after the farewell invoke endCall only at the timeout. Never reopen intake or repeat the farewell. '+
+    'Do not end when the caller asks you to wait, asks a question, reports danger or withdraws consent. Respond to that first. Never promise to change a submitted text.';
   const hooks=structuredClone(c.hooks);
   const interrupt=hooks[0].do[0].message,quiet=hooks[1].do[0].message;
   interrupt.content=interrupt.content.replace('Once closing, honor any withdrawal or danger, but do not respond to courtesy words or say goodbye twice.',
     'While closing, listen and acknowledge the final reply once. Prioritize withdrawal and danger. Never repeat the farewell or resend.');
-  quiet.content='If the farewell has been spoken, call endCall silently now, with no more words. If the SMS tool is pending, keep waiting. Otherwise: '+
+  quiet.content='If the farewell has been spoken, invoke endCall now. The tool speaks the closing acknowledgment. If the SMS tool is pending, keep waiting. Otherwise: '+
     quiet.content.replace('After staging or a farewell, do not reopen the conversation or repeat the goodbye. ','');
   hooks[1].options.timeoutSeconds=5;
   const tool={type:'function',async:false,server,
@@ -54,7 +54,7 @@ function overrides(a,c,stage,server){
       {type:'request-failed',role:'assistant',content:uncertain+' '+closing,endCallAfterSpokenEnabled:false}]};
   return {server,serverMessages:['speech-update','status-update','user-interrupted','transcript[transcriptType="final"]'],
     maxDurationSeconds:300,hooks,endCallPhrases:['Goodbye'],
-    model:{provider:'openai',model:'gpt-4o',messages:[{role:'system',content:prompt}],tools:[tool,{type:'endCall',messages:[{type:'request-start',content:'',blocking:false}]}]}};
+    model:{provider:'openai',model:'gpt-4o',messages:[{role:'system',content:prompt}],tools:[tool,{type:'endCall',messages:[{type:'request-start',content:'Thank you. Goodbye.',blocking:true}]}]}};
 }
 
 function publicMessages(messages){
@@ -72,17 +72,39 @@ const args=x=>typeof x==='string'?JSON.parse(x):x;
 function createWindow(c,host,book,claims,checkBinding){
   check(book && c.fastClose && !c.setupOnly);
   const key=randomBytes(32).toString('hex');
-  let pending,used=false,lastStart=0,lastTranscript,ended=false;
+  let pending,used=false,lastStart=0,discardedThrough=0,ended=false;
+  // Retain recent observations in arrival order. An older timestamp can
+  // carry a correction even after the matching final has been delivered.
+  const transcripts=[];
+  const words=v=>typeof v==='string'?v.toLowerCase().replace(/[.,!]/g,' ').replace(/\s+/g,' ').trim():'';
   function interrupted(){
     if(!pending)return false;
     const answer=pending.call.artifact.messages.at(-2);
-    if(lastStart>=answer.endTime)return true;
-    // A final transcript may arrive after its own audio. Only the same
-    // completed answer can be a duplicate, never a new turn or correction.
-    if(!lastTranscript || lastTranscript.time<answer.endTime)return false;
-    const words=v=>String(v||'').toLowerCase().replace(/[^a-z0-9 ]/g,'').trim();
-    return lastTranscript.time>=pending.stageTime ||
-      words(lastTranscript.text)!==words(answer.message||answer.content);
+    const cutoff=Math.min(answer.endTime,pending.stageTime);
+    if(lastStart>=cutoff || discardedThrough>=answer.time)return true;
+    const expected=words(answer.message??answer.content);
+    return transcripts.some(t=>{
+      if(t.time<answer.time)return false;
+      // A new speech start always wins. Without one, only an authenticated
+      // matching final can explain an event at or after the tool timestamp.
+      if(t.disputed || !expected || words(t.text)!==expected)return true;
+      return t.time>=pending.stageTime && (!t.final || t.time>Date.now()+2000);
+    });
+  }
+  function settled(){
+    if(!pending.early || pending.call.liveStage.confirmation)return true;
+    const {call,stageTime}=pending,answer=call.artifact.messages.at(-2),now=Date.now();
+    const lastTranscript=transcripts.findLast(t=>t.time>=answer.time);
+    // Waiting alone cannot turn provisional speech into consent. Require
+    // an independently received, authenticated, final caller transcript.
+    if(answer.role!=='user' || !(answer.time<stageTime) || answer.endTime-stageTime>500 ||
+      !lastTranscript?.final || lastTranscript.disputed ||
+      !(lastTranscript.time>=answer.time && lastTranscript.time<=now) ||
+      !words(lastTranscript.text) || words(lastTranscript.text)!==words(answer.message??answer.content) ||
+      now<Math.max(answer.endTime,call.liveStage.time,lastTranscript.receivedAt)+300)return false;
+    call.liveStage.confirmation={transcriptType:'final',text:lastTranscript.text,
+      timestamp:lastTranscript.time,receivedAt:lastTranscript.receivedAt,settledAt:now};
+    return true;
   }
   function finish(rows=claims,interrupted=false){
     if(!pending)return;
@@ -108,8 +130,14 @@ function createWindow(c,host,book,claims,checkBinding){
       const at=Number.isFinite(m.timestamp)?m.timestamp:time;
       if(m.type==='user-interrupted' || (m.type==='speech-update' && m.role==='user' && m.status==='started'))
         lastStart=Math.max(lastStart,at);
-      if(m.type==='transcript' && m.role==='user' && (!lastTranscript || at>=lastTranscript.time))
-        lastTranscript={time:at,text:m.transcript};
+      if(m.type==='transcript' && m.role==='user'){
+        // Never forget a potential conflict on overflow within this answer.
+        if(transcripts.length>=32)discardedThrough=Math.max(discardedThrough,transcripts.shift().time);
+        transcripts.push({time:at,text:m.transcript,receivedAt:time,
+          final:m.transcriptType==='final' && Number.isFinite(m.timestamp),
+          disputed:!!m.interrupted || !!m.isFiltered || !!m.detectedThreats?.length ||
+            (m.originalTranscript!=null && words(m.originalTranscript)!==words(m.transcript))});
+      }
       if(ended || interrupted())finish(claims,true);
       return {};
     }
@@ -137,13 +165,18 @@ function createWindow(c,host,book,claims,checkBinding){
     const evidence={id,type,assistantId,phoneNumberId,status:'in-progress',customer:{number:c.to},
       artifact:{messages},liveStage:{time,...receipt}};
     return new Promise(resolve=>{
-      pending={call:evidence,stageTime,resolve,expires:time+windowMs,timer:setTimeout(finish,windowMs)};
+      pending={call:evidence,stageTime,early:messages.at(-2).endTime>stageTime,
+        resolve,expires:time+windowMs,timer:setTimeout(finish,windowMs)};
       if(interrupted())finish(claims,true);
       else if(!JSON.parse(receipt.result).ready || !Number.isFinite(stageTime))finish();
     });
   }
   function current(){
     if(pending && Date.now()>=pending.expires)finish();
+    if(pending && !settled()){
+      if(Date.now()-pending.call.liveStage.time>=3000)finish();
+      return;
+    }
     return pending?.call;
   }
   return {event,current,finish,plan:(a,t)=>overrides(a,c,t,{

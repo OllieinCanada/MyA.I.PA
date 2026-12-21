@@ -1,5 +1,6 @@
 {
-  "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAk4NG8SnZbQtlBhg6O9u6mRdKWjrvytIxaOdzsrJRGJw=\n-----END PUBLIC KEY-----\n",
-  "config": "99ddb126a544b0558e30b04339d5aaac80306fd01578204b1951e270d37615cb",
-  "until": 1797890788290
+  "voiceLab": true,
+  "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA1Hi02fEWKyRg8WnV5MQTB/x5X+swa16oR6jHN0oRB/Y=\n-----END PUBLIC KEY-----\n",
+  "config": "206e9d0d6d3376aa5a7aded63188e775bb8959f0392fde1acb038475b1ea1172",
+  "until": 1797891748755
 }

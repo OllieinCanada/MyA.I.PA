@@ -269,11 +269,11 @@ test('same-name replacement speaks a receipt, leaves room for a reply, and keeps
   assert(plan.serverMessages.includes('speech-update'));
   assert.deepEqual(plan.endCallPhrases,['Goodbye']);
   assert.equal(plan.model.tools[1].type,'endCall');
-  assert.equal(plan.model.tools[1].messages[0].content,'');
+  assert.deepEqual(plan.model.tools[1].messages,[{type:'request-start',content:'Thank you. Goodbye.',blocking:true}]);
   assert(!('endCallFunctionEnabled' in plan));
   assert.equal(plan.hooks[1].options.timeoutSeconds,5);
-  assert.match(plan.hooks[1].do[0].message.content,/endCall silently/);
-  assert.match(plan.model.messages[0].content,/You’re welcome. Goodbye/);
+  assert.match(plan.hooks[1].do[0].message.content,/invoke endCall now/);
+  assert.match(plan.model.messages[0].content,/You too.*invoke endCall once/);
   assert.doesNotMatch(plan.model.messages[0].content,/Hang up now|after hang-up/);
   assert(m.stageTool.messages[1].endCallAfterSpokenEnabled);
   assert.match(m.a.model.messages[0].content,/Hang up now/);
@@ -363,4 +363,105 @@ test('the same delayed final transcript before staging is not a second answer',a
   await m.post('hold');
   assert.match((await response).results[0].result,/haven't sent/);
   assert.deepEqual(m.counts(),[1,0]);
+});
+
+async function earlyWindow(t){
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:Date.now()});
+  const m=await activeCall(),rows=m.event.message.artifact.messages;
+  const answer=rows.at(-2);
+  answer.endTime=Date.now()+16;
+  rows.at(-1).time=answer.endTime-105;
+  const response=m.live(m.event,m.key);
+  const transcript=(text='Yes.',extra={})=>m.live({message:{type:'transcript',call:m.call(),
+    timestamp:Date.now(),role:'user',transcriptType:'final',transcript:text,...extra}},m.key);
+  return {...m,response,transcript,answer};
+}
+test('provisional tool 105 ms before answer end waits for a matching final transcript and quiet',async t=>{
+  const m=await earlyWindow(t);
+  assert(!(await m.post('poll')).call);
+  t.mock.timers.tick(20);
+  m.transcript();
+  t.mock.timers.tick(299);
+  assert(!(await m.post('poll')).call);
+  t.mock.timers.tick(1);
+  const {call}=await m.post('poll');
+  assert.equal(call.liveStage.time,m.answer.endTime-16);
+  assert.equal(call.liveStage.confirmation.settledAt,Date.now());
+  assert.equal(call.artifact.messages.at(-1).time,m.answer.endTime-105);
+  await m.post('send',m.attempt(0,call));
+  await m.post('send',m.attempt(1,call));
+  assert.deepEqual(m.counts(),[1,2]);
+  assert.match((await m.response).results[0].result,/sent both/);
+});
+for(const reason of ['missing','partial','interrupted','refused','filtered','withdrawn','new-turn','stale']){
+  test('early submission never proceeds on '+reason+' evidence',async t=>{
+    const m=await earlyWindow(t);
+    t.mock.timers.tick(50);
+    if(reason==='partial')m.transcript('Yes.',{transcriptType:'partial'});
+    if(reason==='interrupted')m.transcript('Yes.',{interrupted:true});
+    if(reason==='refused')m.transcript('No, wait.');
+    if(reason==='filtered')m.transcript('Yes.',{isFiltered:true});
+    if(reason==='withdrawn'){m.transcript();t.mock.timers.tick(100);m.transcript('Stop.');}
+    if(reason==='stale')m.transcript('Yes.',{timestamp:m.answer.time-50});
+    if(reason==='new-turn'){
+      m.transcript();
+      m.live({message:{type:'speech-update',role:'user',status:'started',timestamp:Date.now(),call:m.call()}},m.key);
+    }
+    t.mock.timers.tick(500);
+    assert(!(await m.post('poll')).call);
+    t.mock.timers.tick(3000);
+    assert(!(await m.post('poll')).call);
+    assert.deepEqual(m.counts(),[1,0]);
+    assert.match((await m.response).results[0].result,/haven't sent/);
+  });
+}
+
+function callerFinal(m,text,at,extra={}){
+  m.live({message:{type:'transcript',transcriptType:'final',role:'user',transcript:text,
+    timestamp:at,call:m.call(),...extra}},m.key);
+}
+test('same final arriving after a completed-answer tool keeps the signed evidence stable',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.now()});
+  const m=await activeCall(),response=m.live(m.event,m.key);
+  const {call}=await m.post('poll');
+  const first=m.attempt(0,call);
+  t.mock.timers.tick(100);
+  callerFinal(m,'Yes.',Date.now());
+  await m.post('send',first);
+  await m.post('send',m.attempt(1,call));
+  assert.match((await response).results[0].result,/sent both/);
+  assert.deepEqual(m.counts(),[1,2]);
+});
+
+for(const reason of ['new speech','partial','filtered','unknown time','older refusal','late refusal','overflow']){
+  test('matching final cannot mask '+reason+' on a completed answer',async t=>{
+    t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.now()});
+    const m=await activeCall(),answer=m.event.message.artifact.messages.at(-2);
+    const conflict=()=>callerFinal(m,'No, stop.',answer.endTime-125);
+    if(reason==='older refusal')conflict();
+    if(reason==='overflow')for(let i=0;i<33;i++)callerFinal(m,'Yes.',answer.endTime-50);
+    callerFinal(m,'Yes.',answer.endTime+5);
+    const response=m.live(m.event,m.key);
+    t.mock.timers.tick(100);
+    if(reason==='new speech')m.live({message:{type:'speech-update',status:'started',role:'user',timestamp:Date.now(),call:m.call()}},m.key);
+    if(reason==='late refusal')conflict();
+    const extra={'partial':{transcriptType:'partial'},'filtered':{isFiltered:true},'unknown time':{timestamp:undefined}};
+    callerFinal(m,'Yes.',Date.now(),extra[reason]);
+    assert.equal((await m.post('poll')).call,undefined);
+    assert.equal((await response).results[0].message.role,'system');
+    assert.deepEqual(m.counts(),[1,0]);
+  });
+}
+
+test('out-of-order correction invalidates a settled early answer before the second leg',async t=>{
+  const m=await earlyWindow(t);
+  t.mock.timers.tick(20);
+  m.transcript();
+  t.mock.timers.tick(300);
+  const {call}=await m.post('poll');
+  await m.post('send',m.attempt(0,call));
+  m.transcript('Actually, no.',{timestamp:m.answer.endTime-175});
+  await assert.rejects(m.post('send',m.attempt(1,call)));
+  assert.equal((await m.response).results[0].message.role,'system');
+  assert.deepEqual(m.counts(),[1,1]);
 });
