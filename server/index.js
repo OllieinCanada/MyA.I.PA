@@ -3693,6 +3693,15 @@ async function upsertVapiCall(fullCall, store, { skipUnchanged = false } = {}) {
 
 async function ingestVapiEndOfCallReport(message, authenticated = false) {
   const fullCall = mergeVapiEndOfCallReport(message);
+  // The nested call snapshot can still say in-progress at normal hang-up.
+  // Only reconcile that stale state on an authenticated terminal report.
+  const reason = fullCall.endedReason || fullCall.ended_reason;
+  if (authenticated === true && message.type === 'end-of-call-report' &&
+      ['customer-ended-call', 'assistant-ended-call'].includes(reason) &&
+      Number.isFinite(Date.parse(fullCall.endedAt || fullCall.ended_at)) &&
+      mapVapiStatus(fullCall.status, reason) === 'STARTED') {
+    fullCall.status = 'ended';
+  }
   const store = readVapiCallSyncStore();
   const setupFailed = /^(?:assistant-request-|call\.ending\.hook-executed-)/.test(String(fullCall.endedReason || ""));
   const policy = setupFailed && fullCall.id
@@ -14532,7 +14541,7 @@ app.post(
           console.info('[sms:outcome]', JSON.stringify(alert));
           result.outcomeAlert = alert;
           if (result.complete === false && result.actionAttempted === false && result.needsClarification === true) {
-            result.receptionistGuidance = "This attempt submitted nothing. Do not claim the request was saved or passed on. Never promise a callback. Respect refusal. Only if clarification is allowed and has not already been tried, clarify once and request fresh permission. If still blocked, say 'I could not submit this request. Please contact the business directly.' Then close without retrying.";
+            result.receptionistGuidance ||= "This attempt submitted nothing. Do not claim the request was saved or passed on. Never promise a callback. Respect refusal. Only if clarification is allowed and has not already been tried, clarify once and request fresh permission. If still blocked, say 'I could not submit this request. Please contact the business directly.' Then close without retrying.";
           }
           results.push({ name: toolCall.name, toolCallId: toolCall.id, result: JSON.stringify(result) });
         } else if (isVapiNotificationTool(toolName)) {

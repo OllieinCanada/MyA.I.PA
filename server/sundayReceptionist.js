@@ -181,7 +181,13 @@ function splitQuestion(raw,i) {
     last.time-ack.endTime<=2000 && last.endTime-first.time<=30000;
 }
 
-function sundayDecision(rows, message, {corroborated=false}={}) {
+function sundayDecision(rows, message, {corroborated=false, monday=false}={}) {
+  // Keep historical Sunday wording and split-turn recovery scoped to Sunday.
+  // Monday may retain the original safety and callback questions from #411.
+  const asksSafety = text => endsWithQuestion(text, SAFETY) ||
+    (monday && endsWithQuestion(text, 'Before we proceed, is there an electrical safety concern right now?'));
+  const asksNumber = text => endsWithQuestion(text, 'Is this the best callback number?') ||
+    (monday && endsWithQuestion(text, "Is the number you're calling from the best callback number?"));
   const raw = message.artifact.messages;
   const caller = message.call.customer?.number;
   const blocked = (reason='FRESH_SEND_CONFIRMATION_REQUIRED') => ({
@@ -196,11 +202,13 @@ function sundayDecision(rows, message, {corroborated=false}={}) {
     const text = row.content.trim().replaceAll('’',"'");
     if (row.role === 'assistant') {
       verifiedPair = false;
-      if (endsWithQuestion(text, SAFETY)) safetyClearedAt = 0;
-      if (endsWithQuestion(text, 'Is this the best callback number?')) callbackConfirmedAt = 0;
+      if (asksSafety(text)) safetyClearedAt = 0;
+      if (asksNumber(text)) callbackConfirmedAt = 0;
       // Do not let legacy, draft or generic submit questions authorize this route.
-      if (endsWithQuestion(text, PERMISSION) || endsWithQuestion(text, previousPermission) ||
-          (corroborated && splitQuestion(raw,i) && Math.max(safetyClearedAt,callbackConfirmedAt)<=raw[i-2].time)) normalized[i] = {...row,content:canonical};
+      const approvedQuestion = monday ? sameSpokenQuestion(text, PERMISSION) :
+        endsWithQuestion(text, PERMISSION) || endsWithQuestion(text, previousPermission) ||
+          (corroborated && splitQuestion(raw,i) && Math.max(safetyClearedAt,callbackConfirmedAt)<=raw[i-2].time);
+      if (approvedQuestion) normalized[i] = {...row,content:canonical};
     } else {
       const question = previous?.role === 'assistant' ? previous.content : '';
       const afterPermission = normalized[previousIndex]?.content === canonical && previous?.role === 'assistant';
@@ -210,17 +218,17 @@ function sundayDecision(rows, message, {corroborated=false}={}) {
           (textRequest && declinesOffer.test(text))) {
         return blocked('REFUSAL_CORRECTION_OR_UNCERTAINTY');
       }
-      if (endsWithQuestion(question, SAFETY)) {
+      if (asksSafety(question)) {
         if (/^(?:yes|yeah|yep|yup|there is a concern)\b/i.test(text) && !/\bno\b/i.test(text)) return blocked();
         safetyClearedAt = strictlyAfter(raw[previousIndex],raw[i]) && clearSafetyAnswer(text) ? raw[i].endTime : 0;
       }
-      if (endsWithQuestion(question, 'Is this the best callback number?')) {
+      if (asksNumber(question)) {
         if (/^(?:no|nope|nah|not|wrong)\b/i.test(text)) return blocked();
         callbackConfirmedAt = strictlyAfter(raw[previousIndex],raw[i]) &&
           /^(?:yes|yeah|yep|yup|absolutely|correct|that(?:'s| is) right|it is|sure)(?:[,.! ]+(?:it is|that's right|please))?[.!]*$/i.test(text) ? raw[i].endTime : 0;
       }
       // A transcript revision cannot turn conflicting speech into approval.
-      // Only the Sunday route uses this check. No inference from metadata alone.
+      // Metadata alone can never establish consent.
       const consumed = raw[i].metadata?.llmConsumedTranscript;
       if (textRequest && typeof consumed === 'string' &&
           (declinesOffer.test(consumed) || optedOut.test(consumed) || detectHazard(consumed))) {
@@ -247,5 +255,5 @@ function sundayDecision(rows, message, {corroborated=false}={}) {
   return {normalized, proof:assessConfirmationHistory(normalized)};
 }
 
-module.exports = { ROUTE, MARKER, SAFETY, PERMISSION, NO_RATE, matchesLine, enabledSnapshot,
+module.exports = { usableCallerId, ROUTE, MARKER, SAFETY, PERMISSION, NO_RATE, matchesLine, enabledSnapshot,
   overridesFor, repairPolicy, prepareSundayModel, prepareSundayPatch, END_CALL_ID, sundayDecision, splitQuestion, ambiguousFan };
