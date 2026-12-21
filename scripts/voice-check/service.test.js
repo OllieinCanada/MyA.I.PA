@@ -96,3 +96,14 @@ test('STOP, line reassignment and event leakage block dial',async()=>{
     await assert.rejects(m.post('dial'));assert.deepEqual(m.counts(),[0,0]);
   }
 });
+test('recording review rejects all actions and never authenticates to the redirect target',async()=>{
+  const c={review:id(),phone:id(),assistant:id(),to:'+12025550101'};
+  const run=require('./recording').reviewOnly(c,async()=>({id:c.review,phoneNumberId:c.phone,assistantId:c.assistant,
+    type:'outboundPhoneCall',status:'ended',customer:{number:c.to}}),async (url,options)=>{
+    if(typeof url==='string')return new Response(null,{status:302,headers:{location:'https://test.r2.cloudflarestorage.com/clip'}});
+    assert.equal(options.headers,undefined);
+    return new Response('RIFF'+'0'.repeat(1000));
+  });
+  for(const action of ['dial','send','poll','receipts'])await assert.rejects(run({action}));
+  assert.ok((await run({action:'preflight'})).audio.length>1000);
+});

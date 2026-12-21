@@ -4,6 +4,7 @@
 const http = require('node:http');
 const crypto = require('node:crypto');
 const pins = require('./pins.json');
+const {reviewOnly}=require('./recording');
 const hash = x => crypto.createHash('sha256').update(x).digest('hex');
 const normalize = x => String(x||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
@@ -113,13 +114,13 @@ function operator(c,host,{sid,twilio,vapi}) {
       customer:{number:c.to},artifact:{messages}};
   }
   function bindProof(call){
-    check(call.status==='ended' && ['assistant-ended-call','customer-ended-call'].includes(call.endedReason) &&
+    check(call.status==='ended' && ['assistant-ended-call','customer-ended-call','assistant-said-end-call-phrase'].includes(call.endedReason) &&
       Date.parse(call.startedAt)>=issuedAt-5000 && Date.now()-Date.parse(call.endedAt)<60000,'ineligible-call');
     const rows=call.artifact.messages;
     const stages=rows.filter(m=>m.toolCalls?.some(t=>t.function.name===c.stage));
     check(stages.length===1,'no-single-stage');
     const idx=rows.indexOf(stages[0]),answer=rows[idx-1],question=rows[idx-2];
-    check(['assistant','bot'].includes(question?.role) && normalize(question.message||question.content)===normalize(c.permission)
+    check(['assistant','bot'].includes(question?.role) && [normalize(c.permission),normalize(c.permission.replace('two texts','2 texts'))].includes(normalize(question.message||question.content))
       && answer?.role==='user' && answer.time>=question.endTime && answer.endTime<=stages[0].time,'incomplete-permission');
     consentExpires=answer.endTime+60000;
     check(consentExpires>Date.now() && consentExpires<=Date.now()+63000,'expired-permission');
@@ -222,4 +223,7 @@ function makeServer(keys=pins,create=cfg=>operator(cfg.config,cfg.host,providers
   });
 }
 module.exports={makeServer,operator};
-if(require.main===module)makeServer().listen(Number(process.env.PORT||10000),'0.0.0.0');
+if(require.main===module)makeServer(pins,({config,host})=>{
+  const api=providers(process.env);
+  return config.review?reviewOnly(config,api.vapi):operator(config,host,api);
+}).listen(Number(process.env.PORT||10000),'0.0.0.0');
