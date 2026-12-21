@@ -34,13 +34,18 @@ function mock(early=false){
   const sid='AC'+'0'.repeat(32);
   const c={assistant:id(),prior:id(),phone:id(),toolIds:[id(),id()],to:'+12025550101',from:'+12025550102',
     name:'private',prompt:hash('prompt'),first:'hello',tools:[hash('a'),hash('b')],check:'check',stage:'stage',
+    stop:{acknowledgementPhrases:['i see'],interruptionPhrases:['yes','stop']},
+    start:{waitSeconds:0.25,customEndpointingRules:[{type:'assistant',regex:'send both',timeoutSeconds:0.55}]},
+    hooks:['assistant.speech.interrupted','customer.speech.timeout'].map((on,i)=>({on,
+      ...(i?{options:{timeoutSeconds:5,triggerMaxCount:1}}:{}),
+      do:[{type:'message.add',message:{role:'system',content:'Observe speech'},triggerResponseEnabled:!!i}]})),
     qaLabel:'TEST',permission:'May I send both texts?',assistantEnd:'Goodbye'};
   const a={id:c.assistant,name:c.name,firstMessage:c.first,model:{provider:'openai',model:'gpt-4o',
     messages:[{content:'prompt'}],toolIds:c.toolIds}};
   const line={id:c.phone,number:c.from,status:'active',provider:'twilio'};
   let stops=false,called=0,sent=0,call;
   const vapi=async(path,method='GET',body)=>{
-    if(method==='PATCH'){assert.equal(path,'assistant/'+c.assistant);Object.assign(a,body);return a;}
+    if(method==='PATCH'){assert.equal(path,'assistant/'+c.assistant);Object.assign(a,structuredClone(body));return a;}
     if(path==='call/'+c.prior)return {id:c.prior,type:'outboundPhoneCall',status:'ended',customer:{number:c.to}};
     if(path==='phone-number/'+c.phone)return line;
     if(path==='assistant/'+c.assistant)return a;
@@ -137,4 +142,18 @@ test('silent staging skew requires a completed turn and a later tool result',asy
   const {call}=await m.post('poll');
   await m.post('send',{leg:0,body:'TEST - team copy\nReply STOP to opt out.',expires:Date.now()+5000,proof:hash(JSON.stringify(call))});
   assert.deepEqual(m.counts(),[1,1]);
+});
+
+for(const [key,change] of Object.entries({
+  'missing recovery hook':a=>a.hooks.pop(),
+  'extra action':a=>a.hooks[0].do.push({type:'tool.call'}),
+  'speech detection drift':a=>a.stopSpeakingPlan.interruptionPhrases.pop(),
+  'changed endpointing':a=>a.startSpeakingPlan.customEndpointingRules[0].timeoutSeconds=2,
+  'repeating idle prompt':a=>a.hooks[1].options.triggerMaxCount=3
+}))test('dial refused after '+key,async()=>{
+  const m=mock();
+  await m.post('preflight');
+  change(m.a);
+  await assert.rejects(m.post('dial'));
+  assert.deepEqual(m.counts(),[0,0]);
 });

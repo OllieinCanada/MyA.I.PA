@@ -34,11 +34,25 @@ function providers(env) {
   },'voice-'+resource.split('/')[0]+'-'+method);
   return {sid,twilio,vapi};
 }
+// Providers can add default fields (for example a generated hook name).
+// Compare every pinned field, including action counts and their order.
+function matchesPlan(actual,expected) {
+  if(Array.isArray(expected))return Array.isArray(actual) && actual.length===expected.length &&
+    expected.every((item,i)=>matchesPlan(actual[i],item));
+  if(expected && typeof expected==='object')return !!actual && Object.keys(expected).every(k=>matchesPlan(actual[k],expected[k]));
+  return actual===expected;
+}
 function operator(c,host,{sid,twilio,vapi}) {
   check(/^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(host),'bad-host');
   check([c.assistant,c.prior,c.phone,...c.toolIds].every(x=>uuid.test(x)) &&
     [c.from,c.to].every(x=>/^\+1[2-9]\d{2}[2-9]\d{6}$/.test(x)) && c.from!==c.to,'bad-binding');
   const route=host+'/events';
+  check(c.hooks?.length===2 && c.hooks[0].on==='assistant.speech.interrupted' &&
+    c.hooks[1].on==='customer.speech.timeout' && c.hooks[1].options?.triggerMaxCount===1 &&
+    c.hooks.every((h,i)=>h.do?.length===1 && h.do[0].type==='message.add' &&
+      h.do[0].triggerResponseEnabled===Boolean(i) && h.do[0].message?.role==='system') &&
+    c.start?.customEndpointingRules?.length===1 && c.stop?.interruptionPhrases?.includes('yes') &&
+    c.stop.interruptionPhrases.includes('stop') && !c.stop.acknowledgementPhrases?.includes('yes'),'invalid-recovery');
   const claims=[];
   let ready=false,attempted=false,callId,issuedAt,proof,consentExpires=0;
   async function appCheck(p) {
@@ -87,11 +101,14 @@ function operator(c,host,{sid,twilio,vapi}) {
     let saved=a;
     if(configure){
       await vapi('assistant/'+c.assistant,'PATCH',{serverMessages:[],server:{url:route},
-        backgroundSound:'off',maxDurationSeconds:300,stopSpeakingPlan:c.stop,startSpeakingPlan:{waitSeconds:0.25},
+        backgroundSound:'off',maxDurationSeconds:300,stopSpeakingPlan:c.stop,startSpeakingPlan:c.start,hooks:c.hooks,
         endCallPhrases:[c.assistantEnd]});
       saved=await vapi('assistant/'+c.assistant);
       assistant(saved);
     }
+    check(matchesPlan(saved.stopSpeakingPlan,c.stop),'stop-plan-mismatch');
+    check(matchesPlan(saved.startSpeakingPlan,c.start),'endpointing-mismatch');
+    check(matchesPlan(saved.hooks,c.hooks),'recovery-hooks-mismatch');
     check(saved.backgroundSound==='off' && saved.server?.url===route && Array.isArray(saved.serverMessages) &&
       saved.serverMessages.length===0 && saved.maxDurationSeconds===300,'event-isolation-unverified');
   }
@@ -140,7 +157,7 @@ function operator(c,host,{sid,twilio,vapi}) {
         await verifySms();
         await verifyVoice(true);
         ready=true;
-        return {ready,verified:['sms-capability','opt-out','voice','destination','gpt-4o','tools','private-events']};
+        return {ready,verified:['sms-capability','opt-out','voice','destination','gpt-4o','tools','private-events','interruption-recovery']};
       case 'dial': {
         check(ready && !attempted,'blocked');
         await Promise.all([verifySms(),verifyVoice(false)]);
