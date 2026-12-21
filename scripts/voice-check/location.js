@@ -66,6 +66,29 @@ function hold(field,question){
   return {ready:false,actionAttempted:false,missingFields:[field],question,
     receptionistGuidance:'Ask just the supplied question. Wait for a clear answer, then recheck the corrected details. If unresolved after one clarification of this field, stop without texts. Never guess.'};
 }
+// Only reconcile an exact concatenation of an overlapping partial and its
+// completion in the street answer. Never use this on SMS, timing or safety.
+function streetAnswer(input,rows){
+  if(!Array.isArray(rows)||typeof input?.streetAddress!=='string')return input;
+  const target=clean(input.streetAddress).match(/^(\d+(?: \d+)*)\s+([^\d].*)$/);
+  if(!target)return input;
+  const text=r=>clean(r?.message??r?.content).replace(/[,.!]$/,'');
+  for(let i=rows.length-1;i>=2;i--){
+    const question=rows[i-2],partial=rows[i-1],full=rows[i];
+    if(!['bot','assistant'].includes(question?.role)||!/\b(?:street|address|house number)\b/i.test(text(question)))continue;
+    if(partial?.role!=='user'||full?.role!=='user')return input;
+    const short=text(partial).replaceAll(' ','');
+    const long=text(full).match(/^(\d+(?: \d+)*)\s+([^\d].*)$/);
+    if(!long||!/^\d{1,5}$/.test(short)||streetKey(long[2])!==streetKey(target[2]))return input;
+    const whole=long[1].replaceAll(' ','');
+    if(short.length>=whole.length||!whole.startsWith(short)||target[1].replaceAll(' ','')!==short+whole)return input;
+    const times=[partial.time,full.time,partial.endTime,full.endTime];
+    if(!times.every(Number.isFinite)||!(partial.time<=full.time&&full.time<partial.endTime&&
+       partial.endTime<=full.endTime&&full.time-partial.time<=500))return {...input,streetAddress:''};
+    return {...input,streetAddress:whole+' '+target[2]};
+  }
+  return input;
+}
 function inspectIntake(input,book){
   const a=input||{};
   if(a.safetyConcern!=='none')return {ready:false,actionAttempted:false,stop:true};
@@ -95,4 +118,4 @@ function inspectIntake(input,book){
   return {ready:true,actionAttempted:false,verified,
     receptionistGuidance:'Use verified spelling in the recap and staging. Unit is caller supplied. A match never promises coverage. Recap once, then ask for changes.'};
 }
-module.exports={streetSpelling,cityChoices,locate,inspectIntake,key,streetKey};
+module.exports={streetAnswer,streetSpelling,cityChoices,locate,inspectIntake,key,streetKey};

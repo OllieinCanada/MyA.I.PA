@@ -95,3 +95,15 @@ test('the final check on a bound call is read-only and requires work confirmatio
   }
   assert.throws(()=>checkEvent(evt,c,'c',book));
 });
+test('the call-bound directory resolves only a demonstrable overlapping street prefix',()=>{
+  const args={...params,streetAddress:'282 80 Elm Street'};
+  const rows=[{role:'bot',message:'What street address?'},{role:'user',time:10,endTime:610,message:'2 8'},{role:'user',time:150,endTime:1610,message:'2 80 Elm Street.'}];
+  const m={type:'tool-calls',call:{id:'current',assistantId:c.assistant,phoneNumberId:c.phone,type:'outboundPhoneCall'},
+    artifact:{messages:rows},toolCallList:[{id:'check',function:{name:'check',arguments:args}}]};
+  const run=()=>JSON.parse(checkEvent({message:m},c,'current',book).results[0].result);
+  assert.equal(run().addressReview.streetAddress,'280 Elm Street');
+  assert.equal(args.streetAddress,'282 80 Elm Street');
+  rows[1].endTime=100;assert.equal(run().ready,false);
+  rows[1].endTime=610;rows[0].message='May I send these texts?';assert.equal(run().addressReview.streetAddress,args.streetAddress);
+  rows[0].message='What street address?';rows[2].message='2 80 Other Street.';assert.equal(run().addressReview.streetAddress,args.streetAddress);
+});
