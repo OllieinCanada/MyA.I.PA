@@ -5,6 +5,7 @@ const http = require('node:http');
 const crypto = require('node:crypto');
 const pins = require('./pins.json');
 const {reviewOnly}=require('./recording');
+const {loadDirectory,checkEvent}=require('./directory');
 const hash = x => crypto.createHash('sha256').update(x).digest('hex');
 const normalize = x => String(x||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
@@ -42,7 +43,8 @@ function matchesPlan(actual,expected) {
   if(expected && typeof expected==='object')return !!actual && Object.keys(expected).every(k=>matchesPlan(actual[k],expected[k]));
   return actual===expected;
 }
-function operator(c,host,{sid,twilio,vapi}) {
+function operator(c,host,{sid,twilio,vapi},directoryBytes) {
+  const book=loadDirectory(c,directoryBytes);
   check(/^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(host),'bad-host');
   check([c.assistant,c.prior,c.phone,...c.toolIds].every(x=>uuid.test(x)) &&
     [c.from,c.to].every(x=>/^\+1[2-9]\d{2}[2-9]\d{6}$/.test(x)) && c.from!==c.to,'bad-binding');
@@ -96,6 +98,12 @@ function operator(c,host,{sid,twilio,vapi}) {
       !line.assistantId && !line.squadId && !line.workflowId,'line-changed');
     assistant(a);
     for(const [i,t] of tools.entries()){
+      if(i===0 && book){
+        check(t.id===c.toolIds[i] && t.type==='function' && t.function?.name===c.check &&
+          t.async!==true && t.server?.url===host+'/intake' && !t.serverUrl &&
+          t.function.parameters?.properties?.nameUncertain?.type==='boolean','intake-tool-changed');
+        continue;
+      }
       check(t.type==='code' && t.id===c.toolIds[i] && !t.server?.url && !t.serverUrl &&
         t.function?.name===[c.check,c.stage][i] && hash(t.code)===c.tools[i],'tool-changed');
     }
@@ -156,7 +164,11 @@ function operator(c,host,{sid,twilio,vapi}) {
     check(consentExpires>Date.now() && consentExpires<=Date.now()+63000,'expired-permission');
     return hash(JSON.stringify(call));
   }
-  return async function run(p){
+  function intake(event){
+    check(ready && attempted && callId && Date.now()-issuedAt<=330000,'inactive');
+    return checkEvent(event,c,callId,book);
+  }
+  async function run(p){
     switch(p.action){
       case 'preflight':
         check(!attempted,'used');
@@ -165,6 +177,10 @@ function operator(c,host,{sid,twilio,vapi}) {
         await verifyVoice(true);
         ready=true;
         return {ready,verified:['sms-capability','opt-out','voice','destination','gpt-4o','tools','private-events','interruption-recovery']};
+      case 'directory-check': {
+        check(ready && c.setupOnly===true && book,'setup-only');
+        return {cities:book.cities.length,points:book.active,terms:c.speech.keyterm.length};
+      }
       case 'dial': {
         check(ready && !attempted && c.setupOnly!==true,'blocked');
         await Promise.all([verifySms(),verifyVoice(false)]);
@@ -190,10 +206,10 @@ function operator(c,host,{sid,twilio,vapi}) {
           (p.leg===0 || claims[0].accepted),'duplicate-or-unknown');
         check(typeof p.body==='string' && p.body.startsWith(c.qaLabel+' - '+(p.leg?'caller confirmation':'team copy')) &&
           p.body.endsWith('Reply STOP to opt out.') && p.body.length<=1600,'invalid-text');
-        const current=bindProof(await readCall());
+        const [latest]=await Promise.all([readCall(),noStop()]);
+        const current=bindProof(latest);
         check(current===p.proof && (!proof || proof===current),'evidence-changed');
         proof=current;
-        await noStop();
         await appCheck(p);
         check(Date.now()<consentExpires && Date.now()<p.expires,'permission-expired');
         const claim={accepted:false};
@@ -217,10 +233,12 @@ function operator(c,host,{sid,twilio,vapi}) {
         }));
       default:check(false,'unknown-action');
     }
-  };
+  }
+  // Webhooks never enter the signed control dispatcher.
+  return Object.assign(run,{intake});
 }
 
-function makeServer(keys=pins,create=cfg=>operator(cfg.config,cfg.host,providers(process.env))){
+function makeServer(keys=pins,create=cfg=>operator(cfg.config,cfg.host,providers(process.env),cfg.directoryBytes)){
   const boot=crypto.randomUUID(),seen=new Set();
   let inUse=false,run,closed=false;
   return http.createServer(async(req,res)=>{
@@ -230,12 +248,20 @@ function makeServer(keys=pins,create=cfg=>operator(cfg.config,cfg.host,providers
     };
     if(req.method==='GET' && req.url==='/health')return finish(200,{boot,now:Date.now()});
     if(req.method==='POST' && req.url==='/events'){req.resume();return finish(200,{});}
+    if(req.method==='POST' && req.url==='/intake' && !closed && run?.intake && Date.now()<keys.until){
+      try {
+        const chunks=[];let size=0;
+        for await (const chunk of req){size+=chunk.length;check(size<=512000,'size');chunks.push(chunk);}
+        const result=run.intake(JSON.parse(Buffer.concat(chunks)));
+        return finish(200,result);
+      }catch{return finish(403,{error:'invalid-intake'});}
+    }
     if(closed || req.url!=='/control' || req.method!=='POST' || Date.now()>=keys.until)return finish(404,{});
     let locked=false;
     try{
       const parts=[];
       let size=0;
-      for await (const chunk of req){size+=chunk.length;check(size<=12000,'size');parts.push(chunk);}
+      for await (const chunk of req){size+=chunk.length;check(size<=560000,'size');parts.push(chunk);}
       const buf=Buffer.concat(parts);
       check(crypto.verify(null,buf,keys.publicKey,Buffer.from(req.headers['x-signature']||'','base64')),'invalid-signature');
       const p=JSON.parse(buf);
@@ -256,7 +282,7 @@ function makeServer(keys=pins,create=cfg=>operator(cfg.config,cfg.host,providers
   });
 }
 module.exports={makeServer,operator};
-if(require.main===module)makeServer(pins,({config,host})=>{
+if(require.main===module)makeServer(pins,({config,host,directoryBytes})=>{
   const api=providers(process.env);
-  return config.review?reviewOnly(config,api.vapi,fetch,host):operator(config,host,api);
+  return config.review?reviewOnly(config,api.vapi,fetch,host):operator(config,host,api,directoryBytes);
 }).listen(Number(process.env.PORT||10000),'0.0.0.0');

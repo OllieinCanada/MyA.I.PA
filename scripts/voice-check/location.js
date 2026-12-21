@@ -1,0 +1,78 @@
+'use strict';
+// Pure lookup. Never send a caller's words to a geocoder or infer coverage.
+const clean=s=>typeof s==='string'?s.trim().replace(/\s+/g,' '):'';
+const key=s=>clean(s).normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+  .replace(/['’\.]/g,'').replace(/[^a-z0-9]+/g,' ').trim();
+const compact=s=>key(s).replaceAll(' ','');
+const streetSuffixes={st:'street',rd:'road',ave:'avenue',av:'avenue',dr:'drive',blvd:'boulevard',pkwy:'parkway',pl:'place',ct:'court',cres:'crescent',ln:'lane',hwy:'highway',terr:'terrace',cir:'circle',trl:'trail'};
+const directions={n:'north',s:'south',e:'east',w:'west'};
+function streetKey(s){
+  const parts=key(s).split(' ');
+  let i=parts.length-1;
+  if(i>1 && directions[parts[i]])parts[i]=directions[parts[i]];
+  if(i>1 && Object.values(directions).includes(parts[i]))i--;
+  if(i>0 && Object.hasOwn(streetSuffixes,parts[i]))parts[i]=streetSuffixes[parts[i]];
+  return parts.join(' ');
+}
+function distance(a,b) {
+  let prev=Array.from({length:b.length+1},(_,i)=>i);
+  for(let i=0;i<a.length;i++){
+    const cur=[i+1];
+    for(let j=0;j<b.length;j++)cur.push(Math.min(cur[j]+1,prev[j+1]+1,prev[j]+Number(a[i]!==b[j])));
+    prev=cur;
+  }
+  return prev[b.length];
+}
+function cityChoices(text,cities){
+  const needle=compact(text);
+  if(!needle||needle.length>70)return [];
+  const exact=cities.filter(c=>key(c)===key(text));
+  if(exact.length)return exact;
+  if(needle.length<4)return [];
+  const scored=cities.map(c=>[c,distance(needle,compact(c))]);
+  const best=Math.min(...scored.map(([,d])=>d));
+  if(best>Math.min(3,Math.ceil(needle.length/4)))return [];
+  return scored.filter(([,d])=>d===best).map(([name])=>name);
+}
+function parseStreet(raw){
+  // Keep house numbers, directions and units distinct. No guessed digits.
+  const m=clean(raw).match(/^(?:(\d+[a-z]?)-)?(\d+[a-z]?)\s+(.+?)(?:,?\s+(?:unit|apt\.?|suite|#)\s*([\w-]+))?$/i);
+  if(!m||(m[1]&&m[4])||/^\d+\s/.test(m[3]))return;
+  return {number:m[2].toUpperCase(),road:streetKey(m[3]),unit:m[1]||m[4]||''};
+}
+function locate(city,streetAddress,book){
+  const options=cityChoices(city,book.cities);
+  if(options.length!==1 || key(city)!==key(options[0]))return {field:'city',suggestion:options.length===1?options[0]:null};
+  const town=options[0],parts=parseStreet(streetAddress);
+  if(!parts||!Object.hasOwn(book.index,town))return {field:'streetAddress'};
+  const matches=Object.entries(book.index[town]).filter(([r,ns])=>streetKey(r)===parts.road &&
+    ns.split('|').some(n=>n.toUpperCase()===parts.number));
+  if(matches.length!==1)return {field:'streetAddress'};
+  const road=matches[0][0];
+  return {city:town,streetAddress:parts.number+' '+road+(parts.unit?', Unit '+parts.unit:''),unitVerified:false};
+}
+function hold(field,question){
+  return {ready:false,actionAttempted:false,missingFields:[field],question,
+    receptionistGuidance:'Ask just the supplied question. Wait for a clear answer, then recheck the corrected details. If unresolved after one clarification of this field, stop without texts. Never guess.'};
+}
+function inspectIntake(input,book){
+  const a=input||{};
+  if(a.safetyConcern!=='none')return {ready:false,actionAttempted:false,stop:true};
+  const fields=['requestType','name',...(a.requestType==='message'?['message']:['jobDetails','city','streetAddress','preferredStartDate','bestCallbackTime'])];
+  if(fields.some(f=>clean(a[f]).length>500||/[\r\n\x00-\x1f]/.test(a[f]||'')))return {ready:false,actionAttempted:false,stop:true};
+  if(a.nameUncertain===true || !clean(a.name)||/^(?:unknown|not provided|yes|no|okay|ok|caller)$/i.test(clean(a.name))||
+      /[?\d]/.test(a.name))return hold('name','Could you spell your name for me?');
+  const missing=fields.find(f=>!clean(a[f])) || (typeof a.pricingDiscussed!=='boolean'?'pricingDiscussed':null);
+  if(missing)return {ready:false,actionAttempted:false,missingFields:[missing],receptionistGuidance:'Resolve just this field before checking again.'};
+  if(/\b(?:steel and|sealing) fan\b/i.test(a.jobDetails||''))return hold('jobDetails','Which fixture do you mean?');
+  const verified={name:clean(a.name)};
+  if(a.requestType!=='message'){
+    const place=locate(a.city,a.streetAddress,book);
+    if(place.field==='city')return hold('city',place.suggestion?'Did you say '+place.suggestion+'?':'Could you spell the city or town for me?');
+    if(place.field)return hold('streetAddress','Could you confirm the house number and spell the street name?');
+    Object.assign(verified,{city:place.city,streetAddress:place.streetAddress});
+  }
+  return {ready:true,actionAttempted:false,verified,
+    receptionistGuidance:'Use verified spelling in the recap and staging. Unit is caller supplied. A match never promises coverage. Recap once, then ask for changes.'};
+}
+module.exports={cityChoices,locate,inspectIntake,key,streetKey};

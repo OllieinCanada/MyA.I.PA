@@ -30,7 +30,7 @@ test('no unsigned, replayed or restarted action can initiate calls',async t=>{
   assert.deepEqual(ops,['preflight']);
   assert(!pins.publicKey.includes('PRIVATE'));
 });
-function mock(early=false,setupOnly=false){
+function mock(early=false,setupOnly=false,useDirectory=false){
   const sid='AC'+'0'.repeat(32);
   const c={assistant:id(),prior:id(),phone:id(),toolIds:[id(),id()],to:'+12025550101',from:'+12025550102',
     name:'private',prompt:hash('prompt'),first:'hello',tools:[hash('a'),hash('b')],check:'check',stage:'stage',
@@ -41,6 +41,15 @@ function mock(early=false,setupOnly=false){
       ...(i?{options:{timeoutSeconds:5,triggerMaxCount:1}}:{}),
       do:[{type:'message.add',message:{role:'system',content:'Observe speech'},triggerResponseEnabled:!!i}]})),
     qaLabel:'TEST',permission:'May I send both texts?',assistantEnd:'Goodbye'};
+  let compressed;
+  if(useDirectory){
+    const book={cities:['Testville'],active:1,index:{Testville:{'Test Street':'1'}}};
+    const zip=require('node:zlib').gzipSync(JSON.stringify(book));
+    compressed=zip.toString('base64');
+    c.directory=hash(zip);
+    c.profile={business:{name:'Test'},aiAssistant:{serviceArea:'Testville'}};
+    c.speech.keyterm=require('./speechProfile').vocabulary(c.profile,book);
+  }
   const a={id:c.assistant,name:c.name,firstMessage:c.first,transcriber:{provider:'deepgram',model:'nova-3'},model:{provider:'openai',model:'gpt-4o',
     messages:[{content:'prompt'}],toolIds:c.toolIds}};
   const line={id:c.phone,number:c.from,status:'active',provider:'twilio'};
@@ -52,6 +61,8 @@ function mock(early=false,setupOnly=false){
     if(path==='assistant/'+c.assistant)return a;
     if(path.startsWith('tool/')){
       const i=c.toolIds.indexOf(path.slice(5));
+      if(useDirectory&&i===0)return {type:'function',id:c.toolIds[0],server:{url:'https://example.onrender.com/intake'},
+        function:{name:c.check,parameters:{properties:{nameUncertain:{type:'boolean'}}}}};
       return {type:'code',id:c.toolIds[i],function:{name:i?'stage':'check'},code:i?'b':'a'};
     }
     if(path==='call'){
@@ -78,9 +89,9 @@ function mock(early=false,setupOnly=false){
       return {...row,sid:'SM'+String(sent).repeat(32),status:'queued'};}
     return {...row,sid:path.split('/')[1],status:'delivered'};
   };
-  const run=operator(c,'https://example.onrender.com',{sid,vapi,twilio});
+  const run=operator(c,'https://example.onrender.com',{sid,vapi,twilio},compressed);
   const post=(action,args={})=>run({action,appEnabled:true,checkedAt:Date.now(),...args});
-  return {post,counts:()=>[called,sent],stop:()=>stops=true,line,a};
+  return {post,intake:run.intake,counts:()=>[called,sent],stop:()=>stops=true,line,a};
 }
 test('one outbound call, exact transcript, one send per leg, separate receipts',async()=>{
   const m=mock();
@@ -172,4 +183,26 @@ test('unverified speech changes stop dialing',async()=>{
   delete m.a.transcriber.keyterm;
   await assert.rejects(m.post('dial'));
   assert.deepEqual(m.counts(),[0,0]);
+});
+
+test('setup loads the signed directory without a dial or production tool',async()=>{
+  const m=mock(false,true,true);
+  await m.post('preflight');
+  assert.deepEqual(await m.post('directory-check'),{cities:1,points:1,terms:2});
+  assert.throws(()=>m.intake({}));
+  await assert.rejects(m.post('dial'));
+  assert.deepEqual(m.counts(),[0,0]);
+});
+test('one private call checks spelling without changing consent or sending',async()=>{
+  const m=mock(false,false,true);
+  await m.post('preflight');
+  const {callId}=await m.post('dial');
+  const args={city:'Testville',streetAddress:'1 Test St',name:'Alex',safetyConcern:'none',
+    requestType:'repair',jobDetails:'Fan repair',pricingDiscussed:true,bestCallbackTime:'6 PM',preferredStartDate:'Next week'};
+  const message={type:'tool-calls',call:{id:callId,type:'outboundPhoneCall',phoneNumberId:m.line.id,assistantId:m.a.id},
+    toolCallList:[{id:'lookup',function:{name:'check',arguments:args}}]};
+  const result=JSON.parse(m.intake({message}).results[0].result);
+  assert.equal(result.verified.streetAddress,'1 Test Street');
+  assert.equal(result.actionAttempted,false);
+  assert.deepEqual(m.counts(),[1,0]);
 });
