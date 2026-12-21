@@ -54,4 +54,42 @@ Never submit on a mixed answer, correction, refusal or interruption. On refusal 
   return [{ ...message, content: content.filter(Boolean).join('\n\n') }];
 }
 
-module.exports = { DIRECT_VERSION, directSignupMessages };
+// Per-call only. Keep durable setup/verification bytes and tenant policy intact.
+// Never reconstruct a custom prompt from a partial snapshot.
+function conciseDirectResponse(response, gate, call) {
+  if (gate?.status !== 'active' || !gate.assistantId || !gate.phoneNumberId ||
+      call?.type !== 'inboundPhoneCall' || call.phoneNumberId !== gate.phoneNumberId ||
+      (call.assistantId && call.assistantId !== gate.assistantId) ||
+      (response.assistantId && response.assistantId !== gate.assistantId) ||
+      response.assistantOverrides || (!response.assistant && !response.assistantId)) return response;
+  const source = response.assistant || gate.assistantSnapshot;
+  const model = source?.model;
+  const tool = model?.tools?.[0];
+  const name = tool?.function?.name;
+  const original = model?.messages?.[0]?.content;
+  if (typeof original !== 'string' || !original.includes(FLOW+'\n') ||
+      model.tools?.length !== 1 || tool?.type !== 'function' ||
+      !/^send_call_summaries_auto_\d{4}_[a-f0-9]{8}_v1$/.test(name) ||
+      Object.keys(model).some(k=>!['provider','model','tools','messages','temperature','toolIds'].includes(k)) ||
+      Object.keys(tool).some(k=>!['type','function','messages'].includes(k))) return response;
+  try {
+    if (name !== require('./newSignupAutomaticNotifications').toolName(gate.assistantId, gate.phoneNumber) ||
+        directSignupMessages(model, name)[0].content !== original) return response;
+  } catch { return response; }
+  const content = original
+    .replace('Be brief and natural. Ask one question and listen.',
+      'Acknowledge the specific job once. Ask just the next missing question, then stop. Skip filler and never answer for the caller.')
+    .replace('End that same turn with exactly:',
+      'End the recap with a period. In the same turn ask this separate sentence exactly:')
+    .replace('After a second rejection,', 'Never repeat the whole intake. After a second rejection,');
+  const patch = { model: { ...model, messages: [{ role: 'system', content }] } };
+  // Reduce only the fixed delay on the managed plan. Leave end-of-speech,
+  // interruption detection and the extra confirmation pause intact.
+  const plan = source.startSpeakingPlan;
+  if (plan?.waitSeconds === 0.4 && plan.smartEndpointingPlan?.provider === 'livekit') {
+    patch.startSpeakingPlan = { ...plan, waitSeconds: 0.25 };
+  }
+  return response.assistant ? {...response, assistant:{...source,...patch}}
+    : {...response, assistantOverrides:patch};
+}
+module.exports = { DIRECT_VERSION, directSignupMessages, conciseDirectResponse };

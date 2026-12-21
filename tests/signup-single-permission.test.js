@@ -140,3 +140,32 @@ test('404 never wait for stale speech or extend the whole turn indefinitely',()=
   assert.equal(f.history.canWait(f.options),false);
  }
 });
+
+test('410: comma-joined recap accepts a timed, complete bound question and Yes. You may. once',async()=>{
+ const f=fixture({fragment:'Wiring in Welland as soon as possible, may I text the team and send your confirmation to 9 0 5 5 5 5 0 1 0 2?'});
+ assert.equal((await send(f.options)).complete,true);
+ assert.equal(f.posts.length,2);
+});
+for (const fragment of ['May I text', 'May I text the team and send your confirm']) {
+ test('407/408: partial audio needs independently completed speech: '+fragment,async()=>{
+  const f=fixture({fragment,answer:'Yep. You can.'});
+  const pending=send(f.options);await tick();assert.equal(f.posts.length,0);
+  f.observe();assert.equal((await pending).complete,true);assert.equal(f.posts.length,2);
+  const absent=fixture({fragment,waitMs:4});assert.equal((await send(absent.options)).complete,false);
+  assert.equal(absent.posts.length,0);
+ });
+}
+for (const [reason,question,answer] of [
+ ['406 missing digit','May I text the team and send your confirmation to 905555010?', 'Yes.'],
+ ['409 wrong destination',QUESTION_PREFIX+'9055550103?', 'Yes, please.'],
+ ['another question','Are you ready, '+QUESTION_PREFIX+'9055550102?', 'Yes.'],
+ ['conditional','If we book, '+QUESTION_PREFIX+'9055550102?', 'Yes.'],
+ ['refusal','Wiring, '+QUESTION_PREFIX+'9055550102?', 'No, thanks.'],
+ ['correction','Wiring, '+QUESTION_PREFIX+'9055550102?', 'Yep. You can. But a different number.'],
+ ['overlap','Wiring, '+QUESTION_PREFIX+'9055550102?', 'Yes.'],
+]) test(reason+' never authorizes either text',async()=>{
+ const f=fixture({fragment:question,answer,waitMs:3});
+ if(reason==='overlap')f.message.artifact.messages[2].time=f.message.artifact.messages[1].endTime-10;
+ assert.equal((await send(f.options)).complete,false);
+ assert.equal(f.captured.length,0);assert.equal(f.posts.length,0);
+});

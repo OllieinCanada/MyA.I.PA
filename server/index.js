@@ -3691,7 +3691,7 @@ async function upsertVapiCall(fullCall, store, { skipUnchanged = false } = {}) {
   return result;
 }
 
-async function ingestVapiEndOfCallReport(message) {
+async function ingestVapiEndOfCallReport(message, authenticated = false) {
   const fullCall = mergeVapiEndOfCallReport(message);
   const store = readVapiCallSyncStore();
   const setupFailed = /^(?:assistant-request-|call\.ending\.hook-executed-)/.test(String(fullCall.endedReason || ""));
@@ -3713,6 +3713,18 @@ async function ingestVapiEndOfCallReport(message) {
   try { result = await upsertVapiCall(fullCall, store); }
   catch (error) { reportSetupFailure(error); throw error; }
   reportSetupFailure(result);
+  if (!setupFailed && message.type === 'end-of-call-report') {
+    try {
+      const review = await require('./confirmedCallRequest').captureReviewLead({
+        prisma, message, authenticated, result, readGate: readTrialGateConfiguration,
+      });
+      if (review) result.reviewLead = review;
+    } catch {
+      // Preserve the canonical call. A retry can safely re-enter the same lock.
+      result.reviewLead = { state: 'unconfirmed', leadSaved: false };
+      console.warn('[call:review-lead]', { businessId: result.businessId, callId: result.localCallId, state: 'unconfirmed' });
+    }
+  }
   const notification = result.notificationEvidence;
   if (notification?.available && (notification.rejectedBeforeExecution || ['unconfirmed', 'not_submitted', 'failed'].includes(notification.customer.state)
     || ['unconfirmed', 'not_submitted', 'failed'].includes(notification.owner.state))) {
@@ -9481,11 +9493,14 @@ async function handleTrialAssistantRequest(message, guard, authenticated = false
   if (!config?.assistantId || !config?.businessId || config.status !== "active") {
     throw Object.assign(new Error("No proven assistant route is configured for this phone."), { code: "VOICE_ROUTE_IDENTITY_UNPROVEN" });
   }
-  const signup = guard
-    ? await guard.stage("signupLookup", async () => selectTrialSignup(listSignupDashboardRecords(), config))
-    : selectTrialSignup(listSignupDashboardRecords(), config);
+  const lookupSignup = () => selectTrialSignup(listSignupDashboardRecords(), config, reason => {
+    console.warn("[trial-usage] route selection blocked", {
+      code: "TRIAL_SIGNUP_ROUTE_IDENTITY_UNPROVEN", businessId: config.businessId, reason,
+    });
+  });
+  const signup = guard ? await guard.stage("signupLookup", lookupSignup) : lookupSignup();
   if (!signup) {
-    console.warn("[trial-usage] route selection blocked", { code: "TRIAL_SIGNUP_ROUTE_IDENTITY_UNPROVEN", businessId: config.businessId });
+    if (guard) guard.businessId = config.businessId;
     throw Object.assign(new Error("The phone route does not select exactly one open signup."), { code: "VOICE_ROUTE_IDENTITY_UNPROVEN" });
   }
 
@@ -9498,9 +9513,10 @@ async function handleTrialAssistantRequest(message, guard, authenticated = false
       if (limit) sunday.maxDurationSeconds = limit;
       return {assistantId: config.assistantId, assistantOverrides: sunday};
     }
-    return require('./controlledConversationPolicy').responseFor({
+    const routed = require('./controlledConversationPolicy').responseFor({
       response:privateQa.mondayVoiceResponse(config, response), gate:config,
       webhookUrl:TRIAL_USAGE_GATE_WEBHOOK_URL, webhookSecret:getVapiWebhookSecret()});
+    return authenticated ? require('./directSignupReceptionist').conciseDirectResponse(routed, config, call) : routed;
   };
   const lifecycle = getTrialLifecycle(signup);
   if (lifecycle.state === "paid") return controlledResponse(buildVerifiedTestoneSavedResponse(config) || { assistantId: config.assistantId });
@@ -14442,7 +14458,7 @@ app.post(
       if (await isForwardingVerificationCall({ prismaClient: prisma, vapiCallId: reportCallId })) {
         return res.status(200).json({ ok: true, eventType: vapiMessageType, verificationCall: true, leadCreated: false });
       }
-      const result = await ingestVapiEndOfCallReport(vapiMessage);
+      const result = await ingestVapiEndOfCallReport(vapiMessage, req.vapiWebhookAuthenticated === true);
       return res.status(result.duplicate ? 200 : 201).json({
         ok: true,
         eventType: vapiMessageType,
@@ -14461,7 +14477,7 @@ app.post(
         receivedAt: new Date().toISOString(),
       });
       if (terminal && (call.id || vapiMessage.callId)) {
-        const result = await ingestVapiEndOfCallReport(vapiMessage);
+        const result = await ingestVapiEndOfCallReport(vapiMessage, req.vapiWebhookAuthenticated === true);
         return res.status(result.duplicate ? 200 : 201).json({ ok: true, eventType: vapiMessageType, terminal: true, ...result });
       }
       return res.json({ ok: true, eventType: vapiMessageType, terminal: false });

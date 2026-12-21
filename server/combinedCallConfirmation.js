@@ -11,30 +11,54 @@ function spokenDigits(text,{minDigits=8}={}) {
     .replace(/[+\s(),.\-]/g, '');
   return new RegExp('^\\d{'+minDigits+',15}$').test(value) ? value : '';
 }
+// Both the live checker and delayed speech reconciliation use the same
+// boundary. A comma may join a declarative recap to the final permission
+// clause. It must not turn another question or a conditional into permission.
+function permissionParts(text) {
+  const content = String(text || '').trim();
+  // Locate the first candidate once, then validate its suffix separately.
+  // A repeated prefix must never restart a scan of the remaining transcript.
+  const match = /(?:^|[.!?,]\s+)((?:is that right[,?]\s+and |and )?may i text)(?= |[?.]?$)/i.exec(content);
+  if (!match) return null;
+  const end = match.index + match[0].length;
+  const lead = content.slice(0, end - match[1].length);
+  const clause = content.slice(end - 'may i text'.length);
+  if (!/^may i text(?: [^!?]*)?[?.]?$/i.test(clause) || /may i text/i.test(clause.slice('may i text'.length))) return null;
+  if (lead.trimEnd().endsWith(',') && (lead.includes('?') ||
+      /\b(?:if|unless|instead|either|or|don't|do not|should i|would you|can i|is that|are you|do you|may i|say|example)\b/i.test(lead))) return null;
+  return { lead, clause };
+}
 function matchesCombinedQuestion(text, callerNumber) {
   if (!/^\+[1-9]\d{7,14}$/.test(callerNumber || '')) return false;
-  const content = String(text || '').trim().toLowerCase();
-  // Provider transcripts may punctuate the same spoken question with a period
-  // or split "Is that right? And ...". Require the entire permission clause,
-  // its exact caller number and a terminal boundary, never an unfinished turn.
-  const match = content.match(/(?:^|[.!?]\s+)(?:is that right[,?]\s+and |and )?may i text the team and send your confirmation to (?:the number you['’]re calling from,?\s+)?([+\d\s(),.\-a-z]+)[?.]$/);
-  if (!match) return false;
-  const actual = spokenDigits(match[1]);
+  const parts = permissionParts(text);
+  if (!parts || !parts.clause.toLowerCase().startsWith(QUESTION_PREFIX.toLowerCase())) return false;
+  const tail = parts.clause.slice(QUESTION_PREFIX.length);
+  if (!/[?.]$/.test(tail)) return false;
+  const actual = spokenDigits(tail.slice(0,-1).replace(/^the number you['’]re calling from,?\s+/i, ''));
   const expected = callerNumber.slice(1);
   return Boolean(actual && (actual === expected || expected.length === 11 && expected.startsWith('1') && actual === expected.slice(1)));
 }
-function normalizeCombinedConfirmation(messages, callerNumber) {
+function normalizeCombinedConfirmation(messages, callerNumber, raw = []) {
   const rows = [];
   const approval = content => assessConfirmationHistory([
     {role:'assistant',content:'Should I send this request to the team now?'},
     {role:'user',content},
   ]).allowed;
   let afterBoundQuestion = false;
-  for (const row of messages) {
+  for (const [index, row] of messages.entries()) {
     // Scope this assent to the very next reply to the complete two-text
     // question. It must not approve a callback, pricing or a generic send.
-    const assent = afterBoundQuestion && row.role === 'user' && /^you sure can[.!]?$/i.test(row.content.trim());
+    const endTime = raw[index - 1]?.endTime, startTime = raw[index]?.time;
+    const afterSpeech = Number.isFinite(endTime) && Number.isFinite(startTime) && endTime > 0 && startTime >= endTime;
+    const assent = afterBoundQuestion && row.role === 'user' && (
+      /^you sure can[.!]?$/i.test(row.content.trim()) ||
+      afterSpeech && /^(?:yes|yeah|yep|yup)[.,! ]+you can[.!]?$/i.test(row.content.trim())
+    );
     afterBoundQuestion = row.role === 'assistant' && matchesCombinedQuestion(row.content, callerNumber);
+    if (afterBoundQuestion) {
+      const end = raw[index]?.endTime, start = raw[index + 1]?.time;
+      if (Number.isFinite(end) && Number.isFinite(start) && start < end) afterBoundQuestion = false;
+    }
     let next = afterBoundQuestion
       ? {...row,content:'Should I send this request to the team now?'} : row;
     // A narrowly bounded courtesy after a clear yes is not changed details.
@@ -52,4 +76,4 @@ function normalizeCombinedConfirmation(messages, callerNumber) {
   }
   return rows;
 }
-module.exports = {QUESTION_PREFIX,spokenDigits,matchesCombinedQuestion,normalizeCombinedConfirmation};
+module.exports = {permissionParts,QUESTION_PREFIX,spokenDigits,matchesCombinedQuestion,normalizeCombinedConfirmation};

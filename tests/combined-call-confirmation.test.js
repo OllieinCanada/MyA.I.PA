@@ -52,3 +52,12 @@ test('404 natural assent must stand alone immediately after full number-bound SM
  for(const reply of ['You sure can?', 'You sure can, but wait.', 'No, you sure can’t.', 'You sure can. Actually change the street.', 'You sure can, just the team.'])assert.equal(check(reply),false);
  for(const ask of ['Should I send this request to the team now?',QUESTION_PREFIX+'905',QUESTION_PREFIX+'9055550103?', 'Would you like to continue?'])assert.equal(check('You sure can.',ask),false);
 });
+
+test('repeated fragments cannot restart parsing or make an ambiguous turn authorize texts', () => {
+  const {permissionParts} = require('../server/combinedCallConfirmation');
+  const repeated = 'May I text ' + ',\tMay I text '.repeat(1200);
+  assert.equal(permissionParts(repeated + '! Unclear.'), null);
+  assert.equal(permissionParts(repeated + ', ' + question), null);
+  assert.equal(matchesCombinedQuestion('Wiring, ' + question, number), true);
+  assert.deepEqual(permissionParts('Wiring, May I text'), {lead:'Wiring, ', clause:'May I text'});
+});
