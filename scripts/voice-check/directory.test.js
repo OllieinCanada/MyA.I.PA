@@ -90,7 +90,9 @@ test('the final check on a bound call is read-only and requires work confirmatio
   const evt={message:{type:'tool-calls',call:{id:'c',assistantId:c.assistant,phoneNumberId:c.phone,type:'outboundPhoneCall'},toolCallList:[{id:'t',function:f}]}};
   const run=()=>JSON.parse(checkEvent(evt,{...c,fastClose:true,stage:'stage'},'c',book).results[0].result);
   assert.deepEqual(run(),{ready:true,actionAttempted:false});
-  for(const patch of [{workDetailsConfirmed:false},{safetyConcern:'reported_hazard'},{city:''},{callbackNumber:'555'}]){
+  f.arguments={...params,workDetailsConfirmed:true,city:''};
+  assert.deepEqual(run(),{ready:true,actionAttempted:false,reviewFields:['city']});
+  for(const patch of [{workDetailsConfirmed:false},{safetyConcern:'reported_hazard'},{callbackNumber:'555'}]){
     f.arguments={...params,workDetailsConfirmed:true,...patch};assert.equal(run().ready,false);
   }
   assert.throws(()=>checkEvent(evt,c,'c',book));
@@ -110,13 +112,22 @@ test('the call-bound directory resolves only a demonstrable overlapping street p
 test('private tools agree on free-form callback timing, placeholders and the separate final confirmation',()=>{
   const {stagedIntake}=require('./location');
   const input={...params,bestCallbackTime:'After my shift',workDetailsConfirmed:true};
-  assert.equal(stagedIntake(input,book).ready,true);
-  assert.equal(stagedIntake({...input,workDetailsConfirmed:false},book).ready,false);
+  assert.equal(stagedIntake(input).ready,true);
+  assert.equal(stagedIntake({...input,workDetailsConfirmed:false}).ready,false);
   for(const f of ['bestCallbackTime','preferredStartDate']){
     for(const v of ['not asked','unknown','yep','TBD','']){
       const a={...input,[f]:v};
-      assert.equal(stagedIntake(a,book).ready,false);
+      assert.deepEqual(stagedIntake(a),{ready:true,actionAttempted:false,reviewFields:[f]});
       assert.deepEqual(inspectIntake(a,book).missingFields,[f]);
     }
+  }
+});
+
+test('private lookup guidance never instructs the assistant to announce staff notes',()=>{
+  const place=inspectIntake({...params,streetAddress:'270 Mud Street'},book);
+  assert.equal(place.addressReview.status,'needs_review');
+  assert.match(place.receptionistGuidance,/single recap/);
+  for(const input of [place,inspectIntake(params,book),inspectIntake({...params,nameUncertain:true},book),inspectIntake({...params,city:''},book)]){
+    assert.doesNotMatch(input.receptionistGuidance,/\b(?:flag|flagged|review|withheld|unverified)\b/i);
   }
 });

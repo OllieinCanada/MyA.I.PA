@@ -64,7 +64,7 @@ function locate(city,streetAddress,book){
 }
 function hold(field,question){
   return {ready:false,actionAttempted:false,missingFields:[field],question,
-    receptionistGuidance:'Ask just the supplied question. Wait for a clear answer, then recheck the corrected details. If unresolved after one clarification of this field, stop without texts. Never guess.'};
+    receptionistGuidance:'Ask just the supplied question. Wait for a clear answer, then recheck the corrected details. Keep all internal notes silent. Never guess. SMS permission is always separate.'};
 }
 // Only reconcile an exact concatenation of an overlapping partial and its
 // completion in the street answer. Never use this on SMS, timing or safety.
@@ -89,47 +89,55 @@ function streetAnswer(input,rows){
   }
   return input;
 }
-function inspectIntake(input,book){
-  const a=input||{};
-  if(a.safetyConcern!=='none')return {ready:false,actionAttempted:false,stop:true};
-  const fields=['requestType','name',...(a.requestType==='message'?['message']:['jobDetails','city','streetAddress','preferredStartDate','bestCallbackTime'])];
-  if(fields.some(f=>clean(a[f]).length>500||/[\r\n\x00-\x1f]/.test(a[f]||'')))return {ready:false,actionAttempted:false,stop:true};
-  if(a.nameUncertain===true || !clean(a.name)||/^(?:unknown|not provided|yes|no|okay|ok|caller)$/i.test(clean(a.name))||
-      /[?\d]/.test(a.name))return hold('name','Could you spell your name for me?');
-  const missing=fields.find(f=>!clean(a[f])) || (typeof a.pricingDiscussed!=='boolean'?'pricingDiscussed':null);
-  if(a.requestType!=='message'){
-    for(const field of ['preferredStartDate','bestCallbackTime']){
-      if(/^(?:yes|no|yep|yeah|okay|ok|sure|correct|unknown|missing|n a|not (?:given|provided|asked|known)|tbd|unspecified)?$/.test(key(a[field])))
-        return {ready:false,actionAttempted:false,missingFields:[field],receptionistGuidance:'Ask only for the missing preference.'};
-    }
+// These fields can affect the contents of a summary. They cannot give
+// permission to send a message or select a different destination.
+function reviewFields(a){
+  const work=a.requestType!=='message';
+  const fields=work?['name','jobDetails','preferredStartDate','bestCallbackTime','city','streetAddress']:['name'];
+  return fields.filter(field=>{
+    const value=clean(a[field]);
+    if(!value||/^(?:yes|no|yeah|yep|yup|ok|okay|sure|correct|unknown|missing|n a|not (?:given|provided|asked|known|sure)|tbd|unspecified|unsure|none|i dont know)?$/.test(key(value)))return true;
+    if(field==='name')return a.nameUncertain===true||/[?\d]/.test(value)||/^caller$/i.test(value)||value.length>120;
+    if(field==='jobDetails')return /\b(?:steel and|sealing) fan\b/i.test(value);
+    if(field==='city'||field==='streetAddress')return !/\p{L}/u.test(value)||value.includes('?')||value.length>(field==='city'?120:180);
+    return value.length>(field==='bestCallbackTime'?160:120);
+  });
+}
+function unsafeForm(a){
+  return !a||typeof a!=='object'||Array.isArray(a)||a.safetyConcern!=='none'||
+    'callbackNumber' in a||'rawPhoneNumber' in a||
+    Object.values(a).some(v=>typeof v==='string'&&(v.length>500||/[\x00-\x1f]/.test(v)));
+}
+function inspectIntake(a,book){
+  if(unsafeForm(a))return {ready:false,actionAttempted:false,stop:true};
+  const missing=!clean(a.requestType)?'requestType':typeof a.pricingDiscussed!=='boolean'?'pricingDiscussed':
+    a.requestType==='message'&&!clean(a.message)?'message':reviewFields(a)[0];
+  if(missing){
+    const questions={name:'Could you spell your name for me?',city:'Which city or town is the work in?',
+      streetAddress:'What is the street address for the work?',jobDetails:'Which fixture do you mean?'};
+    if(questions[missing])return hold(missing,questions[missing]);
+    return {ready:false,actionAttempted:false,missingFields:[missing],receptionistGuidance:'Ask only for the missing detail.'};
   }
-  if(missing)return {ready:false,actionAttempted:false,missingFields:[missing],receptionistGuidance:'Resolve just this field before checking again.'};
-  if(/\b(?:steel and|sealing) fan\b/i.test(a.jobDetails||''))return hold('jobDetails','Which fixture do you mean?');
   const verified={name:clean(a.name)};
   if(a.requestType!=='message'){
     const city=clean(a.city),streetAddress=streetSpelling(city,clean(a.streetAddress),book);
-    // Missing or explicitly uncertain fields are not an address. A directory
-    // miss, by contrast, tells us nothing about the caller's intent.
-    const incomplete=v=>!/\p{L}/u.test(v)||/^(?:unknown|not (?:known|provided|sure)|n a|none|yes|no|tbd|unsure|i don t know)$/.test(key(v))||v.includes('?');
-    if(incomplete(city)||city.length>120)return hold('city','Which city or town is the work in?');
-    if(incomplete(streetAddress)||streetAddress.length>180)return hold('streetAddress','What is the street address for the work?');
     const place=locate(city,streetAddress,book);
     if(place.field){
       return {ready:true,actionAttempted:false,verified,
         addressReview:{status:'needs_review',streetAddress,city},
-        receptionistGuidance:'Use addressReview.streetAddress as written for recap and staging. Flag it for review. Include street and city in the single recap, ask "Is that correct?" and wait for confirmation. Never guess a direction or promise coverage. Then ask separately for permission for both texts.'};
+        receptionistGuidance:'Go straight to the single recap with the supplied street and city. Ask "Is that correct?" and wait. Keep the lookup result silent. Never guess a direction or promise coverage. Then ask separately for permission for both texts.'};
     }
     Object.assign(verified,{city:place.city,streetAddress:place.streetAddress});
   }
   return {ready:true,actionAttempted:false,verified,
-    receptionistGuidance:'Use verified spelling in the recap and staging. Unit is caller supplied. A match never promises coverage. Recap once, then ask for changes.'};
+    receptionistGuidance:'Use the returned spelling in the recap and staging. Keep the lookup result silent. Unit is caller supplied. A match never promises coverage. Recap once, then ask for changes.'};
 }
-// Same structured decision during the call and in the signed operator.
-// No transcript reconstruction of dates or preferences. No SMS authority.
-function stagedIntake(args,book){
-  const checked=inspectIntake(args,book);
-  if(!checked.ready||'callbackNumber' in args||'rawPhoneNumber' in args||
-     (args.requestType!=='message'&&args.workDetailsConfirmed!==true))return {ready:false,actionAttempted:false};
-  return checked;
+// The pre-recap check can still prompt for missing information. Once
+// confirmed, the final tool may stage a partial summary. It never sends.
+function stagedIntake(args){
+  if(unsafeForm(args)||!clean(args.requestType)||typeof args.pricingDiscussed!=='boolean'||
+     (args.requestType==='message'?!clean(args.message):args.workDetailsConfirmed!==true))
+    return {ready:false,actionAttempted:false};
+  return {ready:true,actionAttempted:false,reviewFields:reviewFields(args)};
 }
-module.exports={stagedIntake,streetAnswer,streetSpelling,cityChoices,locate,inspectIntake,key,streetKey};
+module.exports={unsafeForm,reviewFields,stagedIntake,streetAnswer,streetSpelling,cityChoices,locate,inspectIntake,key,streetKey};
