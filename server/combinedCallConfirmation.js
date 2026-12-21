@@ -16,12 +16,16 @@ function spokenDigits(text,{minDigits=8}={}) {
 // clause. It must not turn another question or a conditional into permission.
 function permissionParts(text) {
   const content = String(text || '').trim();
-  const match = content.match(/(?:^|[.!?,]\s+)((?:is that right[,?]\s+and |and )?may i text(?: [^!?]*)?[?.]?)$/i);
+  // Locate the first candidate once, then validate its suffix separately.
+  // A repeated prefix must never restart a scan of the remaining transcript.
+  const match = /(?:^|[.!?,]\s+)((?:is that right[,?]\s+and |and )?may i text)(?= |[?.]?$)/i.exec(content);
   if (!match) return null;
-  const lead = content.slice(0, content.length - match[1].length);
+  const end = match.index + match[0].length;
+  const lead = content.slice(0, end - match[1].length);
+  const clause = content.slice(end - 'may i text'.length);
+  if (!/^may i text(?: [^!?]*)?[?.]?$/i.test(clause) || /may i text/i.test(clause.slice('may i text'.length))) return null;
   if (lead.trimEnd().endsWith(',') && (lead.includes('?') ||
       /\b(?:if|unless|instead|either|or|don't|do not|should i|would you|can i|is that|are you|do you|may i|say|example)\b/i.test(lead))) return null;
-  const clause = match[1].replace(/^(?:is that right[,?]\s+and |and )/i, '');
   return { lead, clause };
 }
 function matchesCombinedQuestion(text, callerNumber) {
