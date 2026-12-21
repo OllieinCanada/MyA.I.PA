@@ -1,0 +1,152 @@
+[
+  [
+    "bot",
+    1500,
+    11490,
+    "Thanks for calling Sunday Electrical Services. This call will be recorded for service quality and accurate follow-up. We handle residential electrical work. How can we help you today?"
+  ],
+  [
+    "user",
+    12140,
+    14860,
+    "Yes. I'm looking to, uh, get my ceiling fan repair."
+  ],
+  [
+    "bot",
+    16680,
+    22010,
+    "I can take down the ceiling fan repair request. Is there an electrical safety concern right now?"
+  ],
+  [
+    "user",
+    22590,
+    22990,
+    "No."
+  ],
+  [
+    "bot",
+    24860,
+    29060,
+    "The team will confirm the repair cost with you directly. May I have your name?"
+  ],
+  [
+    "user",
+    29980,
+    30460,
+    "Alex."
+  ],
+  [
+    "bot",
+    32530,
+    35190,
+    "Thanks, Alex. Is this the best callback number?"
+  ],
+  [
+    "user",
+    35690,
+    36170,
+    "Yep."
+  ],
+  [
+    "bot",
+    36930,
+    38770,
+    "Is this the best callback number?"
+  ],
+  [
+    "user",
+    39320,
+    40200,
+    "Yes. It is."
+  ],
+  [
+    "bot",
+    42160,
+    43360,
+    "What's the street as?"
+  ],
+  [
+    "user",
+    44690,
+    46530,
+    "12 Birch Avenue."
+  ],
+  [
+    "bot",
+    48550,
+    50630,
+    "Thanks, Alex. Is that in Niagara Falls?"
+  ],
+  [
+    "user",
+    51300,
+    52820,
+    "No. It's in Hamilton."
+  ],
+  [
+    "bot",
+    54830,
+    59590,
+    "Got it. 12 Birch Avenue in Hamilton. When would you like the work to start?"
+  ],
+  [
+    "user",
+    60170,
+    60890,
+    "Next week."
+  ],
+  [
+    "bot",
+    62540,
+    64380,
+    "When should the team call you back?"
+  ],
+  [
+    "user",
+    64990,
+    65710,
+    "6 PM."
+  ],
+  [
+    "bot",
+    67550,
+    71790,
+    "Understood. Next week at 6 PM. When should the team call you back?"
+  ],
+  [
+    "user",
+    73410,
+    74130,
+    "6 PM."
+  ],
+  [
+    "bot",
+    75930,
+    84470,
+    "To recap that's a ceiling fan repair at 12 Birch Avenue in Hamilton next week. With a callback at 6 PM. May I text the team these details"
+  ],
+  [
+    "user",
+    84250,
+    84570,
+    "Yeah."
+  ],
+  [
+    "bot",
+    84750,
+    87550,
+    "and send a confirmation text to the number you're calling from?"
+  ],
+  [
+    "user",
+    88300,
+    88700,
+    "Yes."
+  ],
+  [
+    "bot",
+    90610,
+    94610,
+    "Thanks. This was a test, so no texts were sent. Thank you for calling"
+  ]
+]

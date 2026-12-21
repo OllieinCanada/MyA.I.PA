@@ -2,6 +2,7 @@
 // Short-lived, process-local hashes of authenticated spoken history. No provider
 // reads, generated model text, persisted transcripts or outbound side effects.
 const crypto = require('node:crypto');
+const sunday = require('./sundayReceptionist');
 const {TARGET,MODE,QUESTIONS,isTargetCall,snapshotMode} = require('./testoneTextConsent');
 const {assessConfirmationHistory} = require('./callConfirmation');
 const {normalizeTextConsent} = require('./testoneTextConsent');
@@ -40,6 +41,15 @@ function textQuestion(text,fragment=false){
  }
  return null;
 }
+// A fragment can only start a wait. A separate authenticated event must
+// contain the entire question and match the original recap and caller reply.
+function sundayQuestion(text,fragment=false) {
+  const suffix=fragment ? sunday.PERMISSION.split(' to this number')[0] : sunday.PERMISSION;
+  if (!text.endsWith(suffix)) return null;
+  const lead=text.slice(0,-suffix.length);
+  if (lead && (!/[.!]\s+$/.test(lead) || lead.includes('?'))) return null;
+  return lead+sunday.PERMISSION;
+}
 function project(rows,call,combined=false) {
   if (!Array.isArray(rows) || !rows.length || rows.length>1000) return null;
   const spoken=[]; let bytes=0;
@@ -52,7 +62,8 @@ function project(rows,call,combined=false) {
     const role=row.role==='bot'?'assistant':row.role;
     spoken.push({index,role,hash:digest(text),time:row.time,endTime:row.endTime,
       question:role==='assistant' ? combined
-        ? matchesCombinedQuestion(text,call?.customer?.number) ? combinedParts(text,call.customer.number)?.full||null : null
+        ? sunday.matchesLine(call) && (sundayQuestion(text) || sunday.splitQuestion(rows,index)) ? text
+        : matchesCombinedQuestion(text,call?.customer?.number) ? combinedParts(text,call.customer.number)?.full||null : null
         : textQuestion(text) : null});
   }
   return spoken;
@@ -65,9 +76,11 @@ function plan(message,combined=false) {
   if(question?.role!=='assistant'||!users.length||users.length>2)return null;
   const fragment=(rows[question.index].message??rows[question.index].content).trim();
   // Only the observed final-clause boundary, never a generic incomplete prefix.
-  const full=combined
+  const split=combined && sunday.matchesLine(message.call) && sunday.splitQuestion(rows,question.index);
+  const sundayFull=split ? question.question : combined && sunday.matchesLine(message.call) && sundayQuestion(fragment,true);
+  const full=sundayFull || (combined
     ? !matchesCombinedQuestion(fragment,message.call.customer.number) ? combinedParts(fragment,message.call.customer.number)?.full : null
-    : textQuestion(fragment,true);
+    : textQuestion(fragment,true));
   // A combined recap can itself take over 15 seconds (#404). Bound the
   // entire turn as well as the age of the last observed speech. Completion
   // still requires independent evidence ending before the caller answered.
@@ -79,9 +92,12 @@ function plan(message,combined=false) {
   const patched=structuredClone(rows);const key=patched[question.index].message!=null?'message':'content';patched[question.index][key]=full;
   if(patched[question.index].message!=null&&patched[question.index].content!=null)patched[question.index].content=full;
   const normalized=patched.map(r=>({role:r.role==='bot'?'assistant':r.role,content:r.message??r.content??''}));
-  if(!assessConfirmationHistory(combined ? normalizeCombinedConfirmation(normalized,message.call.customer.number)
+  if(sundayFull) {
+    const candidate={...message,artifact:{...message.artifact,messages:patched}};
+    if(!sunday.sundayDecision(normalized,candidate,{corroborated:split}).proof.allowed)return null;
+  } else if(!assessConfirmationHistory(combined ? normalizeCombinedConfirmation(normalized,message.call.customer.number)
     : normalizeTextConsent(normalized,message.call.customer.number,patched)).allowed)return null;
-  return {spoken,q,question,users,full};
+  return {spoken,q,question,users,full,sundayFull,split};
 }
 function same(a,b){return a.role===b.role&&a.hash===b.hash&&a.time===b.time&&a.endTime===b.endTime;}
 function authorityKey(p){return digest(p.spoken.map(({index,question,...r},i)=>i===p.q?{role:r.role,hash:digest(p.full),time:r.time}:r));}
@@ -95,6 +111,7 @@ function completedPlan(spoken){
 }
 function matches(p, candidate) {
   if(!candidate||candidate.length!==p.spoken.length)return false;
+  if(p.split)return candidate.every((row,i)=>same(row,p.spoken[i])&&(i!==p.q||row.question===p.full));
   return candidate.every((r,i)=>i===p.q
     ? r.role==='assistant'&&r.question===p.full&&r.time===p.question.time&&Number.isFinite(r.endTime)
       &&r.endTime>=p.question.endTime&&r.endTime<=p.users[0].time
@@ -108,7 +125,10 @@ function createPermissionHistory({combined=false,now=Date.now,waitMs=combined?50
   if(!Number.isInteger(waitMs)||waitMs<0||waitMs>(combined?5000:WAIT_MS)||!Number.isInteger(maxCalls)||maxCalls<1||maxCalls>MAX_CALLS)throw Error('Invalid permission wait bounds');
   const calls=new Map();
   const newState=()=>({listeners:new Set(),receivedAt:now(),snapshot:null,authorities:new Map(),facts:new Map()});
-  const compatibleSuffix=(state,p)=>!state.overflow&&[...state.facts.values()].every(({ordinal,row})=>ordinal<=p.q||p.spoken[ordinal]&&same(row,p.spoken[ordinal]));
+  // Split permission depends on the earlier acknowledgement as well as
+  // the final answer. Reject conflicting history across that entire call.
+  const compatibleSuffix=(state,p)=>!state.overflow&&[...state.facts.values()].every(({ordinal,row})=>
+    (!p.split && ordinal<=p.q) || (p.spoken[ordinal] && same(row,p.spoken[ordinal])));
   function prune(){for(const [key,state] of calls)if(now()-state.receivedAt>TTL_MS&&!state.listeners.size)calls.delete(key);}
   function observe({authenticated,message}) {
     const terminal=message?.type==='end-of-call-report'||message?.type==='hang'
@@ -145,7 +165,7 @@ function createPermissionHistory({combined=false,now=Date.now,waitMs=combined?50
       const fact=digest([ordinal,row.role,row.hash,row.time,row.endTime]);
       if(!state.facts.has(fact)){if(state.facts.size>=256){state.overflow=true;break;}state.facts.set(fact,{ordinal,row});}
     }
-    const snapshot={timestamp:message.timestamp,rows};
+    const snapshot={timestamp:message.timestamp,rows,kind:message.type};
     // A delayed old snapshot cannot revive permission after a newer withdrawal.
     if(state.snapshot&&snapshot.timestamp<state.snapshot.timestamp)return false;
     if(state.snapshot&&snapshot.timestamp===state.snapshot.timestamp&&digest(snapshot.rows)!==digest(state.snapshot.rows))snapshot.rows=null;
@@ -166,13 +186,15 @@ function createPermissionHistory({combined=false,now=Date.now,waitMs=combined?50
       : context?.businessId!==TARGET.businessId||context.textPermissionMode!==MODE)
       ||!stamp(message?.timestamp,now())||signal?.aborted)return unchanged;
     const key=identity(message.call,combined),p=key&&plan(message,combined);if(!p)return unchanged;
+    if(Boolean(p.sundayFull)!==Boolean(context.sundayCallerId))return unchanged;
     prune();let state=calls.get(key);
     if(!state){if(calls.size>=maxCalls)return unchanged;state=newState();calls.set(key,state);}
     const binding=authorityKey(p);
     if(state.terminal||state.unprojectedUserTimestamp>=message.timestamp||!compatibleSuffix(state,p)||state.authorities.get(binding)?.revoked||!state.authorities.has(binding)&&state.authorities.size>=4)return unchanged;
     // Bound concurrent held invocations as well as retained call slots.
     if(state.listeners.size>=2)return unchanged;
-    const eligible=s=>s&&s.timestamp>=message.timestamp&&stamp(s.timestamp,now());
+    const eligible=s=>s&&s.timestamp>=message.timestamp&&stamp(s.timestamp,now())&&
+      (!p.split||s.kind==='conversation-update');
     const snapshot=await new Promise(resolve=>{
       let timer,done=false;
       const finish=value=>{if(done)return;done=true;clearTimeout(timer);state.listeners.delete(update);signal?.removeEventListener('abort',abort);resolve(value);};
@@ -194,6 +216,7 @@ function createPermissionHistory({combined=false,now=Date.now,waitMs=combined?50
       if(authority.revoked||state.terminal||state.unprojectedUserTimestamp>=message.timestamp||!compatibleSuffix(state,p)||signal?.aborted||!stamp(message.timestamp,now())||!eligible(state.snapshot)||!matches(p,state.snapshot.rows))throw failure();
     };
     try{assertCurrent();}catch{return unchanged;}
+    if(p.split)return {message,reconciled:true,corroboratedSplit:true,assertCurrent};
     const rows=structuredClone(message.artifact.messages),row=rows[p.question.index],textKey=row.message!=null?'message':'content';
     row[textKey]=p.full;if(row.message!=null&&row.content!=null)row.content=p.full;
     row.endTime=snapshot.rows[p.q].endTime;
@@ -203,7 +226,25 @@ function createPermissionHistory({combined=false,now=Date.now,waitMs=combined?50
   // lookups. Only the narrow final-clause race can justify a held invocation.
   const canWait=({authenticated,message})=>authenticated===true&&combined&&stamp(message?.timestamp,now())
     &&Boolean(identity(message?.call,combined)&&plan(message,combined));
-  return {observe,wait,canWait};
+  // An already complete Sunday permission pair does not need to wait for
+  // a second event. A subsequent authenticated withdrawal must still veto it.
+  function guardSunday(message) {
+    const key=identity(message.call,combined);
+    if(!combined || !key || !sunday.matchesLine(message.call))throw failure();
+    const at=message.timestamp;
+    const spoken=project(message.artifact?.messages,message.call,true);
+    const last=spoken?.at(-1);
+    if(last?.role!=='user')throw failure();
+    return ()=>{
+      const state=calls.get(key);
+      if(!state)return;
+      if(state.terminal || state.overflow || state.unprojectedUserTimestamp>=at)throw failure();
+      for(const {ordinal,row} of state.facts.values()){
+        if(row.role==='user' && (ordinal>=spoken.length || row.time>=last.time && !same(row,last))) throw failure();
+      }
+    };
+  }
+  return {observe,wait,canWait,guardSunday};
 }
 const permissionHistory=createPermissionHistory();
 const signupPermissionHistory=createPermissionHistory({combined:true});

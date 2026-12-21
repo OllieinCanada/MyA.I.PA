@@ -1,0 +1,38 @@
+[
+  [
+    "bot",
+    "Thanks for calling Sunday Electrical Services. This call will be recorded for service quality and accurate follow-up. We handle residential electrical work. How can we help you today?"
+  ],
+  [
+    "user",
+    "Yes. I'm looking to get a a ceiling fan repaired in my office."
+  ],
+  [
+    "bot",
+    "Thank you for letting me know. Did you mean a ceiling fan?"
+  ],
+  [
+    "user",
+    "Yep."
+  ],
+  [
+    "bot",
+    "Got it. A ceiling fan repair. Is there an electrical safety concern right now?"
+  ],
+  [
+    "user",
+    "No."
+  ],
+  [
+    "bot",
+    "Understood. I'll remove the ceiling fan repair. Could you clarify the electrical you're experiencing?"
+  ],
+  [
+    "user",
+    "It's ceiling fan repair."
+  ],
+  [
+    "bot",
+    "Thank you for confirming. The team will confirm the repair cost with you directly. No repair rates are selected. May I collect your name, callback number, and the location of the office?"
+  ]
+]

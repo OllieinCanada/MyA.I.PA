@@ -41,6 +41,7 @@ function createAutomaticNotificationContextReader({ prisma, readGate, listSignup
     const summaryTools = gate.assistantSnapshot?.model?.tools?.filter(t=>/^send_call_summaries_auto_\d{4}_[a-f0-9]{8}_v\d+$/i.test(t.function?.name||'')) || [];
     const controlledSummaryToolName = automaticSignupEnrolled ? require('./newSignupAutomaticNotifications').toolName(gate.assistantId,from) : summaryTools.length === 1 ? summaryTools[0].function.name : '';
     return {
+      ...(automaticSignupEnrolled && require('./sundayReceptionist').overridesFor(gate) ? {sundayCallerId:true} : {}),
       ...(includeControlled && controlledVoiceEligible && pricingRecoveryRoute(gate,from) ? {pricingRecovery:true} : {}),
       ...(includeControlled && controlledVoiceEligible && controlledSummaryToolName ? {controlledVoiceEligible:true,turnPolicy:2,controlledPolicy:controlled.policyForSignup(signup,gate.assistantSnapshot),controlledSummaryToolName} : {}), ...(intakeRecoveryMode?{intakeRecoveryMode:true}:{}), ...(timingQuestionsMode?{timingQuestionsMode:true}:{}), ...(requestRecordMode?{requestRecordMode:true}:{}), ...(textPermissionMode ? {textPermissionMode} : {}), ...(automaticSignupEnrolled ? {automaticSignupEnrolled:true,automaticSignupToolName:require('./newSignupAutomaticNotifications').toolName(gate.assistantId,from)} : {}), businessId: routed, businessName: require('./privateQaAllowance').mondayDisplayName(gate, business.name), assistantId: gate.assistantId,
       phoneNumberId: gate.phoneNumberId, from, owner, eligible: true,

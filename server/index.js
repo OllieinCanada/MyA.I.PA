@@ -9490,9 +9490,18 @@ async function handleTrialAssistantRequest(message, guard, authenticated = false
   }
 
   if (guard) { guard.businessId = config.businessId; guard.businessName = signup.businessName; guard.check(); }
-  const controlledResponse = response => require('./controlledConversationPolicy').responseFor({
-    response:privateQa.mondayVoiceResponse(config, response), gate:config,
-    webhookUrl:TRIAL_USAGE_GATE_WEBHOOK_URL, webhookSecret:getVapiWebhookSecret()});
+  const controlledResponse = response => {
+    // Apply only after the existing subscription and reservation checks.
+    const sunday = authenticated && require('./sundayReceptionist').overridesFor(config, call);
+    if (sunday) {
+      const limit = response.assistant?.maxDurationSeconds;
+      if (limit) sunday.maxDurationSeconds = limit;
+      return {assistantId: config.assistantId, assistantOverrides: sunday};
+    }
+    return require('./controlledConversationPolicy').responseFor({
+      response:privateQa.mondayVoiceResponse(config, response), gate:config,
+      webhookUrl:TRIAL_USAGE_GATE_WEBHOOK_URL, webhookSecret:getVapiWebhookSecret()});
+  };
   const lifecycle = getTrialLifecycle(signup);
   if (lifecycle.state === "paid") return controlledResponse(buildVerifiedTestoneSavedResponse(config) || { assistantId: config.assistantId });
   const callId = String(call.id || call.callId || "").trim();
