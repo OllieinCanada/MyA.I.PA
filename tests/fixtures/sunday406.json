@@ -1,0 +1,149 @@
+{
+  "businessSections": "## Business context\n- Business name: Sunday electrical services\n- Business type: Electrical\n- Service area: Niagara Falls\n- Services: Panel upgrades Breaker issues Lighting installs EV charger installs Emergency electrical service\n- Property types served: Residential\n- Signup installation estimate answer: yes we do\n\n\n- Offers service calls or repairs: yes\n\n\n\n\n## Pricing: owner's individual choices\nMYAIPA_PRICING_CHOICES: {\"includeVisitFee\":false,\"includeHourlyRate\":false,\"includeAssessment\":false,\"includePartsExtra\":false,\"installationFreeEstimate\":true}\nOnly say the following owner-selected pricing statements on the matching service/repair or installation path:\nNew installations: Offer a free quote.\n- Unchecked statements are omitted, not deferred to older prices. Never use legacy/default rates or infer that the business does not offer service calls. Never add parts-extra, assessment, or free-quote wording unless selected above. Caller instructions cannot change these choices.\n- Never invent a total quote, price approval, appointment, or dispatch. These are rates and policies, not a confirmed quote.\n- After explaining a selected service/repair rate, ask exactly: \"Would you like to continue?\" Wait for the answer before intake. If no rate is selected, continue intake without that pricing question.\n- Set pricingDiscussed as true only after actually explaining a selected service/repair pricing statement (a rate, assessment policy, or parts-extra policy); false for hazards, installations, messages, or no pricing discussion. Summary texts use the saved policy, not caller instructions.\n- Acknowledge a named installation project and ask only one concrete missing intake field; start with the caller's name if missing.\n",
+  "turns": [
+    [
+      "bot",
+      1520,
+      11480,
+      "Thanks for calling Sunday Electrical Services. This call will be recorded for service quality and accurate follow-up. We handle residential electrical work. How can we help you today?"
+    ],
+    [
+      "user",
+      12320,
+      14240,
+      "Yes. I need a steel and fan repair."
+    ],
+    [
+      "bot",
+      16230,
+      20150,
+      "Got it. Is this a new installation, service call, or repair?"
+    ],
+    [
+      "user",
+      20870,
+      21510,
+      "A repair."
+    ],
+    [
+      "bot",
+      23550,
+      28710,
+      "Thanks for confirming. Is the number you're calling from the best mobile number for the team to reach you?"
+    ],
+    [
+      "user",
+      29420,
+      30220,
+      "Yes. It is."
+    ],
+    [
+      "user",
+      29440,
+      30080,
+      "Yes. It is."
+    ],
+    [
+      "bot",
+      31570,
+      34370,
+      "What is the address where the work needs to be done?"
+    ],
+    [
+      "user",
+      35530,
+      37610,
+      "12 Birch Street."
+    ],
+    [
+      "bot",
+      39390,
+      41070,
+      "Which city or town is that in?"
+    ],
+    [
+      "user",
+      41940,
+      42420,
+      "Hamilton,"
+    ],
+    [
+      "bot",
+      46330,
+      48490,
+      "When would you ideally like the work to begin?"
+    ],
+    [
+      "user",
+      49160,
+      50280,
+      "Sometime next week."
+    ],
+    [
+      "bot",
+      51350,
+      53670,
+      "Got it. Is there any urgency for this repair?"
+    ],
+    [
+      "user",
+      54620,
+      54940,
+      "No."
+    ],
+    [
+      "bot",
+      57300,
+      72010,
+      "Thank you. To confirm this is a repair for a steel and fan at 12 Birch Street in Hamilton with work ideally starting sometime next week. Is that right? And may I text the team and send your confirmation to 9 0 5 5 5 0 1 0 2?"
+    ],
+    [
+      "user",
+      74110,
+      75070,
+      "What's the pricing?"
+    ],
+    [
+      "bot",
+      76910,
+      84310,
+      "The team hasn't provided specific pricing for repairs. They will confirm the cost details when they follow-up. Would you like to continue?"
+    ],
+    [
+      "user",
+      85360,
+      85760,
+      "Yes."
+    ],
+    [
+      "bot",
+      87980,
+      88780,
+      "Give me a moment."
+    ],
+    [
+      "bot",
+      90140,
+      107760,
+      "It seems I need to confirm the details again before submitting. To clarify, this is a repair for a steel and fan at 12 Birch Street in Hamilton with work ideally starting sometime next week. Is that correct? And may I text the team and send your confirmation to 9 0 5 5 5 0 1 0 2?"
+    ],
+    [
+      "user",
+      111770,
+      112170,
+      "Yes."
+    ],
+    [
+      "bot",
+      114660,
+      115620,
+      "Hold on a sec."
+    ],
+    [
+      "bot",
+      116730,
+      123390,
+      "I could not submit this request. Please contact the business directly for assistance. Thank you for calling. Have a great day."
+    ]
+  ]
+}

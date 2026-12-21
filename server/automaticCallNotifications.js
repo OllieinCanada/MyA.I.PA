@@ -10,6 +10,7 @@ const { callbackCorrectionConflict } = require('./automaticCallbackConfirmation'
 const { executeCompositeNotifications, getVapiCompositeToolDefinition } = require('./compositeCallNotifications');
 const { withDispatchLock, claimNotificationDispatch, completeNotificationDispatch, dispatchContext } = require('./smsNotificationDispatch');
 const crypto = require('node:crypto');
+const sunday = require('./sundayReceptionist');
 const { captureConfirmedRequest } = require('./confirmedCallRequest');
 const { receivedConfirmationCheck, evaluatedConfirmationCheck, confirmationAuditRecord, protectedHistoryCapture } = require('./confirmationDecisionDiagnostics');
 const fail = code => Object.assign(new Error(code), { code });
@@ -89,8 +90,11 @@ async function executeAutomaticCallNotificationsInternal({ prisma, authenticated
     // Reading context is not a send/claim. Other businesses retain their path.
     const controlledRuntime = require('./controlledCallRuntime');
     const controlledSession = await controlledRuntime.hasSession(prisma, call);
-    const pilotContext = isTargetCall(call) || controlledSession ? validateContext(await readContext(call),call) : null;
+    const pilotContext = isTargetCall(call) || controlledSession || sunday.matchesLine(call) ? validateContext(await readContext(call),call) : null;
     const explicitTexts = pilotContext?.businessId === TESTONE_TARGET.businessId && pilotContext?.textPermissionMode === TESTONE_MODE;
+    const sundayMode = sunday.matchesLine(call) && pilotContext.businessId === sunday.ROUTE.businessId &&
+      pilotContext.automaticSignupEnrolled === true && pilotContext.sundayCallerId === true;
+    if (sundayMode && controlledSession) throw fail('notification_route_or_eligibility_unproven');
     singleQuestion = controlledSession || explicitTexts && pilotContext.intakeRecoveryMode === true;
     // A yes to saving a draft is NOT a yes to send it. Keep the shared legacy
     // draft conversation guard intact; only this automatic path excludes it.
@@ -99,10 +103,20 @@ async function executeAutomaticCallNotificationsInternal({ prisma, authenticated
       && /should i save this request for review\?/i.test(row.content)
       ? { ...row, content: row.content + ' [Draft review does not authorize sending.]' } : row);
     let normalized=normalize(),proof=assessConfirmationHistory(normalized),assertSpokenHistory=()=>{};
+    if (sundayMode) {
+      ({normalized, proof} = sunday.sundayDecision(conversation, message));
+      if (proof.allowed) assertSpokenHistory=signupHistory.guardSunday(message);
+    }
     if(!proof.allowed&&(explicitTexts||signupHistory.canWait?.({authenticated,message}))){
       const historyContext=pilotContext||validateContext(await readContext(call),call);
       const completed=await (explicitTexts?permissionHistory:signupHistory).wait({authenticated,message,context:historyContext,signal});
-      if(completed.reconciled){message=completed.message;conversation=confirmationMessages(message);normalized=normalize();proof=assessConfirmationHistory(normalized);assertSpokenHistory=completed.assertCurrent;}
+      if(completed.reconciled){
+        message=completed.message;
+        conversation=confirmationMessages(message);
+        if (sundayMode) ({normalized,proof}=sunday.sundayDecision(conversation,message,{corroborated:completed.corroboratedSplit===true}));
+        else {normalized=normalize();proof=assessConfirmationHistory(normalized);}
+        assertSpokenHistory=completed.assertCurrent;
+      }
     }
     observeConfirmation(normalized,proof,explicitTexts,pilotContext?.businessId === TESTONE_TARGET.businessId);
     if (!proof.allowed) return { ok: false, complete: false, actionAttempted: false, needsClarification: true, errorCode: proof.reason };
@@ -115,6 +129,16 @@ async function executeAutomaticCallNotificationsInternal({ prisma, authenticated
     const activeRecord = controlledSession ? controlledRuntime : requestRecord;
     if(controlledSession || requestRecord.enabled(context,call)){const prepared=await activeRecord.preparedArguments({prisma,message,context,provided:toolCall.parameters});args=prepared.args;recordRevision=prepared.revision;}
     validateArguments(args);
+    if (sundayMode) {
+      const work = args.requestType !== 'message';
+      if (work && (!args.bestCallbackTime?.trim() || !args.preferredStartDate?.trim() || args.workDetailsConfirmed !== true)
+          || args.safetyConcern !== 'none' || sunday.ambiguousFan.test(args.jobDetails || '') ||
+          missingIntake(args).length || /^(?:yes|yeah|yep|no|sure|it is)\b/i.test(args.bestCallbackTime || '')) {
+        throw fail('notification_intake_required');
+      }
+      delete args.rawPhoneNumber;
+      delete args.callbackNumber;
+    }
     if(explicitTexts){
       const missingFields=missingIntake(args);
       if(missingFields.length)return {ok:false,complete:false,actionAttempted:false,needsIntakeDetails:true,
@@ -123,7 +147,7 @@ async function executeAutomaticCallNotificationsInternal({ prisma, authenticated
     if (callbackCorrectionConflict(conversation, args)) return {
       ok: false, complete: false, actionAttempted: false, needsClarification: true,
       errorCode: 'FRESH_SEND_CONFIRMATION_REQUIRED', clarification: 'CALLBACK_CORRECTION_NOT_CONFIRMED',
-      message: explicitTexts ? 'Nothing was submitted. Replace the old callback window with the immediate callback preference, confirm the correction, then ask permission for both business and caller texts and wait for fresh approval.'
+      message: sundayMode ? 'Nothing was submitted. Confirm only the corrected callback preference and ask the two-text permission question again without reading digits.' : explicitTexts ? 'Nothing was submitted. Replace the old callback window with the immediate callback preference, confirm the correction, then ask permission for both business and caller texts and wait for fresh approval.'
         : 'No submission was attempted. Replace the old callback window with the caller’s immediate callback preference in bestCallbackTime. Read back the corrected details, ask the full text-permission question with the caller number, and wait for fresh approval before submitting.',
     };
     if (args.pricingDiscussed === true && !context.pricingOptions) throw fail('notification_pricing_policy_unproven');

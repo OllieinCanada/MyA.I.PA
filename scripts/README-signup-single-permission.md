@@ -42,3 +42,31 @@ Testone request-record workflow retains its own preparation rules.
 Validation is synthetic: `tests/signup-single-permission.test.js` exercises the
 real permission/admission and summary-building code with an in-memory store and
 fake transport. It establishes neither live deployment nor handset delivery.
+
+## Sunday Electrical V1.4 R4
+
+Only Sunday's authenticated inbound route with the reviewed business, line,
+assistant, prompt fingerprint and tool configuration can receive R4. The
+per-call GPT-4o override leaves the saved assistant, signup defaults, prices,
+trial reservation and call duration policy intact. Prompt edits in the route
+snapshot cause a fallback to the saved configuration. Set
+`SUNDAY_R4_ENABLED=false` for the API to disable the override and its matching
+consent reader together. A deployment rollback also restores the previous route.
+
+After the safety check and applicable price explanation, ask for the first
+missing detail in form order. Skip answers already supplied. Confirm the
+incoming line for callbacks separately. After the short recap ask once:
+
+> May I text the team and send a confirmation text to this number?
+
+Only the authenticated inbound customer number can be the caller destination.
+Caller ID alone proves neither identity nor permission. A fresh affirmative
+reply must follow the completed question. A refusal ends the offer. Missing
+or conflicting evidence, safety concerns and interrupted permission block
+dispatch. Withheld numbers receive safety and general information only.
+
+Offline checks use synthetic dispatch and de-identified replays. Run
+`node scripts/check-v14.js`, `node scripts/replay-sunday-408.js`,
+`node scripts/replay-sunday-office.js` and
+`node --test tests/sunday-*.test.js tests/conversation-v14.test.js tests/voice-route-api.test.js`.
+They do not establish live audio quality or carrier delivery.

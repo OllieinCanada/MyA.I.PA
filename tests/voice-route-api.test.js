@@ -223,3 +223,72 @@ test('Monday activation cannot switch regular callers onto an exhausted trial',a
   assert.equal(mondayPaidCandidate({...account,subscriptionStatus:'active',businessId:73}),false);
   assert.equal(mondayPaidCandidate({...account,subscriptionStatus:'active',archivedAt:'2026-01-01'}),false);
 });
+
+for (const mode of ['paid', 'trial', 'limited', 'exhausted', 'changed', 'disabled', 'withheld']) {
+  test('Sunday R4 preserves the existing gate and call allowance — '+mode, async t => {
+    const { ROUTE, END_CALL_ID, PERMISSION, overridesFor } = require('../server/sundayReceptionist');
+    const record = {...signup, businessId:ROUTE.businessId, vapiAssistantId:ROUTE.assistantId,
+      vapiPhoneNumberId:ROUTE.phoneNumberId, signupAttemptId:'synthetic-sunday-route',
+      subscriptionStatus:mode === 'paid' ? 'active' : 'trialing'};
+    __test.upsertSignupDashboardRecord(record);
+    const content = require('./fixtures/sunday406.json').businessSections;
+    // Substitute only the reviewed source fingerprint, not a production system prompt.
+    const crypto = require('node:crypto');
+    const hash = crypto.hash;
+    t.mock.method(crypto, 'hash', (algorithm, input, ...args) =>
+      algorithm === 'sha256' && input === content ? 'fa8b1c227def105d5f1102238c3f5aa7e5c885c7671c6edb6d61092d1dd2da37'
+        : hash(algorithm,input,...args));
+    const tool = require('../server/automaticCallNotifications').automaticSummaryToolDefinition('send_call_summaries_auto_2159_7d7c4574_v1');
+    const snapshot = {maxDurationSeconds:mode === 'limited' ? 600 : 300, voice:{provider:'vapi',voiceId:'existing-fixture'},
+      serverMessages:['tool-calls','end-of-call-report'], model:{provider:'openai',model:'gpt-4o',
+        messages:[{role:'system',content:mode === 'changed' ? content+' changed' : content}],
+        toolIds:[END_CALL_ID], tools:[{type:tool.type, function:tool.function}]}};
+    const target = {...gate,...ROUTE,assistantMaxSeconds:mode === 'limited' ? 600 : 300,signupAttemptId:record.signupAttemptId,assistantSnapshot:snapshot};
+    const old = process.env.SUNDAY_R4_ENABLED;
+    t.after(() => { if (old === undefined) delete process.env.SUNDAY_R4_ENABLED; else process.env.SUNDAY_R4_ENABLED = old; });
+    process.env.SUNDAY_R4_ENABLED = mode === 'disabled' ? 'false' : 'true';
+    usedSeconds = mode === 'limited' ? 3250 : mode === 'exhausted' ? 3300 : 0;
+    rows.clear();
+    rows.set('trial-voice-gate:phone-id:'+ROUTE.phoneNumberId,clone(target));
+    rows.set(keys[1],clone(target));
+    const response = await fetch(base+'/api/webhooks/voice',{method:'POST',
+      headers:{'content-type':'application/json','x-vapi-secret':'synthetic-voice-route-secret'},
+      body:JSON.stringify({message:{type:'assistant-request',call:{
+        id:'synthetic-sunday-'+mode,phoneNumberId:ROUTE.phoneNumberId, customer:{number:mode === 'withheld' ? 'anonymous' : '+15555550102'}}}})});
+    assert.equal(response.status,200);
+    const body = await response.json();
+    if (mode === 'exhausted') {
+      assert.ok(body.destination || body.error);
+      assert.equal(body.assistantOverrides,undefined);
+      return;
+    }
+    assert.equal(body.assistantId,ROUTE.assistantId);
+    if (['changed','disabled'].includes(mode)) {
+      assert.equal(body.assistantOverrides,undefined);
+      assert.equal(overridesFor(target),null);
+      return;
+    }
+    const patch = body.assistantOverrides;
+    if (mode === 'withheld') {
+      assert.deepEqual(patch.model.tools, []);
+      assert.match(patch.model.messages[0].content,/Caller ID is unavailable/);
+      assert.match(patch.model.messages[0].content,/911/);
+      assert.ok(!patch.model.messages[0].content.includes(PERMISSION));
+      return;
+    }
+    assert.ok(patch?.model.messages[0].content.includes(PERMISSION));
+    assert.deepEqual(patch.model.toolIds,[END_CALL_ID]);
+    assert.equal(patch.model.model,'gpt-4o');
+    assert.equal(patch.model.tools[0].function.parameters.properties.callbackNumber,undefined);
+    assert.equal(patch.server,undefined);
+    assert.equal(patch.voice,undefined);
+    assert.equal(patch.maxDurationSeconds,mode === 'limited' ? 350 : undefined);
+    assert.equal(transactions,mode === 'paid' ? 0 : 1);
+    assert.equal(overridesFor({...target,businessId:57}),null);
+    assert.equal(overridesFor({...target,phoneNumberId:'different'}),null);
+    assert.equal(overridesFor({...target,assistantId:'different'}),null);
+    assert.equal(overridesFor({...target,status:'disabled'}),null);
+    snapshot.model.tools[0].server = {url:'https://example.invalid'};
+    assert.equal(overridesFor(target),null);
+  });
+}
