@@ -51,7 +51,8 @@ function operator(c,host,{sid,twilio,vapi}) {
     c.hooks[1].on==='customer.speech.timeout' && c.hooks[1].options?.triggerMaxCount===1 &&
     c.hooks.every((h,i)=>h.do?.length===1 && h.do[0].type==='message.add' &&
       h.do[0].triggerResponseEnabled===Boolean(i) && h.do[0].message?.role==='system') &&
-    c.start?.customEndpointingRules?.length===1 && c.stop?.interruptionPhrases?.includes('yes') &&
+    c.start?.customEndpointingRules?.length===1 && c.stop?.interruptionPhrases?.includes('no') &&
+    !c.stop.interruptionPhrases.includes('yep') && c.stop.acknowledgementPhrases?.includes('okay') &&
     c.stop.interruptionPhrases.includes('stop') && !c.stop.acknowledgementPhrases?.includes('yes'),'invalid-recovery');
   const claims=[];
   let ready=false,attempted=false,callId,issuedAt,proof,consentExpires=0;
@@ -98,14 +99,20 @@ function operator(c,host,{sid,twilio,vapi}) {
       check(t.type==='code' && t.id===c.toolIds[i] && !t.server?.url && !t.serverUrl &&
         t.function?.name===[c.check,c.stage][i] && hash(t.code)===c.tools[i],'tool-changed');
     }
+    if(c.speech){
+      check(c.speech.provider==='deepgram' && c.speech.model==='nova-3' &&
+        a.transcriber?.provider===c.speech.provider && a.transcriber?.model===c.speech.model,'transcriber-changed');
+    }
     let saved=a;
     if(configure){
       await vapi('assistant/'+c.assistant,'PATCH',{serverMessages:[],server:{url:route},
         backgroundSound:'off',maxDurationSeconds:300,stopSpeakingPlan:c.stop,startSpeakingPlan:c.start,hooks:c.hooks,
+        ...(c.speech?{transcriber:c.speech}:{}),
         endCallPhrases:[c.assistantEnd]});
       saved=await vapi('assistant/'+c.assistant);
       assistant(saved);
     }
+    if(c.speech)check(matchesPlan(saved.transcriber,c.speech),'recognition-mismatch');
     check(matchesPlan(saved.stopSpeakingPlan,c.stop),'stop-plan-mismatch');
     check(matchesPlan(saved.startSpeakingPlan,c.start),'endpointing-mismatch');
     check(matchesPlan(saved.hooks,c.hooks),'recovery-hooks-mismatch');
@@ -159,7 +166,7 @@ function operator(c,host,{sid,twilio,vapi}) {
         ready=true;
         return {ready,verified:['sms-capability','opt-out','voice','destination','gpt-4o','tools','private-events','interruption-recovery']};
       case 'dial': {
-        check(ready && !attempted,'blocked');
+        check(ready && !attempted && c.setupOnly!==true,'blocked');
         await Promise.all([verifySms(),verifyVoice(false)]);
         await appCheck(p);
         attempted=true;

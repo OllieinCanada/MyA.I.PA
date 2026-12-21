@@ -30,17 +30,18 @@ test('no unsigned, replayed or restarted action can initiate calls',async t=>{
   assert.deepEqual(ops,['preflight']);
   assert(!pins.publicKey.includes('PRIVATE'));
 });
-function mock(early=false){
+function mock(early=false,setupOnly=false){
   const sid='AC'+'0'.repeat(32);
   const c={assistant:id(),prior:id(),phone:id(),toolIds:[id(),id()],to:'+12025550101',from:'+12025550102',
     name:'private',prompt:hash('prompt'),first:'hello',tools:[hash('a'),hash('b')],check:'check',stage:'stage',
-    stop:{acknowledgementPhrases:['i see'],interruptionPhrases:['yes','stop']},
+    setupOnly,speech:{provider:'deepgram',model:'nova-3',keyterm:['fitting']},
+    stop:{acknowledgementPhrases:['okay'],interruptionPhrases:['no','stop']},
     start:{waitSeconds:0.25,customEndpointingRules:[{type:'assistant',regex:'send both',timeoutSeconds:0.55}]},
     hooks:['assistant.speech.interrupted','customer.speech.timeout'].map((on,i)=>({on,
       ...(i?{options:{timeoutSeconds:5,triggerMaxCount:1}}:{}),
       do:[{type:'message.add',message:{role:'system',content:'Observe speech'},triggerResponseEnabled:!!i}]})),
     qaLabel:'TEST',permission:'May I send both texts?',assistantEnd:'Goodbye'};
-  const a={id:c.assistant,name:c.name,firstMessage:c.first,model:{provider:'openai',model:'gpt-4o',
+  const a={id:c.assistant,name:c.name,firstMessage:c.first,transcriber:{provider:'deepgram',model:'nova-3'},model:{provider:'openai',model:'gpt-4o',
     messages:[{content:'prompt'}],toolIds:c.toolIds}};
   const line={id:c.phone,number:c.from,status:'active',provider:'twilio'};
   let stops=false,called=0,sent=0,call;
@@ -154,6 +155,21 @@ for(const [key,change] of Object.entries({
   const m=mock();
   await m.post('preflight');
   change(m.a);
+  await assert.rejects(m.post('dial'));
+  assert.deepEqual(m.counts(),[0,0]);
+});
+
+test('a settings-only operation cannot call or send',async()=>{
+  const m=mock(false,true);
+  await m.post('preflight');
+  await assert.rejects(m.post('dial'));
+  await assert.rejects(m.post('send'));
+  assert.deepEqual(m.counts(),[0,0]);
+});
+test('unverified speech changes stop dialing',async()=>{
+  const m=mock();
+  await m.post('preflight');
+  delete m.a.transcriber.keyterm;
   await assert.rejects(m.post('dial'));
   assert.deepEqual(m.counts(),[0,0]);
 });
