@@ -272,6 +272,10 @@ test('new direct assistants preserve tenant policies across saved calls, capped 
       const text=pilot.messages[0].content;
       assert.ok(text.indexOf(CALLBACK_TIME)>text.indexOf('When would you ideally like the work to begin?'));
       assert.ok(text.indexOf(SUNDAY_PERMISSION)>text.indexOf(CALLBACK_TIME));
+      assert.match(text,/Move on immediately/);
+      assert.match(text,/update only that field/);
+      assert.match(text,/Never reuse pricing, callback or recap assent/);
+      assert.doesNotMatch(text,/Use the exact safety and callback questions/);
       assert.match(text,/137\.25 dollars/);
       assert.match(text,/downed, arcing, or sparking wire/);
       assert.match(text,/objects to recording/);

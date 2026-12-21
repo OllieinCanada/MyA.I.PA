@@ -107,8 +107,9 @@ async function executeAutomaticCallNotificationsInternal({ prisma, authenticated
       && /should i save this request for review\?/i.test(row.content)
       ? { ...row, content: row.content + ' [Draft review does not authorize sending.]' } : row);
     let normalized=normalize(),proof=assessConfirmationHistory(normalized),assertSpokenHistory=()=>{};
+    let callbackTime, clarification;
     if (callerIdMode) {
-      ({normalized, proof} = sunday.sundayDecision(conversation, message, {monday:mondayMode}));
+      ({normalized, proof, callbackTime, clarification} = sunday.sundayDecision(conversation, message, {monday:mondayMode}));
       if (proof.allowed) assertSpokenHistory=signupHistory.guardSunday(message);
     }
     if(!proof.allowed&&!mondayMode&&(explicitTexts||signupHistory.canWait?.({authenticated,message}))){
@@ -123,9 +124,14 @@ async function executeAutomaticCallNotificationsInternal({ prisma, authenticated
       }
     }
     observeConfirmation(normalized,proof,explicitTexts,pilotContext?.businessId === TESTONE_TARGET.businessId);
-    if (mondayMode && !proof.allowed && proof.reason === 'FRESH_SEND_CONFIRMATION_REQUIRED') {
-      return { ok:false, complete:false, actionAttempted:false, needsClarification:true, errorCode:proof.reason,
-        receptionistGuidance:`Nothing submitted. Respect any refusal. Only if safety, callback and intake are confirmed and the caller did not refuse, ask once in a separate turn: "${sunday.PERMISSION}" Wait for a fresh yes. If still blocked, stop and offer direct contact.` };
+    if (mondayMode && !proof.allowed) {
+      const refused = proof.reason === 'REFUSAL_CORRECTION_OR_UNCERTAINTY';
+      const followUp = clarification === 'safety' ? sunday.SAFETY :
+        clarification === 'number' ? 'Is this the best callback number?' : sunday.PERMISSION;
+      return { ok:false, complete:false, actionAttempted:false, needsClarification:!refused, errorCode:proof.reason,
+        receptionistGuidance: refused
+          ? 'Nothing submitted. Respect refusal or withdrawal. Stop submission and follow safety instructions for any hazard.'
+          : `Nothing submitted. If already clarified once, stop. Otherwise ask only: "${followUp}" Wait for the caller. Resolve missing details before asking for both texts. Require fresh permission before submitting. Never retry after refusal.` };
     }
     if (!proof.allowed) return { ok: false, complete: false, actionAttempted: false, needsClarification: true, errorCode: proof.reason };
     assertSpokenHistory();
@@ -139,7 +145,7 @@ async function executeAutomaticCallNotificationsInternal({ prisma, authenticated
     validateArguments(args);
     if (callerIdMode) {
       const work = args.requestType !== 'message';
-      if (mondayMode && work && !callbackTimeConfirmed(conversation, message.artifact.messages, args.bestCallbackTime)) {
+      if (mondayMode && work && !callbackTimeConfirmed(callbackTime, args.bestCallbackTime)) {
         return { ok:false, complete:false, actionAttempted:false, needsClarification:true,
           errorCode:'notification_intake_required', missingFields:['bestCallbackTime'],
           receptionistGuidance:`Nothing submitted. Use the caller's actual callback preference. If missing, ask once: "${CALLBACK_TIME}" Confirm the correction and ask for fresh permission for both texts before submitting. Never retry after refusal.` };

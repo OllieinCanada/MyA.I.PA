@@ -5,6 +5,7 @@
 const { individualPricingPolicy, CHOICE_KEYS } = require('../src/features/signup/pricingPolicy');
 const { detectHazard, deniedHazards } = require('./voiceHazards');
 const { assessConfirmationHistory } = require('./callConfirmation');
+const { mondayQuestion, mondayAffirmative, callbackAnswer } = require('./automaticCallbackConfirmation');
 const { sameSpokenQuestion } = require('./spokenQuestionMatch');
 
 const ROUTE = Object.freeze({
@@ -152,6 +153,7 @@ function strictlyAfter(question, reply) {
 }
 
 const optedOut = /\b(?:no (?:more )?(?:texts?|messages?|sms)|(?:don't|do not|never) (?:want|need|allow|consent to) (?:any |a |the )?(?:texts?|messages?|sms)|(?:stop|don't|do not|never|please don't) (?:send|text|message|notify)|opt out|cancel (?:it|that|the request))\b/i;
+const withdraws = /\b(?:do not|don't|never|stop) (?:want (?:you to |to receive )?)?(?:call|contact|text|send|message|notify)\b/i;
 const declinesOffer = /\b(?:no|nope|nah|stop|cancel|don['’]t|do not|rather not|not (?:now|today|me|to|on|this|interested|by|the team)|only|just (?:me|the team)|neither|decline|refuse)\b/i;
 const ambiguousFan = /\b(?:steel and|sealing) fan\b/i;
 const canonical = 'Should I send this request to the team now?';
@@ -182,19 +184,16 @@ function splitQuestion(raw,i) {
 }
 
 function sundayDecision(rows, message, {corroborated=false, monday=false}={}) {
-  // Keep historical Sunday wording and split-turn recovery scoped to Sunday.
-  // Monday may retain the original safety and callback questions from #411.
-  const asksSafety = text => endsWithQuestion(text, SAFETY) ||
-    (monday && endsWithQuestion(text, 'Before we proceed, is there an electrical safety concern right now?'));
-  const asksNumber = text => endsWithQuestion(text, 'Is this the best callback number?') ||
-    (monday && endsWithQuestion(text, "Is the number you're calling from the best callback number?"));
+  const assent = text => monday ? mondayAffirmative(text, 'texts') : isSundayAssent(text);
+  let pending, callbackTime, clarification;
+  const stop = 'REFUSAL_CORRECTION_OR_UNCERTAINTY';
   const raw = message.artifact.messages;
   const caller = message.call.customer?.number;
   const blocked = (reason='FRESH_SEND_CONFIRMATION_REQUIRED') => ({
-    normalized:rows, proof:{allowed:false,needsClarification:true,reason}
+    normalized:rows, proof:{allowed:false,needsClarification:true,reason}, clarification
   });
-  if (message.call.type !== 'inboundPhoneCall' || !usableCallerId(caller) || raw.length !== rows.length) return blocked();
-  let interruptedOffers = 0;
+  if (message.call.type !== 'inboundPhoneCall' || !usableCallerId(caller) || raw.length !== rows.length) return blocked(monday ? stop : undefined);
+  let unclearOffers = 0;
   let safetyClearedAt = 0, callbackConfirmedAt = 0, previous, previousIndex, verifiedPair = false;
   const normalized = rows.map(r => r.role === 'assistant' ? {...r,content:'[other speech]'} : r);
   for (const [i,row] of rows.entries()) {
@@ -202,10 +201,14 @@ function sundayDecision(rows, message, {corroborated=false, monday=false}={}) {
     const text = row.content.trim().replaceAll('’',"'");
     if (row.role === 'assistant') {
       verifiedPair = false;
-      if (asksSafety(text)) safetyClearedAt = 0;
-      if (asksNumber(text)) callbackConfirmedAt = 0;
+      pending = monday ? mondayQuestion(text)
+        : endsWithQuestion(text, SAFETY) ? 'safety'
+        : endsWithQuestion(text, 'Is this the best callback number?') ? 'number' : null;
+      if (pending === 'safety') safetyClearedAt = 0;
+      if (pending === 'number') callbackConfirmedAt = 0;
+      if (pending === 'callback') callbackTime = null;
       // Do not let legacy, draft or generic submit questions authorize this route.
-      const approvedQuestion = monday ? sameSpokenQuestion(text, PERMISSION) :
+      const approvedQuestion = monday ? pending === 'texts' :
         endsWithQuestion(text, PERMISSION) || endsWithQuestion(text, previousPermission) ||
           (corroborated && splitQuestion(raw,i) && Math.max(safetyClearedAt,callbackConfirmedAt)<=raw[i-2].time);
       if (approvedQuestion) normalized[i] = {...row,content:canonical};
@@ -218,30 +221,52 @@ function sundayDecision(rows, message, {corroborated=false, monday=false}={}) {
           (textRequest && declinesOffer.test(text))) {
         return blocked('REFUSAL_CORRECTION_OR_UNCERTAINTY');
       }
-      if (asksSafety(question)) {
-        if (/^(?:yes|yeah|yep|yup|there is a concern)\b/i.test(text) && !/\bno\b/i.test(text)) return blocked();
+      const consumed = raw[i].metadata?.llmConsumedTranscript;
+      if (monday) {
+        // Later corrections replace only their own field. An incomplete
+        // correction invalidates the old answer rather than reviving it.
+        const answer = callbackAnswer(text, pending === 'callback');
+        if (answer !== undefined) {
+          callbackTime = strictlyAfter(raw[previousIndex],raw[i]) ? answer : null;
+          if (callbackTime) callbackTime.endTime = raw[i].endTime;
+        }
+        if (withdraws.test(text) || (typeof consumed === 'string' &&
+            (withdraws.test(consumed) || optedOut.test(consumed) || detectHazard(consumed)))) {
+          return blocked('REFUSAL_CORRECTION_OR_UNCERTAINTY');
+        }
+      }
+      if (pending === 'safety') {
+        if (monday && consumed != null && (typeof consumed !== 'string' || !clearSafetyAnswer(consumed))) return blocked(stop);
+        if (/^(?:yes|yeah|yep|yup|there is a concern)\b/i.test(text) && !/\bno\b/i.test(text)) return blocked(monday ? stop : undefined);
         safetyClearedAt = strictlyAfter(raw[previousIndex],raw[i]) && clearSafetyAnswer(text) ? raw[i].endTime : 0;
       }
-      if (asksNumber(question)) {
-        if (/^(?:no|nope|nah|not|wrong)\b/i.test(text)) return blocked();
-        callbackConfirmedAt = strictlyAfter(raw[previousIndex],raw[i]) &&
-          /^(?:yes|yeah|yep|yup|absolutely|correct|that(?:'s| is) right|it is|sure)(?:[,.! ]+(?:it is|that's right|please))?[.!]*$/i.test(text) ? raw[i].endTime : 0;
+      if (pending === 'number') {
+        if (/^(?:no|nope|nah|not|wrong)\b/i.test(text)) return blocked(monday ? stop : undefined);
+        const confirmed = monday ? mondayAffirmative(text,'number') &&
+          (consumed == null || mondayAffirmative(consumed,'number')) : /^(?:yes|yeah|yep|yup|absolutely|correct|that(?:'s| is) right|it is|sure)(?:[,.! ]+(?:it is|that's right|please))?[.!]*$/i.test(text);
+        callbackConfirmedAt = strictlyAfter(raw[previousIndex],raw[i]) && confirmed ? raw[i].endTime : 0;
       }
+      pending = null;
       // A transcript revision cannot turn conflicting speech into approval.
       // Metadata alone can never establish consent.
-      const consumed = raw[i].metadata?.llmConsumedTranscript;
       if (textRequest && typeof consumed === 'string' &&
           (declinesOffer.test(consumed) || optedOut.test(consumed) || detectHazard(consumed))) {
         return blocked('REFUSAL_CORRECTION_OR_UNCERTAINTY');
       }
-      if (/\bmay i text\b/i.test(question) && !strictlyAfter(raw[previousIndex],raw[i])) {
-        if (++interruptedOffers >= 2) return blocked();
-      }
-      verifiedPair = afterPermission && safetyClearedAt && callbackConfirmedAt && i === previousIndex + 1 &&
-          strictlyAfter(raw[previousIndex],raw[i]) && Math.max(safetyClearedAt,callbackConfirmedAt) <= raw[previousIndex].time &&
+      const completed = strictlyAfter(raw[previousIndex],raw[i]);
+      const approved = afterPermission && assent(text) && (consumed == null || assent(consumed));
+      // A second unclear reply ends the offer, even if the model asks again.
+      const unclear = monday ? textRequest && (!completed || !approved)
+        : /\bmay i text\b/i.test(question) && !completed;
+      if (unclear && ++unclearOffers >= 2) return blocked(monday ? stop : undefined);
+      verifiedPair = approved && safetyClearedAt && callbackConfirmedAt && i === previousIndex + 1 &&
+          completed && Math.max(safetyClearedAt,callbackConfirmedAt) <= raw[previousIndex].time &&
           raw[i].endTime <= message.timestamp &&
-          message.timestamp - raw[i].endTime <= 60000 &&
-          isSundayAssent(text) && (consumed == null || isSundayAssent(consumed));
+          message.timestamp - raw[i].endTime <= 60000;
+      if (monday) {
+        clarification = !safetyClearedAt ? 'safety' : !callbackConfirmedAt ? 'number' : 'texts';
+        if (callbackTime && afterPermission && callbackTime.endTime > raw[previousIndex].time) callbackTime = null;
+      }
       if (verifiedPair) {
         normalized[i] = {...row,content:'Yes.'};
       }
@@ -252,7 +277,7 @@ function sundayDecision(rows, message, {corroborated=false, monday=false}={}) {
   // The shared matcher is narrower than ordinary dialogue. Only project a
   // verified pair into it and retain the original history for audit.
   if (!verifiedPair) return blocked();
-  return {normalized, proof:assessConfirmationHistory(normalized)};
+  return {normalized, proof:assessConfirmationHistory(normalized), callbackTime};
 }
 
 module.exports = { usableCallerId, ROUTE, MARKER, SAFETY, PERMISSION, NO_RATE, matchesLine, enabledSnapshot,

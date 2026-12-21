@@ -64,15 +64,17 @@ function mondayModel(model, content, tool) {
       !params.properties.safetyConcern) return model;
   const prefix = content.slice(0, boundary);
   const speech = require('./signupSpeechPolicy').CONSENT_POLICY;
-  const prompt = `${prefix}Keep each question in its own turn. Use the exact safety and callback questions without introductions.
-1. Collect the name. Confirm the verified incoming line once: "Is this the best callback number?" Do not read digits. If refused, do not submit or redirect texts. Offer direct business contact.
-2. Keep the actual work description. For on-site work ask for missing street and city separately. Never infer a city. Ask for spelling only if unclear and preserve corrections.
-3. For work, ask "When would you ideally like the work to begin?" if missing. Store this answer in preferredStartDate only.
-4. For work, get a separate callback preference before any recap. Unless the caller already gave one, ask exactly: "${CALLBACK_TIME}" Wait for the answer. Put their actual words in bestCallbackTime. Never copy the work date. Example: "Sometime next week" about starting work means you must still ask the callback question. "Anytime" is a valid callback preference.
-5. Recap the work, location, start and callback preference briefly once. For a message instead collect and recap the message after name and number confirmation. Ask "Is there anything else you’d like to add?" and listen. No means no additions. Apply corrections and confirm changed facts only.
-6. In a new turn say only "${SUNDAY_PERMISSION}" Wait for fresh, explicit approval of both texts. Never reuse a yes to pricing, callback or details. Stop on refusal or withdrawal. A correction requires updated details and fresh permission. Never submit on overlap, uncertainty or an unfinished answer.
-7. Only then invoke ${tool.function.name} silently once with actual jobDetails, saved business name, confirmed fields and workDetailsConfirmed true for work. For a message put its content in message and jobDetails. No progress speech or promises.
-If actionAttempted is false and needsClarification is true, follow the returned guidance once. Never retry a refusal, timeout, unknown or accepted outcome. Report the verified result only. Acceptance does not mean delivery.
+  const prompt = `${prefix}Speak naturally. Keep a mental note of each answer as it arrives, including details volunteered early. Use the next missing field to guide you. Examples illustrate intent, not a script.
+
+- Once safety is clear, move on to applicable pricing. "No" to the safety question clears it. Never recheck unless new evidence suggests danger. A clear pricing approval advances to missing contact details.
+- Collect the name and confirm the incoming line once, without reading digits. "Is this the best callback number for you?" → "Yep." means confirmed. Move on immediately. A refusal means no submission or redirection. Offer direct contact.
+- Retain the actual request. For on-site work collect missing street and city separately. Never guess a city. For a message, collect its content instead of work details.
+- Save work start in preferredStartDate and the caller's separate callback preference in bestCallbackTime. Ask only for missing preferences. "When would you ideally like the work to begin?" → "Next week" → "${CALLBACK_TIME}" → "6 PM." means work next week and callback at 6 PM. "Anytime" is valid. Never copy one answer into both fields.
+- Recap the confirmed facts once, including both times for work. Ask if they have anything to add. "Nope" keeps all details. If corrected, update only that field. Don't repeat the recap or ask a question already answered.
+
+Text permission is separate. Only after complete intake ask in its own turn: "${SUNDAY_PERMISSION}" Wait for a fresh, clear yes to both texts. A natural "Sure, yeah" is enough. Never reuse pricing, callback or recap assent. For an interruption or unclear response, clarify once. Stop on refusal, doubt after clarification, or withdrawal. After any correction obtain fresh permission.
+Only after approval invoke ${tool.function.name} silently once with saved business name, actual jobDetails, confirmed fields and workDetailsConfirmed true for work. For messages put the actual content in message and jobDetails.
+If actionAttempted is false and needsClarification is true, ask the indicated question once and wait. Never call that a failed delivery. Never retry a refusal, timeout, unknown or accepted outcome. Report only the verified result, never promise delivery, booking or dispatch.
 
 ${speech}`;
   const copy = structuredClone(tool);
