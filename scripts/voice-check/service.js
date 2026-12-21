@@ -98,6 +98,15 @@ function operator(c,host,{sid,twilio,vapi},directoryBytes) {
       !line.assistantId && !line.squadId && !line.workflowId,'line-changed');
     assistant(a);
     for(const [i,t] of tools.entries()){
+      if(i===1 && c.fastClose===true){
+        check(book && t.id===c.toolIds[i] && t.type==='function' && t.function?.name===c.stage &&
+          !t.async && t.server?.url===host+'/intake' && !t.serverUrl &&
+          t.function.parameters?.properties?.workDetailsConfirmed?.type==='boolean' &&
+          matchesPlan(t.messages,[{type:'request-start',content:'',blocking:false},
+            {type:'request-complete',role:'assistant',content:'Thank you for calling. Goodbye.',endCallAfterSpokenEnabled:true}]) &&
+          t.messages.every(m=>!m.conditions?.length&&!m.contents?.length),'closing-tool-changed');
+        continue;
+      }
       if(i===0 && book){
         check(t.id===c.toolIds[i] && t.type==='function' && t.function?.name===c.check &&
           t.async!==true && t.server?.url===host+'/intake' && !t.serverUrl &&
@@ -147,7 +156,7 @@ function operator(c,host,{sid,twilio,vapi},directoryBytes) {
       customer:{number:c.to},artifact:{messages}};
   }
   function bindProof(call){
-    check(call.status==='ended' && ['assistant-ended-call','customer-ended-call','assistant-said-end-call-phrase'].includes(call.endedReason) &&
+    check(call.status==='ended' && (['assistant-ended-call','customer-ended-call','assistant-said-end-call-phrase'].includes(call.endedReason) || (c.fastClose===true && call.endedReason==='assistant-ended-call-after-message-spoken')) &&
       Date.parse(call.startedAt)>=issuedAt-5000 && Date.now()-Date.parse(call.endedAt)<60000,'ineligible-call');
     const rows=call.artifact.messages;
     const stages=rows.filter(m=>m.toolCalls?.some(t=>t.function.name===c.stage));

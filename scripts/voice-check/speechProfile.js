@@ -17,6 +17,9 @@ function vocabulary(payload,book){
   const area=split(a.serviceArea);
   const local=book?.cities?.some(c=>area.some(p=>p.trim().toLowerCase()===c.toLowerCase()));
   const candidates=[b.name,a.businessType,...area,...(terms[tag]||[]),...(local?book.cities:[]),...split(b.services)];
+  // Only public street names, never caller addresses or house numbers.
+  if(local && book.cities.some(t=>Object.keys(book.index?.[t]||{}).some(r=>/^Mud Street(?: East| West)?$/i.test(r))))
+    candidates.push('Mud Street');
   const out=[],seen=new Set();
   for(const x of candidates){
     if(typeof x!=='string')continue;

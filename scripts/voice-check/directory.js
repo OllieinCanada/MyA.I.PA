@@ -23,9 +23,15 @@ function checkEvent(event,c,id,book){
   const tools=m.toolCallList||m.toolCalls;
   if(!Array.isArray(tools)||tools.length!==1)throw Error('unexpected count');
   const tool=tools[0],fn=tool?.function;
-  if(!/^[\w-]{1,150}$/.test(tool?.id||'')||fn?.name!==c.check)throw Error('wrong tool');
+  const final=c.fastClose===true && !!c.stage && fn?.name===c.stage;
+  if(!/^[\w-]{1,150}$/.test(tool?.id||'')||(!final&&fn?.name!==c.check))throw Error('wrong tool');
   const args=typeof fn.arguments==='string'?JSON.parse(fn.arguments):fn.arguments;
   if(!args||typeof args!=='object'||Array.isArray(args))throw Error('wrong arguments');
-  return {results:[{toolCallId:tool.id,result:JSON.stringify(inspectIntake(args,book))}]};
+  const check=inspectIntake(args,book);
+  // No provider actions here. The signed post-call operator independently
+  // verifies review, safety, consent, corrections, expiry and suppression.
+  const result=final?{ready:check.ready===true && (args.requestType==='message'||args.workDetailsConfirmed===true)
+    && !('rawPhoneNumber' in args || 'callbackNumber' in args),actionAttempted:false}:check;
+  return {results:[{toolCallId:tool.id,result:JSON.stringify(result)}]};
 }
 module.exports={loadDirectory,checkEvent};

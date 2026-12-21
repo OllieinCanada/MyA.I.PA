@@ -67,3 +67,31 @@ test('unlisted, ambiguous and out-of-index addresses are suggestions for review 
   }
   assert.equal(inspectIntake(params,book).addressReview,undefined);
 });
+
+test('local spelling preserves explicit direction, unit and address uncertainty',()=>{
+  const {streetSpelling}=require('./location');
+  const b={cities:['Grimsby','Welland'],index:{Grimsby:{'Mud Street East':'15','Mud Street West':'23'},Welland:{'Mudd Street':'21'}}};
+  for(const s of ['270 Mudd St','270 Mudge Street','270 Mud Street']){
+    const checked=inspectIntake({...params,streetAddress:s},b);
+    assert.equal(checked.addressReview.streetAddress,'270 Mud Street');assert.equal(checked.ready,true);
+  }
+  assert.equal(streetSpelling('Grimsby','2 70 Mudd Street',b),'2 70 Mud Street');
+  assert.equal(streetSpelling('Grimsby','1-22 Mudd Street West',b),'1-22 Mud Street West');
+  assert.equal(streetSpelling('Welland','21 Mudd Street',b),'21 Mudd Street');
+  for(const s of ['270 M U D D Street','270 Mudd Road','270 Muddle Street','270 Muddy Street'])
+    assert.equal(streetSpelling('Grimsby',s,b),s);
+  assert.ok(vocabulary(profile,b).includes('Mud Street'));
+  assert.ok(!vocabulary({business:{name:'Other'},aiAssistant:{serviceArea:'Montreal'}},b).includes('Mud Street'));
+  b.index.Grimsby['Mudge Street East']='123';
+  assert.equal(streetSpelling('Grimsby','270 Mudge Street',b),'270 Mudge Street');
+});
+test('the final check on a bound call is read-only and requires work confirmation and safety',()=>{
+  const f={name:'stage',arguments:{...params,workDetailsConfirmed:true}};
+  const evt={message:{type:'tool-calls',call:{id:'c',assistantId:c.assistant,phoneNumberId:c.phone,type:'outboundPhoneCall'},toolCallList:[{id:'t',function:f}]}};
+  const run=()=>JSON.parse(checkEvent(evt,{...c,fastClose:true,stage:'stage'},'c',book).results[0].result);
+  assert.deepEqual(run(),{ready:true,actionAttempted:false});
+  for(const patch of [{workDetailsConfirmed:false},{safetyConcern:'reported_hazard'},{city:''},{callbackNumber:'555'}]){
+    f.arguments={...params,workDetailsConfirmed:true,...patch};assert.equal(run().ready,false);
+  }
+  assert.throws(()=>checkEvent(evt,c,'c',book));
+});

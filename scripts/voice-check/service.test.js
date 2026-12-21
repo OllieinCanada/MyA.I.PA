@@ -30,11 +30,11 @@ test('no unsigned, replayed or restarted action can initiate calls',async t=>{
   assert.deepEqual(ops,['preflight']);
   assert(!pins.publicKey.includes('PRIVATE'));
 });
-function mock(early=false,setupOnly=false,useDirectory=false,permission='May I send both texts?',spoken=permission){
+function mock(early=false,setupOnly=false,useDirectory=false,permission='May I send both texts?',spoken=permission,fastClose=false){
   const sid='AC'+'0'.repeat(32);
   const c={assistant:id(),prior:id(),phone:id(),toolIds:[id(),id()],to:'+12025550101',from:'+12025550102',
     name:'private',prompt:hash('prompt'),first:'hello',tools:[hash('a'),hash('b')],check:'check',stage:'stage',
-    setupOnly,speech:{provider:'deepgram',model:'nova-3',keyterm:['fitting']},
+    setupOnly,fastClose,speech:{provider:'deepgram',model:'nova-3',keyterm:['fitting']},
     stop:{acknowledgementPhrases:['okay'],interruptionPhrases:['no','stop']},
     start:{waitSeconds:0.25,customEndpointingRules:[{type:'assistant',regex:'send both',timeoutSeconds:0.55}]},
     hooks:['assistant.speech.interrupted','customer.speech.timeout'].map((on,i)=>({on,
@@ -53,6 +53,9 @@ function mock(early=false,setupOnly=false,useDirectory=false,permission='May I s
   const a={id:c.assistant,name:c.name,firstMessage:c.first,transcriber:{provider:'deepgram',model:'nova-3'},model:{provider:'openai',model:'gpt-4o',
     messages:[{content:'prompt'}],toolIds:c.toolIds}};
   const line={id:c.phone,number:c.from,status:'active',provider:'twilio'};
+  const stageTool={type:'function',id:c.toolIds[1],server:{url:'https://example.onrender.com/intake'},
+    function:{name:c.stage,parameters:{properties:{workDetailsConfirmed:{type:'boolean'}}}},
+    messages:[{type:'request-start',content:'',blocking:false},{type:'request-complete',role:'assistant',content:'Thank you for calling. Goodbye.',endCallAfterSpokenEnabled:true}]};
   let stops=false,called=0,sent=0,call;
   const vapi=async(path,method='GET',body)=>{
     if(method==='PATCH'){assert.equal(path,'assistant/'+c.assistant);Object.assign(a,structuredClone(body));return a;}
@@ -61,6 +64,7 @@ function mock(early=false,setupOnly=false,useDirectory=false,permission='May I s
     if(path==='assistant/'+c.assistant)return a;
     if(path.startsWith('tool/')){
       const i=c.toolIds.indexOf(path.slice(5));
+      if(fastClose&&i===1)return stageTool;
       if(useDirectory&&i===0)return {type:'function',id:c.toolIds[0],server:{url:'https://example.onrender.com/intake'},
         function:{name:c.check,parameters:{properties:{nameUncertain:{type:'boolean'}}}}};
       return {type:'code',id:c.toolIds[i],function:{name:i?'stage':'check'},code:i?'b':'a'};
@@ -91,7 +95,7 @@ function mock(early=false,setupOnly=false,useDirectory=false,permission='May I s
   };
   const run=operator(c,'https://example.onrender.com',{sid,vapi,twilio},compressed);
   const post=(action,args={})=>run({action,appEnabled:true,checkedAt:Date.now(),...args});
-  return {post,intake:run.intake,counts:()=>[called,sent],stop:()=>stops=true,line,a};
+  return {post,stageTool,intake:run.intake,counts:()=>[called,sent],stop:()=>stops=true,line,a};
 }
 test('one outbound call, exact transcript, one send per leg, separate receipts',async()=>{
   const m=mock();
@@ -218,5 +222,13 @@ test('only a full two-copy offer survives a missing plural after the digit 2',as
     const send=()=>m.post('send',{leg:0,body:'TEST - team copy\nReply STOP to opt out.',expires:Date.now()+5000,proof:hash(JSON.stringify(call))});
     if(['2 text','2 texts','two texts'].includes(words))assert.equal((await send()).accepted,true);
     else {await assert.rejects(send);assert.deepEqual(m.counts(),[1,0]);}
+  }
+});
+test('direct closing needs one private synchronous tool with an exact message and hangup enabled',async()=>{
+  for(const change of [t=>t.async=true,t=>t.messages.pop(),t=>t.messages[1].role='system',
+    t=>t.messages[1].endCallAfterSpokenEnabled=false,t=>t.messages[1].content='Sent!',t=>t.server.url+='2']){
+    const m=mock(false,false,true,undefined,undefined,true);
+    await m.post('preflight');change(m.stageTool);await assert.rejects(m.post('dial'));
+    assert.deepEqual(m.counts(),[0,0]);
   }
 });

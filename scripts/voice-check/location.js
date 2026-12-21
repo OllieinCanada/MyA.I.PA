@@ -40,6 +40,17 @@ function parseStreet(raw){
   if(!m||(m[1]&&m[4])||/^\d+\s/.test(m[3]))return;
   return {number:m[2].toUpperCase(),road:streetKey(m[3]),unit:m[1]||m[4]||''};
 }
+// Only resolve observed sound-alikes in a municipality with that road.
+// Never infer the house number, direction, unit or municipality. Preserve
+// explicit letter sequences and any street that exists as spoken.
+function streetSpelling(city,raw,book){
+  const town=book.cities.find(t=>key(t)===key(city));
+  if(!town||!Object.hasOwn(book.index,town))return raw;
+  const roads=Object.keys(book.index[town]).map(r=>streetKey(r).replace(/ (?:north|east|south|west)$/,''));
+  const m=raw.match(/^((?:\d+[a-z]?-)?\d+(?: \d+)?[a-z]?\s+)(mudd|mudge)\s+(?:street|st\.?)(?=\s|,|$)/i);
+  if(!m||!roads.includes('mud street')||roads.includes(key(m[2])+' street'))return raw;
+  return m[1]+'Mud Street'+raw.slice(m[0].length);
+}
 function locate(city,streetAddress,book){
   const options=cityChoices(city,book.cities);
   if(options.length!==1 || key(city)!==key(options[0]))return {field:'city',suggestion:options.length===1?options[0]:null};
@@ -67,7 +78,7 @@ function inspectIntake(input,book){
   if(/\b(?:steel and|sealing) fan\b/i.test(a.jobDetails||''))return hold('jobDetails','Which fixture do you mean?');
   const verified={name:clean(a.name)};
   if(a.requestType!=='message'){
-    const streetAddress=clean(a.streetAddress),city=clean(a.city);
+    const city=clean(a.city),streetAddress=streetSpelling(city,clean(a.streetAddress),book);
     // Missing or explicitly uncertain fields are not an address. A directory
     // miss, by contrast, tells us nothing about the caller's intent.
     const incomplete=v=>!/\p{L}/u.test(v)||/^(?:unknown|not (?:known|provided|sure)|n a|none|yes|no|tbd|unsure|i don t know)$/.test(key(v))||v.includes('?');
@@ -77,11 +88,11 @@ function inspectIntake(input,book){
     if(place.field){
       return {ready:true,actionAttempted:false,verified,
         addressReview:{status:'needs_review',streetAddress,city},
-        receptionistGuidance:'Keep the address exactly as supplied. Flag it for review. Include street and city in the single recap, ask "Is that correct?" and wait for confirmation. Never guess a direction or promise coverage. Then ask separately for permission for both texts.'};
+        receptionistGuidance:'Use addressReview.streetAddress as written for recap and staging. Flag it for review. Include street and city in the single recap, ask "Is that correct?" and wait for confirmation. Never guess a direction or promise coverage. Then ask separately for permission for both texts.'};
     }
     Object.assign(verified,{city:place.city,streetAddress:place.streetAddress});
   }
   return {ready:true,actionAttempted:false,verified,
     receptionistGuidance:'Use verified spelling in the recap and staging. Unit is caller supplied. A match never promises coverage. Recap once, then ask for changes.'};
 }
-module.exports={cityChoices,locate,inspectIntake,key,streetKey};
+module.exports={streetSpelling,cityChoices,locate,inspectIntake,key,streetKey};
