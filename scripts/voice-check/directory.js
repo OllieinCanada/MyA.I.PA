@@ -1,7 +1,7 @@
 'use strict';
 const {gunzipSync}=require('node:zlib');
 const {createHash}=require('node:crypto');
-const {inspectIntake,streetAnswer}=require('./location');
+const {inspectIntake,streetAnswer,stagedIntake}=require('./location');
 const {vocabulary}=require('./speechProfile');
 const digest=x=>createHash('sha256').update(x).digest('hex');
 function loadDirectory(c,compressed) {
@@ -27,11 +27,10 @@ function checkEvent(event,c,id,book){
   if(!/^[\w-]{1,150}$/.test(tool?.id||'')||(!final&&fn?.name!==c.check))throw Error('wrong tool');
   const args=typeof fn.arguments==='string'?JSON.parse(fn.arguments):fn.arguments;
   if(!args||typeof args!=='object'||Array.isArray(args))throw Error('wrong arguments');
-  const check=inspectIntake(final?args:streetAnswer(args,m.artifact?.messages),book);
+  const check=final?stagedIntake(args,book):inspectIntake(streetAnswer(args,m.artifact?.messages),book);
   // No provider actions here. The signed post-call operator independently
   // verifies review, safety, consent, corrections, expiry and suppression.
-  const result=final?{ready:check.ready===true && (args.requestType==='message'||args.workDetailsConfirmed===true)
-    && !('rawPhoneNumber' in args || 'callbackNumber' in args),actionAttempted:false}:check;
+  const result=final?{ready:check.ready,actionAttempted:false}:check;
   return {results:[{toolCallId:tool.id,result:JSON.stringify(result)}]};
 }
 module.exports={loadDirectory,checkEvent};

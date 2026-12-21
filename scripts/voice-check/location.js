@@ -97,6 +97,12 @@ function inspectIntake(input,book){
   if(a.nameUncertain===true || !clean(a.name)||/^(?:unknown|not provided|yes|no|okay|ok|caller)$/i.test(clean(a.name))||
       /[?\d]/.test(a.name))return hold('name','Could you spell your name for me?');
   const missing=fields.find(f=>!clean(a[f])) || (typeof a.pricingDiscussed!=='boolean'?'pricingDiscussed':null);
+  if(a.requestType!=='message'){
+    for(const field of ['preferredStartDate','bestCallbackTime']){
+      if(/^(?:yes|no|yep|yeah|okay|ok|sure|correct|unknown|missing|n a|not (?:given|provided|asked|known)|tbd|unspecified)?$/.test(key(a[field])))
+        return {ready:false,actionAttempted:false,missingFields:[field],receptionistGuidance:'Ask only for the missing preference.'};
+    }
+  }
   if(missing)return {ready:false,actionAttempted:false,missingFields:[missing],receptionistGuidance:'Resolve just this field before checking again.'};
   if(/\b(?:steel and|sealing) fan\b/i.test(a.jobDetails||''))return hold('jobDetails','Which fixture do you mean?');
   const verified={name:clean(a.name)};
@@ -118,4 +124,12 @@ function inspectIntake(input,book){
   return {ready:true,actionAttempted:false,verified,
     receptionistGuidance:'Use verified spelling in the recap and staging. Unit is caller supplied. A match never promises coverage. Recap once, then ask for changes.'};
 }
-module.exports={streetAnswer,streetSpelling,cityChoices,locate,inspectIntake,key,streetKey};
+// Same structured decision during the call and in the signed operator.
+// No transcript reconstruction of dates or preferences. No SMS authority.
+function stagedIntake(args,book){
+  const checked=inspectIntake(args,book);
+  if(!checked.ready||'callbackNumber' in args||'rawPhoneNumber' in args||
+     (args.requestType!=='message'&&args.workDetailsConfirmed!==true))return {ready:false,actionAttempted:false};
+  return checked;
+}
+module.exports={stagedIntake,streetAnswer,streetSpelling,cityChoices,locate,inspectIntake,key,streetKey};

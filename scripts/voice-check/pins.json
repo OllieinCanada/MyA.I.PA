@@ -1,5 +1,5 @@
 {
-  "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA0uH/3k+hOnaDmxfLy2CFx5YUMeq57jpH53peJGZd9xM=\n-----END PUBLIC KEY-----\n",
-  "config": "0a4f6d3e4697096460c96fad4800da5621246a1517efdb1a369a695741cde0b8",
-  "until": 1797886073880
+  "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAk12AHh5oBGHSwPfC0zTpiKossDjTvtsFSOxJSTfySM8=\n-----END PUBLIC KEY-----\n",
+  "config": "fcd27cd7d2518ad67f1e8241dc00492487f72e918789003a32ebcaecf5261f50",
+  "until": 1797886790907
 }

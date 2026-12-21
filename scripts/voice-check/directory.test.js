@@ -107,3 +107,16 @@ test('the call-bound directory resolves only a demonstrable overlapping street p
   rows[1].endTime=610;rows[0].message='May I send these texts?';assert.equal(run().addressReview.streetAddress,args.streetAddress);
   rows[0].message='What street address?';rows[2].message='2 80 Other Street.';assert.equal(run().addressReview.streetAddress,args.streetAddress);
 });
+test('private tools agree on free-form callback timing, placeholders and the separate final confirmation',()=>{
+  const {stagedIntake}=require('./location');
+  const input={...params,bestCallbackTime:'After my shift',workDetailsConfirmed:true};
+  assert.equal(stagedIntake(input,book).ready,true);
+  assert.equal(stagedIntake({...input,workDetailsConfirmed:false},book).ready,false);
+  for(const f of ['bestCallbackTime','preferredStartDate']){
+    for(const v of ['not asked','unknown','yep','TBD','']){
+      const a={...input,[f]:v};
+      assert.equal(stagedIntake(a,book).ready,false);
+      assert.deepEqual(inspectIntake(a,book).missingFields,[f]);
+    }
+  }
+});
