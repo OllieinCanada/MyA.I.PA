@@ -152,7 +152,8 @@ function operator(c,host,{sid,twilio,vapi},directoryBytes) {
     const stages=rows.filter(m=>m.toolCalls?.some(t=>t.function.name===c.stage));
     check(stages.length===1,'no-single-stage');
     const idx=rows.indexOf(stages[0]),answer=rows[idx-1],question=rows[idx-2];
-    check(['assistant','bot'].includes(question?.role) && [normalize(c.permission),normalize(c.permission.replace('two texts','2 texts'))].includes(normalize(question.message||question.content))
+    check(['assistant','bot'].includes(question?.role) && ['two texts','2 texts','2 text'].some(words=>
+      normalize(c.permission.replace('two texts',words))===normalize(question.message||question.content))
       && answer?.role==='user' && answer.time>=question.endTime && answer.time<stages[0].time && answer.endTime<=stages[0].time+100,'incomplete-permission');
     // A provisional event cannot authorize sending before the full reply.
     if(answer.endTime>stages[0].time){

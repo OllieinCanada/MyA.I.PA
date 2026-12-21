@@ -30,7 +30,7 @@ test('no unsigned, replayed or restarted action can initiate calls',async t=>{
   assert.deepEqual(ops,['preflight']);
   assert(!pins.publicKey.includes('PRIVATE'));
 });
-function mock(early=false,setupOnly=false,useDirectory=false){
+function mock(early=false,setupOnly=false,useDirectory=false,permission='May I send both texts?',spoken=permission){
   const sid='AC'+'0'.repeat(32);
   const c={assistant:id(),prior:id(),phone:id(),toolIds:[id(),id()],to:'+12025550101',from:'+12025550102',
     name:'private',prompt:hash('prompt'),first:'hello',tools:[hash('a'),hash('b')],check:'check',stage:'stage',
@@ -40,7 +40,7 @@ function mock(early=false,setupOnly=false,useDirectory=false){
     hooks:['assistant.speech.interrupted','customer.speech.timeout'].map((on,i)=>({on,
       ...(i?{options:{timeoutSeconds:5,triggerMaxCount:1}}:{}),
       do:[{type:'message.add',message:{role:'system',content:'Observe speech'},triggerResponseEnabled:!!i}]})),
-    qaLabel:'TEST',permission:'May I send both texts?',assistantEnd:'Goodbye'};
+    qaLabel:'TEST',permission,assistantEnd:'Goodbye'};
   let compressed;
   if(useDirectory){
     const book={cities:['Testville'],active:1,index:{Testville:{'Test Street':'1'}}};
@@ -72,7 +72,7 @@ function mock(early=false,setupOnly=false,useDirectory=false){
       call={id:id(),assistantId:c.assistant,phoneNumberId:c.phone,type:'outboundPhoneCall',customer:body.customer,
         status:'ended',endedReason:'customer-ended-call',startedAt:new Date(time-2000).toISOString(),
         endedAt:new Date(time).toISOString(),artifact:{messages:[
-          {role:'bot',message:c.permission,endTime:time-1000},
+          {role:'bot',message:spoken,endTime:time-1000},
           {role:'user',message:'Yes',time:time-800,endTime:time-200},
           {role:'tool_calls',time:early?time-236:time,toolCalls:[{id:'staged',function:{name:'stage',arguments:'{}'}}]},
           {role:'tool_call_result',toolCallId:'staged',time:time+1,result:'ok'}]}};
@@ -205,4 +205,15 @@ test('one private call checks spelling without changing consent or sending',asyn
   assert.equal(result.verified.streetAddress,'1 Test Street');
   assert.equal(result.actionAttempted,false);
   assert.deepEqual(m.counts(),[1,0]);
+});
+test('only a full two-copy offer survives a missing plural after the digit 2',async()=>{
+  const permission='May I send the team summary and your confirmation as two texts to this number?';
+  for(const words of ['2 text','2 texts','two texts','a text','1 text','2','3 texts','2 texts or more']){
+    const m=mock(false,false,false,permission,permission.replace('two texts',words));
+    await m.post('preflight');await m.post('dial');
+    const {call}=await m.post('poll');
+    const send=()=>m.post('send',{leg:0,body:'TEST - team copy\nReply STOP to opt out.',expires:Date.now()+5000,proof:hash(JSON.stringify(call))});
+    if(['2 text','2 texts','two texts'].includes(words))assert.equal((await send()).accepted,true);
+    else {await assert.rejects(send);assert.deepEqual(m.counts(),[1,0]);}
+  }
 });
