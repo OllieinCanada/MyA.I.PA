@@ -30,7 +30,7 @@ test('no unsigned, replayed or restarted action can initiate calls',async t=>{
   assert.deepEqual(ops,['preflight']);
   assert(!pins.publicKey.includes('PRIVATE'));
 });
-function mock(early=false,setupOnly=false,useDirectory=false,permission='May I send both texts?',spoken=permission,fastClose=false){
+function mock(early=false,setupOnly=false,useDirectory=false,permission='May I send both texts?',spoken=permission,fastClose=false,live=false){
   const sid='AC'+'0'.repeat(32);
   const c={assistant:id(),prior:id(),phone:id(),toolIds:[id(),id()],to:'+12025550101',from:'+12025550102',
     name:'private',prompt:hash('prompt'),first:'hello',tools:[hash('a'),hash('b')],check:'check',stage:'stage',
@@ -50,15 +50,23 @@ function mock(early=false,setupOnly=false,useDirectory=false,permission='May I s
     c.profile={business:{name:'Test'},aiAssistant:{serviceArea:'Testville'}};
     c.speech.keyterm=require('./speechProfile').vocabulary(c.profile,book);
   }
+  const prompt=live?'Neither tool sends messages. Final consent is checked after hang-up. '+permission+
+    ' PRIVATE TOOL CLOSING: Hang up now.':'prompt';
+  if(live)Object.assign(c,{inCallSms:true,name:'Monday Electrical private outbound QA',qaLabel:'Monday Electrical TEST',
+    prompt:hash(prompt),testBusiness:78});
   const a={id:c.assistant,name:c.name,firstMessage:c.first,transcriber:{provider:'deepgram',model:'nova-3'},model:{provider:'openai',model:'gpt-4o',
-    messages:[{content:'prompt'}],toolIds:c.toolIds}};
+    messages:[{content:prompt}],toolIds:c.toolIds}};
+  const updates=[];
+  if(live)Object.assign(a,{backgroundSound:'off',maxDurationSeconds:300,hooks:c.hooks,transcriber:c.speech,
+    serverMessages:[],server:{url:'https://example.onrender.com/events'},endCallPhrases:['Goodbye'],
+    startSpeakingPlan:c.start,stopSpeakingPlan:c.stop});
   const line={id:c.phone,number:c.from,status:'active',provider:'twilio'};
   const stageTool={type:'function',id:c.toolIds[1],server:{url:'https://example.onrender.com/intake'},
     function:{name:c.stage,parameters:{properties:{workDetailsConfirmed:{type:'boolean'}}}},
     messages:[{type:'request-start',content:'',blocking:false},{type:'request-complete',role:'assistant',content:'Thank you for calling. Goodbye.',endCallAfterSpokenEnabled:true}]};
   let stops=false,called=0,sent=0,call;
   const vapi=async(path,method='GET',body)=>{
-    if(method==='PATCH'){assert.equal(path,'assistant/'+c.assistant);Object.assign(a,structuredClone(body));return a;}
+    if(method==='PATCH'){assert(!live);assert.equal(path,'assistant/'+c.assistant);Object.assign(a,structuredClone(body));return a;}
     if(path==='call/'+c.prior)return {id:c.prior,type:'outboundPhoneCall',status:'ended',customer:{number:c.to}};
     if(path==='phone-number/'+c.phone)return line;
     if(path==='assistant/'+c.assistant)return a;
@@ -71,7 +79,8 @@ function mock(early=false,setupOnly=false,useDirectory=false,permission='May I s
     }
     if(path==='call'){
       called++;assert.equal(method,'POST');assert.deepEqual(body.customer,{number:c.to});
-      assert.deepEqual(body.assistantOverrides.serverMessages,[]);
+      if(live)updates.push(body.assistantOverrides);
+      else assert.deepEqual(body.assistantOverrides.serverMessages,[]);
       const time=Date.now();
       call={id:id(),assistantId:c.assistant,phoneNumberId:c.phone,type:'outboundPhoneCall',customer:body.customer,
         status:'ended',endedReason:'customer-ended-call',startedAt:new Date(time-2000).toISOString(),
@@ -80,6 +89,12 @@ function mock(early=false,setupOnly=false,useDirectory=false,permission='May I s
           {role:'user',message:'Yes',time:time-800,endTime:time-200},
           {role:'tool_calls',time:early?time-236:time,toolCalls:[{id:'staged',function:{name:'stage',arguments:'{}'}}]},
           {role:'tool_call_result',toolCallId:'staged',time:time+1,result:'ok'}]}};
+      if(live){
+        call.status='in-progress';delete call.endedAt;delete call.endedReason;
+        call.artifact.messages.pop();
+        call.artifact.messages.at(-1).toolCalls[0].function.arguments=JSON.stringify({
+          requestType:'repair',workDetailsConfirmed:true,pricingDiscussed:true,safetyConcern:'none'});
+      }
       return {id:call.id};
     }
     if(path==='call/'+call?.id)return call;
@@ -95,7 +110,7 @@ function mock(early=false,setupOnly=false,useDirectory=false,permission='May I s
   };
   const run=operator(c,'https://example.onrender.com',{sid,vapi,twilio},compressed);
   const post=(action,args={})=>run({action,appEnabled:true,checkedAt:Date.now(),...args});
-  return {post,stageTool,intake:run.intake,counts:()=>[called,sent],stop:()=>stops=true,line,a};
+  return {post,stageTool,intake:run.intake,live:run.live,updates,call:()=>call,counts:()=>[called,sent],stop:()=>stops=true,line,a};
 }
 test('one outbound call, exact transcript, one send per leg, separate receipts',async()=>{
   const m=mock();
@@ -231,4 +246,121 @@ test('direct closing needs one private synchronous tool with an exact message an
     await m.post('preflight');change(m.stageTool);await assert.rejects(m.post('dial'));
     assert.deepEqual(m.counts(),[0,0]);
   }
+});
+
+async function activeCall(){
+  const m=mock(false,false,true,'May I send two texts?',undefined,true,true);
+  await m.post('preflight');
+  await m.post('dial');
+  const call=m.call(),plan=m.updates[0],key=plan.server.headers['x-private-call'];
+  const event={message:{timestamp:Date.now(),type:'tool-calls',call,artifact:call.artifact,
+    toolCallList:call.artifact.messages.at(-1).toolCalls}};
+  const attempt=(leg,call)=>({leg,expires:Date.now()+6000,proof:hash(JSON.stringify(call)),
+    body:'Monday Electrical TEST - '+(leg?'caller confirmation':'team copy')+'\nReply STOP to opt out.'});
+  return {...m,plan,key,event,attempt};
+}
+test('same-name replacement speaks a receipt, leaves room for a reply, and keeps saved configuration intact',async()=>{
+  const m=await activeCall();
+  const {plan,key,event,attempt}=m;
+  assert.deepEqual(m.counts(),[1,0]);
+  assert.equal(plan.model.tools[0].function.name,'stage');
+  assert.equal(plan.model.tools[0].server.url,'https://example.onrender.com/private-live');
+  assert(plan.model.tools[0].messages.every(x=>!x.endCallAfterSpokenEnabled));
+  assert(plan.serverMessages.includes('speech-update'));
+  assert.deepEqual(plan.endCallPhrases,['Goodbye']);
+  assert.equal(plan.model.tools[1].type,'endCall');
+  assert.equal(plan.model.tools[1].messages[0].content,'');
+  assert(!('endCallFunctionEnabled' in plan));
+  assert.equal(plan.hooks[1].options.timeoutSeconds,5);
+  assert.match(plan.hooks[1].do[0].message.content,/endCall silently/);
+  assert.match(plan.model.messages[0].content,/You’re welcome. Goodbye/);
+  assert.doesNotMatch(plan.model.messages[0].content,/Hang up now|after hang-up/);
+  assert(m.stageTool.messages[1].endCallAfterSpokenEnabled);
+  assert.match(m.a.model.messages[0].content,/Hang up now/);
+  m.intake(event);
+  assert.equal((await m.post('poll')).call,undefined);
+  for(const wrong of [undefined,'','a'.repeat(64)])assert.throws(()=>m.live(event,wrong));
+  const other=structuredClone(event);other.message.call.id=id();assert.throws(()=>m.live(other,key));
+  const response=m.live(event,key);
+  assert.throws(()=>m.live(event,key));
+  const {call}=await m.post('poll');
+  assert.equal(call.status,'in-progress');
+  assert(!JSON.stringify(call).includes(key));
+  const first=attempt(0,call);
+  await assert.rejects(m.post('send',{...first,proof:'wrong'}));
+  await assert.rejects(m.post('send',{...first,checkedAt:Date.now()-26000}));
+  assert.deepEqual(m.counts(),[1,0]);
+  await m.post('send',first);
+  await assert.rejects(m.post('send',first));
+  await m.post('send',attempt(1,call));
+  const {results:[r]}=await response;
+  assert.equal(r.message.content,"I've sent both texts. Thank you for calling Monday Electrical. Have a great day!");
+  assert.equal(r.message.endCallAfterSpokenEnabled,false);
+  assert.equal(r.toolCallId,'staged');
+  const observed=await m.post('receipts');
+  assert(observed.every(x=>x.acceptedAt>0 && x.deliveredBy>=x.acceptedAt));
+  await m.post('poll');
+  assert.deepEqual(await m.post('receipts'),observed);
+  assert.throws(()=>m.live(event,key));
+  m.call().status='ended';assert.equal((await m.post('poll')).call,undefined);
+  assert.deepEqual(m.counts(),[1,2]);
+});
+
+for(const reason of ['speech','stop','hold','hangup','ended-event','expiry']){
+  test('live authorization cannot outlast '+reason,async t=>{
+    if(reason==='expiry')t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.now()});
+    const m=await activeCall();
+    const {key,event,attempt}=m;
+    const response=m.live(event,key);
+    const {call}=await m.post('poll');
+    await m.post('send',attempt(0,call));
+    if(reason==='speech')m.live({message:{type:'speech-update',status:'started',role:'user',call:m.call()}},key);
+    if(reason==='stop')m.stop();
+    if(reason==='hold')await m.post('hold');
+    if(reason==='hangup')m.call().status='ended';
+    if(reason==='ended-event')m.live({message:{type:'status-update',status:'ended',call:m.call()}},key);
+    if(reason==='expiry')t.mock.timers.tick(12001);
+    await assert.rejects(m.post('send',attempt(1,call)));
+    if(reason==='stop'||reason==='hangup')await m.post('hold');
+    const {results:[r]}=await response;
+    assert.match(r.result,/only confirm one/);
+    if(['speech','ended-event'].includes(reason)){
+      assert.equal(r.message.role,'system');
+      assert.match(r.message.content,/danger or withdrawal/);
+    }
+    assert.deepEqual(m.counts(),[1,1]);
+    assert.equal((await m.post('poll')).call,undefined);
+  });
+}
+test('spoken receipts never equate submission, partial failure or a timeout with transmission',()=>{
+  const {spokenStatus}=require('./inCall');
+  const check=(...states)=>spokenStatus(states.map(status=>({status})));
+  assert.match(check('delivered','sent'),/sent both/);
+  assert.match(check('queued','sent'),/submitted both/);
+  assert.match(check('sent','failed'),/only confirm one/);
+  assert.match(check('undelivered','failed'),/couldn't confirm both/);
+  assert.match(check(undefined),/couldn't confirm both/);
+  assert.match(check(),/haven't sent any/);
+});
+
+test('a new turn between the answer and the tool holds both messages even when the event arrived first',async()=>{
+  for(const speech of [{type:'speech-update',status:'started'},{type:'transcript',transcript:'No, wait.'}]){
+    const m=await activeCall();
+    const answer=m.event.message.artifact.messages.at(-2);
+    m.live({message:{...speech,role:'user',timestamp:answer.endTime+50,call:m.call()}},m.key);
+    const response=await m.live(m.event,m.key);
+    assert.equal(response.results[0].message.role,'system');
+    assert.equal((await m.post('poll')).call,undefined);
+    assert.deepEqual(m.counts(),[1,0]);
+  }
+});
+
+test('the same delayed final transcript before staging is not a second answer',async()=>{
+  const m=await activeCall(),answer=m.event.message.artifact.messages.at(-2);
+  m.live({message:{type:'transcript',role:'user',transcript:'Yes.',timestamp:answer.endTime+50,call:m.call()}},m.key);
+  const response=m.live(m.event,m.key);
+  assert((await m.post('poll')).call);
+  await m.post('hold');
+  assert.match((await response).results[0].result,/haven't sent/);
+  assert.deepEqual(m.counts(),[1,0]);
 });

@@ -6,6 +6,7 @@ const crypto = require('node:crypto');
 const pins = require('./pins.json');
 const {reviewOnly}=require('./recording');
 const {loadDirectory,checkEvent}=require('./directory');
+const {createWindow,publicMessages}=require('./inCall');
 const hash = x => crypto.createHash('sha256').update(x).digest('hex');
 const normalize = x => String(x||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
@@ -57,6 +58,7 @@ function operator(c,host,{sid,twilio,vapi},directoryBytes) {
     !c.stop.interruptionPhrases.includes('yep') && c.stop.acknowledgementPhrases?.includes('okay') &&
     c.stop.interruptionPhrases.includes('stop') && !c.stop.acknowledgementPhrases?.includes('yes'),'invalid-recovery');
   const claims=[];
+  const live=c.inCallSms===true?createWindow(c,host,book,claims,checkBinding):null;
   let ready=false,attempted=false,callId,issuedAt,proof,consentExpires=0;
   async function appCheck(p) {
     check(p.appEnabled===true && Number.isSafeInteger(p.checkedAt) &&
@@ -121,7 +123,7 @@ function operator(c,host,{sid,twilio,vapi},directoryBytes) {
         a.transcriber?.provider===c.speech.provider && a.transcriber?.model===c.speech.model,'transcriber-changed');
     }
     let saved=a;
-    if(configure){
+    if(configure && !live){
       await vapi('assistant/'+c.assistant,'PATCH',{serverMessages:[],server:{url:route},
         backgroundSound:'off',maxDurationSeconds:300,stopSpeakingPlan:c.stop,startSpeakingPlan:c.start,hooks:c.hooks,
         ...(c.speech?{transcriber:c.speech}:{}),
@@ -136,6 +138,7 @@ function operator(c,host,{sid,twilio,vapi},directoryBytes) {
     check(matchesPlan(saved.hooks,c.hooks),'recovery-hooks-mismatch');
     check(saved.backgroundSound==='off' && saved.server?.url===route && Array.isArray(saved.serverMessages) &&
       saved.serverMessages.length===0 && saved.maxDurationSeconds===300,'event-isolation-unverified');
+    return live?.plan(saved,tools[1]);
   }
   function checkBinding(call) {
     check(call.id===callId && call.type==='outboundPhoneCall' &&
@@ -147,16 +150,14 @@ function operator(c,host,{sid,twilio,vapi},directoryBytes) {
     checkBinding(call);
     const {id,type,assistantId,phoneNumberId,status,endedReason,startedAt,endedAt}=call;
     if(status!=='ended')return {status};
-    const messages=call.artifact?.messages?.filter(m=>m.role!=='system').map(row=>{
-      const {role,message,content,time,endTime,toolCallId,result}=row;
-      const toolCalls=row.toolCalls?.map(t=>({id:t.id,function:{name:t.function?.name,arguments:t.function?.arguments}}));
-      return {role,message,content,time,endTime,toolCallId,result,toolCalls,metadata:{llmConsumedTranscript:row.metadata?.llmConsumedTranscript}};
-    });
+    const messages=publicMessages(call.artifact?.messages);
     return {id,type,assistantId,phoneNumberId,status,endedReason,startedAt,endedAt,
       customer:{number:c.to},artifact:{messages}};
   }
   function bindProof(call){
-    check(call.status==='ended' && (['assistant-ended-call','customer-ended-call','assistant-said-end-call-phrase'].includes(call.endedReason) || (c.fastClose===true && call.endedReason==='assistant-ended-call-after-message-spoken')) &&
+    if(live)check(call && call===live.current() && call.status==='in-progress' &&
+      call.liveStage.time>=issuedAt && !call.endedAt,'inactive-stage');
+    else check(call.status==='ended' && (['assistant-ended-call','customer-ended-call','assistant-said-end-call-phrase'].includes(call.endedReason) || (c.fastClose===true && call.endedReason==='assistant-ended-call-after-message-spoken')) &&
       Date.parse(call.startedAt)>=issuedAt-5000 && Date.now()-Date.parse(call.endedAt)<60000,'ineligible-call');
     const rows=call.artifact.messages;
     const stages=rows.filter(m=>m.toolCalls?.some(t=>t.function.name===c.stage));
@@ -165,6 +166,8 @@ function operator(c,host,{sid,twilio,vapi},directoryBytes) {
     check(['assistant','bot'].includes(question?.role) && ['two texts','2 texts','2 text'].some(words=>
       normalize(c.permission.replace('two texts',words))===normalize(question.message||question.content))
       && answer?.role==='user' && answer.time>=question.endTime && answer.time<stages[0].time && answer.endTime<=stages[0].time+100,'incomplete-permission');
+    if(live)check(idx===rows.length-1 && stages[0].toolCalls[0].id===call.liveStage.toolCallId &&
+      stages[0].time<=call.liveStage.time && answer.endTime<=stages[0].time,'premature-tool');
     // A provisional event cannot authorize sending before the full reply.
     if(answer.endTime>stages[0].time){
       const id=stages[0].toolCalls[0].id;
@@ -178,6 +181,25 @@ function operator(c,host,{sid,twilio,vapi},directoryBytes) {
   function intake(event){
     check(ready && attempted && callId && Date.now()-issuedAt<=330000,'inactive');
     return checkEvent(event,c,callId,book);
+  }
+  async function receipts(){
+    return Promise.all(claims.map(async claim=>{
+      const {id}=claim;
+      if(!id)return {status:'unknown'};
+      const r=await twilio('Messages/'+id);
+      check(r.account_sid===sid && r.sid===id && r.to===c.to && r.from===c.from,'receipt-mismatch');
+      // Receipt observation is an upper bound on carrier delivery time.
+      // Never infer delivery from a successful POST, a date_sent or a queue.
+      if(live && r.status==='delivered' && !r.error_code)claim.deliveredBy??=Date.now();
+      return {status:r.status,code:r.error_code,...(live?{
+        acceptedAt:claim.acceptedAt,deliveredBy:claim.deliveredBy}: {})};
+    }));
+  }
+  // Give Twilio a short opportunity to confirm transmission. If the
+  // receipt lookup stalls, use the verified POST responses for speech.
+  function confirm(){
+    const timer=setTimeout(()=>live.finish(),1200);
+    receipts().then(rows=>live.finish(rows),()=>live.finish()).finally(()=>clearTimeout(timer));
   }
   async function run(p){
     switch(p.action){
@@ -194,59 +216,85 @@ function operator(c,host,{sid,twilio,vapi},directoryBytes) {
       }
       case 'dial': {
         check(ready && !attempted && c.setupOnly!==true,'blocked');
-        await Promise.all([verifySms(),verifyVoice(false)]);
+        const [,plan]=await Promise.all([verifySms(),verifyVoice(false)]);
         await appCheck(p);
         attempted=true;
         issuedAt=Date.now();
         const call=await vapi('call','POST',{assistantId:c.assistant,phoneNumberId:c.phone,customer:{number:c.to},
-          assistantOverrides:{serverMessages:[],server:{url:route},maxDurationSeconds:300}});
+          assistantOverrides:plan||{serverMessages:[],server:{url:route},maxDurationSeconds:300}});
         check(uuid.test(call.id),'unknown-dial-outcome');
         callId=call.id;
         return {callId,issuedAt};
       }
       case 'poll': {
-        const call=await readCall();
+        // Observe pending receipts during the final turn on signed polls.
+        // A failed lookup never retries an SMS or delays the voice reply.
+        const observe=live && claims.length===2 && claims.every(x=>x.accepted) &&
+          claims.some(x=>!x.deliveredBy);
+        const [call]=await Promise.all([readCall(),observe?receipts().catch(()=>null):null]);
+        if(live){
+          if(call.status!=='in-progress')live.finish();
+          const active=live.current();
+          if(active)return {status:call.status,call:active,issuedAt};
+          // Never authorize the same two texts from a later end report.
+          return {status:call.status,endedReason:call.endedReason,
+            ...(call.status==='ended' && call.artifact.messages?.length?{completed:call,issuedAt}:{})};
+        }
         if(call.status!=='ended')return {status:call.status};
         if(!call.artifact.messages?.length)return {status:'processing',endedReason:call.endedReason};
         return {status:'ended',call,issuedAt};
       }
+      case 'hold':
+        check(live && attempted,'inactive-stage');
+        live.finish();
+        return {held:true};
       case 'send': {
         // An operator signature is issued only after the local shared validator
-        // accepts this exact final transcript. No recipient is taken from a tool.
+        // accepts this exact transcript. No recipient is taken from a tool.
         check(Number.isInteger(p.leg) && p.leg===claims.length && p.leg<2 &&
           (p.leg===0 || claims[0].accepted),'duplicate-or-unknown');
         check(typeof p.body==='string' && p.body.startsWith(c.qaLabel+' - '+(p.leg?'caller confirmation':'team copy')) &&
           p.body.endsWith('Reply STOP to opt out.') && p.body.length<=1600,'invalid-text');
         const [latest]=await Promise.all([readCall(),noStop()]);
-        const current=bindProof(latest);
+        if(live)check(latest.status==='in-progress','call-no-longer-active');
+        const evidence=live?live.current():latest;
+        const current=bindProof(evidence);
         check(current===p.proof && (!proof || proof===current),'evidence-changed');
         proof=current;
         await appCheck(p);
         check(Date.now()<consentExpires && Date.now()<p.expires,'permission-expired');
+        if(live)check(evidence===live.current(),'inactive-stage');
         const claim={accepted:false};
         claims.push(claim);
         const r=await twilio('Messages',{From:c.from,To:c.to,Body:p.body},true);
         check(/^SM[0-9a-f]{32}$/i.test(r.sid) && r.account_sid===sid && r.from===c.from && r.to===c.to &&
           !claims.some(v=>v.id===r.sid),'unverified-submission');
         claim.id=r.sid;
-        claim.accepted=['accepted','queued','sending','sent','delivered'].includes(r.status);
+        claim.status=r.status;
+        claim.code=r.error_code;
+        claim.accepted=!claim.code && ['accepted','queued','sending','sent','delivered'].includes(r.status);
+        if(live && claim.accepted){
+          claim.acceptedAt=Date.now();
+          if(r.status==='delivered')claim.deliveredBy=claim.acceptedAt;
+        }
+        if(live && live.current()){
+          if(!claim.accepted)live.finish();
+          else if(p.leg===1)confirm();
+        }
         return {accepted:claim.accepted,status:r.status,code:r.error_code};
       }
       case 'recording':
         check(uuid.test(callId),'no-call');
         return reviewOnly({...c,review:callId},vapi)({action:'preflight'});
-      case 'receipts':
-        return Promise.all(claims.map(async({id})=>{
-          if(!id)return {status:'unknown'};
-          const r=await twilio('Messages/'+id);
-          check(r.account_sid===sid && r.sid===id && r.to===c.to && r.from===c.from,'receipt-mismatch');
-          return {status:r.status,code:r.error_code};
-        }));
+      case 'receipts':return receipts();
       default:check(false,'unknown-action');
     }
   }
   // Webhooks never enter the signed control dispatcher.
-  return Object.assign(run,{intake});
+  return Object.assign(run,{intake,close:()=>live?.finish(),live(event,key){
+    check(live && ready && callId && Date.now()-issuedAt<=330000,'inactive');
+    return live.event(event,key);
+  }});
 }
 
 function makeServer(keys=pins,create=cfg=>operator(cfg.config,cfg.host,providers(process.env),cfg.directoryBytes)){
@@ -259,11 +307,12 @@ function makeServer(keys=pins,create=cfg=>operator(cfg.config,cfg.host,providers
     };
     if(req.method==='GET' && req.url==='/health')return finish(200,{boot,now:Date.now()});
     if(req.method==='POST' && req.url==='/events'){req.resume();return finish(200,{});}
-    if(req.method==='POST' && req.url==='/intake' && !closed && run?.intake && Date.now()<keys.until){
+    if(req.method==='POST' && ['/intake','/private-live'].includes(req.url) && !closed && run?.intake && Date.now()<keys.until){
       try {
         const chunks=[];let size=0;
         for await (const chunk of req){size+=chunk.length;check(size<=512000,'size');chunks.push(chunk);}
-        const result=run.intake(JSON.parse(Buffer.concat(chunks)));
+        const event=JSON.parse(Buffer.concat(chunks));
+        const result=req.url==='/intake'?run.intake(event):await run.live(event,req.headers['x-private-call']);
         return finish(200,result);
       }catch{return finish(403,{error:'invalid-intake'});}
     }
@@ -280,7 +329,7 @@ function makeServer(keys=pins,create=cfg=>operator(cfg.config,cfg.host,providers
       check(!inUse,'busy');
       inUse=locked=true;
       seen.add(p.nonce);
-      if(p.action==='close'){closed=true;run=null;return finish(200,{closed:true});}
+      if(p.action==='close'){closed=true;run?.close?.();run=null;return finish(200,{closed:true});}
       if(p.action==='preflight' && !run) {
         check(hash(JSON.stringify(p.config))===keys.config,'invalid-target');
         run=create(p);
