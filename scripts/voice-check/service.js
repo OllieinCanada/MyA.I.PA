@@ -87,12 +87,12 @@ function operator(c,host,{sid,twilio,vapi}) {
     let saved=a;
     if(configure){
       await vapi('assistant/'+c.assistant,'PATCH',{serverMessages:[],server:{url:route},
-        maxDurationSeconds:300,stopSpeakingPlan:c.stop,startSpeakingPlan:{waitSeconds:0.25},
+        backgroundSound:'off',maxDurationSeconds:300,stopSpeakingPlan:c.stop,startSpeakingPlan:{waitSeconds:0.25},
         endCallPhrases:[c.assistantEnd]});
       saved=await vapi('assistant/'+c.assistant);
       assistant(saved);
     }
-    check(saved.server?.url===route && Array.isArray(saved.serverMessages) &&
+    check(saved.backgroundSound==='off' && saved.server?.url===route && Array.isArray(saved.serverMessages) &&
       saved.serverMessages.length===0 && saved.maxDurationSeconds===300,'event-isolation-unverified');
   }
   function checkBinding(call) {
@@ -225,5 +225,5 @@ function makeServer(keys=pins,create=cfg=>operator(cfg.config,cfg.host,providers
 module.exports={makeServer,operator};
 if(require.main===module)makeServer(pins,({config,host})=>{
   const api=providers(process.env);
-  return config.review?reviewOnly(config,api.vapi):operator(config,host,api);
+  return config.review?reviewOnly(config,api.vapi,fetch,host):operator(config,host,api);
 }).listen(Number(process.env.PORT||10000),'0.0.0.0');

@@ -107,3 +107,23 @@ test('recording review rejects all actions and never authenticates to the redire
   for(const action of ['dial','send','poll','receipts'])await assert.rejects(run({action}));
   assert.ok((await run({action:'preflight'})).audio.length>1000);
 });
+test('quiet mode changes only the private assistant sound and verifies the result',async()=>{
+  const host='https://example.onrender.com';
+  const c={assistant:id(),name:'private',first:'hello',toolIds:[id(),id()]};
+  const a={id:c.assistant,name:c.name,firstMessage:c.first,server:{url:host+'/events'},serverMessages:[],
+    model:{provider:'openai',model:'gpt-4o',toolIds:c.toolIds}};
+  let changes=0;
+  const run=require('./recording').reviewOnly(c,async(path,method,body)=>{
+    assert.equal(path,'assistant/'+c.assistant);
+    if(method==='PATCH'){
+      changes++;
+      assert.deepEqual(body,{backgroundSound:'off'});
+      Object.assign(a,body);
+    }
+    return a;
+  },undefined,host);
+  assert.equal((await run({action:'quiet'})).backgroundSound,'off');
+  a.server.url='https://example.invalid/other';
+  await assert.rejects(run({action:'quiet'}));
+  assert.equal(changes,1);
+});

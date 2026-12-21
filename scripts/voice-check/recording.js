@@ -2,9 +2,24 @@
 // A review instance is pinned to one completed outbound call. Never return a
 // storage URL or forward a Vapi authorization header on a storage redirect.
 const fail=code=>{throw Object.assign(Error('recording unavailable'),{safe:code});};
-function reviewOnly(c,voice,request=fetch) {
+async function quietAssistant(c,voice,host){
+  const endpoint='assistant/'+c.assistant;
+  const inspect=async()=>{
+    const a=await voice(endpoint);
+    if(!a || a.id!==c.assistant || a.name!==c.name || a.firstMessage!==c.first ||
+      a.server?.url!==host+'/events' || !Array.isArray(a.serverMessages) || a.serverMessages.length ||
+      a.model?.provider!=='openai' || a.model.model!=='gpt-4o' ||
+      JSON.stringify(a.model.toolIds)!==JSON.stringify(c.toolIds))fail('configuration-changed');
+    return a.backgroundSound==='off';
+  };
+  if(!await inspect())await voice(endpoint,'PATCH',{backgroundSound:'off'});
+  if(!await inspect())fail('sound-setting-unconfirmed');
+  return {backgroundSound:'off',eventsDisabled:true};
+}
+function reviewOnly(c,voice,request=fetch,host) {
   let recording;
   return async p=>{
+    if(p.action==='quiet' && host)return quietAssistant(c,voice,host);
     if(p.action!=='preflight')fail('review-only');
     if(recording)return recording;
     if(!/^[a-f0-9-]{36}$/.test(c.review))fail('bad-reference');
