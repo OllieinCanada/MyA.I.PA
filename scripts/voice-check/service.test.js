@@ -267,9 +267,10 @@ test('same-name replacement speaks a receipt, leaves room for a reply, and keeps
   assert.equal(plan.model.tools[0].server.url,'https://example.onrender.com/private-live');
   assert(plan.model.tools[0].messages.every(x=>!x.endCallAfterSpokenEnabled));
   assert(plan.serverMessages.includes('speech-update'));
-  assert.deepEqual(plan.endCallPhrases,['Goodbye']);
+  assert(plan.serverMessages.includes('transcript'));
+  assert.deepEqual(plan.endCallPhrases,[]);
   assert.equal(plan.model.tools[1].type,'endCall');
-  assert.deepEqual(plan.model.tools[1].messages,[{type:'request-start',content:'Thank you. Goodbye.',blocking:true}]);
+  assert.deepEqual(plan.model.tools[1].messages,[{type:'request-start',content:'Thank you.',blocking:true}]);
   assert(!('endCallFunctionEnabled' in plan));
   assert.equal(plan.hooks[1].options.timeoutSeconds,5);
   assert.match(plan.hooks[1].do[0].message.content,/invoke endCall now/);
@@ -365,10 +366,11 @@ test('the same delayed final transcript before staging is not a second answer',a
   assert.deepEqual(m.counts(),[1,0]);
 });
 
-async function earlyWindow(t){
+async function earlyWindow(t,words='Yes.'){
   t.mock.timers.enable({apis:['setTimeout','Date'],now:Date.now()});
   const m=await activeCall(),rows=m.event.message.artifact.messages;
   const answer=rows.at(-2);
+  answer.message=words;
   answer.endTime=Date.now()+16;
   rows.at(-1).time=answer.endTime-105;
   const response=m.live(m.event,m.key);
@@ -464,4 +466,27 @@ test('out-of-order correction invalidates a settled early answer before the seco
   await assert.rejects(m.post('send',m.attempt(1,call)));
   assert.equal((await m.response).results[0].message.role,'system');
   assert.deepEqual(m.counts(),[1,1]);
+});
+
+test('an interim prefix cannot authorize the early tool and does not veto its matching final',async t=>{
+  const m=await earlyWindow(t,'Yes, you may.');
+  m.transcript('Yes',{transcriptType:'partial',timestamp:m.answer.endTime-200});
+  t.mock.timers.tick(400);
+  assert(!(await m.post('poll')).call);
+  m.transcript('Yes. You may.');
+  t.mock.timers.tick(300);
+  const {call}=await m.post('poll');
+  assert.equal(call.liveStage.confirmation.text,'Yes. You may.');
+  await m.post('send',m.attempt(0,call));
+  await m.post('send',m.attempt(1,call));
+  await m.response;
+});
+test('a conflicting interim refusal is never erased by a matching final',async t=>{
+  const m=await earlyWindow(t);
+  m.transcript('No',{transcriptType:'partial',timestamp:m.answer.endTime-200});
+  m.transcript('Yes.');
+  t.mock.timers.tick(400);
+  assert(!(await m.post('poll')).call);
+  assert.equal((await m.response).results[0].message.role,'system');
+  assert.deepEqual(m.counts(),[1,0]);
 });

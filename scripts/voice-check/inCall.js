@@ -52,9 +52,11 @@ function overrides(a,c,stage,server){
       description:'After separate, explicit approval for both texts only. Wait for the spoken result. Never repeat.'},
     messages:[{type:'request-start',content:'Thanks, one moment.',blocking:false},
       {type:'request-failed',role:'assistant',content:uncertain+' '+closing,endCallAfterSpokenEnabled:false}]};
-  return {server,serverMessages:['speech-update','status-update','user-interrupted','transcript[transcriptType="final"]'],
-    maxDurationSeconds:300,hooks,endCallPhrases:['Goodbye'],
-    model:{provider:'openai',model:'gpt-4o',messages:[{role:'system',content:prompt}],tools:[tool,{type:'endCall',messages:[{type:'request-start',content:'Thank you. Goodbye.',blocking:true}]}]}};
+  // The filtered subscription did not emit server transcripts on WebSocket
+  // calls. Subscribe to all transcripts and check finality locally.
+  return {server,serverMessages:['speech-update','status-update','user-interrupted','transcript'],
+    maxDurationSeconds:300,hooks,endCallPhrases:[],
+    model:{provider:'openai',model:'gpt-4o',messages:[{role:'system',content:prompt}],tools:[tool,{type:'endCall',messages:[{type:'request-start',content:'Thank you.',blocking:true}]}]}};
 }
 
 function publicMessages(messages){
@@ -85,6 +87,11 @@ function createWindow(c,host,book,claims,checkBinding){
     const expected=words(answer.message??answer.content);
     return transcripts.some(t=>{
       if(t.time<answer.time)return false;
+      // An interim prefix during this answer is neither a second turn
+      // nor independent evidence of consent. Never ignore a correction,
+      // an untrusted timestamp, or new speech after the answer.
+      if(t.partial && !t.disputed && t.time<answer.endTime && words(t.text) &&
+        (expected+' ').startsWith(words(t.text)+' '))return false;
       // A new speech start always wins. Without one, only an authenticated
       // matching final can explain an event at or after the tool timestamp.
       if(t.disputed || !expected || words(t.text)!==expected)return true;
@@ -134,6 +141,7 @@ function createWindow(c,host,book,claims,checkBinding){
         // Never forget a potential conflict on overflow within this answer.
         if(transcripts.length>=32)discardedThrough=Math.max(discardedThrough,transcripts.shift().time);
         transcripts.push({time:at,text:m.transcript,receivedAt:time,
+          partial:m.transcriptType==='partial' && Number.isFinite(m.timestamp),
           final:m.transcriptType==='final' && Number.isFinite(m.timestamp),
           disputed:!!m.interrupted || !!m.isFiltered || !!m.detectedThreats?.length ||
             (m.originalTranscript!=null && words(m.originalTranscript)!==words(m.transcript))});

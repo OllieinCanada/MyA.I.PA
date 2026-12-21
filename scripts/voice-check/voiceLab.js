@@ -41,6 +41,8 @@ function voiceLab({config:c,host,directoryBytes},vapi){
     if(!m)return;
     if(m.type==='transcript' && m.transcriptType!=='partial')
       trace(s,'transcript',{src,role:m.role,words:String(m.transcript||'').slice(0,500),at:m.timestamp,final:m.transcriptType==='final'});
+    else if(src==='server' && m.type==='transcript' && m.role==='user')
+      trace(s,'interim',{src,at:m.timestamp,chars:String(m.transcript||'').length});
     else if(m.type==='speech-update')trace(s,'speech',{src,role:m.role,status:m.status,at:m.timestamp});
     else if(m.type==='status-update')trace(s,'status',{src,status:m.status});
     else if(m.type==='user-interrupted')trace(s,'interrupt',{src});
