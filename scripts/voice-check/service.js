@@ -120,6 +120,7 @@ function operator(c,host,{sid,twilio,vapi},directoryBytes) {
       saved=await vapi('assistant/'+c.assistant);
       assistant(saved);
     }
+    check(matchesPlan(saved.endCallPhrases,[c.assistantEnd]) && !saved.endCallMessage,'closing-mismatch');
     if(c.speech)check(matchesPlan(saved.transcriber,c.speech),'recognition-mismatch');
     check(matchesPlan(saved.stopSpeakingPlan,c.stop),'stop-plan-mismatch');
     check(matchesPlan(saved.startSpeakingPlan,c.start),'endpointing-mismatch');

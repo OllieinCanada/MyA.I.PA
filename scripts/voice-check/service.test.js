@@ -157,6 +157,9 @@ test('silent staging skew requires a completed turn and a later tool result',asy
 });
 
 for(const [key,change] of Object.entries({
+  'missing end trigger':a=>a.endCallPhrases=[],
+  'different end trigger':a=>a.endCallPhrases=['Thank you for calling. Goodbye.'],
+  'duplicate farewell message':a=>a.endCallMessage='Goodbye.',
   'missing recovery hook':a=>a.hooks.pop(),
   'extra action':a=>a.hooks[0].do.push({type:'tool.call'}),
   'speech detection drift':a=>a.stopSpeakingPlan.interruptionPhrases.pop(),
