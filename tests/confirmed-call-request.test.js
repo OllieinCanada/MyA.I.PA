@@ -76,3 +76,73 @@ test('JSONB property reordering preserves fingerprint but a changed value still 
  f.options.context=Object.fromEntries(Object.entries(f.options.context).reverse());assert.equal((await f.run()).leadSaved,true);
  f.options.args.message='Changed value';await assert.rejects(f.run());assert.equal(f.leads.size,1);
 });
+
+function reviewFixture(...utterances) {
+ const f=fixture(), saved=f.canonical(), call={...f.options.call,type:'inboundPhoneCall'};
+ const options={prisma:f.db,authenticated:true,
+  result:{vapiCallId:call.id,businessId:7,localCallId:saved.id,requestCapture:{state:'no_confirmed_request'}},
+  message:{type:'end-of-call-report',call,artifact:{messages:utterances.map(message=>({role:'user',message}))}},
+  readGate:async()=>({status:'active',businessId:7,assistantId:call.assistantId,phoneNumberId:call.phoneNumberId})};
+ return {...f,reviewOptions:options,review:()=>require('../server/confirmedCallRequest').captureReviewLead(options)};
+}
+
+for (const [id,request,answer] of [
+ [406,'Yes. I need a steel and fan repair.','Yes.'],
+ [407,'Yes. I need an installation for a wall plug in.','Yep.'],
+ [408,"Yes. I'm looking to get, um, a ceiling fan repaired.",'Yep. You can.'],
+ [409,'I need some electrical work done.','Yes, please.'],
+ [410,'I need some wiring.','Yes. You may.'],
+ ['no SMS','Can someone call me back about my panel?','No, please do not text me.'],
+ ['no tool','My fan stopped working.',''],
+])test('review only, no consent receipt or dispatch: '+id,async()=>{
+ const f=reviewFixture(request,answer);
+ const results=await Promise.all(Array.from({length:6},f.review));
+ assert.ok(results.every(r=>r.state==='review_only'&&r.leadSaved));
+ assert.equal(f.leads.size,1);assert.equal(f.rows.size,1);
+ const lead=[...f.leads.values()][0];
+ assert.equal(lead.businessId,7);assert.equal(lead.callerId,12);assert.equal(lead.callId,11);
+ assert.ok(lead.summary.includes(request));assert.equal(lead.callbackNumber,f.options.call.customer.number);
+ assert.equal((await f.link()).state,'no_confirmed_request');
+ f.leads.clear();assert.equal(await f.review(),null);assert.equal(f.leads.size,0);
+});
+for (const text of ['Cancel my request','Do not save that','Wrong number','Never mind','Please stop recording','Do not contact me']) {
+ test('review respects withdrawal: '+text,async()=>{
+  const f=reviewFixture('I need a repair.',text);
+  assert.equal(await f.review(),null);assert.equal(f.leads.size,0);
+ });
+}
+test('review never infers intent from assistant speech or a bare yes',async()=>{
+ const f=reviewFixture('Yes.');f.reviewOptions.message.artifact.messages.unshift({role:'bot',message:'You need a repair.'});
+ assert.equal(await f.review(),null);
+});
+test('a hazard is recorded as urgent without a send or ordinary dispatch',async()=>{
+ const f=reviewFixture('I need a repair.','There are sparks.');
+ await f.review();assert.equal([...f.leads.values()][0].urgency,'URGENT');
+ assert.equal((await f.link()).requestSaved,false);
+});
+for (const [name,change] of [
+ ['untrusted',f=>f.reviewOptions.authenticated=false],
+ ['foreign gate',f=>f.reviewOptions.readGate=async()=>({...f.reviewOptions.message.call,status:'active',businessId:99})],
+ ['mismatched call',f=>f.reviewOptions.result.localCallId=12],
+ ['stale',f=>f.canonical({endedAt:new Date(Date.now()-86400000)})],
+ ['outbound',f=>f.reviewOptions.message.call.type='outboundPhoneCall'],
+ ['failed',f=>f.canonical({status:'FAILED'})],
+ ['not terminal',f=>f.reviewOptions.message.type='status-update'],
+ ['unresolved receipt',f=>f.reviewOptions.result.requestCapture.state='unconfirmed'],
+])test('no review writes for '+name,async()=>{
+ const f=reviewFixture('I need a repair.');change(f);
+ assert.equal(await f.review(),null);assert.equal(f.rows.size,0);assert.equal(f.leads.size,0);
+});
+test('an existing confirmed lead cannot be overwritten by a late report',async()=>{
+ const f=reviewFixture('I need a repair.');await f.run();
+ assert.equal(await f.review(),null);assert.equal(f.leads.size,1);
+ assert.match([...f.leads.values()][0].summary,/Fictitious callback request/);
+});
+
+test('review keeps a volunteered name from the name turn and ignores subsequent tool arguments',async()=>{
+ const f=reviewFixture('I need a wiring repair.');
+ f.reviewOptions.message.artifact.messages.push({role:'bot',message:'May I have your name, please?'},
+  {role:'user',message:'My name is Pat Smith.'},{role:'tool_calls',name:'Spoof',callbackNumber:'+19055550199'});
+ const result=await f.review(),lead=f.leads.get(result.leadId);
+ assert.equal(lead.name,'Pat Smith');assert.equal(lead.callbackNumber,f.options.call.customer.number);
+});

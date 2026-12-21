@@ -239,6 +239,24 @@ test('new direct assistants preserve tenant policies across saved calls, capped 
   assert.equal(model.provider,'openai');assert.equal(model.model,'gpt-4o');
   assert.equal(firstMessage,config.firstMessage);assert.ok(firstMessage.includes(tenant.businessName));
   const prompt=model.messages[0].content;
+  {
+    const {conciseDirectResponse}=require('../server/directSignupReceptionist');
+    const gate={status:'active',assistantSnapshot:f.live,assistantId:f.live.id,phoneNumberId:'phone',phoneNumber:f.signup.twilioPhoneNumber};
+    const inbound={type:'inboundPhoneCall',phoneNumberId:'phone'};
+    const saved={assistantId:f.live.id};
+    const patch=conciseDirectResponse(saved,gate,inbound).assistantOverrides;
+    assert.match(patch.model.messages[0].content,/Acknowledge the specific job once/);
+    assert.match(patch.model.messages[0].content,/End the recap with a period/);
+    assert.ok(patch.model.messages[0].content.includes(tenant.serviceSummary));
+    assert.deepEqual(patch.model.tools,model.tools);
+    assert.equal(patch.startSpeakingPlan.waitSeconds,0.25);
+    assert.deepEqual(patch.startSpeakingPlan.smartEndpointingPlan,f.live.startSpeakingPlan.smartEndpointingPlan);
+    assert.equal(f.live.startSpeakingPlan.waitSeconds,0.4);
+    assert.equal(conciseDirectResponse(saved,gate,{...inbound,phoneNumberId:'other'}),saved);
+    const capped=conciseDirectResponse({assistant:{...f.live,maxDurationSeconds:42}},gate,inbound);
+    assert.equal(capped.assistant.maxDurationSeconds,42);
+    assert.deepEqual(capped.assistant.model,patch.model);
+  }
   assert.ok(prompt.includes(tenant.serviceSummary));assert.ok(prompt.includes(confirmationConversationPolicy('automatic')));
   assert.doesNotMatch(prompt,/Monday Electrical|7242_4290b698|MYAIPA CONTROLLED|standalone permission question|989 dollars/);
   assert.match(prompt,/Never ask again after yes/);assert.match(prompt,/A pricing yes advances to name/);

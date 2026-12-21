@@ -14,3 +14,8 @@ test("route selection fails closed for missing, mismatched, or ambiguous identit
   }
   assert.equal(selectTrialSignup([live], { ...config, phoneNumber: "" }), null);
 });
+test("route diagnostics distinguish missing and duplicate open owners without exposing contact details", () => {
+  const reasons = [];
+  for (const records of [[], [live, live], [live]]) selectTrialSignup(records, config, reason => reasons.push(reason));
+  assert.deepEqual(reasons, ["no_open_match", "multiple_open_matches"]);
+});

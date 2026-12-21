@@ -24,3 +24,29 @@ test('customer and admin serializers expose projected report but no raw report v
   assert.equal(out.intakeReport.valuesExpired,true);assert.equal(out.intakeReport.fields.find(f=>f.key==='city').state,'confirmed');assert.ok(!JSON.stringify(out).includes('Private example city'));
  }
 });
+
+test('authenticated terminal report with declined texts links one review lead without a send or sync backfill',async()=>{
+ const f=createFixture(),stub=require('../scripts/stub-notification-dispatch').createDispatchStub();
+ const call={...f.calls[0],type:'inboundPhoneCall',endedAt:new Date().toISOString()};
+ const existingRequire=f.context.require;
+ const log=f.context.logCall;
+ Object.assign(f.context,{
+   prisma:stub.db,require:name=>name==='./confirmedCallRequest'?require('../server/confirmedCallRequest'):existingRequire(name),
+   mergeVapiEndOfCallReport:m=>m.call,
+   readTrialGateConfiguration:async()=>({...call,status:'active'}),
+   logCall:async data=>{const row=await log(data);stub.calls.set(row.id,row);return row;},
+   postCallIntakeReport:{...report,queueReportAlert:async()=>({}),deliverQueuedReports:async()=>{}},
+   USE_DATABASE_OPERATIONAL_STATE:false,TELEGRAM_BOT_TOKEN:'',TELEGRAM_CHAT_ID:'',FRONTEND_APP_URL:'https://example.test',shouldReportCallSetupFailure:()=>false,
+ });
+ const ingest=vm.runInContext('('+cut('async function ingestVapiEndOfCallReport(','async function syncVapiCalls(')+')',f.context);
+ const message={type:'end-of-call-report',call,artifact:{messages:[
+  {role:'user',message:'I need a fan repair.'},{role:'bot',message:'May I send texts?'},{role:'user',message:'No texts.'}]}};
+ await ingest(message,false);assert.equal(stub.leads.size,0);
+ await ingest({...message,type:'hang'},true);assert.equal(stub.leads.size,0);
+ const result=await ingest(message,true);
+ assert.equal(result.reviewLead?.state,'review_only');
+ assert.equal(result.requestCapture.state,'no_confirmed_request');
+ await ingest(message,true);
+ assert.equal(stub.leads.size,1);assert.equal(stub.rows.size,1);
+ assert.equal([...stub.leads.values()][0].callId,result.localCallId);
+});

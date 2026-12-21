@@ -6,7 +6,7 @@ const sunday = require('./sundayReceptionist');
 const {TARGET,MODE,QUESTIONS,isTargetCall,snapshotMode} = require('./testoneTextConsent');
 const {assessConfirmationHistory} = require('./callConfirmation');
 const {normalizeTextConsent} = require('./testoneTextConsent');
-const {QUESTION_PREFIX,spokenDigits,matchesCombinedQuestion,normalizeCombinedConfirmation}=require('./combinedCallConfirmation');
+const {permissionParts,QUESTION_PREFIX,spokenDigits,matchesCombinedQuestion,normalizeCombinedConfirmation}=require('./combinedCallConfirmation');
 const WAIT_MS = 1500, TTL_MS = 60000, QUESTION_MAX_AGE_MS = 15000, MAX_CALLS = 16;
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const failure = () => Object.assign(Error('Spoken permission history changed or unavailable.'), {code:'notification_permission_history_changed'});
@@ -21,12 +21,18 @@ function stamp(value, now) {
 // Keep any recap before the permission clause byte-bound. A delayed final
 // clause may complete the question; it must never rewrite the confirmed job.
 function combinedParts(text,callerNumber) {
-  const match=text.match(/(?:^|[.!?]\s+)((?:(?:is that right[,?]\s+and |and ))?may i text the team and send your confirmation to([ \d+(),.a-z’'?-]*))$/i);
-  if(!match)return null;
-  const numberPart=match[2].trim().replace(/\?$/,'').replace(/^the number you['’]re calling from,?\s+/i,'');
+  const parts = permissionParts(text);
+  if (!parts) return null;
+  const {lead, clause} = parts;
+  // #407–408: Vapi may deliver only the first words at tool time.
+  // This can start a wait, never grant permission. matches() still requires
+  // the same timed turn, intact recap and independent completed question.
+  const prefix = QUESTION_PREFIX.toLowerCase();
+  if (prefix.startsWith(clause.toLowerCase())) return {full:lead+QUESTION_PREFIX+callerNumber+'?'};
+  if (!clause.toLowerCase().startsWith(prefix)) return null;
+  const numberPart=clause.slice(prefix.length).trim().replace(/\?$/,'').replace(/^the number you['’]re calling from,?\s+/i,'');
   const digits=spokenDigits(numberPart,{minDigits:0}),expected=callerNumber.slice(1);
   if(numberPart&&!digits||!expected.startsWith(digits)&&!(expected.length===11&&expected.startsWith('1')&&expected.slice(1).startsWith(digits)))return null;
-  const lead=text.slice(0,match.index+match[0].length-match[1].length);
   return {full:lead+QUESTION_PREFIX+callerNumber+'?'};
 }
 // Preserve a declarative recap byte-for-byte while completing only the known
@@ -95,7 +101,7 @@ function plan(message,combined=false) {
   if(sundayFull) {
     const candidate={...message,artifact:{...message.artifact,messages:patched}};
     if(!sunday.sundayDecision(normalized,candidate,{corroborated:split}).proof.allowed)return null;
-  } else if(!assessConfirmationHistory(combined ? normalizeCombinedConfirmation(normalized,message.call.customer.number)
+  } else if(!assessConfirmationHistory(combined ? normalizeCombinedConfirmation(normalized,message.call.customer.number,patched)
     : normalizeTextConsent(normalized,message.call.customer.number,patched)).allowed)return null;
   return {spoken,q,question,users,full,sundayFull,split};
 }
