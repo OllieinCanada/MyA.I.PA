@@ -256,6 +256,32 @@ test('new direct assistants preserve tenant policies across saved calls, capped 
     const capped=conciseDirectResponse({assistant:{...f.live,maxDurationSeconds:42}},gate,inbound);
     assert.equal(capped.assistant.maxDurationSeconds,42);
     assert.deepEqual(capped.assistant.model,patch.model);
+    if(i===0) {
+      const {MONDAY,CALLBACK_TIME}=require('../server/automaticCallbackConfirmation');
+      const {SUNDAY_PERMISSION}=require('../server/voicePhrasesV12');
+      const snapshot=structuredClone(f.live);
+      const tool=snapshot.model.tools[0].function;
+      const nextName=toolName(MONDAY.assistantId,gate.phoneNumber);
+      snapshot.model.messages[0].content=prompt.replaceAll(tool.name,nextName);
+      tool.name=nextName;
+      snapshot.id=MONDAY.assistantId;
+      const active={...gate,...MONDAY,assistantSnapshot:snapshot};
+      const call={...inbound,phoneNumberId:MONDAY.phoneNumberId,customer:{number:'+19055550102'}};
+      const response={assistantId:MONDAY.assistantId};
+      const pilot=conciseDirectResponse(response,active,call).assistantOverrides.model;
+      const text=pilot.messages[0].content;
+      assert.ok(text.indexOf(CALLBACK_TIME)>text.indexOf('When would you ideally like the work to begin?'));
+      assert.ok(text.indexOf(SUNDAY_PERMISSION)>text.indexOf(CALLBACK_TIME));
+      assert.match(text,/137\.25 dollars/);
+      assert.match(text,/downed, arcing, or sparking wire/);
+      assert.match(text,/objects to recording/);
+      assert.doesNotMatch(text,/full caller number|including this call's full number|read its digits/i);
+      assert.equal(pilot.tools[0].function.parameters.properties.rawPhoneNumber,undefined);
+      assert.ok(tool.parameters.properties.rawPhoneNumber);
+      for (const [route,request] of [[active,{...call,customer:{}}],[{...active,businessId:79},call]]) {
+        assert.ok(!conciseDirectResponse(response,route,request).assistantOverrides.model.messages[0].content.includes(SUNDAY_PERMISSION));
+      }
+    }
   }
   assert.ok(prompt.includes(tenant.serviceSummary));assert.ok(prompt.includes(confirmationConversationPolicy('automatic')));
   assert.doesNotMatch(prompt,/Monday Electrical|7242_4290b698|MYAIPA CONTROLLED|standalone permission question|989 dollars/);

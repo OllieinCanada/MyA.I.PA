@@ -54,6 +54,37 @@ Never submit on a mixed answer, correction, refusal or interruption. On refusal 
   return [{ ...message, content: content.filter(Boolean).join('\n\n') }];
 }
 
+// Only used after the complete managed direct template has been verified.
+function mondayModel(model, content, tool) {
+  const { SUNDAY_PERMISSION } = require('./voicePhrasesV12');
+  const { CALLBACK_TIME } = require('./automaticCallbackConfirmation');
+  const boundary = content.lastIndexOf('Collect missing information in order:');
+  const params = tool.function.parameters;
+  if (boundary < 0 || !Array.isArray(params?.required) || !params.properties?.bestCallbackTime ||
+      !params.properties.safetyConcern) return model;
+  const prefix = content.slice(0, boundary);
+  const speech = require('./signupSpeechPolicy').CONSENT_POLICY;
+  const prompt = `${prefix}Keep each question in its own turn. Use the exact safety and callback questions without introductions.
+1. Collect the name. Confirm the verified incoming line once: "Is this the best callback number?" Do not read digits. If refused, do not submit or redirect texts. Offer direct business contact.
+2. Keep the actual work description. For on-site work ask for missing street and city separately. Never infer a city. Ask for spelling only if unclear and preserve corrections.
+3. For work, ask "When would you ideally like the work to begin?" if missing. Store this answer in preferredStartDate only.
+4. For work, get a separate callback preference before any recap. Unless the caller already gave one, ask exactly: "${CALLBACK_TIME}" Wait for the answer. Put their actual words in bestCallbackTime. Never copy the work date. Example: "Sometime next week" about starting work means you must still ask the callback question. "Anytime" is a valid callback preference.
+5. Recap the work, location, start and callback preference briefly once. For a message instead collect and recap the message after name and number confirmation. Ask "Is there anything else you’d like to add?" and listen. No means no additions. Apply corrections and confirm changed facts only.
+6. In a new turn say only "${SUNDAY_PERMISSION}" Wait for fresh, explicit approval of both texts. Never reuse a yes to pricing, callback or details. Stop on refusal or withdrawal. A correction requires updated details and fresh permission. Never submit on overlap, uncertainty or an unfinished answer.
+7. Only then invoke ${tool.function.name} silently once with actual jobDetails, saved business name, confirmed fields and workDetailsConfirmed true for work. For a message put its content in message and jobDetails. No progress speech or promises.
+If actionAttempted is false and needsClarification is true, follow the returned guidance once. Never retry a refusal, timeout, unknown or accepted outcome. Report the verified result only. Acceptance does not mean delivery.
+
+${speech}`;
+  const copy = structuredClone(tool);
+  copy.function.description = 'Submit once after explicit approval of both texts to the team and verified caller. Never retry uncertain outcomes.';
+  const schema = copy.function.parameters;
+  delete schema.properties.rawPhoneNumber;
+  delete schema.properties.callbackNumber;
+  schema.required = [...new Set([...schema.required, 'safetyConcern'])].filter(k => k !== 'rawPhoneNumber' && k !== 'callbackNumber');
+  schema.properties.bestCallbackTime.description = 'Exact caller wording for callback timing only. Never substitute the work date.';
+  return { ...model, messages: [{ role: 'system', content: prompt }], tools: [copy] };
+}
+
 // Per-call only. Keep durable setup/verification bytes and tenant policy intact.
 // Never reconstruct a custom prompt from a partial snapshot.
 function conciseDirectResponse(response, gate, call) {
@@ -83,6 +114,11 @@ function conciseDirectResponse(response, gate, call) {
       'End the recap with a period. In the same turn ask this separate sentence exactly:')
     .replace('After a second rejection,', 'Never repeat the whole intake. After a second rejection,');
   const patch = { model: { ...model, messages: [{ role: 'system', content }] } };
+  const { MONDAY, matchesMondayLine } = require('./automaticCallbackConfirmation');
+  if (matchesMondayLine(gate) && gate.businessId === MONDAY.businessId &&
+      require('./sundayReceptionist').usableCallerId(call.customer?.number)) {
+    patch.model = mondayModel(model, content, tool);
+  }
   // Reduce only the fixed delay on the managed plan. Leave end-of-speech,
   // interruption detection and the extra confirmation pause intact.
   const plan = source.startSpeakingPlan;

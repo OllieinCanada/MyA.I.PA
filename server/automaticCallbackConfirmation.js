@@ -23,4 +23,41 @@ function callbackCorrectionConflict(messages, args) {
   return !confirmed || /^\s+(?:during|after|before|between|tomorrow|next|on|at)\b/i.test(confirmed[1]);
 }
 
-module.exports = { callbackCorrectionConflict };
+// Pilot is bound to the managed assistant and receiving line, never to a
+// business name, a caller-supplied number or a suffix.
+const MONDAY = Object.freeze({
+  businessId: 78,
+  assistantId: '89e714c2-190e-475b-934a-5001be544057',
+  phoneNumberId: 'fd8272ac-4bb5-463b-a6aa-d2326713bd77',
+});
+const matchesMondayLine = call => call?.assistantId === MONDAY.assistantId &&
+  call.phoneNumberId === MONDAY.phoneNumberId;
+const CALLBACK_TIME = 'When is the best time for our team to call you back?';
+
+// A callback number, a work date and an assistant recap are not evidence
+// of a callback window. Only use an answer before the permission turn.
+function callbackTimeConfirmed(rows, raw, value) {
+  const { spokenQuestionKey } = require('./spokenQuestionMatch');
+  const permission = rows.findLastIndex(row => row.role === 'assistant');
+  const key = spokenQuestionKey(value);
+  if (!key || permission < 1 || /^(yes|yep|yeah|sure|ok|okay|no|it is|uh|um|not provided)$/.test(key)) return false;
+  for (let i = permission - 1; i >= 0; --i) {
+    const row = rows[i];
+    const question = row.role === 'assistant' && /\b(?:when|what time|best time|good time)\b.*\b(?:call you|call back|callback)\b/i.test(row.content)
+      && !/\b(?:number|work|job|start|begin)\b/i.test(row.content);
+    const volunteered = row.role === 'user' && /\b(?:call me(?: back)?|call back|callback)\s+(?!number\b)/i.test(row.content);
+    if (!question && !volunteered) continue;
+    const answer = question ? i + 1 : i;
+    const timing = raw[answer];
+    if (answer >= permission || rows[answer].role !== 'user' ||
+        !(timing.time > 0 && timing.time < timing.endTime && timing.endTime <= raw[permission].time) ||
+        (question && !(raw[i].time < raw[i].endTime && raw[i].endTime <= timing.time))) return false;
+    const text = rows[answer].content;
+    if (/\?|\b(?:never call|do not call|don['’]t call|no callback)\b/i.test(text)) return false;
+    const preference = text.replace(/^.*\b(?:call me(?: back)?|call back|callback)\s+/i, '');
+    return key === spokenQuestionKey(text) || key === spokenQuestionKey(preference);
+  }
+  return false;
+}
+
+module.exports = { callbackCorrectionConflict, MONDAY, matchesMondayLine, CALLBACK_TIME, callbackTimeConfirmed };

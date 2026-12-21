@@ -394,3 +394,102 @@ for(const kind of ['transcript','conversation-update','hang']){
     assert.ok(reads>=2);
   });
 }
+
+// Redacted #411 turn order. Synthetic caller, address, time base and transport.
+function monday411({question=PERMISSION, reply='Yes.', timing='After five.', callbackTime=timing, original=false}={}) {
+  const {MONDAY, CALLBACK_TIME}=require('../server/automaticCallbackConfirmation');
+  const f=fixture();
+  const tool='send_call_summaries_auto_0594_113a7343_v1';
+  Object.assign(f.context, MONDAY, {sundayCallerId:false,businessName:'Monday Electrical',automaticSignupToolName:tool});
+  Object.assign(f.options.message.call, {id:'offline-monday-411',assistantId:MONDAY.assistantId,phoneNumberId:MONDAY.phoneNumberId});
+  f.options.toolCall.name=tool;
+  Object.assign(f.options.toolCall.parameters,{jobDetails:'Fan repair',preferredStartDate:'Sometime next week',bestCallbackTime:callbackTime || 'Sometime next week'});
+  const turns=[
+    'How can we help?', 'Yeah. I need to do a fan repair.',
+    original?'Got it. Before we proceed, is there an electrical safety concern right now?':SAFETY,'No.',
+    'The visit fee is $85. Would you like to continue?','Sure.',
+    'May I have your name?', 'Alex.',original?"Is the number you're calling from the best callback number?":callback,'Yes. It is.',
+    'What is the address?', '12 Birch Street.', 'Which city?', 'Hamilton.',
+    'When would you ideally like the work to begin?', 'Sometime next week.',
+    ...(timing?[CALLBACK_TIME,timing]:[]),
+    (original?'I have collected all the information we need. ':`Fan repair in Hamilton next week. Callback ${timing || 'next week'}. `)+'Is there anything else you’d like to add?', 'No.',
+    question,reply,
+  ];
+  const start=f.options.message.timestamp-30000;
+  f.rows.splice(0,f.rows.length,...turns.map((message,i)=>({message,role:i%2?'user':'bot',time:start+i*1000,endTime:start+500+i*1000})));
+  return f;
+}
+test('Monday #411 incomplete live question cannot authorize either SMS, even with a clear yes',async()=>{
+  const f=monday411({original:true,timing:null,question:'To recap, fan repair in Hamilton sometime next week. May I text the team and send your'});
+  // Relative to the #411 tool request, with the shorter live permission
+  // frame, not the later complete post-call transcription.
+  const offsets=[[-108567,-99257],[-98467,-96707],[-93457,-89937],[-88897,-88577],[-85877,-71227],[-70307,-69907],[-67497,-65497],[-64147,-63667],[-61467,-57717],[-56937,-56137],[-53867,-50707],[-49747,-47827],[-45627,-43067],[-41597,-40077],[-36097,-32827],[-31967,-30927],[-29077,-22237],[-21097,-20457],[-17757,-6217],[-1637,-1237]];
+  f.rows.forEach((row,i)=>{
+    row.time=f.options.message.timestamp+offsets[i][0];
+    row.endTime=f.options.message.timestamp+offsets[i][1];
+  });
+  const result=await f.run();
+  assert.equal(result.actionAttempted,false);
+  assert.equal(result.errorCode,'FRESH_SEND_CONFIRMATION_REQUIRED');
+  assert.ok(result.receptionistGuidance.includes(PERMISSION));
+  assert.equal(f.posts.length,0);
+});
+test('Monday #411 separate callback answer and fresh permission use only trusted destinations once',async()=>{
+  for (const timing of ['After five.', 'Anytime.', 'Sometime next week.', 'No preference.']) {
+    const f=monday411({timing,reply:'Yep.'});
+    const result=await f.run();
+    assert.equal(f.posts.length,2,JSON.stringify(result));
+    assert.deepEqual(f.posts.map(p=>p.To).sort(),[f.context.owner,f.options.message.call.customer.number].sort());
+    await f.run();
+    assert.equal(f.posts.length,2);
+  }
+});
+test('Monday #411 missing or invented callback times need clarification before dispatch',async()=>{
+  for(const params of [{timing:null},{timing:'After five.',callbackTime:'Sometime next week'},{timing:'Sure.'}]) {
+    const f=monday411(params), result=await f.run();
+    assert.deepEqual(result.missingFields,['bestCallbackTime']);
+    assert.equal(f.posts.length,0);
+  }
+});
+test('Monday #411 authorization remains bound to the route, safety and completed speech',async()=>{
+  for(const mutate of [
+    f=>f.rows.at(-1).message='No.',
+    f=>f.rows.at(-1).message='Yes, but only me.',
+    f=>f.rows.at(-2).message='May I text the team and send a confirmation',
+    f=>f.rows.at(-1).time=f.rows.at(-2).endTime-1,
+    f=>f.rows.at(-1).metadata={llmConsumedTranscript:'No.'},
+    f=>f.rows[17].time=f.rows[16].endTime-1,
+    f=>f.rows[17].message='Do not call me.',
+    f=>f.options.toolCall.name=name,
+    f=>f.rows[3].message='The panel is smoking.',
+    f=>f.rows[9].message='No.',
+    f=>f.context.businessId++,
+    f=>f.context.automaticSignupEnrolled=false,
+    f=>f.options.message.call.phoneNumberId=f.context.phoneNumberId='unrelated',
+    f=>f.options.message.call.customer.number='withheld',
+  ]) {
+    const f=monday411();mutate(f);await f.run();assert.equal(f.posts.length,0,String(mutate));
+  }
+});
+test('Monday #411 original safety and number wording supports one fresh, complete clarification',async()=>{
+  for (const reply of ['Yes.', 'No texts.']) {
+    const f=monday411({original:true,question:'May I text the team and send your',reply});
+    const before=await f.run();
+    assert.equal(before.actionAttempted,false);
+    assert.equal(f.posts.length,0);
+    const at=f.options.message.timestamp;
+    f.rows.push({role:'bot',message:PERMISSION,time:at-1800,endTime:at-900},
+      {role:'user',message:'Yes.',time:at-700,endTime:at-300});
+    f.options.toolCall.id='tool2';
+    await f.run();
+    assert.equal(f.posts.length,reply==='Yes.'?2:0);
+  }
+});
+test('Monday #411 a volunteered callback preference supersedes an earlier answer',async()=>{
+  for (const value of ['After five', 'Tomorrow morning']) {
+    const f=monday411({callbackTime:value});
+    f.rows.at(-3).message='Actually, call me back tomorrow morning.';
+    await f.run();
+    assert.equal(f.posts.length,value==='Tomorrow morning'?2:0);
+  }
+});

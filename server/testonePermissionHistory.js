@@ -236,7 +236,8 @@ function createPermissionHistory({combined=false,now=Date.now,waitMs=combined?50
   // a second event. A subsequent authenticated withdrawal must still veto it.
   function guardSunday(message) {
     const key=identity(message.call,combined);
-    if(!combined || !key || !sunday.matchesLine(message.call))throw failure();
+    if(!combined || !key || !(sunday.matchesLine(message.call) ||
+        require('./automaticCallbackConfirmation').matchesMondayLine(message.call)))throw failure();
     const at=message.timestamp;
     const spoken=project(message.artifact?.messages,message.call,true);
     const last=spoken?.at(-1);
