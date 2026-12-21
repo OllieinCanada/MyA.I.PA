@@ -493,3 +493,171 @@ test('Monday #411 a volunteered callback preference supersedes an earlier answer
     assert.equal(f.posts.length,value==='Tomorrow morning'?2:0);
   }
 });
+
+// Redacted speech, with millisecond offsets relative to the #412 invocation.
+// No real caller, address, webhook, provider or customer records.
+function monday412() {
+  const f=monday411();
+  const now=f.options.message.timestamp;
+  f.options.message.call.id='offline-monday-412';
+  const turns=[
+    ["bot",-132128,-122838,"Thanks for calling Monday Electrical. This call will be recorded for service quality and accurate follow-up. We handle residential electrical work. How can we help you today?"],
+    ["user",-122188,-120428,"Yeah. I need a ceiling fan repair."],
+    ["bot",-118178,-115698,"Is there an electrical safety concern right now?"],
+    ["user",-115018,-114618,"No."],
+    ["bot",-111628,-106178,"Thank you for letting me know about the ceiling fan repair. Is there an electrical safety concern right now?"],
+    ["user",-105378,-104978,"No."],
+    ["bot",-101958,-89318,"The minimum service visit is 100 dollars and labor is 75 dollars per hour. The technician will assess the work and confirm the final price before starting. Parts are extra, Would you like to continue?"],
+    ["user",-88238,-87918,"Sir,"],
+    ["bot",-82258,-79058,"Would you like to continue with the ceiling fan repair request?"],
+    ["user",-77848,-77368,"Yes."],
+    ["bot",-76038,-73958,"Great. May I have your name, please?"],
+    ["user",-72748,-72268,"Alex."],
+    ["bot",-69888,-66848,"Thank you, Alex. Is this the best callback number for you?"],
+    ["user",-66168,-65768,"Yep."],
+    ["bot",-62588,-59578,"Thank you, Alex. Is this the best callback number for you?"],
+    ["user",-58928,-58448,"Yes."],
+    ["bot",-56658,-53018,"Could you please provide the street as where the ceiling fan repair is needed?"],
+    ["user",-51938,-50018,"12 Birch Street."],
+    ["bot",-47968,-44768,"Thank you. Could you also provide the city for the repair location?"],
+    ["user",-42588,-41868,"Grimsby."],
+    ["bot",-39908,-36468,"When would you ideally like the ceiling fan repair work to begin?"],
+    ["user",-34638,-33598,"Next week."],
+    ["bot",-31138,-28178,"Thank you. When is the best time for our team to call you back?"],
+    ["user",-26068,-25348,"6 PM."],
+    ["bot",-23638,-12388,"To recap, you need a ceiling fan repair at 12 Birch Street Grimsby. Starting next week, the best time for our team to call you back is at 6 PM. Is there anything else you'd like to add?"],
+    ["user",-10698,-10058,"Uh, Nope.","Uh, no."],
+    ["bot",-6238,-3308,"May I text the team and send a confirmation text to this number?"],
+    ["user",-2418,-1458,"Boy, sure. Yeah."],
+  ];
+  f.rows.splice(0,f.rows.length,...turns.map(([role,start,end,message,consumed])=>({
+    role,message,time:now+start,endTime:now+end,
+    ...(consumed?{metadata:{llmConsumedTranscript:consumed}}:{}),
+  })));
+  Object.assign(f.options.toolCall.parameters,{jobDetails:'Ceiling fan repair',city:'Grimsby',
+    preferredStartDate:'Next week',bestCallbackTime:'6 PM',pricingDiscussed:true});
+  return f;
+}
+
+test('Monday #412 original speech and first answers alone both authorize one mock pair',async()=>{
+  for(const omitRepeats of [false,true]){
+    const f=monday412();
+    if(omitRepeats){ f.rows.splice(14,2); f.rows.splice(4,2); }
+    const original=structuredClone(f.rows);
+    const result=await f.run();
+    assert.equal(f.posts.length,2,JSON.stringify(result));
+    assert.deepEqual(f.rows,original);
+    assert.deepEqual(f.posts.map(p=>p.To).sort(),[f.context.owner,f.options.message.call.customer.number].sort());
+    const owner=f.posts.find(p=>p.To===f.context.owner);
+    assert.match(owner.Body,/6 PM/i);
+    assert.match(owner.Body,/Next week/i);
+    await f.run();
+    assert.equal(f.posts.length,2);
+  }
+});
+
+test('Monday ordinary variations preserve the two recipients and separate timing',async()=>{
+  for(const [number,answer,time,permission,reply] of [
+    ['Is this a good number to reach you?', 'That works.', '6 p.m.', 'Can I text our team and send you a confirmation text at this number?', 'Sure, yeah.'],
+    ['Can our team call you back on this number?', 'It is.', '6:00 PM', PERMISSION, 'Yes, absolutely.'],
+    ['Is this still the best callback number?', 'Yep, it is.', '6PM', 'May I send the team a text and text you a confirmation to this number?', 'Of course, go ahead.'],
+  ]) {
+    const f=monday412();
+    f.rows.splice(14,2);
+    f.rows[12].message=number;
+    f.rows[13].message=answer;
+    f.rows.at(-5).message=time;
+    f.rows.at(-2).message=permission;
+    f.rows.at(-1).message=reply;
+    const result=await f.run();
+    assert.equal(f.posts.length,2,JSON.stringify({number,result}));
+  }
+});
+
+test('Monday #412 incomplete, qualified, stale or conflicting assent never authorizes SMS',async()=>{
+  for(const reply of ['Boy.', 'Boy, sure?', 'Sure, yeah, but wait.', 'Sure, not the team.', 'No thanks.',
+    'Maybe.', 'Uh, nope.', 'Yep, tomorrow.', 'Sure, if it is free.', 'Only me.', 'Yes, I...', 'Sure, yeah?','']) {
+    const f=monday412();
+    f.rows.at(-1).message=reply;
+    const result=await f.run();
+    assert.equal(result.actionAttempted,false,reply);
+    assert.equal(f.posts.length,0,reply);
+  }
+  for(const question of ['Can I text you?', 'May I text the team?', 'May I text the team and send your',
+    'May I text the team and send a confirmation text to another number?', 'Is this right? '+PERMISSION,
+    'Do you agree to marketing messages? '+PERMISSION, 'Should I submit this now?', 'Is this the best callback number for you?']) {
+    const f=monday412();
+    f.rows.at(-2).message=question;
+    await f.run();
+    assert.equal(f.posts.length,0,question);
+  }
+  for(const mutate of [
+    f=>f.rows.at(-1).metadata={llmConsumedTranscript:'No, thank you.'},
+    f=>f.rows.at(-1).time=f.rows.at(-2).endTime-10,
+    f=>f.rows.at(-1).endTime=f.options.message.timestamp+1,
+    f=>f.rows[3].message='No, but the switch is sparking.',
+    f=>f.rows[13].message='No, different number.',
+    f=>f.rows[13].message='No texts.',
+    f=>f.rows[23].message='No preference, except after 7.',
+    f=>f.options.toolCall.parameters.bestCallbackTime='Next week',
+    f=>f.options.toolCall.parameters.bestCallbackTime='6 AM',
+    f=>f.options.toolCall.parameters.workDetailsConfirmed=false,
+    f=>f.options.authenticated=false,
+  ]){
+    const f=monday412();mutate(f);await f.run();assert.equal(f.posts.length,0,String(mutate));
+  }
+});
+
+test('Monday #412 incomplete callback evidence prompts only for that field, never reuses assent',async()=>{
+  const f=monday412();
+  f.rows.splice(12,4);
+  const result=await f.run();
+  assert.equal(f.posts.length,0);
+  assert.match(result.receptionistGuidance,/best callback number/i);
+  assert.doesNotMatch(result.receptionistGuidance,/May I text/i);
+});
+
+test('Monday never treats earlier redacted intake and unrelated approvals as permission for both texts',()=>{
+  const {confirmationMessages}=require('../server/automaticCallNotifications');
+  const {sundayDecision}=require('../server/sundayReceptionist');
+  const cases=Object.entries(require('./fixtures/sunday-archive.json')).map(([id,rows])=>
+    [id,rows.map(([role,start,end,message])=>({role,message,time:1000*start,endTime:end==null?undefined:1000*end}))]);
+  for(const [id,turns] of [['406',require('./fixtures/sunday406.json').turns],['v12',require('./fixtures/sunday-v12-call.json')]]){
+    cases.push([id,turns.map(([role,time,endTime,message])=>({role,time,endTime,message}))]);
+  }
+  cases.push(['408',require('./fixtures/sunday408.json')]);
+  let count=0;
+  for(const [id,rows] of cases) for(const [i,row] of rows.entries()){
+    if(row.role!=='user') continue;
+    const message={call:{type:'inboundPhoneCall',customer:{number:'+19055550102'}},
+      timestamp:row.endTime,artifact:{messages:rows.slice(0,i+1)}};
+    const result=sundayDecision(confirmationMessages(message),message,{monday:true});
+    assert.equal(result.proof.allowed,false,id+' turn '+i);
+    count++;
+  }
+  assert.ok(count>=327);
+});
+
+test('Monday #412 allows one clarification after ambiguity and never retries refusal',async()=>{
+  for(const [answers,expected] of [
+    [['Pardon?','Sure, yeah.'],2],
+    [['No thanks.','Yes.'],0],
+    [['Could you repeat that?', 'Maybe.', 'Yes.'],0],
+  ]){
+    const f=monday412();
+    f.rows.splice(-2);
+    for(const [i,answer] of answers.entries()){
+      const at=f.options.message.timestamp-9600+3100*i;
+      f.rows.push({role:'bot',message:PERMISSION,time:at,endTime:at+1800},
+        {role:'user',message:answer,time:at+2050,endTime:at+2700});
+      f.options.toolCall.id='retry-'+i;
+      const result=await f.run();
+      if(i===0){
+        assert.equal(f.posts.length,0);
+        assert.equal(result.needsClarification,answer!=='No thanks.');
+      }
+      if(i===1 && answer==='Maybe.') assert.equal(result.needsClarification,false);
+    }
+    assert.equal(f.posts.length,expected,answers.join(' '));
+  }
+});

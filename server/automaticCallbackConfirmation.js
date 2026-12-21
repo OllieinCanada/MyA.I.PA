@@ -34,30 +34,98 @@ const matchesMondayLine = call => call?.assistantId === MONDAY.assistantId &&
   call.phoneNumberId === MONDAY.phoneNumberId;
 const CALLBACK_TIME = 'When is the best time for our team to call you back?';
 
-// A callback number, a work date and an assistant recap are not evidence
-// of a callback window. Only use an answer before the permission turn.
-function callbackTimeConfirmed(rows, raw, value) {
-  const { spokenQuestionKey } = require('./spokenQuestionMatch');
-  const permission = rows.findLastIndex(row => row.role === 'assistant');
-  const key = spokenQuestionKey(value);
-  if (!key || permission < 1 || /^(yes|yep|yeah|sure|ok|okay|no|it is|uh|um|not provided)$/.test(key)) return false;
-  for (let i = permission - 1; i >= 0; --i) {
-    const row = rows[i];
-    const question = row.role === 'assistant' && /\b(?:when|what time|best time|good time)\b.*\b(?:call you|call back|callback)\b/i.test(row.content)
-      && !/\b(?:number|work|job|start|begin)\b/i.test(row.content);
-    const volunteered = row.role === 'user' && /\b(?:call me(?: back)?|call back|callback)\s+(?!number\b)/i.test(row.content);
-    if (!question && !volunteered) continue;
-    const answer = question ? i + 1 : i;
-    const timing = raw[answer];
-    if (answer >= permission || rows[answer].role !== 'user' ||
-        !(timing.time > 0 && timing.time < timing.endTime && timing.endTime <= raw[permission].time) ||
-        (question && !(raw[i].time < raw[i].endTime && raw[i].endTime <= timing.time))) return false;
-    const text = rows[answer].content;
-    if (/\?|\b(?:never call|do not call|don['’]t call|no callback)\b/i.test(text)) return false;
-    const preference = text.replace(/^.*\b(?:call me(?: back)?|call back|callback)\s+/i, '');
-    return key === spokenQuestionKey(text) || key === spokenQuestionKey(preference);
-  }
-  return false;
+// Reduce authenticated speech in order. A field belongs to the caller's answer,
+// never to the assistant's recap or to a model-provided confirmation flag.
+const { spokenQuestionKey } = require('./spokenQuestionMatch');
+const { isSundayAssent } = require('./voicePhrasesV12');
+
+function asksForBothTexts(key) {
+  const clauses = key.split(' and ');
+  if (clauses.length !== 2) return false;
+  const [request, confirmation] = clauses;
+  const opening = /^(?:may i|can i|shall i|would you like me to) /;
+  const team = /^(?:text (?:the|our) team(?: these details)?|send (?:the|our) team (?:a text|these details by text))$/;
+  const caller = /^(?:send (?:you )?a confirmation text|text (?:you )?(?:a |your )?confirmation) /;
+  const incomingLine = /^(?:to|at|on) (?:this number|the number you're calling from)$/;
+  return opening.test(request) && team.test(request.replace(opening, '')) &&
+    caller.test(confirmation) && incomingLine.test(confirmation.replace(caller, ''));
 }
 
-module.exports = { callbackCorrectionConflict, MONDAY, matchesMondayLine, CALLBACK_TIME, callbackTimeConfirmed };
+function asksForIncomingNumber(q) {
+  const subject = /^(?:is (?:this|the number you're calling from) (?:still )?)/;
+  const suitability = /^(?:the best|a good|the right) (?:callback number|number (?:to|for (?:us|the team) to) (?:reach you|call you(?: back)?))$/;
+  const useLine = /^(?:can|may|should) (?:i|we|the team|our team) (?:reach you|call you(?: back)?) (?:on|at) this number$/;
+  const body = q.replace(/ for you$/, '');
+  return useLine.test(body) || (subject.test(body) && suitability.test(body.replace(subject, '')));
+}
+
+function mondayQuestion(text) {
+  const clean = text.trim();
+  if (!clean || clean.length > 1500 || clean.slice(0,-1).includes('?')) return null;
+  // The consent turn must be standalone. Both recipients, the text channel,
+  // and the incoming line must be explicit, with no extra clauses.
+  const key = spokenQuestionKey(clean) || '';
+  if (asksForBothTexts(key)) return 'texts';
+
+  // Only the final sentence can ask for a field. "Your callback is at 6.
+  // Anything else?" must not consume the next answer as a new preference.
+  const last = clean.split(/[.!]\s+/).at(-1);
+  const q = spokenQuestionKey(last) || '';
+  if (/^(?:before we proceed )?is there an electrical safety concern right now$/.test(q)) return 'safety';
+  if (asksForIncomingNumber(q)) return 'number';
+  if (/^(?:when|what time|what's (?:a good|the best) time|what is (?:a good|the best) time)\b/.test(q) &&
+      /\b(?:call you(?: back)?|call back|callback|reach you)\b/.test(q) &&
+      !/\b(?:number|work|job|start|begin|or|and|text|repair|appointment)\b/.test(q)) return 'callback';
+  return null;
+}
+
+// Consume the whole reply. Chained affirmations are common in speech. An
+// interjection, politeness, a conditional or an unmatched word cannot grant
+// permission by itself. Never discard a negative or a correction as filler.
+function mondayAffirmative(text, field) {
+  if (typeof text !== 'string' || !text.trim() || text.length > 160 ||
+      /[?…]|\.{3}|[-–—]\s*$/.test(text)) return false;
+  let rest = text.toLowerCase().replaceAll('’', "'").replace(/[,.!\s]+/g, ' ').trim();
+  const interjection = /^(?:(?:oh )?boy|wow|gosh) /;
+  const noisy = interjection.test(rest);
+  rest = rest.replace(interjection, '').replace(/^(?:oh|well|um+|uh+) /, '');
+  if (!noisy && field === 'texts' && isSundayAssent(rest)) return true;
+  const affirmative = field === 'number'
+    ? /^(?:yes|yeah|yep|yup|sure|absolutely|correct|it is|that's right|that's correct|that works|of course|use this number)\b/
+    : /^(?:yes|yeah|yep|yup|sure(?: thing)?|absolutely|certainly|of course|go ahead|please do|you (?:sure )?(?:may|can)|send both(?: texts)?)\b/;
+  let count = 0;
+  while (affirmative.test(rest)) {
+    rest = rest.replace(affirmative, '').trim();
+    count++;
+  }
+  return count >= (noisy ? 2 : 1) && /^(?:please|thanks|thank you)?$/.test(rest);
+}
+
+function timeKey(text) {
+  if (typeof text !== 'string' || text.length > 160 || /[?…]|\.{3}/.test(text)) return '';
+  // Permit formatting changes without dropping qualifiers such as "after".
+  return text.toLowerCase().replaceAll('’', "'").trim()
+    .replace(/\b(\d{1,2})(?::00)?\s*([ap])\.?\s*m\b\.?/g, '$1 $2m')
+    .replace(/[.!]+$/, '').replace(/\s+/g,' ').trim();
+}
+
+function callbackAnswer(text, asked) {
+  const volunteered = /\b(?:call me back|call me|call back|callback)\s+(?!number\b)/i.exec(text);
+  if (!asked && !volunteered) return undefined;
+  if (/\b(?:never|don't|don’t|do not|not sure|cancel|no callback|maybe|actually wait|instead of)\b/i.test(text)) return null;
+  const preference = volunteered ? text.slice(volunteered.index + volunteered[0].length) : text;
+  const value = timeKey(preference);
+  const clock = /\b(?:\d{1,2}|noon|midnight|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b/;
+  const window = /\b(?:mornings?|afternoons?|evenings?|tonight|today|tomorrow|week|day|weekdays?|weekends?|monday|tuesday|wednesday|thursday|friday|saturday|sunday|business hours|lunch|dinner|after work|after my shift)\b/;
+  const flexible = /\b(?:anytime|any time|whenever|no preference|right away|immediately|asap|as soon as possible|now)\b/;
+  if (![clock,window,flexible].some(pattern => pattern.test(value))) return null;
+  return { value, original:timeKey(text) };
+}
+
+function callbackTimeConfirmed(answer, value) {
+  const key = timeKey(value);
+  return Boolean(answer && key && (key === answer.value || key === answer.original));
+}
+
+module.exports = { callbackCorrectionConflict, MONDAY, matchesMondayLine, CALLBACK_TIME,
+  mondayQuestion, mondayAffirmative, callbackAnswer, callbackTimeConfirmed };
