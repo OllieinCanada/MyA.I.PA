@@ -167,9 +167,14 @@ function operator(c,host,{sid,twilio,vapi},directoryBytes) {
     const stages=rows.filter(m=>m.toolCalls?.some(t=>t.function.name===c.stage));
     check(stages.length===1,'no-single-stage');
     const idx=rows.indexOf(stages[0]),answer=rows[idx-1],question=rows[idx-2];
+    // Firstry can wait through a premature tool call. Only the private
+    // snapshot handler can bind a later reply, after final corroboration.
+    const late=firstry && call.liveStage.snapshotAt>=answer?.endTime &&
+      call.liveStage.confirmation?.settledAt>=call.liveStage.snapshotAt+500 &&
+      stages[0].time>=question?.endTime && answer?.time>=stages[0].time;
     check(['assistant','bot'].includes(question?.role) && ['two texts','2 texts','2 text'].some(words=>
       normalize(c.permission.replace('two texts',words))===normalize(question.message||question.content))
-      && answer?.role==='user' && answer.time>=question.endTime && answer.time<stages[0].time && (live || answer.endTime<=stages[0].time+100),'incomplete-permission');
+      && answer?.role==='user' && answer.time>=question.endTime && (answer.time<stages[0].time || late) && (live || answer.endTime<=stages[0].time+100),'incomplete-permission');
     if(live)check(idx===rows.length-1 && stages[0].toolCalls[0].id===call.liveStage.toolCallId &&
       stages[0].time<=call.liveStage.time && (answer.endTime<=stages[0].time ||
         (call.liveStage.confirmation?.settledAt>=answer.endTime+300 &&

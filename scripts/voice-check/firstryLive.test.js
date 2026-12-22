@@ -75,3 +75,91 @@ test('withdrawal or missing final never enables either leg',async()=>{
  live({...transcript,transcript:'No'});await response;
  await assert.rejects(run({action:'pair',...auth}));assert.equal(sent.length,0);
 });
+
+// Reproduce Vapi's observed 343 ms lead and overlapping transcripts with
+// invented contact data. No message, phone or live event is sent to a provider.
+async function earlyRequest(){
+ const ctx=await setup();
+ const {request,live}=ctx;
+ const rows=request.artifact.messages;
+ rows.pop();
+ rows.splice(8,4,rows[10],rows[11],rows[8],rows[9]);
+ rows[11].metadata={llmConsumedTranscript:'Fort Erie. Erie.'};
+ rows[17].message='Uh, between 3 and 4 PM.';
+ rows[20].message=ask.replace('two texts','2 texts');
+ const at=Date.now()-1600;
+ rows.forEach((r,i)=>{r.time=at-21800+i*1000;r.endTime=r.time+750;});
+ const stageRow={role:'tool_calls',time:at,toolCalls:request.toolCallList};
+ const first={role:'user',message:'Sure.',time:at+343,endTime:at+583};
+ const answer={role:'user',message:'Sure. Go ahead.',time:at+483,endTime:at+1363};
+ const update={type:'conversation-update',messages:structuredClone([...rows,stageRow,first,answer])};
+ const response=live({...request,artifact:{messages:[...rows,stageRow]}});
+ return {...ctx,update,response,at};
+}
+test('early request waits for the same question, updated reply and final transcript',async()=>{
+ const {live,run,update,transcript,response,auth,sent,at}=await earlyRequest();
+ await assert.rejects(run({action:'pair',...auth}));
+ live({...transcript,transcript:'Sure.',timestamp:at+583});
+ live(update);
+ assert.equal((await run({action:'watch'})).ready,false);
+ live(transcript);
+ assert.equal((await run({action:'watch'})).ready,false);
+ await new Promise(r=>setTimeout(r,550));
+ assert.equal((await run({action:'watch'})).ready,true);
+ assert.equal(sent.length,0);
+ await run({action:'pair',...auth});
+ await response;
+ assert.equal(sent.length,2);
+ await assert.rejects(run({action:'pair',...auth}));
+});
+test('a final alone cannot authorize an early request, nor can a snapshot alone',async()=>{
+ for(const mode of ['snapshot','transcript']){
+  const {live,run,update,transcript,response,auth,sent}=await earlyRequest();
+  live(mode==='snapshot'?update:transcript);
+  await new Promise(r=>setTimeout(r,550));
+  await assert.rejects(run({action:'pair',...auth}));
+  await run({action:'hold'});await response;assert.equal(sent.length,0);
+ }
+});
+test('an early tool never overrides safety, mixed speech, a different turn, opt-out or a changed history',async()=>{
+ for(const change of [
+  rows=>{rows[5].message='There is smoke.';},
+  rows=>{rows[20].message='May I send something?';},
+  rows=>{rows.at(-2).message='No';},
+  rows=>{rows.at(-1).message='Sure, but no texts';},
+  rows=>{rows.at(-1).time=rows.at(-2).endTime+1;},
+  rows=>{rows.at(-1).metadata={llmConsumedTranscript:'Stop'};},
+  rows=>{rows.at(-3).toolCalls[0].id=id();},
+  rows=>{rows.push({...rows.at(-1),message:'No'});}
+ ]){
+  const {live,run,update,transcript,response,auth,sent}=await earlyRequest();
+  change(update.messages);live(update);live(transcript);
+  await assert.rejects(run({action:'pair',...auth}));
+  assert.notEqual((await run({action:'watch'})).reason,'settling');
+  await response;assert.equal(sent.length,0);
+ }
+});
+test('user interruption or late refusal withdraws readiness before submission',async()=>{
+ for(const event of [{type:'user-interrupted'},{type:'transcript',role:'user',transcriptType:'final',transcript:'Actually stop.'}]){
+  const {live,run,update,transcript,response,auth,sent}=await earlyRequest();
+  live(update);live(transcript);
+  await new Promise(r=>setTimeout(r,550));
+  assert((await run({action:'watch'})).ready);
+  live(event);
+  await assert.rejects(run({action:'pair',...auth}));
+  await response;assert.equal(sent.length,0);
+ }
+});
+test('a late town must still be supported and independently confirmed, even with a harmless echo',()=>{
+ const rows=fixture();
+ rows.splice(8,4,rows[10],rows[11],rows[8],rows[9]);
+ rows[11].metadata={llmConsumedTranscript:'Fort Erie. Erie.'};
+ rows[17].message='Um, between 3 and 4 PM.';
+ assert.ok(proof(rows));
+ for(const [i,message] of [[5,'Not sure'],[11,''],[11,'Welland'],[11,'Fort Erie?'],[11,'Port Colborne'],
+     [17,'Uh, between 4 and 5 PM'],[19,'No'],[21,'Sure, go ahead?']]){
+  const r=structuredClone(rows);r[i].message=message;assert.throws(()=>proof(r));
+ }
+ rows[11].metadata.llmConsumedTranscript='Fort Erie. Actually Welland.';
+ assert.throws(()=>proof(rows));
+});
