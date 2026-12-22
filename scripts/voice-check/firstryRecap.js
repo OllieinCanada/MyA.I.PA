@@ -8,7 +8,7 @@ const {norm} = require('./copyPolicy');
 const name = 'check_firstry_intake';
 const instruction = [
   'Immediately before any routine recap, silently call '+name+' alone and wait. Call the function with no spoken text before it. Never ask them to hold. Keep all checks, errors and internal steps private.',
-  'READY means recap once using the caller’s latest answers. Use the exact town the caller gave (Fort Erie or Port Colborne), even after a clarification. If the caller asked for a service visit to check a breaker, say “breaker service visit” in the recap. Never change a diagnostic visit to a repair. READY never means permission to text.',
+  'READY means recap once using the caller’s latest answers. Use the exact town the caller gave (Fort Erie or Port Colborne), even after a clarification. For the recap use the caller’s original request, never the fee description. “Check a tripping circuit breaker” means “breaker service visit”. “I need my circuit breaker repaired” means “breaker repair”. READY never means permission to text.',
   'MISSING plus a field means ask just for that field, then check again after the caller answers. Keep all other details. Never restart. Work time and callback time are separate.',
   'For streetAddress ask “What’s the house number and street name?” For houseNumber ask only “What’s the house number?” For streetName ask only “What’s the street name?” Then wait for the answer and call the function again silently.',
   'If two names, work dates, or callback times are offered as alternatives, keep them both for this check. Never echo the options or address the caller by name. After an ambiguous name, say only “What’s the house number and street name?” if the address is missing. Let the check select the clarification.',
@@ -148,7 +148,7 @@ function create(){
     ensure(isDeepStrictEqual(out.slice(0,previous.length),previous));
     return out;
   }
-  function answer(t,history,now,lastInterrupt,lastSpeech){
+  function answer(t,history,now,lastInterrupt,lastSpeech,confirmDelayedTurn){
     ensure(isCheck(t)&&Array.isArray(history)&&history.length>0&&history.length<=150);
     const cached=checks.get(t.id);
     const rows=speech(history,t.id);
@@ -161,7 +161,9 @@ function create(){
       (!r.content||!r.message||r.content===r.message)&&Number.isFinite(r.time)&&
       (!i||r.time>=rows[i-1].time)));
     const fresh=end.role==='user'&&end.endTime>end.time&&Number.isFinite(end.endTime)&&
-      end.endTime<=now&&now-end.endTime<5000&&lastInterrupt<end.time&&lastSpeech<end.endTime;
+      end.endTime<=now&&now-end.endTime<5000&&lastInterrupt<end.time&&
+      (lastSpeech<end.endTime||(!cached&&pending&&rows.length===previous.length+2&&
+        lastSpeech-end.endTime<=500&&confirmDelayedTurn?.(end,rows.at(-2).endTime)===true));
     if(cached){
       // Only an exact duplicate of the latest request may reuse a result.
       ensure(t.id===latestId&&rows.length===previous.length&&fresh);

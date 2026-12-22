@@ -215,7 +215,19 @@ function create(c,host,claims,bind){
   const tools=m.toolCallList||m.toolCalls,t=tools?.[0];
   if(intake&&tools?.length===1&&t?.function?.name===recap.name){
    ensure(Array.isArray(m.artifact?.messages),'history');
-   const result=intake.answer(t,publicMessages(m.artifact.messages),now,lastInterrupt,lastSpeech);
+   // Word and speech clocks can also drift on a short clarification.
+   // Require an independent matching final and exactly one completed turn.
+   // This callback cannot settle a recap or SMS permission.
+   function confirmDelayedTurn(answer,questionEnd){
+    const turn=transcripts.filter(x=>x.time>=questionEnd),final=turn.at(-1);
+    if(!final?.final||final.time>now||final.text.includes('?')||
+       labTurn(edges,[final],answer,questionEnd)!=='complete')return false;
+    const start=edges.at(-2).time,stop=edges.at(-1).time;
+    return start===lastSpeech&&turn.every(x=>!x.disputed&&(x===final||
+      (!x.final&&x.time>=start-300&&x.time<=stop&&!x.text.includes('?')&&norm(x.text)&&
+        (norm(final.text)+' ').startsWith(norm(x.text)+' '))));
+   }
+   const result=intake.answer(t,publicMessages(m.artifact.messages),now,lastInterrupt,lastSpeech,confirmDelayedTurn);
    return {results:[{toolCallId:t.id,result}]};
   }
   ensure(tools?.length===1&&t.id&&t.function?.name===stage,'tool');

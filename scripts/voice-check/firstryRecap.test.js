@@ -562,3 +562,30 @@ test('only overlapping identical timing or a matching clock fragment may accompa
     assert.equal(ask(c,'b',next),expected);
   }
 });
+
+for(const [label,change,expected] of [
+  ['single delayed speech edge',()=>{},'READY'],
+  ['a new speech burst',e=>e.push({...e[1],timestamp:e[3].timestamp+100}),'HOLD'],
+  ['a conflicting partial',e=>{e[0].transcript='Stop.';},'HOLD'],
+  ['a contradictory final',e=>{e[3].transcript='Next Wednesday.';},'HOLD'],
+  ['a missing stop',e=>e.splice(2,1),'HOLD']
+])test('clarification with '+label,async t=>{
+  const s=await session(t),base=Date.now()-2450;
+  const r=atEnd(disputed(11,'Next Wednesday.'),base-7000);
+  const clock=t.mock.method(Date,'now',()=>base-6700);
+  const check=(await s.invoke(tool('a'),r)).results[0].result;
+  clock.mock.restore();
+  assert.equal(check,'CLARIFY workTime');
+  const next=afterCheck(r,'a',check,questions.workTime,'Next Tuesday.');
+  next.at(-1).time=base-960;next.at(-1).endTime=base;
+  const events=[
+    {type:'transcript',transcriptType:'partial',timestamp:base+23,transcript:'Next'},
+    {type:'speech-update',status:'started',timestamp:base+220},
+    {type:'speech-update',status:'stopped',timestamp:base+1025},
+    {type:'transcript',transcriptType:'final',timestamp:base+1130,transcript:'Next Tuesday.'}
+  ];
+  change(events);
+  for(const e of events)await s.event({role:'user',...e});
+  assert.equal((await s.invoke(tool('b'),next)).results[0].result,expected);
+  assert(!(await s.log()).some(x=>x.kind==='verdict'));
+});
