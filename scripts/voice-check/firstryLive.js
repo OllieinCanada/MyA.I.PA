@@ -82,26 +82,31 @@ function checkProof(rows,expected,resolved){
  ensure(!findings.length,'guard-'+findings.join('-'));
  return mapped;
 }
-// In the WebSocket lab, word timestamps and speech detection timestamps
-// have different latency. Correlate one complete start/stop pair with one
-// final transcript. A second speech burst can never be counted as consent.
+// Private lab and isolated phone operator only. Return fixed codes, never
+// the partial words. Only "complete" can qualify a turn for further checks.
 function labTurn(edges,transcripts,answer,questionEnd){
  const turn=edges.filter(e=>e.time>=questionEnd);
  const [start,stop]=turn;
  const finals=transcripts.filter(t=>t.final);
- if(turn.length>2||finals.length>1||turn.some(e=>e.disputed)||
-    (start&&(start.status!=='started'||Math.abs(start.time-answer.time)>1500))||
-    (stop&&(stop.status!=='stopped'||stop.time<=start.time||Math.abs(stop.time-answer.endTime)>1500)))return 'invalid';
+ if(turn.length>2)return 'multiple-speech-edges';
+ if(finals.length>1)return 'multiple-finals';
+ if(turn.some(e=>e.disputed))return 'disputed-speech';
+ if(start&&(start.status!=='started'||Math.abs(start.time-answer.time)>1500))return 'speech-start';
+ if(stop&&(stop.status!=='stopped'||stop.time<=start.time||Math.abs(stop.time-answer.endTime)>1500))return 'speech-stop';
  if(!stop||!finals.length)return 'waiting';
  const [final]=finals;
- if(final.time<stop.time||final.time-stop.time>1500||transcripts.at(-1)!==final||
-    // On this transport an interim can precede the detector by a fraction
-    // of a second. It must belong to the same answer after the question.
-    // Never extend either the question boundary or the final-answer window.
-    transcripts.some(t=>t.time<questionEnd||t.time<start.time-300||
-      (!t.final&&(t.time>stop.time||/\?/.test(t.text)||
-        !norm(t.text)||!(norm(final.text)+' ').startsWith(norm(t.text)+' '))))||
-    norm(final.text)!==norm(answer.message??answer.content))return 'invalid';
+ if(final.time<stop.time||final.time-stop.time>1500)return 'final-timing';
+ if(transcripts.at(-1)!==final)return 'after-final';
+ for(const t of transcripts){
+   if(t.time<questionEnd)return 'before-question-end';
+   if(t.time<start.time-300)return 'before-speech-window';
+   if(t.final)continue;
+   if(t.time>stop.time)return 'after-speech-window';
+   if(/\?/.test(t.text))return 'questioning-partial';
+   if(!norm(t.text))return 'empty-partial';
+   if(!(norm(final.text)+' ').startsWith(norm(t.text)+' '))return 'conflicting-partial';
+ }
+ if(norm(final.text)!==norm(answer.message??answer.content))return 'conflicting-final';
  return 'complete';
 }
 function create(c,host,claims,bind){
@@ -170,14 +175,23 @@ function create(c,host,claims,bind){
   const relevant=transcripts.filter(t=>t.time>=questionEnd);
   const final=relevant.findLast(t=>t.final);
   const turn=intake?labTurn(edges,relevant,answer,questionEnd):null;
-  if(lastInterrupt>=questionEnd||turn==='invalid'||
-     (!intake&&lastSpeech>=(pending.prefix?answer.endTime:Math.min(answer.endTime,stageTime)))||
-     relevant.some(t=>t.disputed||(!t.final&&((!intake&&t.time>=answer.endTime)||!norm(t.text)||
-      !(norm(answer.message??answer.content)+' ').startsWith(norm(t.text)+' ')))||
-      (t.final&&(!permission(t.text)||norm(t.text)!==norm(answer.message??answer.content)&&
-        !(pending.prefix&&t.time<answer.endTime&&norm(answer.message??answer.content).startsWith(norm(t.text)+' ')))))){
-    reason='interrupted';finish(claims,true);return;
+  let hold;
+  if(lastInterrupt>=questionEnd)hold='interrupted';
+  else if(intake&&turn!=='complete'&&turn!=='waiting')hold=turn;
+  else if(!intake&&lastSpeech>=(pending.prefix?answer.endTime:Math.min(answer.endTime,stageTime)))hold='interrupted';
+  else for(const t of relevant){
+    if(t.disputed){hold=t.final?'disputed-final':'disputed-partial';break;}
+    if(!t.final){
+      if((!intake&&t.time>=answer.endTime)||!norm(t.text)||
+         !(norm(answer.message??answer.content)+' ').startsWith(norm(t.text)+' ')){
+        hold='conflicting-partial';break;
+      }
+    }else if(!permission(t.text)||norm(t.text)!==norm(answer.message??answer.content)&&
+        !(pending.prefix&&t.time<answer.endTime&&norm(answer.message??answer.content).startsWith(norm(t.text)+' '))){
+      hold='unconfirmed-final';break;
+    }
   }
+  if(hold){reason=intake?hold:'interrupted';finish(claims,true);return;}
   if(turn==='waiting')return;
   if(!call.liveStage.confirmation){
     if(!final||relevant.at(-1)!==final||final.time<answer.time||norm(final.text)!==norm(answer.message??answer.content)||

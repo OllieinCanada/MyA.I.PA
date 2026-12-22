@@ -289,7 +289,7 @@ async function approval(t,alter=()=>{}){
     {type:'speech-update',status:'stopped',timestamp:base+4065},
     {type:'transcript',transcriptType:'final',transcript:'Yes. You may.',timestamp:base+4664}
   ];
-  alter(events);
+  alter(events,tail);
   await s.play('confirm');await s.play('approve');
   for(const e of events)await s.event({role:'user',...e});
   await s.invoke(previewTool,[...rows,...record('check','READY',rows.at(-1).endTime),...tail]);
@@ -610,4 +610,34 @@ for(const [label,alter,copies] of [
     alter(events);
   });
   assert.equal(v.copies,copies);
+});
+
+// Replay the timing of the final repair trial. Its two interim hypotheses
+// weren't stored, so test both matching and unsafe possibilities. A private
+// diagnostic distinguishes them without recording the caller's words.
+for(const [label,edit,reason] of [
+  ['consistent interim',()=>{},'verified'],
+  ['conflicting interim',e=>{e[0].transcript='No.';},'conflicting-partial'],
+  ['uncertain interim',e=>{e[2].transcript='Yes. You may?';},'questioning-partial'],
+  ['disputed interim',e=>{e[0].isFiltered=true;},'disputed-partial'],
+  ['second burst',e=>{e.push({...e[1],timestamp:Date.now()});},'multiple-speech-edges'],
+  ['detector skew beyond bound',e=>{e[0].timestamp-=212;},'before-speech-window'],
+  ['interruption',e=>{e.push({type:'user-interrupted'});},'interrupted']
+])test('repair reply timing, 89ms before speech detection: '+label,async t=>{
+  const verdict=await approval(t,(events,tail)=>{
+    const [start,partial,stop,final]=events;
+    const at=Date.now()-2050;
+    tail[2].endTime=at-2513;
+    tail[3].time=at-13;
+    tail[3].endTime=at+1027;
+    events.splice(0,events.length,
+      {...partial,timestamp:at-89,transcript:'Yes'},
+      {...start,timestamp:at},
+      {...partial,timestamp:at+867,transcript:'Yes. You may.'},
+      {...stop,timestamp:at+1042},
+      {...final,timestamp:at+1433});
+    edit(events);
+  });
+  assert.equal(verdict.reason,reason);
+  assert.equal(verdict.copies,reason==='verified'?2:0);
 });
