@@ -52,7 +52,8 @@ function operator(c,host,{sid,twilio,vapi},directoryBytes) {
   check([c.assistant,c.prior,c.phone,...c.toolIds].every(x=>uuid.test(x)) &&
     [c.from,c.to].every(x=>/^\+1[2-9]\d{2}[2-9]\d{6}$/.test(x)) && c.from!==c.to,'bad-binding');
   const route=host+'/events';
-  check(c.hooks?.length===2 && c.hooks[0].on==='assistant.speech.interrupted' &&
+  const firstry=c.firstry===true ? require('./firstryLive') : null;
+  if(!firstry)check(c.hooks?.length===2 && c.hooks[0].on==='assistant.speech.interrupted' &&
     c.hooks[1].on==='customer.speech.timeout' && c.hooks[1].options?.triggerMaxCount===1 &&
     c.hooks.every((h,i)=>h.do?.length===1 && h.do[0].type==='message.add' &&
       h.do[0].triggerResponseEnabled===Boolean(i) && h.do[0].message?.role==='system') &&
@@ -60,7 +61,7 @@ function operator(c,host,{sid,twilio,vapi},directoryBytes) {
     !c.stop.interruptionPhrases.includes('yep') && c.stop.acknowledgementPhrases?.includes('okay') &&
     c.stop.interruptionPhrases.includes('stop') && !c.stop.acknowledgementPhrases?.includes('yes'),'invalid-recovery');
   const claims=[];
-  const live=c.inCallSms===true?createWindow(c,host,book,claims,checkBinding):null;
+  const live=firstry?firstry.create(c,host,claims,checkBinding):c.inCallSms===true?createWindow(c,host,book,claims,checkBinding):null;
   let ready=false,attempted=false,callId,issuedAt,proof,consentExpires=0;
   async function appCheck(p) {
     check(p.appEnabled===true && Number.isSafeInteger(p.checkedAt) &&
@@ -101,6 +102,7 @@ function operator(c,host,{sid,twilio,vapi},directoryBytes) {
     check(line.id===c.phone && line.status==='active' && line.number===c.from && line.provider==='twilio' &&
       !line.assistantId && !line.squadId && !line.workflowId,'line-changed');
     assistant(a);
+    if(firstry)return live.plan(a,tools);
     for(const [i,t] of tools.entries()){
       if(i===1 && c.fastClose===true){
         check(book && t.id===c.toolIds[i] && t.type==='function' && t.function?.name===c.stage &&
@@ -213,6 +215,7 @@ function operator(c,host,{sid,twilio,vapi},directoryBytes) {
         await verifySms();
         await verifyVoice(true);
         ready=true;
+        if(firstry)return {ready,isolated:true,smsCapable:true,priorVerified:true};
         return {ready,verified:['sms-capability','opt-out','voice','destination','gpt-4o','tools','private-events','interruption-recovery']};
       case 'directory-check': {
         check(ready && c.setupOnly===true && book,'setup-only');
@@ -230,12 +233,33 @@ function operator(c,host,{sid,twilio,vapi},directoryBytes) {
         callId=call.id;
         return {callId,issuedAt};
       }
+      case 'watch': {
+        check(firstry && attempted && callId,'not-dialed');
+        const active=live.current();
+        return {ready:!!active,reason:live.reason(),count:claims.length};
+      }
+      case 'pair': {
+        check(firstry && !claims.length && live.current(),'no-proof');
+        await appCheck(p);
+        const evidence=bindProof(live.current());
+        const result=[];
+        for(let leg=0;leg<2;leg++){
+          const receipt=await run({...p,action:'send',leg,proof:evidence,body:firstry.bodies[leg],expires:p.checkedAt+17000});
+          result.push(receipt);
+          if(!receipt.accepted)break;
+        }
+        return result;
+      }
       case 'poll': {
         // Observe pending receipts during the final turn on signed polls.
         // A failed lookup never retries an SMS or delays the voice reply.
         const observe=live && claims.length===2 && claims.every(x=>x.accepted) &&
           claims.some(x=>!x.deliveredBy);
         const [call]=await Promise.all([readCall(),observe?receipts().catch(()=>null):null]);
+        if(firstry){
+          if(call.status==='ended')live.finish();
+          return {status:call.status,endedAt:call.endedAt,endedReason:call.endedReason,reason:live.reason(),count:claims.length};
+        }
         if(live){
           if(call.status!=='in-progress')live.finish();
           const active=live.current();
@@ -257,6 +281,7 @@ function operator(c,host,{sid,twilio,vapi},directoryBytes) {
         // accepts this exact transcript. No recipient is taken from a tool.
         check(Number.isInteger(p.leg) && p.leg===claims.length && p.leg<2 &&
           (p.leg===0 || claims[0].accepted),'duplicate-or-unknown');
+        if(firstry)check(p.body===firstry.bodies[p.leg],'invalid-test-copy');
         check(typeof p.body==='string' && p.body.startsWith(c.qaLabel+' - '+(p.leg?'caller confirmation':'team copy')) &&
           p.body.endsWith('Reply STOP to opt out.') && p.body.length<=1600,'invalid-text');
         const [latest]=await Promise.all([readCall(),noStop()]);
@@ -288,6 +313,7 @@ function operator(c,host,{sid,twilio,vapi},directoryBytes) {
         return {accepted:claim.accepted,status:r.status,code:r.error_code};
       }
       case 'recording':
+        check(!firstry,'unavailable');
         check(uuid.test(callId),'no-call');
         return reviewOnly({...c,review:callId},vapi)({action:'preflight'});
       case 'receipts':return receipts();
@@ -347,6 +373,10 @@ function makeServer(keys=pins,create=cfg=>operator(cfg.config,cfg.host,providers
 }
 module.exports={makeServer,operator};
 if(require.main===module)makeServer(pins,({config,host,directoryBytes})=>{
+  if(pins.firstry===true){
+    check(config.firstry===true && host==='https://'+process.env.RENDER_EXTERNAL_HOSTNAME,'lab-host');
+    return operator(config,host,providers(process.env));
+  }
   if(pins.voiceLab===true && pins.copy===true)return require('./copyLab').create(config,host,voiceProvider(process.env));
   if(pins.voiceLab===true)return require('./voiceLab').voiceLab({config,host,directoryBytes},voiceProvider(process.env));
   const api=providers(process.env);

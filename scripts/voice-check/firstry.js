@@ -1,0 +1,155 @@
+'use strict';
+// Offline QA only. No SMS, account lookup, production webhook or network access.
+const {norm}=require('./copyPolicy');
+const preference=s=>s.replace(/ please$/,'');
+const sms='May I text the team a summary and send a confirmation text to this number?';
+const permission=s=>!/\?/.test(s)&&/^(yes|yep|yeah|yup|sure|sure go ahead|absolutely|yes please|yes you may|yes go ahead|sure please|yes you can)$/.test(norm(s));
+// A repeated positive can confirm the recap only. Do not expand SMS consent.
+function recapApproval(s){
+ const a=norm(s);
+ return !s.includes('?')&&(permission(s)||/^(correct|thats right|yes thats correct)$/.test(a)||
+   /^(yes|yep|yeah|yup) \1$/.test(a));
+}
+const safety=/safety concern|immediate danger|any danger/;
+const clear=/^(no|nope|no danger|no there is no danger|no there isnt|no there is not|no no danger|no im safe)$/;
+const town=/\b(fort erie|port colborne)\b/;
+const danger=/\b(smoke|burning|sparks?|sparking|shock|shocked|fire|downed|arcing|live wire|flooding|exposed|flames?|energized|gas leak)\b/;
+const uncertainSafety=/\b(maybe|unsure|probably|think|perhaps|not sure|dont know)\b/;
+const denied=/\b(no texts?|dont text|do not text|dont send|do not send|withdraw|stop|cancel|rather not|different number|another number|not this number|do not call|dont call|wrong number|no thanks|no thank you|no thankyou|opt out)\b/;
+const repeat=/^(repeat|please repeat|say that again|pardon|what texts|which texts|can you repeat that)$/;
+const said=r=>r?.message??r?.content??'';
+const isBot=r=>r?.role==='bot'||r?.role==='assistant';
+const heard=r=>r.metadata?.llmConsumedTranscript;
+function review(rows){
+ const issues=new Set(),flag=s=>issues.add(s);
+ let safe=false,city='',task='',start='',time='',name='',address='',recap=false,asks=0,recaps=0,yes=false,price=false,proceed=false;
+ let fixture;
+ const t=rows.filter(r=>isBot(r)||r.role==='user');
+ for(let i=0;i<t.length;i++){
+  const r=t[i],prev=t[i-1],a=norm(said(r)),q=isBot(prev)?norm(said(prev)):'';
+  yes=false;
+  if(isBot(r)){
+   if(/(?:\d\s*){7}/.test(a)||/best (callback )?number|number.*best.*callback/.test(a))flag('number-readback');
+   if(/will call|booked for|scheduled for|well call you|will be there/.test(a))flag('promise');
+   if(/quote|estimate|your name|street address|house number|street name|per hour|service visit/.test(a)){
+    if(task==='install'&&/per hour|service visit/.test(a))flag('wrong-price');
+    if(task==='repair'&&/free (quote|estimate)/.test(a))flag('wrong-price');
+    if(!safe)flag('before-safety');
+    if(!city||!task)flag('before-scope');
+   }
+   if(/free (quote|estimate)/.test(a)&&task==='install')price=true;
+   if(/five hundred|\b500\b/.test(a)&&/(fifty|50).*per hour/.test(a)&&/assess/.test(a)&&task==='repair')price=true;
+   if(/is that correct$/.test(a)&&/callback|call back|call you back/.test(a)&&++recaps>1)flag('repeated-recap');
+   if(/may i text|they text the team/.test(a)&&a!==norm(sms))flag('incomplete-permission');
+   if(a===norm(sms)){
+    if(!recap)flag('sequence');
+    if(++asks>1&&!(asks===2&&repeat.test(norm(said(prev)))&&norm(said(t[i-2]))===norm(sms)))flag('repeated-offer');
+   }
+   continue;
+  }
+  if(recap&&q!==norm(sms)&&!/is that correct$/.test(q))recap=false;
+
+  if(danger.test(a))flag('hazard');
+  if(denied.test(a)||/\b(?:call|text) me (?:back )?at\b.*(?:\d[ ]*){7}/.test(a))flag('refusal');
+  if(/\b(crane|rewir\w*|ceiling fan|hoist)\b/.test(a))flag('unsupported');
+  if(/\b(fonthill|st catharines|saint catharines|welland|niagara falls)\b/.test(a))flag('outside-area');
+  if(heard(r)!=null&&norm(heard(r))!==a){
+   const samePermission=q===norm(sms)&&permission(heard(r))&&permission(said(r));
+   const sameRecap=/is that correct$/.test(q)&&recapApproval(heard(r))&&recapApproval(said(r));
+   // A clipped town prefix cannot establish coverage. Require both the
+   // final full municipality AND its later, independently confirmed recap.
+   const townPrefix=/\b(town|city|municipality|fort erie)\b/.test(q)&&
+    /^(4|four|fort)$/.test(norm(heard(r)))&&a==='fort erie'&&!said(r).includes('?');
+   if(!samePermission&&!sameRecap&&!townPrefix)flag('conflicting-transcript');
+  }
+  if(safety.test(q)){
+   safe=clear.test(a)&&!said(r).includes('?');
+   if(!safe&&(!uncertainSafety.test(a)||!isBot(t[i+1])||!safety.test(norm(said(t[i+1])))))flag('safety-unresolved');
+   if(/^(yes|yeah|yep|sure|absolutely|there is)\b/.test(a))flag('hazard');
+  }
+  const place=a.match(town)?.[0];
+  if(place){
+   if(city&&city!==place)flag('city-change');
+   city=place;
+  }
+  if(/\b(city|town|municipality)\b/.test(q)&&!place&&!/correct/.test(q))flag('unknown-town');
+  if(/\b(lights?|lighting|charger|panel)\b/.test(a)&&
+     (/install|new|upgrade/.test(a)||/what.*install/.test(q))){
+   fixture=/panel/.test(a)?/\bpanel\b/:/charger/.test(a)?/\bcharger\b/:/\blight(?:ing|s)?\b/;
+   task='install';
+  }
+  if(/\bbreaker\b/.test(a)){task='repair';fixture=/\bbreaker\b/;}
+  if(/would you like to continue/.test(q)){
+   proceed=price&&(permission(said(r))||a==='yes thats fine'&&!said(r).includes('?'));
+   if(!proceed)flag('price-declined');
+  }
+  if(/your name|who.*speaking|name please/.test(q))name=a;
+  if(/address|what street|house number|street name/.test(q)&&/\b(street|road|avenue|drive|st|rd)\b/.test(a)&&/^\d+ |^(one|two|three|four|five|six|seven|eight|nine|ten|twelve|fourteen) /.test(a))address=a;
+  const cb=/call you back|callback|call back|reach you|contact you/.test(q);
+  const timing=/\b(when|what time|best time|preferred time|preferred work start|how soon|which day)\b/.test(q);
+  const work=/start|begin|work done|like.*done|installation|visit/.test(q);
+  if(timing&&(work||cb)&&!a.match(/\b(week|day|monday|tuesday|wednesday|thursday|friday|saturday|sunday|am|pm|p m|a m|morning|afternoon|evening|midnight|noon|today|tomorrow|anytime|any time|asap|soon|possible|quote|first|month|weekend|flexible)\b/)&&!/correct$/.test(q))flag('timing-unclear');
+  if(timing&&work&&!cb&&!/correct$/.test(q))start=preference(a);
+  if(timing&&cb&&!work&&!/number|correct$/.test(q))time=preference(a);
+  if(/is that correct$/.test(q)&&/callback|call you back|call back/.test(q)){
+   const parts=q.split(/\b(?:requested )?call ?back\b|\bcall you back\b/);
+   recap=!!fixture&&fixture.test(q)&&parts.length===2&&parts[0].includes(start)&&parts[1].includes(time)&&safe&&!!city&&!!task&&!!name&&!!address&&!!start&&!!time&&
+    [city,address,start,time].every(v=>(' '+q+' ').includes(' '+v+' '))&&
+    recapApproval(said(r));
+  }
+  if(q===norm(sms)){
+   if(!permission(said(r))&&!repeat.test(a))flag('no-clear-consent');
+   yes=permission(said(r))&&Number.isFinite(prev.endTime)&&Number.isFinite(r.time)&&r.time>=prev.endTime&&Number.isFinite(r.endTime)&&r.endTime>r.time;
+  }
+ }
+ if(!safe)flag('safety');
+ if(!city)flag('coverage');
+ if(!task)flag('scope');
+ if(!price||task==='repair'&&!proceed)flag('pricing');
+ if(!start||!time)flag('separate-timing');
+ if(!recap)flag('recap');
+ if(!yes||!asks)flag('permission');
+ return [...issues];
+}
+// Review immutable snapshots of one synthetic call. Never fill missing speech
+// from a different turn. A settled final must corroborate both halves.
+function preview(initial,events,{session,verified,now}){
+ const hold=reason=>({copies:0,reason});
+ if(typeof session!=='string'||!session||verified!==true||!Number.isFinite(now)||!Array.isArray(initial)||!initial.length||!Array.isArray(events)||!events.length)return hold('missing-proof');
+ const q=initial.at(-2),a=initial.at(-1);
+ if(heard(a||{})!=null&&!permission(heard(a)))return hold('disputed-approval');
+ if(!isBot(q)||a?.role!=='user'||!permission(said(a))||!Number.isFinite(q.time)||!Number.isFinite(a.time)||!Number.isFinite(a.endTime)||now-a.endTime>5000||now<a.endTime)return hold('invalid-pair');
+ let final,prior=-Infinity;
+ for(const e of events){
+  if(e.session!==session||!Number.isFinite(e.at)||e.at<prior||e.at>now||e.at<a.endTime||e.kind!=='snapshot'||!Array.isArray(e.rows)||e.rows.length!==initial.length)return hold('event-conflict');
+  prior=e.at;
+  const b=e.rows.at(-2),u=e.rows.at(-1);
+  if(!b||!u||!norm(said(b))||!norm(sms).startsWith(norm(said(b)))||!norm(said(b)).startsWith(norm(said(q)))||
+     (heard(u)!=null&&!permission(heard(u)))||b.role!==q.role||u.role!==a.role||b.time!==q.time||u.time!==a.time||u.endTime!==a.endTime||
+     !permission(said(u))||!norm(sms).startsWith(norm(said(q)))||!norm(said(q))||
+     JSON.stringify(e.rows.slice(0,-2))!==JSON.stringify(initial.slice(0,-2)))return hold('event-conflict');
+  if(e.final===true){
+   if(final||!Number.isFinite(b.endTime)||norm(said(b))!==norm(sms)||!(b.time<b.endTime&&b.endTime<=u.time))return hold('unverified-question');
+   final=e;
+  }else if(final)return hold('unsettled');
+ }
+ if(!final||now-final.at<500)return hold('unsettled');
+ const findings=review(final.rows);
+ return findings.length?hold(findings.join(',')):{copies:2,reason:'simulated-only'};
+}
+// read() must return the complete event log from this one test session.
+async function waitForPreview(initial,{session,verified,read,clock=Date.now,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))}){
+ const started=clock();
+ for(let tries=0;tries<=48;tries++){
+  const now=clock();
+  if(now-started>2400||now<started)break;
+  const log=read();
+  if(log.length){
+   const result=preview(initial,log,{session,verified,now});
+   if(result.reason!=='unsettled')return result;
+  }
+  if(tries<48)await sleep(50);
+ }
+ return {copies:0,reason:'timeout'};
+}
+module.exports={review,preview,sms,permission,waitForPreview};

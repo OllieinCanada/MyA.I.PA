@@ -1,7 +1,1 @@
-{
-  "voiceLab": true,
-  "copy": true,
-  "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAhGZhSWZG/LmDFt1gpJua17FhXOnyPwiFF0dCdoeZIEE=\n-----END PUBLIC KEY-----\n",
-  "config": "4d752e72f4cc8250631307972b69d6aba78ecefdc399f089bd1703488ef57246",
-  "until": 1797905735580
-}
+{"firstry":true,"publicKey":"-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAdu8kzLIQSscx7abIDvOTy+ZSqbW+FxW7Dbzg8+xDf38=\n-----END PUBLIC KEY-----\n","config":"6586a7d0b50d2ae6ed97ce062dc177403774c1f9ef8d56e5313b883f68b3aba6","until":1797966577015}
