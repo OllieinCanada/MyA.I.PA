@@ -5,13 +5,13 @@ const {controlUrl,guide}=require('./firstryHybrid');
 const id='01234567-89ab-4def-babc-0123456789ab',host='https://example.onrender.com';
 const fixture=()=>['How can I help?', 'I need wiring.', 'Is there an electrical safety concern right now?', 'No.', 'What specific work do you need?', 'New kitchen lights installed.', 'Which town?', 'Fort Erie', 'We offer a free quote. May I have your name?', 'Alex','What is the house number and street name?', '12 Maple Street','When should the work start?', 'Next Tuesday', 'What time is best for the team to call you back?', 'Between 3 and 4 PM','Kitchen lights at 12 Maple Street in Fort Erie. Preferred start next Tuesday. Requested callback between 3 and 4 PM. Is that correct?', 'Yep.',guard.previewAsk,'Sure, go ahead.'];
 const tick=()=>new Promise(r=>setImmediate(r));
-test('V2 uses only a transient voice test, simulation validator and native endCall',()=>{
+test('V2 uses only a transient voice test, silent intake check, simulation validator and native endCall',()=>{
  const s=guard.create({simulationOnly:true},host,[],()=>{});
  const p=lab.plan(s),a=p.assistant;
  assert.deepEqual(Object.keys(p),['assistant','transport']);
  assert.equal(p.transport.provider,'vapi.websocket');
  assert.equal(a.model.model,'gpt-4o');
- assert.deepEqual(a.model.tools.map(t=>t.function?.name||t.type),[guard.stage,'endCall']);
+ assert.deepEqual(a.model.tools.map(t=>t.function?.name||t.type),[guard.stage,'check_firstry_intake','endCall']);
  assert.equal(a.model.toolIds,undefined);
  assert.equal(a.server.url,host+'/private-live');
  assert.equal(a.model.tools[0].server,a.server);

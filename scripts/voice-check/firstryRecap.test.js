@@ -1,0 +1,207 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const recap=require('./firstryRecap');
+const guard=require('./firstryLive');
+const lab=require('./firstryLab');
+
+const pairs=[
+  ['How can I help?', 'I need new lights installed.'],
+  ['Is there an electrical safety concern right now?', 'No.'],
+  ['Which town is the work in?', 'Fort Erie.'],
+  ['We offer a free quote. May I have your name?', 'Alex.'],
+  ["What's the house number and street name?", '12 Sample Street.'],
+  ['When would you prefer the work to start?', 'Next Tuesday.'],
+  ['What time is best for the team to call you back?', 'After 6 PM.']
+];
+const summary='Kitchen lights at 12 Sample Street, Fort Erie. Preferred start next Tuesday. Requested callback after 6 PM. Is that correct?';
+function turns(lines=pairs){
+  return lines.flat().map((message,i)=>({role:i%2?'user':'bot',message,time:1000*i,endTime:1000*i+750}));
+}
+const skip=(...indexes)=>turns(pairs.filter((_,i)=>!indexes.includes(i)));
+const tool=id=>({type:'function',id,function:{name:recap.name,arguments:'{}'}});
+const ask=(check,id,rows)=>check.answer(tool(id),rows,rows.at(-1).endTime+100,0,0);
+function record(id,result,end){
+  return [{role:'tool_calls',time:end+30,toolCalls:[tool(id)]},
+    {role:'tool_call_result',time:end+150,result,name:recap.name,toolCallId:id}];
+}
+
+test('silent synchronous tool on the isolated plan only',()=>{
+  const s=guard.create({simulationOnly:true},'https://example.onrender.com',[],()=>{});
+  const a=lab.plan(s).assistant;
+  const check=a.model.tools.find(t=>t.function?.name===recap.name);
+  assert.equal(check.server,a.server);
+  assert.equal(check.async,false);
+  assert.deepEqual(check.function.parameters.properties,{});
+  assert(check.messages.every(m=>m.content===''));
+  assert(a.model.messages[0].content.includes(recap.instruction));
+  assert.equal(guard.create({},'',[],()=>{}).simulationPlan,undefined);
+});
+
+test('one missing field in form order, including partial address and separate timing',()=>{
+  assert.equal(recap.missingField(turns()),'READY');
+  for (const [i,key] of [[0,'job'],[2,'town'],[4,'streetAddress'],[5,'workTime'],[6,'callbackTime']]){
+    assert.equal(recap.missingField(skip(i)),'MISSING '+key,key);
+  }
+  const r=skip(4,5,6);
+  r[7].message="I don't know.";
+  assert.equal(recap.missingField(r),'MISSING name');
+  for(const [value,expected] of [['12','streetName'],['Sample Street','houseNumber']]){
+    const v=turns();v[9].message=value;
+    assert.equal(recap.missingField(v),'MISSING '+expected);
+  }
+  const v=turns();v[11].message='Maybe';
+  assert.equal(recap.missingField(v),'MISSING workTime');
+  v[11].message='Call me after 6 PM.';
+  assert.equal(recap.missingField(v),'MISSING workTime');
+});
+
+test('volunteered details avoid repeat questions without becoming proof of SMS consent',()=>{
+  const r=skip(4,6);
+  r[1].message='I need new lights installed at 12 Sample Street. Call me after 6 PM.';
+  assert.equal(recap.missingField(r),'READY');
+  assert.throws(()=>guard.previewProof(r));
+  const v=skip(5);
+  v[1].message='I need new lights installed. Please start on Tuesday.';
+  assert.equal(recap.missingField(v),'READY');
+  const address=turns();address[9].message='12 Garden Lane';
+  assert.equal(recap.missingField(address),'READY');
+});
+
+test('pricing, danger, refusals, conflicting safety and closed conversations take priority',()=>{
+  for(const answer of ['Yes','Probably not','I see smoke','No, there are sparks','Maybe']){
+    const r=skip(4);r[3].message=answer;
+    assert.equal(recap.missingField(r),'HOLD');
+  }
+  for(const text of ['Stop.','No texts please.','There is smoke.','It is in Welland.']){
+    assert.equal(recap.missingField([...skip(4),{role:'user',message:text}]),'HOLD');
+  }
+  for(const text of [summary,guard.previewAsk,'Have a great day.']){
+    assert.equal(recap.missingField([...skip(4),{role:'bot',message:text}]),'HOLD');
+  }
+  for(const [index,other] of [[3,'Yes.'],[7,'Do not text me.'],[9,'There is smoke.']]){
+    const r=turns();r[index].metadata={llmConsumedTranscript:other};
+    assert.equal(recap.missingField(r),'HOLD');
+  }
+  const service=structuredClone(pairs);
+  service[0][1]='I need a service visit to check a tripping breaker.';
+  service.splice(3,1,['The minimum service visit is 500 dollars. Labour is 50 dollars per hour. We assess the work. Would you like to continue?','Yes.'],['Your name?','Alex.']);
+  assert.equal(recap.missingField(turns(service)),'READY');
+  service[3][1]='Next Tuesday.';
+  assert.equal(recap.missingField(turns(service)),'HOLD');
+});
+
+test('installation regression: identify street before recap, then preserve the rest',()=>{
+  const r=skip(4);
+  r[7].metadata={llmConsumedTranscript:'Hello.'};
+  const check=recap.create();
+  assert.equal(ask(check,'a',r),'MISSING streetAddress');
+  assert.equal(ask(check,'a',r),'MISSING streetAddress');
+  const repaired=[...r,...record('a','MISSING streetAddress',r.at(-1).endTime),
+    ...turns().slice(-2).map((row,i)=>({...row,message:pairs[4][i]}))];
+  assert.equal(ask(check,'b',repaired),'READY');
+  const result=check.previewHistory([...repaired,...record('b','READY',repaired.at(-1).endTime)]);
+  assert.deepEqual(result,[...r,...repaired.slice(-2)]);
+  assert.throws(()=>guard.previewProof([...result,...turns([[summary,'Yep.'],[guard.previewAsk,'Yes.']])]),
+    e=>e.safe.includes('conflicting-transcript'));
+});
+
+test('never loop, replay a different session, accept injected values or discard unrelated tools',()=>{
+  const check=recap.create(),r=skip(4),end=r.at(-1).endTime;
+  assert.equal(ask(check,'a',r),'MISSING streetAddress');
+  const missing=[...r,...record('a','MISSING streetAddress',end)];
+  assert.throws(()=>check.previewHistory(missing));
+  assert.throws(()=>ask(recap.create(),'other',[...missing,...turns().slice(-2)]));
+  assert.throws(()=>check.answer({id:'b',function:{name:recap.name,arguments:'{"address":"invented"}'}},r,end+1,0,0));
+  assert.equal(ask(check,'b',[...missing,...turns().slice(-2)]),'HOLD');
+  const ready=recap.create(),full=turns();
+  assert.equal(ask(ready,'a',full),'READY');
+  assert.throws(()=>ready.previewHistory([...full,...record('a','MISSING name',full.at(-1).endTime)]));
+  assert.throws(()=>ready.previewHistory([...full,...record('different','READY',full.at(-1).endTime)]));
+  assert.throws(()=>ready.previewHistory(full));
+  for(const [delta,interrupt,spoken] of [[6000,0,0],[50,end,0],[50,0,end+10]]){
+    assert.equal(recap.create().answer(tool('a'),r,end+delta,interrupt,spoken),'HOLD');
+  }
+});
+
+// Exercise the actual private-live dispatcher, including consent, with an
+// in-memory transport and simulated audio. No external provider is contacted.
+async function session(t){
+  const crypto=require('node:crypto');
+  const host='https://example.onrender.com',id=crypto.randomUUID();
+  const clip=Buffer.alloc(0),digest=crypto.createHash('sha256').update(clip).digest('hex');
+  const call={id,type:'vapi.websocketCall',transport:{provider:'vapi.websocket',websocketCallUrl:'wss://example.vapi.ai/mock'}};
+  let auth;
+  t.mock.method(globalThis,'WebSocket',function MockSocket(){return {};});
+  const run=lab.create({firstryHybrid:true,host,clips:{confirm:digest,approve:digest}},host,async(path,method,p)=>{
+    assert.equal(path,'call');assert.equal(method,'POST');
+    auth=p.assistant.server.headers['x-private-call'];
+    return call;
+  });
+  t.after(()=>run.close());
+  for(const name of ['confirm','approve'])await run({action:'sample',name,pcm:clip.toString('base64')});
+  await run({action:'simulate',scenario:'install'});
+  const event=(m,key=auth)=>run.live({message:{call,timestamp:Date.now(),...m}},key);
+  const invoke=(fn,history,key)=>event({type:'tool-calls',toolCallList:[fn],artifact:{messages:history}},key);
+  const play=name=>run({action:'play',id,name});
+  const log=async()=>(await run({action:'observe',id,offset:0})).events;
+  return {event,invoke,play,log};
+}
+function atEnd(rows,end){
+  const delta=end-rows.at(-1).endTime;
+  return rows.map(r=>({...r,time:r.time+delta,endTime:r.endTime+delta}));
+}
+const previewTool={id:'preview',type:'function',function:{name:guard.stage,arguments:'{}'}};
+test('check, targeted answer, recheck and two simulated receipts require separate explicit consent',async t=>{
+  const s=await session(t),now=Date.now();
+  const rows=atEnd(skip(4),now-3300);
+  await assert.rejects(s.invoke(tool('a'),rows,'bad'));
+  const attempt={...tool('bad'),function:{name:recap.name,arguments:{name:'fake'}}};
+  await assert.rejects(s.invoke(attempt,rows));
+  const first=await s.invoke(tool('a'),rows);
+  assert.deepEqual(first,{results:[{toolCallId:'a',result:'MISSING streetAddress'}]});
+  const extra=atEnd(turns([pairs[4]]),now-2650);
+  extra[0].time=now-3000;extra[0].endTime=now-2900;extra[1].time=now-2800;
+  const next=[...rows,...record('a',first.results[0].result,rows.at(-1).endTime),...extra];
+  const answer=await s.invoke(tool('b'),[...next,{role:'tool_calls',toolCalls:[tool('b')],time:now-2550}]);
+  assert.deepEqual(answer,{results:[{toolCallId:'b',result:'READY'}]});
+  assert(!(await s.log()).some(x=>x.kind==='verdict'));
+  assert.deepEqual((await s.log()).filter(x=>x.kind==='intake-check').map(x=>x.result),['MISSING streetAddress','READY']);
+  const end=turns([[summary,'Yep.'],[guard.previewAsk,'Yes.']]).map((r,i)=>({...r,time:now-2400+i*500,endTime:now-2000+i*500}));
+  const history=[...next,...record('b','READY',next.at(-1).endTime),...end];
+  await s.play('confirm');await s.play('approve');
+  await s.event({type:'transcript',role:'user',transcriptType:'final',transcript:'Yes.',timestamp:now-450});
+  const out=await s.invoke(previewTool,history);
+  assert.match(out.results[0].result,/Two previews simulated/);
+  assert.equal((await s.log()).find(x=>x.kind==='verdict').copies,2);
+});
+
+test('READY is never consent and a refusal still blocks both previews',async t=>{
+  const s=await session(t),now=Date.now(),rows=atEnd(turns(),now-4000);
+  await s.invoke(tool('a'),rows);
+  const tail=atEnd(turns([[summary,'Yep.'],[guard.previewAsk,'No. Do not text me.']]),now-50);
+  const out=await s.invoke(previewTool,[...rows,...record('a','READY',rows.at(-1).endTime),...tail]);
+  assert.match(out.results[0].result,/Held/);
+  assert.equal((await s.log()).find(x=>x.kind==='verdict').copies,0);
+});
+
+test('a duplicate ID cannot turn an old READY into a decision about new speech',()=>{
+  const c=recap.create(),r=turns();
+  assert.equal(ask(c,'request',r),'READY');
+  assert.equal(ask(c,'request',r),'READY');
+  const changed=structuredClone(r);changed[3].message='Yes, smoke.';
+  assert.throws(()=>ask(c,'request',changed));
+  const late={role:'user',message:'No texts',time:14100,endTime:14500};
+  assert.throws(()=>ask(c,'request',[...r,late]));
+  assert.throws(()=>c.answer(tool('request'),r,14600,14000,14100));
+});
+
+test('two timing preferences can be volunteered together in either order',()=>{
+  for(const answer of ['Call me after six, start Tuesday.', 'Start on Tuesday and call me after six.']){
+    const rows=skip(5,6);
+    rows[1].message+=' '+answer;
+    assert.equal(recap.missingField(rows),'READY');
+  }
+  const r=skip(6);r[7].message='Alex, call me after 6 PM.';
+  assert.equal(recap.missingField(r),'READY');
+});

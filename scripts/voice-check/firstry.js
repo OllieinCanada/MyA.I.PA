@@ -44,10 +44,15 @@ function intakePrefix(r,next,q){
    singular(final+' '+norm(said(next))+' ').startsWith(singular(early)+' ')&&
    /^installed\b/.test(norm(said(next)))&&/\bnew light$/.test(singular(final));
 }
-function review(rows,{testCopies=false}={}){
+function review(rows,options){
+ return analyze(rows,options).issues;
+}
+// Share presence bits with the recap check. Only review() decides the
+// transcript findings used for SMS. Never return caller data to the model.
+function analyze(rows,{testCopies=false}={}){
  const issues=new Set(),flag=s=>issues.add(s);
  let safe=false,city='',task='',start='',time='',name='',address='',recap=false,asks=0,recaps=0,yes=false,price=false,proceed=false;
- let fixture;
+ let fixture, protectedConflict=false;
  const t=rows.filter(r=>isBot(r)||r.role==='user');
  for(let i=0;i<t.length;i++){
   const r=t[i],prev=t[i-1],a=norm(said(r)),q=isBot(prev)?norm(said(prev)):'';
@@ -89,7 +94,12 @@ function review(rows,{testCopies=false}={}){
    const townPrefix=/\b(town|city|municipality|fort erie)\b/.test(q)&&
     /^(4|four|fort)$/.test(norm(heard(r)))&&a==='fort erie'&&!said(r).includes('?');
    const townEcho=a==='fort erie'&&norm(heard(r))==='fort erie erie'&&!/[?]/.test(said(r)+heard(r));
-   if(!samePrice&&!samePermission&&!sameRecap&&!townPrefix&&!townEcho&&!intakePrefix(r,t[i+1],q))flag('conflicting-transcript');
+   if(!samePrice&&!samePermission&&!sameRecap&&!townPrefix&&!townEcho&&!intakePrefix(r,t[i+1],q)){
+    flag('conflicting-transcript');
+    // Never use a conflicting safety, price or withdrawal turn to proceed.
+    if(safety.test(q)||/would you like to continue|agree to those rates/.test(q)||
+       danger.test(norm(heard(r)))||denied.test(norm(heard(r))))protectedConflict=true;
+   }
   }
   if(safety.test(q)){
    safe=clear.test(a)&&!said(r).includes('?');
@@ -141,7 +151,7 @@ function review(rows,{testCopies=false}={}){
  if(!start||!time)flag('separate-timing');
  if(!recap)flag('recap');
  if(!yes||!asks)flag('permission');
- return [...issues];
+ return {issues:[...issues],protectedConflict,fields:{job:!!task,town:!!city,address:!!address}};
 }
 // Review immutable snapshots of one synthetic call. Never fill missing speech
 // from a different turn. A settled final must corroborate both halves.
@@ -184,4 +194,4 @@ async function waitForPreview(initial,{session,verified,read,clock=Date.now,slee
  }
  return {copies:0,reason:'timeout'};
 }
-module.exports={review,preview,sms,permission,waitForPreview};
+module.exports={review,analyze,preview,sms,permission,waitForPreview};

@@ -5,6 +5,7 @@
 const {createHash}=require('node:crypto');
 const {trace,finished,observe,stream}=require('./labStream');
 const guard=require('./firstryLive');
+const recap=require('./firstryRecap');
 const {guide,configure,controlUrl}=require('./firstryHybrid');
 const cfg=require('./firstry.json');
 const check=(ok,code='denied')=>{if(!ok)throw Object.assign(Error(code),{safe:code});};
@@ -13,7 +14,8 @@ function plan(validator){
   assistant.name='Firstry V2 isolated voice QA';
   assistant.model.tools.push({type:'endCall',messages:[{type:'request-start',content:'Thank you.',blocking:true}]});
   delete assistant.model.toolIds;
-  check(assistant.model.tools.length===2 && assistant.model.tools[0].function.name===guard.stage);
+  check(assistant.model.tools.length===3 && assistant.model.tools[0].function.name===guard.stage &&
+    assistant.model.tools[1].function.name===recap.name);
   return {assistant,transport:{provider:'vapi.websocket',audioFormat:{format:'pcm_s16le',container:'raw',sampleRate:16000}}};
 }
 function create(c,host,vapi){
@@ -60,6 +62,10 @@ function create(c,host,vapi){
     s.url??=controlUrl(m.call.monitor?.controlUrl,s.id);
     try{s.guide.accept(m);}catch{s.guide.stop();trace(s,'guide-disabled');}
     if(m.type!=='tool-calls')return response;
+    if((m.toolCallList||m.toolCalls)[0].function.name===recap.name){
+      trace(s,'intake-check',{result:response.results[0].result});
+      return response;
+    }
     const deadline=Date.now()+5500;
     let copies=0;
     while(!closed&&!s.done && Date.now()<deadline){

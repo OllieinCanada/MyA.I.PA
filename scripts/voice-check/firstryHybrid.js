@@ -1,5 +1,6 @@
 'use strict';
-// A call-local observer. Nothing sent here is a tool request or a caller reply.
+// Only the isolated simulation gets this tool. Observer reminders remain silent.
+const recap = require('./firstryRecap');
 const {observe} = require('./firstryGuide');
 const {norm} = require('./copyPolicy');
 const {ask,previewAsk} = require('./firstryLive');
@@ -8,6 +9,7 @@ function configure(plan) {
   const system = plan.model.messages[0];
   system.content = system.content
     .replace(ask,previewAsk)
+    .replace('Never retry a tool.', 'Never retry the SMS tool. A new intake check requires a new caller answer.')
     .replaceAll('call 911 from safety now','call emergency services now from a safe place by dialing nine, one, one')
     .replaceAll('call 911 now from safety','call emergency services now from a safe place. Dial nine, one, one')
     .replace('C. Give applicable pricing above. Ask only missing details,',
@@ -30,10 +32,11 @@ function configure(plan) {
     ].join('\n'))
     .replace('After receiving the work preference, your entire reply is', 'After receiving the work preference, if callback timing is missing, your entire reply is')
     .replace('Only after a clear yes', 'Only in a later turn, after the caller finishes saying a clear yes')
-    .replace('D. Recap once:', 'D. Keep the caller’s exact job type (breaker repair or diagnostic visit). Recap once:')
+    .replace('D. Recap once:', 'D. '+recap.instruction+' Keep the caller’s exact job type (breaker repair or diagnostic visit). Recap once:')
     .replace('The tool speaks the actual status','The tool speaks the simulation status');
-  if(!system.content.includes(previewAsk) || system.content.includes(ask) || /two real test texts|Verified outbound/.test(system.content))throw Error('prompt-drift');
+  if(!system.content.includes(recap.instruction) || !system.content.includes(previewAsk) || system.content.includes(ask) || /two real test texts|Verified outbound/.test(system.content))throw Error('prompt-drift');
   plan.model.tools[0].function.description='Test only. Simulate two receipts only after a complete standalone question followed by explicit approval. Never retry.';
+  plan.model.tools.push(recap.tool(plan.server));
   plan.firstMessage='Thank you for calling First Try Electrical. This test call is recorded. How can I help you?';
   plan.transcriber={...plan.transcriber,keyterm:[...plan.transcriber.keyterm,'First Try Electrical','You too']};
   // Give the recognizer time to finalize names, numbers, times and short

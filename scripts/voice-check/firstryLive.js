@@ -5,6 +5,7 @@ const {isDeepStrictEqual}=require('node:util');
 const cfg=require('./firstry.json');
 const {preview,review,sms,permission}=require('./firstry');
 const {norm}=require('./copyPolicy');
+const recap=require('./firstryRecap');
 const {spokenStatus,publicMessages}=require('./inCall');
 const ask='May I send the team summary and your confirmation as two texts to this number?';
 const previewAsk='May I text this number twice, once for the team summary, once for your confirmation?';
@@ -81,6 +82,11 @@ function checkProof(rows,expected){
  return mapped;
 }
 function create(c,host,claims,bind){
+ const intake=c.simulationOnly===true?recap.create():null;
+ function previewRows(messages){
+  const rows=publicMessages(messages);
+  return intake?intake.previewHistory(rows):rows;
+ }
  const expected=c.simulationOnly===true?previewAsk:ask;
  const verify=c.simulationOnly===true?previewProof:proof;
  const key=crypto.randomBytes(32).toString('hex');
@@ -97,7 +103,7 @@ function create(c,host,claims,bind){
  // snapshot of the same conversation AND a separate final transcript event.
  function snapshot(m,now){
   const {prefix,row,call}=pending;
-  const rows=publicMessages(m.messages??m.artifact?.messages);
+  const rows=previewRows(m.messages??m.artifact?.messages);
   ensure(Number.isFinite(m.timestamp)&&m.timestamp>=row.time&&m.timestamp<=now+1000&&
    isDeepStrictEqual(rows.slice(0,prefix.length),prefix),'changed-history');
   const tail=rows.slice(prefix.length);
@@ -181,10 +187,15 @@ function create(c,host,claims,bind){
   ensure(!used&&!ended&&!call.endedAt&&!call.endedReason&&Number.isFinite(m.timestamp)&&
    now-m.timestamp<5000&&m.timestamp<=now+2000,'inactive');
   const tools=m.toolCallList||m.toolCalls,t=tools?.[0];
+  if(intake&&tools?.length===1&&t?.function?.name===recap.name){
+   ensure(Array.isArray(m.artifact?.messages),'history');
+   const result=intake.answer(t,publicMessages(m.artifact.messages),now,lastInterrupt,lastSpeech);
+   return {results:[{toolCallId:t.id,result}]};
+  }
   ensure(tools?.length===1&&t.id&&t.function?.name===stage,'tool');
   used=true;
   try{
-   const msgs=publicMessages(m.artifact.messages);
+   const msgs=previewRows(m.artifact.messages);
    const row=msgs.at(-1).role==='tool_calls'?msgs.pop():{role:'tool_calls',time:m.timestamp,toolCalls:[t]};
    ensure(row.toolCalls?.length===1&&row.toolCalls[0].id===t.id&&row.toolCalls[0].function.name===stage&&
     row.time<=now&&row.time>msgs.at(-1).time&&now-msgs.at(-1).endTime<5000,'stage');
