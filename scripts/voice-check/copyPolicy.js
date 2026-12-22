@@ -56,8 +56,10 @@ function turns(rows){
 // completing the SAME affirmative. Allow only the relevant full form.
 function matchesAnswer(q,early,final){
  if(norm(early)===norm(final))return true;
- if(norm(early)!=='yes')return false;
- if(q===norm(sms))return /^yes (you may|you can|please|go ahead)$/.test(norm(final));
+ // Normalize equivalent affirmatives only in response to the standalone
+ // permission question. Both strings must independently be explicit.
+ if(q===norm(sms))return permission(early)&&permission(final);
+ if(!/^(yes|yeah|yep|yup)$/.test(norm(early)))return false;
  if(q.endsWith(norm(line)))return norm(final)==='yes it is';
  return /is that correct$/.test(q)&&/^yes (that is|thats) correct$/.test(norm(final));
 }

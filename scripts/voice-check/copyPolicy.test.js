@@ -135,3 +135,18 @@ test('recognise a preferred start date without using callback timing for both fi
  x[12].message='What time should we call you back about a start date?';
  assert(review(x,b).includes('separate-timing'));
 });
+test('consumed Yeah plus final Yes you may is affirmative only in the SMS context',()=>{
+ const x=structuredClone(rows);
+ x.at(-1).metadata={llmConsumedTranscript:'Yeah.'};
+ assert.deepEqual(review(x,b),[]);
+ const {settled}=require('./copyPolicy');
+ const s={start:0,events:[{kind:'transcript',role:'user',src:'server',final:true,words:'Yes. You may.',at:9901,ms:9901}]};
+ const a={user:true,text:'yeah',at:9500,end:9900};
+ assert(settled(s,a));
+ for(const v of ['no','yeah but no','okay','maybe','correct','yes actually wait','yes for the callback','']){
+   s.events[0].words=v;
+   assert(!settled(s,a));
+   x.at(-1).message=v;
+   assert(review(x,b).length);
+ }
+});
