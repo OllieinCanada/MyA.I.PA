@@ -20,6 +20,25 @@ const repeat=/^(repeat|please repeat|say that again|pardon|what texts|which text
 const said=r=>r?.message??r?.content??'';
 const isBot=r=>r?.role==='bot'||r?.role==='assistant';
 const heard=r=>r.metadata?.llmConsumedTranscript;
+// The opening request may span two adjacent ASR chunks. Only the
+// grammatical ending may differ. Never normalize later turns, refusals,
+// safety answers, pricing or text permission through this exception.
+function sameOpeningRepair(rows,i){
+ const r=rows[i],first=rows[1];
+ if((i!==1&&i!==2)||!isBot(rows[0])||!/how can i help( you)?$/.test(norm(said(rows[0])))||
+    !isBot(rows[i+1])||!safety.test(norm(said(rows[i+1])))||r.role!=='user'||
+    !(r.time>=rows[0].endTime&&r.endTime>r.time&&rows[i+1].time>=r.endTime)||
+    /[?]/.test(said(first)+said(r)+heard(r)))return false;
+ let prefix='';
+ if(i===2){
+  if(first.role!=='user'||!(first.time>=rows[0].endTime&&first.endTime>first.time&&
+     r.time>=first.endTime&&r.time-first.endTime<=450)||
+     (heard(first)!=null&&(norm(heard(first))!==norm(said(first))||heard(first).includes('?'))))return false;
+  prefix=norm(said(first))+' ';
+ }
+ const early=prefix+norm(heard(r)),final=prefix+norm(said(r));
+ return /^i need (my|a|the) (circuit )?breaker repair$/.test(early)&&final===early+'ed';
+}
 // A provisional word fragment can only describe intake. Never use this
 // path for safety, a confirmation, price consent or the final SMS answer.
 function intakePrefix(r,next,q){
@@ -79,7 +98,7 @@ function analyze(rows,{testCopies=false,hybrid=false,resolved}={}){
  const conflicts=[];
  const issues=new Set(),flag=s=>issues.add(s);
  let safe=false,city='',task='',start='',time='',name='',address='',recap=false,asks=0,recaps=0,yes=false,price=false,proceed=false;
- let fixture, protectedConflict=false, clippedStart, joinedAddress;
+ let openingRepair=false, fixture, protectedConflict=false, clippedStart, joinedAddress;
  const t=rows.filter(r=>isBot(r)||r.role==='user');
  // Preserve raw speech for safety, refusals and all permission checks. Only
  // field extraction sees replacements from the authenticated intake ledger.
@@ -132,7 +151,9 @@ function analyze(rows,{testCopies=false,hybrid=false,resolved}={}){
      norm(heard(r))==='next'&&/^next (monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/.test(a)&&
      !/[?]/.test(said(r)+heard(r));
    if(dayPrefix)clippedStart=a;
-   if(!dayPrefix&&!samePrice&&!samePermission&&!sameRecap&&!townPrefix&&!townEcho&&!intakePrefix(r,t[i+1],q)){
+   const repairEnding=hybrid&&sameOpeningRepair(t,i);
+   if(repairEnding)openingRepair=true;
+   if(!repairEnding&&!dayPrefix&&!samePrice&&!samePermission&&!sameRecap&&!townPrefix&&!townEcho&&!intakePrefix(r,t[i+1],q)){
     const protectedTurn=safety.test(q)||/would you like to continue|agree to those rates|is that correct|texts?/.test(q)||
        danger.test(norm(heard(r)))||denied.test(norm(heard(r)));
     if(protectedTurn)protectedConflict=true;
@@ -188,7 +209,8 @@ function analyze(rows,{testCopies=false,hybrid=false,resolved}={}){
     parts[0].trim().endsWith(' preferred start '+start));
    const addressConfirmed=!joinedAddress||(joinedAddress===address&&
     [' ',' in '].some(link=>(' '+parts[0]+' ').includes(' at '+address+link+city+' ')));
-   recap=startConfirmed&&addressConfirmed&&!!fixture&&fixture.test(q)&&parts.length===2&&parts[0].includes(start)&&parts[1].includes(time)&&safe&&!!city&&!!task&&!!name&&!!address&&!!start&&!!time&&
+   const jobConfirmed=!openingRepair||/^breaker repair at /.test(readback);
+   recap=jobConfirmed&&startConfirmed&&addressConfirmed&&!!fixture&&fixture.test(q)&&parts.length===2&&parts[0].includes(start)&&parts[1].includes(time)&&safe&&!!city&&!!task&&!!name&&!!address&&!!start&&!!time&&
     [city,address,start,time].every(v=>(' '+readback+' ').includes(' '+v+' '))&&
     recapApproval(said(r));
   }

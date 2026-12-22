@@ -641,3 +641,31 @@ for(const [label,edit,reason] of [
   assert.equal(verdict.reason,reason);
   assert.equal(verdict.copies,reason==='verified'?2:0);
 });
+
+test('opening breaker repair ending survives a split, then requires a separate callback choice and consent',()=>{
+  const rows=turns([
+    ['How can I help you?','I need my circuit'],
+    pairs[1],pairs[2],
+    ['Minimum visit 500 dollars. Labor 50 dollars per hour. We assess the work. Would you like to continue?', 'Yes, please.'],
+    ['May I have your name?','Alex.'],pairs[4],pairs[5], [pairs[6][0],'After 6 PM or after 7 PM.']
+  ]);
+  rows.splice(2,0,{role:'user',message:'breaker repaired.',metadata:{llmConsumedTranscript:'breaker repair.'},time:1860,endTime:1980});
+  assert.equal(recap.missingField(rows),'CLARIFY callbackTime');
+  const single=structuredClone(rows);
+  single.splice(1,2,{...single[1],message:'I need my circuit breaker repaired.',metadata:{llmConsumedTranscript:'I need my circuit breaker repair.'}});
+  assert.equal(recap.missingField(single),'CLARIFY callbackTime');
+  for(const alternate of ['breaker repair?', 'breaker replacement.', 'breaker service.', 'breaker repair but stop', 'breaker repair and sparks', 'no breaker repair']){
+    const changed=structuredClone(rows);changed[2].metadata.llmConsumedTranscript=alternate;
+    assert.equal(recap.missingField(changed),'HOLD');
+  }
+  const gap=structuredClone(rows);gap[1].endTime=1300;
+  assert.equal(recap.missingField(gap),'HOLD');
+  rows.at(-1).message='After 6 PM.';
+  const trail=turns([[summary.replace('Kitchen lights','Breaker repair'),'Yep.'],[guard.previewAsk,'Yes. You may.']]);
+  rows.push(...atEnd(trail,21000));
+  assert.ok(guard.previewProof(rows));
+  for(const [i,value] of [[4,'Yes. There are sparks.'],[8,'No.'],[-4,summary.replace('Kitchen lights','Breaker service')],[-3,'No.'],[-1,'No.'],[-1,'Yes but stop.']]){
+    const changed=structuredClone(rows);changed.at(i).message=value;
+    assert.throws(()=>guard.previewProof(changed));
+  }
+});
