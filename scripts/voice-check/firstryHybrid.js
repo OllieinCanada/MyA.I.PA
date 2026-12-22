@@ -5,13 +5,17 @@ const {observe} = require('./firstryGuide');
 const {norm} = require('./copyPolicy');
 const {ask,previewAsk} = require('./firstryLive');
 
+// Avoid safety directions whose meaning reverses if a short negation is
+// clipped by speech synthesis or transcription. Use the same script for repeats.
+const emergency='Move away immediately. Keep others away. Keep your hands off all equipment and wires. Please call emergency services now from a safe place. Dial nine, one, one.';
 function configure(plan) {
   const system = plan.model.messages[0];
   system.content = system.content
     .replace(ask,previewAsk)
     .replace('Never retry a tool.', 'Never retry the SMS tool. A new intake check requires a new caller answer.')
-    .replaceAll('call 911 from safety now','call emergency services now from a safe place by dialing nine, one, one')
-    .replaceAll('call 911 now from safety','call emergency services now from a safe place. Dial nine, one, one')
+    .replace('acknowledge it, tell them to move away, keep others away, touch nothing and call 911 from safety now.',
+      'acknowledge the danger, then say these exact safety directions, including on a request to repeat: "'+emergency+'"')
+    .replace("Move away, keep others away, don't touch anything and call 911 now from safety.",emergency)
     .replace('After emergency directions and acknowledgment end without routine intake.',
       'Emergency ending: first give the FULL safety instructions, including dialing nine, one, one from safety. Wait for the caller. If their entire next reply is a simple acknowledgment such as "Okay, thank you", immediately invoke endCall alone. Its blocking message acknowledges them. No spoken reply of your own and no additional wait. If they mention a concern, ask a question or are still talking, stay on the line and prioritize safety.')
     .replace('C. Give applicable pricing above. Ask only missing details,',
@@ -37,7 +41,7 @@ function configure(plan) {
     .replace('Only after a clear yes', 'Only in a later turn, after the caller finishes saying a clear yes')
     .replace('D. Recap once:', 'D. '+recap.instruction+' Keep the caller’s exact job type (breaker repair or diagnostic visit). Recap once:')
     .replace('The tool speaks the actual status','The tool speaks the simulation status');
-  if(!system.content.includes(recap.instruction) || !system.content.includes(previewAsk) || system.content.includes(ask) || /two real test texts|Verified outbound/.test(system.content))throw Error('prompt-drift');
+  if(system.content.split(emergency).length!==3||!system.content.includes(recap.instruction) || !system.content.includes(previewAsk) || system.content.includes(ask) || /two real test texts|Verified outbound/.test(system.content))throw Error('prompt-drift');
   plan.model.tools[0].function.description='Test only. Simulate two receipts only after a complete standalone question followed by explicit approval. Never retry.';
   plan.model.tools.push(recap.tool(plan.server));
   plan.firstMessage='Thank you for calling First Try Electrical. This test call is recorded. How can I help you?';

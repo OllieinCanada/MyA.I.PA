@@ -19,6 +19,8 @@ test('V2 uses only a transient voice test, silent intake check, simulation valid
  assert.deepEqual(a.hooks,[]);
  assert.match(text,/call emergency services now from a safe place/);
  assert.match(text,/Dial nine, one, one/);
+ assert.equal(text.match(/Move away immediately\. Keep others away\. Keep your hands off all equipment and wires\./g)?.length,2);
+ assert.doesNotMatch(text,/touch anything|touch nothing/i);
  assert.match(text,/Next Tuesday\." → "Do you agree to those rates/);
  assert(text.includes(guard.previewAsk)&&!text.includes(guard.ask)&&text.includes('No real texts')&&!text.includes('two real test texts'));
  assert.throws(()=>s.event({message:{call:{id}}},'invalid'));
