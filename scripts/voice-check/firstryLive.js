@@ -37,6 +37,11 @@ function plan(c,a,tools,host,key){
    'unexpected-voice-config');
  ensure(c.stage===stage&&c.permission===ask&&c.qaLabel===label&&c.inCallSms===true&&
    !c.review&&!c.directory&&!c.setupOnly&&c.name===cfg.name,'unexpected-plan');
+ return voicePlan(c.toolIds,host,key);
+}
+// Shared voice configuration. The isolated simulation replaces all tool
+// bindings with inline, non-delivering tools and has no phone transport.
+function voicePlan(toolIds,host,key){
  const server={url:host+'/private-live',headers:{'x-private-call':key},timeoutSeconds:18};
  return {
   firstMessage:'Hi, this is the automated First Try Electrical test receptionist. This test is recorded. How can I help you?',
@@ -46,7 +51,7 @@ function plan(c,a,tools,host,key){
   hooks:[{on:'customer.speech.timeout',options:{timeoutSeconds:7,triggerMaxCount:1,triggerResetMode:'onUserSpeech'},
    do:[{type:'message.add',triggerResponseEnabled:true,message:{role:'system',content:'If you already said the farewell, invoke endCall. If the SMS tool is pending wait. Otherwise ask only about a missing detail. Silence is never permission.'}}]}],
   model:{provider:'openai',model:'gpt-4o',temperature:0.1,messages:[{role:'system',content:prompt}],
-   toolIds:c.toolIds,tools:[{type:'function',async:false,server,function:{name:stage,
+   toolIds,tools:[{type:'function',async:false,server,function:{name:stage,
     description:'Only for explicit consent to BOTH test texts to this number. No parameters. Never retry.',
     parameters:{type:'object',properties:{},required:[]}},
     messages:[{type:'request-start',content:'',blocking:false},
@@ -193,6 +198,7 @@ function create(c,host,claims,bind){
     content:"I didn't send any texts. "+farewell,endCallAfterSpokenEnabled:false}}]};
   }
  }
- return {plan:(a,tools)=>plan(c,a,tools,host,key),event,current,finish,reason:()=>reason};
+ return {plan:(a,tools)=>plan(c,a,tools,host,key),event,current,finish,reason:()=>reason,
+  ...(c.simulationOnly===true?{simulationPlan:()=>voicePlan([],host,key)}:{})};
 }
 module.exports={create,proof,ask,stage,label,bodies};

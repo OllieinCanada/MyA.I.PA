@@ -378,6 +378,10 @@ function makeServer(keys=pins,create=cfg=>operator(cfg.config,cfg.host,providers
 }
 module.exports={makeServer,operator};
 if(require.main===module)makeServer(pins,({config,host,directoryBytes})=>{
+  if(pins.firstryHybrid===true){
+    check(config.firstryHybrid===true && host==='https://'+process.env.RENDER_EXTERNAL_HOSTNAME,'lab-host');
+    return require('./firstryLab').create(config,host,voiceProvider(process.env));
+  }
   if(pins.firstry===true){
     check(config.firstry===true && host==='https://'+process.env.RENDER_EXTERNAL_HOSTNAME,'lab-host');
     return operator(config,host,providers(process.env));

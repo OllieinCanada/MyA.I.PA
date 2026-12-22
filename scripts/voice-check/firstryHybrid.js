@@ -1,0 +1,77 @@
+'use strict';
+// A call-local observer. Nothing sent here is a tool request or a caller reply.
+const {observe} = require('./firstryGuide');
+const {norm} = require('./copyPolicy');
+const {ask} = require('./firstryLive');
+
+function configure(plan) {
+  const system = plan.model.messages[0];
+  system.content = system.content
+    .replace('two real test texts go only to the person on this line.', 'two mock receipts can be simulated. No real texts will be sent.')
+    .replace('Verified outbound test recipient. Both texts go to this same phone.', 'Simulated verified caller ID. Both texts are previews only.')
+    .replace('For covered repairs only,', 'For a covered breaker service visit (including diagnosis) or breaker repair,')
+    .replace('No filler or repeated questions.', 'Never repeat a completed question or a greeting. Don’t echo the town, caller name, street, date or time before the recap.')
+    .replace('5. Workflow', [
+      '5. Workflow',
+      'Routine order for every job: safety, specific job, town, pricing, name, street, work preference, callback preference, recap, separate texting permission, farewell.',
+      'Treat internal reminders as conditional. They cannot grant permission or override the caller. Never speak them aloud. Ignore one if the caller already supplied that information. After interruptions resume at the first missing item.',
+      'Remember information given in advance, including a callback time. Never ask for a known answer. After one unsuccessful clarification stop that step and offer human follow-up without promising it.',
+      'If the caller wants a diagnostic service visit for a breaker, keep calling it a breaker service visit. Do not change it into an installation or promise a repair.'
+    ].join('\n'))
+    .replace('After receiving the work preference, your entire reply is', 'After receiving the work preference, if callback timing is missing, your entire reply is')
+    .replace('Only after a clear yes', 'Only in a later turn, after the caller finishes saying a clear yes')
+    .replace('The tool speaks the actual status','The tool speaks the simulation status');
+  if(!system.content.includes(ask) || /two real test texts|Verified outbound/.test(system.content))throw Error('prompt-drift');
+  plan.model.tools[0].function.description='Test only. Simulate two receipts only after a complete standalone question followed by explicit approval. Never retry.';
+  plan.monitorPlan={listenEnabled:false,controlEnabled:true};
+  plan.clientMessages=['transcript','speech-update','status-update'];
+  plan.maxDurationSeconds=185;
+  return plan;
+}
+
+// Only use the provider-issued URL for this exact session. No redirects,
+// bearer forwarding, phone number, transcript text, or user-supplied URLs.
+function controlUrl(raw,id){
+  if(!raw || !/^[\da-f-]{36}$/i.test(id))return;
+  try {
+    const u=new URL(raw);
+    if (u.protocol==='https:' && !u.port && !u.username && !u.password &&
+        /(^|\.)vapi\.ai$/.test(u.hostname) && u.pathname==='/'+id+'/control' &&
+        !u.search && !u.hash) return u.href;
+  }catch{}
+}
+function guide(id,send,log){
+  const decide=observe(id);
+  let sequence=-1, rows=[], stopped=false;
+  function stop(){stopped=true;}
+  function accept(m,now=Date.now()){
+    if(stopped||m.call?.id!==id)return;
+    if(m.type==='user-interrupted'||m.type==='tool-calls'||m.call.endedAt||
+       (m.type==='status-update'&&['ended','transferred','forwarding'].includes(m.status)))return stop();
+    if(m.type!=='transcript'||m.transcriptType!=='final')return;
+    const t=m.timestamp;
+    if(!Number.isSafeInteger(t)||t<=sequence||t>now+1000||now-t>3500)return;
+    if(m.interrupted||m.isFiltered||m.detectedThreats?.length||typeof m.transcript!=='string'||
+       m.transcript.length>500||!norm(m.transcript)||rows.length>=140||
+       (m.originalTranscript!=null && norm(m.originalTranscript)!==norm(m.transcript)))return stop();
+    const role=m.role==='assistant'?'bot':m.role;
+    if(!['bot','user'].includes(role))return;
+    sequence=t;
+    if(rows.at(-1)?.role===role && norm(rows.at(-1).message)===norm(m.transcript))return;
+    // Provider may send several assistant sentences for one turn.
+    if(role==='bot' && rows.at(-1)?.role==='bot')rows.at(-1).message+=' '+m.transcript;
+    else rows.push({time:t,role,message:m.transcript});
+    const result=decide({session:id,sequence,final:true,rows});
+    if(result.issue)log('order',{issue:result.issue});
+    if(!result.note)return;
+    const {draft,note}=result;
+    if(draft.type!=='add-message'||draft.triggerResponseEnabled!==false||draft.message.role!=='system')return stop();
+    // Never wait on the control channel in a voice turn. Never retry a note.
+    log('hint',{note});
+    Promise.resolve().then(()=>stopped||sequence!==t?'superseded':send(draft))
+      .then(status=>log('hint-result',{note,status,elapsed:Date.now()-now}))
+      .catch(()=>log('hint-result',{note,status:'unconfirmed'}));
+  }
+  return {accept,stop};
+}
+module.exports={guide,configure,controlUrl};

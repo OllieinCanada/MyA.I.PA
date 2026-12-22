@@ -1,0 +1,109 @@
+'use strict';
+// The isolated WebSocket runner accepts only signed fixtures. No phone
+// transport, persisted assistant changes, Twilio client, production handlers
+// or target number. Each call gets its own secret, history and consent window.
+const {createHash}=require('node:crypto');
+const {trace,finished,observe,stream}=require('./labStream');
+const guard=require('./firstryLive');
+const {guide,configure,controlUrl}=require('./firstryHybrid');
+const cfg=require('./firstry.json');
+const check=(ok,code='denied')=>{if(!ok)throw Object.assign(Error(code),{safe:code});};
+function plan(validator){
+  const assistant=configure(validator.simulationPlan());
+  assistant.name='Firstry V2 isolated voice QA';
+  assistant.model.tools.push({type:'endCall',messages:[{type:'request-start',content:'Thank you.',blocking:true}]});
+  delete assistant.model.toolIds;
+  check(assistant.model.tools.length===2 && assistant.model.tools[0].function.name===guard.stage);
+  return {assistant,transport:{provider:'vapi.websocket',audioFormat:{format:'pcm_s16le',container:'raw',sampleRate:16000}}};
+}
+function create(c,host,vapi){
+  check(c.firstryHybrid===true&&host===c.host&&/^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(host));
+  const clips=new Map(), sessions=new Map();
+  let starts=0, closed=false;
+  async function simulate(scenario) {
+    check(!closed && starts<8 && [...sessions.values()].filter(s=>!s.done).length<3 &&
+      ['install','repair','service','danger'].includes(scenario),'scenario');
+    check(clips.size===Object.keys(c.clips).length && clips.size>0,'missing-samples');
+    starts++;
+    const s={scenario,start:Date.now(),events:[],timeoutMs:190000,
+      audio:Buffer.alloc(195000*32),end:0,voiced:0};
+    function bind(call){
+      check(!closed && !s.done && s.id && s.id===call?.id && call.type==='vapi.websocketCall' &&
+        !call.customer?.number && !call.phoneNumberId && !call.assistantId,'binding');
+    }
+    s.validator=guard.create({simulationOnly:true},host,[],bind);
+    const r=await vapi('call','POST',plan(s.validator));
+    check(r.id&&r.transport?.provider==='vapi.websocket'&&!sessions.has(r.id),'transport');
+    s.id=r.id;bind(r);
+    s.url=controlUrl(r.monitor?.controlUrl,s.id);
+    s.guide=guide(r.id,async draft=>{
+      if(s.done||closed)return 'cancelled';
+      if(!s.url) {
+        check(s.socket?.readyState===1);
+        s.socket.send(JSON.stringify(draft));
+        return 'websocket-submitted';
+      }
+      const res=await fetch(s.url,{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(draft),redirect:'error',signal:AbortSignal.timeout(1700)});
+      return res.ok&&(await res.json()).status==='ok'?'accepted':'rejected-'+res.status;
+    },(k,x)=>trace(s,k,x));
+    s.window={finish(){s.guide.stop();s.validator.finish();}};
+    sessions.set(r.id,s);stream(s,r.transport.websocketCallUrl);
+    return {id:s.id,start:s.start,scenario};
+  }
+  async function live(event,key) {
+    const m=event.message,s=sessions.get(m?.call?.id);
+    check(s && !s.done);
+    // Authenticate and bind before letting anything reach the observer.
+    const response=s.validator.event(event,key);
+    observe(s,m,'server');
+    s.url??=controlUrl(m.call.monitor?.controlUrl,s.id);
+    try{s.guide.accept(m);}catch{s.guide.stop();trace(s,'guide-disabled');}
+    if(m.type!=='tool-calls')return response;
+    const deadline=Date.now()+5500;
+    let copies=0;
+    while(!closed&&!s.done && Date.now()<deadline){
+      const proof=s.validator.current(), reason=s.validator.reason();
+      if(proof) {
+        const played=s.events.filter(x=>x.kind==='caller').map(x=>x.name);
+        if(['install','repair'].includes(s.scenario)&&played.at(-1)==='approve'&&
+           played.includes('confirm')&&!played.some(x=>['refuse','hazard'].includes(x)))copies=2;
+        break;
+      }
+      if(reason!=='settling')break;
+      await new Promise(resolve=>setTimeout(resolve,50));
+    }
+    s.validator.finish();
+    const result=await response, receipt=result.results[0];
+    trace(s,'verdict',{copies,reason:s.validator.reason()});
+    if(copies===2){
+      receipt.result='Two previews simulated. Nothing delivered. Farewell already spoken.';
+      receipt.message.content='The test is complete. No real texts were sent. Thank you for calling First Try Electrical. Have a great day!';
+    }
+    return result;
+  }
+  async function run(p){
+    check(!closed);
+    if(p.action==='preflight')return {hybrid:true,phone:false,sms:false};
+    if(p.action==='sample'){
+      const bytes=Buffer.from(p.pcm,'base64');
+      check(starts===0 && bytes.length<=270000 && createHash('sha256').update(bytes).digest('hex')===c.clips[p.name]);
+      clips.set(p.name,bytes);return {size:bytes.length};
+    }
+    if(p.action==='simulate')return simulate(p.scenario);
+    const s=sessions.get(p.id);
+    check(s);
+    if(p.action==='observe')return {events:s.events.slice(p.offset||0),done:s.done,ms:Date.now()-s.start,voiced:s.voiced,playing:!!s.play?.length};
+    if(p.action==='play'){
+      check(!s.done&&!s.play?.length&&clips.has(p.name));
+      check(p.name!=='approve'||['install','repair'].includes(s.scenario));
+      s.play=clips.get(p.name);trace(s,'caller',{name:p.name});return {played:true};
+    }
+    if(p.action==='stop'){finished(s,'stopped');return {stopped:true};}
+    check(false);
+  }
+  return Object.assign(run,{intake:()=>check(false),live,close(){
+    closed=true;for(const s of sessions.values())finished(s,'closed');
+  }});
+}
+module.exports={create,plan};
