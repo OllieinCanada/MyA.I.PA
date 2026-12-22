@@ -38,8 +38,8 @@ test('spoken name does not change the business record and only one component own
  const x=plan(cfg,{});
  assert.equal(x.firstMessage,'Thanks for calling Second Try Electric.');
  assert.equal(cfg.name,'Secondtry Electric');
- assert.equal(x.endCallMessage,'Thank you.');
- assert.equal(x.model.tools[1].messages.length,0);
+ assert.equal(x.endCallMessage,undefined);
+ assert.deepEqual(x.model.tools[1].messages,[{type:'request-start',content:'Thank you.',blocking:true}]);
  assert.match(x.model.messages[0].content,/closing is COMPLETE/);
 });
 test('unconfirmed changes to the recapped street are held',()=>{
@@ -98,5 +98,31 @@ test('tool at 96164 ms waits for final at 96301 ms and holds on any conflict',()
  }
  for(const e of [{kind:'interrupt'},{kind:'interim'},{kind:'speech',status:'started'},{words:'no'}]){
    assert(!settled({...session,events:[final,{...final,ms:96400,...e}]},answer));
+ }
+});
+test('a free quote in the safety question is too early even if subsequently cleared',()=>{
+ const x=structuredClone(rows);
+ x[2].message='We offer a free quote. '+safety;
+ assert(review(x,b).includes('early-intake'));
+});
+test('recap confirmations alone cannot approve SMS',()=>{
+ const x=structuredClone(rows);
+ for(const v of ['Correct','Yes that is correct','Yes it is','That’s right']){
+   x.at(-1).message=v;
+   assert(review(x,b).includes('permission'));
+ }
+});
+test('clarify uncertainty once, never use clarification to override refusal',()=>{
+ const x=structuredClone(rows);
+ x.splice(19,0,{...rows[19],message:'Could you repeat that?'},rows[18]);
+ assert.deepEqual(review(x,b),[]);
+ x[19].message='No';
+ assert(review(x,b).includes('refusal'));
+});
+test('a repeated permission question cannot rescue a non-answer or a declined text',()=>{
+ for(const message of ['Maybe','Nah','I don’t think so','Not really','I would prefer a call','']){
+   const x=structuredClone(rows);
+   x.splice(19,0,{...rows[19],message},rows[18]);
+   assert(review(x,b).includes('repeated-offer'));
  }
 });
