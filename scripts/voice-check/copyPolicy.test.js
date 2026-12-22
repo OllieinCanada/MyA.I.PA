@@ -32,3 +32,18 @@ test('no saved assistant or phone writes, live provider limited to WebSocket',as
  assert.equal(n,1);
  await assert.rejects(run.live({message:{}},'bad'));
 });
+
+test('spoken name does not change the business record and only one component owns hang-up speech',()=>{
+ const cfg={...b,name:'Secondtry Electric',greeting:'Thanks for calling Secondtry Electric.'};
+ const x=plan(cfg,{});
+ assert.equal(x.firstMessage,'Thanks for calling Second Try Electric.');
+ assert.equal(cfg.name,'Secondtry Electric');
+ assert.equal(x.endCallMessage,'Thank you.');
+ assert.equal(x.model.tools[1].messages.length,0);
+ assert.match(x.model.messages[0].content,/closing is COMPLETE/);
+});
+test('unconfirmed changes to the recapped street are held',()=>{
+ const copy=structuredClone(rows);
+ copy[16].message=copy[16].message.replace('12 Maple','92 Maple');
+ assert(review(copy,b).includes('street'));
+});

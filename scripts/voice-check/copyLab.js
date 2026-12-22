@@ -1,6 +1,6 @@
 'use strict';
 const {randomBytes,createHash}=require('node:crypto');
-const {prompt,closing,review,norm,turns}=require('./copyPolicy');
+const {spokenName,prompt,closing,review,norm,turns}=require('./copyPolicy');
 const {trace,finished,observe,stream}=require('./labStream');
 const hash=x=>createHash('sha256').update(x).digest('hex');
 function check(x,code='denied'){if(!x)throw Object.assign(Error(code),{safe:code});}
@@ -9,13 +9,13 @@ function plan(b,server){
    description:'Simulate two SMS receipts only after a separately approved recap and explicit permission to text both copies.',
    parameters:{type:'object',properties:{},required:[]}},
    messages:[{type:'request-start',content:'One moment.',blocking:false}]};
- return {name:'Private intake simulation',firstMessage:b.greeting,
+ return {name:'Private intake simulation',firstMessage:b.greeting.replace(b.name,spokenName(b)),
    voice:{provider:'vapi',voiceId:'Jess',version:'2',cachingEnabled:false},
    transcriber:{provider:'deepgram',model:'nova-3',language:'en',numerals:false,endpointing:450,keyterm:b.cities},
    backgroundSound:'off',backchannelingEnabled:false,backgroundDenoisingEnabled:false,
    model:{provider:'openai',model:'gpt-4o',temperature:0.1,messages:[{role:'system',content:prompt(b)}],
-     tools:[preview,{type:'endCall',messages:[{type:'request-start',content:'Thank you.',blocking:true}]}]},
-   endCallPhrases:[],server,serverMessages:['transcript','speech-update','user-interrupted','status-update'],
+     tools:[preview,{type:'endCall',messages:[]}]},
+   endCallMessage:'Thank you.',endCallPhrases:[],server,serverMessages:['transcript','speech-update','user-interrupted','status-update'],
    clientMessages:['transcript','speech-update','status-update'],
    startSpeakingPlan:{waitSeconds:0.35,smartEndpointingPlan:{provider:'livekit'},
      customEndpointingRules:[{type:'assistant',regex:'(?:street address|address for the work|address for the installation|address of the property).*',regexOptions:[{type:'ignore-case',enabled:true}],timeoutSeconds:1.35}]},
@@ -70,7 +70,7 @@ function create(c,host,vapi){
   const copies=reasons.length?0:2;
   trace(session,'verdict',{reasons,copies});
   const status=copies?'Both test texts were simulated. No real texts were sent.':'No texts were sent.';
-  return {results:[{toolCallId:tool.id,result:JSON.stringify({simulatedCopies:copies,sent:false}),
+  return {results:[{toolCallId:tool.id,result:JSON.stringify({simulatedCopies:copies,sent:false,farewellAlreadySpoken:true,instruction:'Wait. Answer a new question only. Do not repeat the farewell.'}),
     message:{type:'request-complete',role:'assistant',content:status+' '+closing(b),endCallAfterSpokenEnabled:false}}]};
  }
  async function run(p){
