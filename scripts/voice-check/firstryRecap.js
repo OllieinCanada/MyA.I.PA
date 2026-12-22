@@ -110,7 +110,7 @@ function presence(rows,{issues,fields,protectedConflict}){
   return 'READY';
 }
 
-const ensure=(ok)=>{if(!ok)throw Object.assign(Error('Invalid intake check'),{safe:'intake-history'});};
+const ensure=(ok,safe='intake-history')=>{if(!ok)throw Object.assign(Error('Invalid intake check'),{safe});};
 function isCheck(t){
   if(t?.function?.name!==name||typeof t.id!=='string'||!t.id||t.id.length>200)return false;
   let args=t.function.arguments;
@@ -140,12 +140,16 @@ function create(){
          norm(said(voice))==='please hold for a moment while i check the intake'&&
          request?.time<=voice.time&&voice.time<=rows[index+1]?.time)out.push(rows[index++]);
       const response=rows[index++];
-      ensure(request?.role==='tool_calls'&&request.toolCalls?.length===1&&isCheck(t)&&t.id===id&&
-        response?.role==='tool_call_result'&&response.toolCallId===id&&
-        [record.result,JSON.stringify(record.result)].includes(response.result));
+      // The signed operator needs to distinguish an incomplete tool pair
+      // from a changed fact. Never include words or identifiers in a code.
+      ensure(request?.role==='tool_calls','intake-request-missing');
+      ensure(request.toolCalls?.length===1&&isCheck(t)&&t.id===id,'intake-request-mismatch');
+      ensure(response?.role==='tool_call_result','intake-result-missing');
+      ensure(response.toolCallId===id&&[record.result,JSON.stringify(record.result)].includes(response.result),
+        'intake-result-mismatch');
     }
     out.push(...rows.slice(index));
-    ensure(isDeepStrictEqual(out.slice(0,previous.length),previous));
+    ensure(isDeepStrictEqual(out.slice(0,previous.length),previous),'intake-prefix-changed');
     return out;
   }
   function answer(t,history,now,lastInterrupt,lastSpeech,confirmDelayedTurn){
@@ -200,12 +204,13 @@ function create(){
     return result;
   }
   function previewHistory(rows){
-    ensure(last==='READY');
+    ensure(last==='READY','intake-not-ready');
     return speech(rows);
   }
   // Return only a copy, and only for a history with the verified prefix.
   function resolutions(rows){
-    ensure(last==='READY'&&isDeepStrictEqual(rows.slice(0,previous.length),previous));
+    ensure(last==='READY','intake-not-ready');
+    ensure(isDeepStrictEqual(rows.slice(0,previous.length),previous),'intake-prefix-changed');
     return new Map(resolved);
   }
   return {answer,previewHistory,resolutions};

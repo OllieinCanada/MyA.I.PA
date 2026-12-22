@@ -672,3 +672,22 @@ test('opening breaker repair ending survives a split, then requires a separate c
     assert.throws(()=>guard.previewProof(changed));
   }
 });
+
+test('a saved READY transcript cannot authorize an incomplete live history',()=>{
+  const c=recap.create(),r=turns(),end=r.at(-1).endTime;
+  const rejects=(rows,code)=>assert.throws(()=>c.previewHistory(rows),e=>e.safe===code);
+  rejects(r,'intake-not-ready');
+  assert.equal(ask(c,'check',r),'READY');
+  const [q,a]=record('check','READY',end);
+  const recapAndPermission=atEnd(turns([[summary,'Yep.'],[guard.previewAsk,'Yes. You may.']]),end+5500);
+  const complete=[...r,q,a,...recapAndPermission];
+  assert.ok(guard.previewProof(c.previewHistory(complete)));
+  rejects([...r,...recapAndPermission],'intake-request-missing');
+  rejects([...r,q,...recapAndPermission],'intake-result-missing');
+  rejects([...r,q,{...a,result:'HOLD'},...recapAndPermission],'intake-result-mismatch');
+  rejects([...r,...record('different','READY',end),...recapAndPermission],'intake-request-mismatch');
+  const changed=structuredClone(complete);
+  changed[7].message='Another name.';
+  rejects(changed,'intake-prefix-changed');
+  assert.throws(()=>guard.previewProof(c.previewHistory(complete.slice(0,-1))));
+});
