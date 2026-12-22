@@ -69,7 +69,8 @@ test('only the complete V2 preview question can authorize a simulation, never a 
  const rows=fixture().map((message,i)=>({role:i%2?'user':'bot',message,time:i*1000,endTime:i*1000+800}));
  assert.ok(guard.previewProof(rows));
  assert.throws(()=>guard.proof(rows));
- for (const question of [guard.ask,guard.previewAsk.replace('twice ',''),guard.previewAsk.replace('your confirmation',''), 'Is that correct?']){
+ for (const question of [guard.ask,'May I text this number twice with the team summary in your confirmation?',
+   guard.previewAsk.replace('twice, ',''),guard.previewAsk.replace('once for the team summary, ',''),guard.previewAsk.replace('your confirmation',''), 'Is that correct?']){
   const r=structuredClone(rows);r.at(-2).message=question;assert.throws(()=>guard.previewProof(r));
  }
  for(const reply of ['','Maybe','No','Yes, but wait','Yes?','No texts','Yes, actually no']){
