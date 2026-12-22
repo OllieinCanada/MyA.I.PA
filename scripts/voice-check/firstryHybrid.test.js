@@ -3,7 +3,7 @@ const test=require('node:test'), assert=require('node:assert/strict');
 const guard=require('./firstryLive'), lab=require('./firstryLab');
 const {controlUrl,guide}=require('./firstryHybrid');
 const id='01234567-89ab-4def-babc-0123456789ab',host='https://example.onrender.com';
-const fixture=()=>['How can I help?', 'I need wiring.', 'Is there an electrical safety concern right now?', 'No.', 'What specific work do you need?', 'New kitchen lights installed.', 'Which town?', 'Fort Erie', 'We offer a free quote. May I have your name?', 'Alex','What is the house number and street name?', '12 Maple Street','When should the work start?', 'Next Tuesday', 'What time is best for the team to call you back?', 'Between 3 and 4 PM','Kitchen lights at 12 Maple Street in Fort Erie. Preferred start next Tuesday. Requested callback between 3 and 4 PM. Is that correct?', 'Yep.',guard.ask,'Sure, go ahead.'];
+const fixture=()=>['How can I help?', 'I need wiring.', 'Is there an electrical safety concern right now?', 'No.', 'What specific work do you need?', 'New kitchen lights installed.', 'Which town?', 'Fort Erie', 'We offer a free quote. May I have your name?', 'Alex','What is the house number and street name?', '12 Maple Street','When should the work start?', 'Next Tuesday', 'What time is best for the team to call you back?', 'Between 3 and 4 PM','Kitchen lights at 12 Maple Street in Fort Erie. Preferred start next Tuesday. Requested callback between 3 and 4 PM. Is that correct?', 'Yep.',guard.previewAsk,'Sure, go ahead.'];
 const tick=()=>new Promise(r=>setImmediate(r));
 test('V2 uses only a transient voice test, simulation validator and native endCall',()=>{
  const s=guard.create({simulationOnly:true},host,[],()=>{});
@@ -16,7 +16,11 @@ test('V2 uses only a transient voice test, simulation validator and native endCa
  assert.equal(a.server.url,host+'/private-live');
  assert.equal(a.model.tools[0].server,a.server);
  const text=a.model.messages[0].content;
- assert(text.includes(guard.ask)&&text.includes('No real texts')&&!text.includes('two real test texts'));
+ assert.deepEqual(a.hooks,[]);
+ assert.match(text,/call emergency services now from a safe place/);
+ assert.match(text,/Dial nine, one, one/);
+ assert.match(text,/Next Tuesday\." → "Do you agree to those rates/);
+ assert(text.includes(guard.previewAsk)&&!text.includes(guard.ask)&&text.includes('No real texts')&&!text.includes('two real test texts'));
  assert.throws(()=>s.event({message:{call:{id}}},'invalid'));
 });
 test('control restricted to exact provider session and host',()=>{
@@ -59,4 +63,17 @@ test('no arbitrary tools or dial targets through control or events',async()=>{
  await assert.rejects(run.live({message:{call:{id}}},'fake'));
  assert.deepEqual(await run({action:'preflight'}),{hybrid:true,phone:false,sms:false});
  run.close();
+});
+
+test('only the complete V2 preview question can authorize a simulation, never a phone send',()=>{
+ const rows=fixture().map((message,i)=>({role:i%2?'user':'bot',message,time:i*1000,endTime:i*1000+800}));
+ assert.ok(guard.previewProof(rows));
+ assert.throws(()=>guard.proof(rows));
+ for (const question of [guard.ask,guard.previewAsk.replace('twice ',''),guard.previewAsk.replace('your confirmation',''), 'Is that correct?']){
+  const r=structuredClone(rows);r.at(-2).message=question;assert.throws(()=>guard.previewProof(r));
+ }
+ for(const reply of ['','Maybe','No','Yes, but wait','Yes?','No texts','Yes, actually no']){
+  const r=structuredClone(rows);r.at(-1).message=reply;assert.throws(()=>guard.previewProof(r));
+ }
+ assert.throws(()=>guard.previewProof(rows.slice(0,-1)));
 });

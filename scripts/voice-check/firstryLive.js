@@ -7,6 +7,7 @@ const {preview,review,sms,permission}=require('./firstry');
 const {norm}=require('./copyPolicy');
 const {spokenStatus,publicMessages}=require('./inCall');
 const ask='May I send the team summary and your confirmation as two texts to this number?';
+const previewAsk='May I text this number twice with the team summary and your confirmation?';
 const farewell='Thank you for calling First Try Electrical. Have a great day!';
 const stage='confirm_firstry_test_texts';
 const label='Firstry Electrical TEST';
@@ -60,23 +61,28 @@ function voicePlan(toolIds,host,key){
 }
 // Use the same review policy for a more explicit, test-only permission sentence.
 // Never treat the old simulated question as real permission.
-function proof(rows){
+const proof=rows=>checkProof(rows,ask);
+const previewProof=rows=>checkProof(rows,previewAsk);
+function checkProof(rows,expected){
  ensure(rows.length>=2&&rows.length<150,'history');
  const last=rows.at(-1),q=rows.at(-2);
  ensure(last.role==='user'&&permission(last.message??last.content)&&['bot','assistant'].includes(q.role)&&
-   norm(q.message??q.content)===norm(ask),'incomplete-consent');
+   norm(q.message??q.content)===norm(expected),'incomplete-consent');
  const mapped=rows.map(r=>{
   const raw=r.message??r.content;
   ensure(typeof raw==='string'&&(!r.content||!r.message||r.content===r.message),'ambiguous');
   if(r.role==='user')return r;
-  ensure(['bot','assistant'].includes(r.role)&&norm(raw)!==norm(sms),'wrong-question');
-  return norm(raw)===norm(ask)?{...r,message:sms,content:sms}:r;
+  ensure(['bot','assistant'].includes(r.role)&&norm(raw)!==norm(sms)&&
+    norm(raw)!==norm(expected===ask?previewAsk:ask),'wrong-question');
+  return norm(raw)===norm(expected)?{...r,message:sms,content:sms}:r;
  });
  const findings=review(mapped,{testCopies:true});
  ensure(!findings.length,'guard-'+findings.join('-'));
  return mapped;
 }
 function create(c,host,claims,bind){
+ const expected=c.simulationOnly===true?previewAsk:ask;
+ const verify=c.simulationOnly===true?previewProof:proof;
  const key=crypto.randomBytes(32).toString('hex');
  let ended=false,used=false,pending,lastSpeech=0,lastInterrupt=0,reason='waiting',transcripts=[];
  function finish(status=claims,interrupt=false){
@@ -113,7 +119,7 @@ function create(c,host,claims,bind){
   ensure(!pending.answer||(!call.liveStage.confirmation&&pending.answer.endTime>a.time&&
     pending.answer.time<=a.time&&norm(a.message??a.content).startsWith(norm(pending.answer.message??pending.answer.content)+' ')),'changed-answer');
   const turns=[...prefix,a];
-  pending.mapped=proof(turns);
+  pending.mapped=verify(turns);
   pending.answer=a;
   pending.observed=now;
   call.artifact.messages=[...turns,row];
@@ -183,9 +189,9 @@ function create(c,host,claims,bind){
    ensure(row.toolCalls?.length===1&&row.toolCalls[0].id===t.id&&row.toolCalls[0].function.name===stage&&
     row.time<=now&&row.time>msgs.at(-1).time&&now-msgs.at(-1).endTime<5000,'stage');
    const q=msgs.at(-1);
-   const early=['bot','assistant'].includes(q.role)&&norm(q.message??q.content)===norm(ask)&&
+   const early=['bot','assistant'].includes(q.role)&&norm(q.message??q.content)===norm(expected)&&
      Number.isFinite(q.endTime)&&q.endTime<=row.time&&q.time<q.endTime;
-   const mapped=early?null:proof(msgs);
+   const mapped=early?null:verify(msgs);
    const evidence={id:call.id,type:call.type,assistantId:call.assistantId,phoneNumberId:call.phoneNumberId,
     status:'in-progress',customer:{number:c.to},artifact:{messages:[...msgs,row]},liveStage:{time:now,toolCallId:t.id}};
    return new Promise(resolve=>{
@@ -201,4 +207,4 @@ function create(c,host,claims,bind){
  return {plan:(a,tools)=>plan(c,a,tools,host,key),event,current,finish,reason:()=>reason,
   ...(c.simulationOnly===true?{simulationPlan:()=>voicePlan([],host,key)}:{})};
 }
-module.exports={create,proof,ask,stage,label,bodies};
+module.exports={create,proof,previewProof,ask,previewAsk,stage,label,bodies};

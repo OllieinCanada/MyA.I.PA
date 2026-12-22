@@ -2,11 +2,17 @@
 // A call-local observer. Nothing sent here is a tool request or a caller reply.
 const {observe} = require('./firstryGuide');
 const {norm} = require('./copyPolicy');
-const {ask} = require('./firstryLive');
+const {ask,previewAsk} = require('./firstryLive');
 
 function configure(plan) {
   const system = plan.model.messages[0];
   system.content = system.content
+    .replace(ask,previewAsk)
+    .replaceAll('call 911 from safety now','call emergency services now from a safe place by dialing nine, one, one')
+    .replaceAll('call 911 now from safety','call emergency services now from a safe place. Dial nine, one, one')
+    .replace('C. Give applicable pricing above. Ask only missing details,',
+      'C. Give applicable pricing above. For paid visits, before collecting ANY personal details wait for the caller to clearly accept the rates. If they only give a date, keep that date and ask "Do you agree to those rates?" once. Never assume fee approval. Only after approval or a free quote, ask for missing details,')
+    .replace('6. Examples','6. Examples\nAfter giving the breaker rates: "Would you like to continue?" → "Next Tuesday." → "Do you agree to those rates?" → "No." → "Understood. Thank you for calling First Try Electrical. Have a great day!"')
     .replace('two real test texts go only to the person on this line.', 'two mock receipts can be simulated. No real texts will be sent.')
     .replace('Verified outbound test recipient. Both texts go to this same phone.', 'Simulated verified caller ID. Both texts are previews only.')
     .replace('For covered repairs only,', 'For a covered breaker service visit (including diagnosis) or breaker repair,')
@@ -26,15 +32,19 @@ function configure(plan) {
     .replace('Only after a clear yes', 'Only in a later turn, after the caller finishes saying a clear yes')
     .replace('D. Recap once:', 'D. Keep the caller’s exact job type (breaker repair or diagnostic visit). Recap once:')
     .replace('The tool speaks the actual status','The tool speaks the simulation status');
-  if(!system.content.includes(ask) || /two real test texts|Verified outbound/.test(system.content))throw Error('prompt-drift');
+  if(!system.content.includes(previewAsk) || system.content.includes(ask) || /two real test texts|Verified outbound/.test(system.content))throw Error('prompt-drift');
   plan.model.tools[0].function.description='Test only. Simulate two receipts only after a complete standalone question followed by explicit approval. Never retry.';
   plan.firstMessage='Thank you for calling First Try Electrical. This test call is recorded. How can I help you?';
   plan.transcriber={...plan.transcriber,keyterm:[...plan.transcriber.keyterm,'First Try Electrical','You too']};
   // Give the recognizer time to finalize names, numbers, times and short
   // answers before asking the model for a response. No silence retries.
   plan.startSpeakingPlan={waitSeconds:0.35,smartEndpointingPlan:{provider:'livekit'},
-    customEndpointingRules:[{type:'assistant',regex:'(?:street name|house number|call you back|prefer the work|send the team|would you like to continue|specific electrical work).*',
+    customEndpointingRules:[{type:'assistant',regex:'(?:street name|house number|call you back|prefer the work|text this number|would you like to continue|specific electrical work).*',
       regexOptions:[{type:'ignore-case',enabled:true}],timeoutSeconds:1.05}]};
+  // The inherited silence hook asks the model to fill a missing field.
+  // That can repeat the permission question or trigger a speculative tool.
+  // Only caller speech can resume this flow. Silence ends the simulation.
+  plan.hooks=[];
   plan.monitorPlan={listenEnabled:false,controlEnabled:true};
   plan.clientMessages=['transcript','speech-update','status-update'];
   plan.maxDurationSeconds=185;
