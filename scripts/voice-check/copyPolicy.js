@@ -103,8 +103,10 @@ function review(rows,b){
      contact=yes(a);
    }
    if(/\bcity\b|which town/.test(q)&&!q.includes('is that correct')&&!matchesCity(a))add('unverified-city');
-   if(/when.*(?:work|begin|start)|when.*like.*done/.test(q)&&!q.includes('call you back'))start=a;
-   if(/(?:what time|when|best time).*(?:call you back|callback|reach you)/.test(q))time=a;
+   const callbackQuestion=/call you back|callback|call back|reach you|contact you/.test(q);
+   const startQuestion=/when.*(?:work|begin|start|done|install)|(?:preferred|desired|what|which).*(?:start date|start time|work to start|start the work|start the installation)/.test(q);
+   if(startQuestion&&!callbackQuestion&&!/is that correct$/.test(q))start=a;
+   if(callbackQuestion&&!startQuestion&&!/number|is that correct$/.test(q)&&/what time|when|best time|preferred time|callback time/.test(q))time=a;
    if(/is that correct$/.test(q)&&yes(a)&&safe&&contact&&start&&time)recap=true;
    if(q===norm(sms)){
      offers++;

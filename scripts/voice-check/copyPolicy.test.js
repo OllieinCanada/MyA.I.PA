@@ -126,3 +126,12 @@ test('a repeated permission question cannot rescue a non-answer or a declined te
    assert(review(x,b).includes('repeated-offer'));
  }
 });
+test('recognise a preferred start date without using callback timing for both fields',()=>{
+ const x=structuredClone(rows);
+ x[12].message='What is your preferred start date for the work?';
+ assert.deepEqual(review(x,b),[]);
+ x[14].message='What is your preferred callback time?';
+ assert.deepEqual(review(x,b),[]);
+ x[12].message='What time should we call you back about a start date?';
+ assert(review(x,b).includes('separate-timing'));
+});
