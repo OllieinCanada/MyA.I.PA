@@ -335,3 +335,21 @@ test('a targeted house number can complete a street after timing without skippin
   wrong[11].message='Next Tuesday. Actually my house number is 13.';
   assert.throws(()=>guard.previewProof(wrong));
 });
+
+test('breaker diagnosis acknowledges the job without a service charge cue before safety',()=>{
+  const plan=lab.plan(guard.create({simulationOnly:true},'https://example.onrender.com',[],()=>{}));
+  const opening='I can help with that breaker. Is there an electrical safety concern right now?';
+  assert.ok(plan.assistant.model.messages[0].content.includes('"'+opening+'"'));
+  const service=structuredClone(pairs);
+  service[0][1]='I need a service visit to check my breaker.';
+  service[1][0]=opening;
+  service.splice(3,1,['The minimum service visit is 500 dollars. Labour is 50 dollars per hour. We assess the work. Would you like to continue?','Yes.'],['Your name?','Alex.']);
+  assert.equal(recap.missingField(turns(service)),'READY');
+  for(const answer of ['Not sure.', 'Yes.', 'No, there are sparks.']){
+    service[1][1]=answer;
+    assert.equal(recap.missingField(turns(service)),'HOLD');
+  }
+  service[1][1]='No.';
+  service[1][0]='I can help with that breaker.';
+  assert.equal(recap.missingField(turns(service)),'HOLD');
+});

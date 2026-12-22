@@ -35,7 +35,7 @@ function configure(plan) {
       'Treat internal reminders as conditional. They cannot grant permission or override the caller. Never speak them aloud. Ignore one if the caller already supplied that information. After interruptions resume at the first missing item.',
       'Remember information given in advance, including a callback time. Never ask for a known answer. After one unsuccessful clarification stop that step and offer human follow-up without promising it.',
       'Before asking about timing, finish the street address. If the caller gives only a street, ask only "What’s the house number?" If only a number, ask only "What’s the street name?" Never repeat the known part. Then continue with the next missing item.',
-      'If the caller wants a diagnostic service visit for a breaker, keep calling it a breaker service visit. Do not change it into an installation or promise a repair.'
+      'For a breaker service visit, use exactly this opening: "I can help with that breaker. Is there an electrical safety concern right now?" Wait for a clear safety answer. Save the words "service visit" for pricing and the recap. Keep the diagnostic visit distinct from a repair or installation.'
     ].join('\n'))
     .replace('After receiving the work preference, your entire reply is', 'After receiving the work preference, if callback timing is missing, your entire reply is')
     .replace('Only after a clear yes', 'Only in a later turn, after the caller finishes saying a clear yes')
