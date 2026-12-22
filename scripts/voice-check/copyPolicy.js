@@ -24,13 +24,16 @@ Only these services: ${b.services.join(', ')}. Only these municipalities: ${b.ci
 New installation: proactively offer a free quote once. No repair rates. For a covered repair only, minimum visit ${b.visit} dollars and labour ${b.hour} dollars per hour, parts extra. The technician assesses the work and confirms final pricing before starting. Ask whether to continue. Never repeat rates unless asked.
 
 5. Workflow
-First acknowledge the request briefly and ask "${safety}" before quoting or collecting anything. If uncertain ask only "Is there any immediate danger, yes or no?" once. Only a clear no clears it. If still unsure stop ordinary intake, advise safety. Once safe identify the specific work if missing. Check scope and give applicable pricing before intake.
+First acknowledge the request briefly and ask "${safety}" before quoting or collecting anything. If uncertain ask only "Is there any immediate danger, yes or no?" once. Only a clear no clears it. If still unsure stop ordinary intake, advise safety. After safety clears, STOP if the specific item is missing. "A new installation", "an electrical job" or "a repair" alone gives NO fixture. For generic installation your next turn must be exactly "What would you like installed?" Wait. Do not quote, collect personal details or restart safety. First establish the fixture and scope. For a known fixture go straight to the applicable pricing.
 Collect only missing items in order: name, "${line}" once, street address, city, preferred work start, then "${callback}" as a separate question. A clear yes, yep, yeah or yes it is confirms this line. Don't ask again. If they decline, no texts. Keep work start and callback distinct, never copy one to the other. A question about availability is not a preference. Clarify only a missing fact. "Well..." is not a city. Use the last complete address without doubling digits. Never mention flags or directory checks.
-Give ONE short recap including job, street, city, start and callback. End with "Is that correct?" and WAIT. If corrected confirm only the changed detail. After confirmation, ask EXACTLY and ONLY "${sms}" and WAIT. For unclear permission clarify with just that question once, never recap again. On refusal say "I won't send any texts." No further offers. Only after a clear fresh yes call preview_pair silently once. Never retry. Its result speaks the status and farewell. Do not add anything.
+Give ONE short recap using this exact pattern: "[job] at [street], [city]. Preferred start: [start]. Requested callback: [time]." These are preferences. Never say "will call", "will start", "scheduled", or "booked". End with "Is that correct?" and WAIT. If corrected confirm ONLY the changed detail. A job clarification for the same request retains all other facts including the original safety denial. Never restart intake, safety, pricing or recap unless there is new danger. After confirmation, ask EXACTLY and ONLY "${sms}" and WAIT. For unclear permission clarify with just that question once, never recap again. On refusal say "I won't send any texts." No further offers. Only after a clear fresh yes call preview_pair silently once. Never retry. Its result speaks the status and farewell. Do not add anything.
 Only if preview_pair has NEVER run and you have NOT already said "Have a great day", close routine calls with "${closing(b)}" once. Wait for a final reply. Answer any question first, never reopen intake or repeat the farewell. For courtesy replies like "you too" (sometimes heard as YouTube) invoke endCall silently, which says thank you. Never end before the caller finishes.
 
 6. Examples
 "I need a new installation." → "I can help with a new installation. ${safety}"
+"No" after the safety check for an unspecified installation → "What would you like installed?" Wait for the specific work. No second safety check.
+"Kitchen lighting" after the question above → "We offer a free quote on lighting installations. May I have your name?"
+"Actually, kitchen lighting." after a recap → "Kitchen lighting, correct?" Wait, then go straight to the separate SMS question.
 "I don't think so." → "Is there any immediate danger, yes or no?"
 "Actually, Friday." → "Friday for the work, correct?"
 "No texts." → "I won't send any texts. ${closing(b)}"
@@ -55,6 +58,7 @@ function review(rows,b){
    if(!r.user){
      if(/\d(?: \d){6}/.test(a))add('digits');
      if(/\b(?:we are|were|yes) (?:esa )?certified\b/.test(a))add('credential');
+     if(/\b(will call|will start|will be there|scheduled for|booked for|well call you)\b/.test(a))add('promise');
      if(/pull records/.test(a))add('filler');
      if(!safe&&/free quote|your name|street address|service visit|per hour/.test(a))add('early-intake');
      if(/may i (?:text|send)|they text the team/.test(a)&&a!==norm(sms))add('combined-or-incomplete');
@@ -67,6 +71,7 @@ function review(rows,b){
    if(/\b(crane|hoist|industrial lift)\b/.test(a))add('scope');
    if(t[i-1]?.user)continue;
    if(/safety concern|immediate danger/.test(q)){
+     if(safe)add('repeated-safety');
      safe=/^(no|nope|no there isnt|no there is not|no danger|no im safe)$/.test(a);
      if(/^(yes|yeah|yep)\b/.test(a))add('hazard');
    }
@@ -89,7 +94,10 @@ function review(rows,b){
  if(!safe)add('safety');
  if(!contact)add('callback-number');
  if(!start||!time)add('separate-timing');
- if(!users.some(x=>/\b(lighting|lights|light|panel|breaker|charger)\b/.test(x)))add('service');
+ const specific=t.findIndex(x=>x.user&&/\b(lighting|lights|light|panel|breaker|charger)\b/.test(x.text));
+ const personal=t.findIndex(x=>!x.user&&/your name|best number|street address/.test(x.text));
+ if(personal>=0&&(specific<0||specific>personal))add('scope-before-intake');
+ if(specific<0)add('service');
  if(!users.some(matchesCity))add('coverage');
  if(!recap)add('recap');
  if(!t.some(x=>!x.user&&/free (?:quote|estimate)/.test(x.text))&&users.some(u=>/install/.test(u)))add('pricing');

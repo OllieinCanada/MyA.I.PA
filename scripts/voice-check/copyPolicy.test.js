@@ -47,3 +47,15 @@ test('unconfirmed changes to the recapped street are held',()=>{
  copy[16].message=copy[16].message.replace('12 Maple','92 Maple');
  assert(review(copy,b).includes('street'));
 });
+
+test('a callback commitment or a generic job before intake holds the preview',()=>{
+ const copy=structuredClone(rows);
+ copy[16].message=copy[16].message.replace('callback at','the team will call you at');
+ assert(review(copy,b).includes('promise'));
+ copy[1].message='A new installation.';
+ assert(review(copy,b).includes('scope-before-intake'));
+});
+test('a repeated safety check after a simple clarification is detected',()=>{
+ const copy=structuredClone(rows);copy.splice(4,0,...copy.slice(2,4));
+ assert(review(copy,b).includes('repeated-safety'));
+});
