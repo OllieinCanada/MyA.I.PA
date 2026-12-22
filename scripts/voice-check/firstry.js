@@ -75,13 +75,19 @@ function splitAddress(turns,i){
 }
 // Share presence bits with the recap check. Only review() decides the
 // transcript findings used for SMS. Never return caller data to the model.
-function analyze(rows,{testCopies=false,hybrid=false}={}){
+function analyze(rows,{testCopies=false,hybrid=false,resolved}={}){
+ const conflicts=[];
  const issues=new Set(),flag=s=>issues.add(s);
  let safe=false,city='',task='',start='',time='',name='',address='',recap=false,asks=0,recaps=0,yes=false,price=false,proceed=false;
  let fixture, protectedConflict=false, clippedStart, joinedAddress;
  const t=rows.filter(r=>isBot(r)||r.role==='user');
+ // Preserve raw speech for safety, refusals and all permission checks. Only
+ // field extraction sees replacements from the authenticated intake ledger.
+ const facts=hybrid&&resolved?.size?t.map((r,i)=>resolved.has(i)?
+   {...r,message:resolved.get(i)}:r):t;
  for(let i=0;i<t.length;i++){
-  const r=t[i],prev=t[i-1],a=norm(said(r)),q=isBot(prev)?norm(said(prev)):'';
+  const r=t[i],prev=t[i-1],q=isBot(prev)?norm(said(prev)):'';
+  let a=norm(said(r));
   yes=false;
   if(isBot(r)){
    if(/(?:\d\s*){7}/.test(a)||/best (callback )?number|number.*best.*callback/.test(a))flag('number-readback');
@@ -127,10 +133,13 @@ function analyze(rows,{testCopies=false,hybrid=false}={}){
      !/[?]/.test(said(r)+heard(r));
    if(dayPrefix)clippedStart=a;
    if(!dayPrefix&&!samePrice&&!samePermission&&!sameRecap&&!townPrefix&&!townEcho&&!intakePrefix(r,t[i+1],q)){
-    flag('conflicting-transcript');
-    // Never use a conflicting safety, price or withdrawal turn to proceed.
-    if(safety.test(q)||/would you like to continue|agree to those rates/.test(q)||
-       danger.test(norm(heard(r)))||denied.test(norm(heard(r))))protectedConflict=true;
+    const protectedTurn=safety.test(q)||/would you like to continue|agree to those rates|is that correct|texts?/.test(q)||
+       danger.test(norm(heard(r)))||denied.test(norm(heard(r)));
+    if(protectedTurn)protectedConflict=true;
+    if(protectedTurn||facts[i]===r){
+     conflicts.push(i);
+     flag('conflicting-transcript');
+    }
    }
   }
   if(safety.test(q)){
@@ -138,6 +147,7 @@ function analyze(rows,{testCopies=false,hybrid=false}={}){
    if(!safe&&(!uncertainSafety.test(a)||!isBot(t[i+1])||!safety.test(norm(said(t[i+1])))))flag('safety-unresolved');
    if(/^(yes|yeah|yep|sure|absolutely|there is)\b/.test(a))flag('hazard');
   }
+  if(facts[i]!==r)a=norm(said(facts[i]));
   const place=a.match(town)?.[0];
   if(place){
    if(city&&city!==place)flag('city-change');
@@ -157,7 +167,7 @@ function analyze(rows,{testCopies=false,hybrid=false}={}){
   if(/your name|who.*speaking|name please/.test(q))name=a;
   if(/address|what street|house number|street name/.test(q)&&/\b(street|road|avenue|drive|st|rd)\b/.test(a)&&/^\d+ |^(one|two|three|four|five|six|seven|eight|nine|ten|twelve|fourteen) /.test(a))address=a;
   if(hybrid&&/house number|street name/.test(q)){
-   const joined=splitAddress(t,i);
+   const joined=splitAddress(facts,i);
    if(joined){
     if(address||joinedAddress)flag('address-conflict');
     address=joinedAddress=joined;
@@ -194,11 +204,11 @@ function analyze(rows,{testCopies=false,hybrid=false}={}){
  if(!start||!time)flag('separate-timing');
  if(!recap)flag('recap');
  if(!yes||!asks)flag('permission');
- return {issues:[...issues],protectedConflict,fields:{job:!!task,town:!!city,address:!!address}};
+ return {issues:[...issues],protectedConflict,conflicts,fields:{job:!!task,town:!!city,address:!!address}};
 }
 // Review immutable snapshots of one synthetic call. Never fill missing speech
 // from a different turn. A settled final must corroborate both halves.
-function preview(initial,events,{session,verified,now,testCopies=false,hybrid=false}){
+function preview(initial,events,{session,verified,now,testCopies=false,hybrid=false,resolved}){
  const hold=reason=>({copies:0,reason});
  if(typeof session!=='string'||!session||verified!==true||!Number.isFinite(now)||!Array.isArray(initial)||!initial.length||!Array.isArray(events)||!events.length)return hold('missing-proof');
  const q=initial.at(-2),a=initial.at(-1);
@@ -219,7 +229,7 @@ function preview(initial,events,{session,verified,now,testCopies=false,hybrid=fa
   }else if(final)return hold('unsettled');
  }
  if(!final||now-final.at<500)return hold('unsettled');
- const findings=review(final.rows,{testCopies,hybrid});
+ const findings=review(final.rows,{testCopies,hybrid,resolved});
  return findings.length?hold(findings.join(',')):{copies:2,reason:'simulated-only'};
 }
 // read() must return the complete event log from this one test session.

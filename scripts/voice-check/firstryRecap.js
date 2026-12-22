@@ -3,6 +3,7 @@
 // no model-supplied facts. Its only outputs are fixed codes, never speech.
 const {isDeepStrictEqual} = require('node:util');
 const {analyze} = require('./firstry');
+const disputes = require('./firstryDisputes');
 const {norm} = require('./copyPolicy');
 const name = 'check_firstry_intake';
 const instruction = [
@@ -10,6 +11,9 @@ const instruction = [
   'READY means recap once using the caller’s latest answers. It never means permission to text.',
   'MISSING plus a field means ask just for that field, then check again after the caller answers. Keep all other details. Never restart. Work time and callback time are separate.',
   'For streetAddress ask “What’s the house number and street name?” For houseNumber ask only “What’s the house number?” For streetName ask only “What’s the street name?” Then wait for the answer and call the function again silently.',
+  'If two names, work dates, or callback times are offered as alternatives, keep them both for this check. Do not guess or ask twice. Let the check select the clarification.',
+  'CLARIFY means one disputed detail. Ask only its exact question below, without suggesting answers. Never mention disagreement, checks or the transcript. Wait for the reply. Then silently check again before any recap. Do not restart, ask a second time, or treat a clarification as consent.',
+  ...Object.entries(disputes.questions).map(([key,q])=>'CLARIFY '+key+' → “'+q+'”'),
   'On HOLD, a failed check or no result, skip the recap and texts. Respect refusals. For routine requests offer human follow-up without promising it. Never retry the same question.',
   'Danger or uncertainty about safety always overrides the check. Handle it immediately. Never check during an emergency or after a recap.'
 ].join(' ');
@@ -32,7 +36,19 @@ const noAnswer = /^(?:no|yes|maybe|yep|uh|um|hello|unknown|not sure|i dont know|
 // Supplement the strict evidence with volunteered details only to avoid
 // re-asking them. This never supplies, rewrites or validates an SMS field.
 function missingField(rows){
-  const {issues,fields,protectedConflict}=analyze(rows);
+  const decision=assess(rows,new Map());
+  return decision.code;
+}
+function assess(rows,resolved){
+  const analysis=analyze(rows,{hybrid:true,resolved});
+  const missing=presence(rows,analysis);
+  if(missing==='HOLD')return {code:'HOLD'};
+  const target=disputes.next(rows,analysis.conflicts,resolved);
+  if(target==='HOLD')return {code:'HOLD'};
+  if(target)return {code:'CLARIFY '+target.field,target};
+  return {code:missing};
+}
+function presence(rows,{issues,fields,protectedConflict}){
   const flags = new Set(issues);
   if (protectedConflict||rows.some(r=>bot(r)&&terminal.test(norm(said(r)))) ||
       ['safety','safety-unresolved','hazard','unsupported','outside-area','refusal','price-declined',
@@ -76,8 +92,7 @@ function missingField(rows){
   }
   if(!work)return 'MISSING workTime';
   if(!callback)return 'MISSING callbackTime';
-  // Presence alone is sufficient to let the caller hear and correct a recap.
-  // The independent SMS proof still rejects disputed speech.
+  // assess() still checks for disputed answers before returning READY.
   return 'READY';
 }
 
@@ -94,7 +109,8 @@ function isCheck(t){
 // A tool result cannot impersonate a spoken answer, recap or permission.
 function create(){
   const checks=new Map(), requested=new Set();
-  let previous=[],last,latestId;
+  const resolved=new Map();
+  let previous=[],last,latestId,pending;
   function speech(rows,retryId){
     const out=[];
     let index=0;
@@ -140,9 +156,22 @@ function create(){
     let result='HOLD';
     if(last!=='HOLD'&&last!=='READY'&&fresh&&
        (!previous.length||rows.slice(previous.length).some(bot))){
-      result=missingField(rows);
-      if(requested.has(result))result='HOLD';
-      if(result.startsWith('MISSING '))requested.add(result);
+      let valid=true;
+      if(pending){
+        const value=disputes.answer(pending,rows.slice(previous.length),pending.checkedAt);
+        valid=!!value&&lastInterrupt<pending.checkedAt;
+        if(valid)resolved.set(pending.index,value);
+        pending=null;
+      }
+      if(valid){
+        const {code,target}=assess(rows,resolved);
+        const field=code.split(' ')[1];
+        result=field&&requested.has(field)?'HOLD':code;
+        if(result!=='HOLD'&&field){
+          requested.add(field);
+          if(target)pending={...target,checkedAt:now};
+        }
+      }
     }
     ensure(checks.size<10);
     previous=structuredClone(rows);
@@ -155,6 +184,11 @@ function create(){
     ensure(last==='READY');
     return speech(rows);
   }
-  return {answer,previewHistory};
+  // Return only a copy, and only for a history with the verified prefix.
+  function resolutions(rows){
+    ensure(last==='READY'&&isDeepStrictEqual(rows.slice(0,previous.length),previous));
+    return new Map(resolved);
+  }
+  return {answer,previewHistory,resolutions};
 }
 module.exports={name,instruction,tool,missingField,create};

@@ -64,7 +64,7 @@ function voicePlan(toolIds,host,key){
 // Never treat the old simulated question as real permission.
 const proof=rows=>checkProof(rows,ask);
 const previewProof=rows=>checkProof(rows,previewAsk);
-function checkProof(rows,expected){
+function checkProof(rows,expected,resolved){
  ensure(rows.length>=2&&rows.length<150,'history');
  const last=rows.at(-1),q=rows.at(-2);
  ensure(last.role==='user'&&permission(last.message??last.content)&&['bot','assistant'].includes(q.role)&&
@@ -77,7 +77,7 @@ function checkProof(rows,expected){
     norm(raw)!==norm(expected===ask?previewAsk:ask),'wrong-question');
   return norm(raw)===norm(expected)?{...r,message:sms,content:sms}:r;
  });
- const findings=review(mapped,{testCopies:true,hybrid:expected===previewAsk});
+ const findings=review(mapped,{testCopies:true,hybrid:expected===previewAsk,resolved});
  ensure(!findings.length,'guard-'+findings.join('-'));
  return mapped;
 }
@@ -106,7 +106,7 @@ function create(c,host,claims,bind){
   return intake?intake.previewHistory(rows):rows;
  }
  const expected=c.simulationOnly===true?previewAsk:ask;
- const verify=c.simulationOnly===true?previewProof:proof;
+ const verify=intake?rows=>checkProof(rows,previewAsk,intake.resolutions(rows)):proof;
  const key=crypto.randomBytes(32).toString('hex');
  let ended=false,used=false,pending,lastSpeech=0,lastInterrupt=0,reason='waiting',transcripts=[];
  function finish(status=claims,interrupt=false){
@@ -175,7 +175,7 @@ function create(c,host,claims,bind){
        now<Math.max(final.received,answer.endTime,pending.observed||0)+500)return;
     const rows=[...mapped.slice(0,-1),{...mapped.at(-1),message:final.text}];
     const verdict=preview(mapped,[{session:call.id,rows,kind:'snapshot',final:true,at:Math.max(answer.endTime,final.received)}],
-     {session:call.id,verified:true,now,testCopies:true,hybrid:!!intake});
+     {session:call.id,verified:true,now,testCopies:true,hybrid:!!intake,resolved:intake?.resolutions(mapped)});
     if(verdict.copies!==2){reason='unsettled';finish();return;}
     call.liveStage.confirmation={settledAt:now};
     reason='verified';

@@ -94,17 +94,26 @@ test('pricing, danger, refusals, conflicting safety and closed conversations tak
   assert.equal(recap.missingField(turns(service)),'HOLD');
 });
 
-test('installation regression: identify street before recap, then preserve the rest',()=>{
+const {questions}=require('./firstryDisputes');
+function afterCheck(rows,id,result,question,reply){
+  const end=rows.at(-1).endTime;
+  return [...rows,...record(id,result,end),...atEnd(turns([[question,reply]]),end+2500)];
+}
+test('installation regression: resolve Alex vs Hello, collect just the missing street, preserve history',()=>{
   const r=skip(4);
   r[7].metadata={llmConsumedTranscript:'Hello.'};
   const check=recap.create();
-  assert.equal(ask(check,'a',r),'MISSING streetAddress');
-  assert.equal(ask(check,'a',r),'MISSING streetAddress');
-  const repaired=[...r,...record('a','MISSING streetAddress',r.at(-1).endTime),
-    ...turns().slice(-2).map((row,i)=>({...row,message:pairs[4][i]}))];
-  assert.equal(ask(check,'b',repaired),'READY');
-  const result=check.previewHistory([...repaired,...record('b','READY',repaired.at(-1).endTime)]);
-  assert.deepEqual(result,[...r,...repaired.slice(-2)]);
+  assert.equal(ask(check,'a',r),'CLARIFY name');
+  assert.equal(ask(check,'a',r),'CLARIFY name');
+  const named=afterCheck(r,'a','CLARIFY name',questions.name,'Alex.');
+  assert.equal(ask(check,'b',named),'MISSING streetAddress');
+  const repaired=afterCheck(named,'b','MISSING streetAddress',...pairs[4]);
+  assert.equal(ask(check,'c',repaired),'READY');
+  const result=check.previewHistory([...repaired,...record('c','READY',repaired.at(-1).endTime)]);
+  assert.deepEqual(result,[...r,...named.slice(-2),...repaired.slice(-2)]);
+  assert.equal(result[7].metadata.llmConsumedTranscript,'Hello.');
+  assert.equal(check.resolutions(result).get(7),'alex');
+  // Standalone transcript review cannot invent a verified resolution.
   assert.throws(()=>guard.previewProof([...result,...turns([[summary,'Yep.'],[guard.previewAsk,'Yes.']])]),
     e=>e.safe.includes('conflicting-transcript'));
 });
@@ -352,4 +361,123 @@ test('breaker diagnosis acknowledges the job without a service charge cue before
   service[1][1]='No.';
   service[1][0]='I can help with that breaker.';
   assert.equal(recap.missingField(turns(service)),'HOLD');
+});
+
+function disputed(index=7,early='Hello.'){
+  const rows=turns();
+  rows[index].metadata={llmConsumedTranscript:early};
+  return rows;
+}
+test('clarify only the disputed component, without returning a caller value',()=>{
+  for(const [index,other,key,reply,value] of [
+    [7,'Alec.','name','Alex.','alex'],
+    [5,'Port Colborne.','town','Fort Erie.','fort erie'],
+    [9,'13 Sample Street.','houseNumber','13.','13 sample street'],
+    [9,'12 Oak Street.','streetName','Oak Street.','12 oak street'],
+    [9,'14 Oak Street.','streetAddress','12 Sample Street.','12 sample street'],
+    [11,'Next Thursday.','workTime','Next Thursday.','next thursday'],
+    [13,'After 8 PM.','callbackTime','After 6 PM.','after 6 pm']
+  ]){
+    const c=recap.create(),r=disputed(index,other);
+    const decision=ask(c,'a',r);
+    assert.equal(decision,'CLARIFY '+key);
+    const next=afterCheck(r,'a',decision,questions[key],reply);
+    assert.equal(ask(c,'b',next),'READY',key);
+    const raw=c.previewHistory([...next,...record('b','READY',next.at(-1).endTime)]);
+    assert.equal(c.resolutions(raw).get(index),value);
+    assert.equal(raw[index].metadata.llmConsumedTranscript,other);
+  }
+});
+test('ambiguous preferences are asked one at a time, leaving known details alone',()=>{
+  const c=recap.create(),r=turns();
+  r[11].message='Next Tuesday or next Wednesday.';
+  r[13].message='After 6 PM or after 8 PM.';
+  assert.equal(ask(c,'a',r),'CLARIFY workTime');
+  const first=afterCheck(r,'a','CLARIFY workTime',questions.workTime,'Next Tuesday.');
+  assert.equal(ask(c,'b',first),'CLARIFY callbackTime');
+  const second=afterCheck(first,'b','CLARIFY callbackTime',questions.callbackTime,'After 6 PM.');
+  assert.equal(ask(c,'c',second),'READY');
+  for(const [i,early] of [[11,'Next,'],[13,'After 6'],[9,'12'],[5,'Fort']]){
+    assert.equal(recap.missingField(disputed(i,early)),'READY');
+  }
+});
+test('unresolved or unrelated replies stop after one clarification, including late or changed answers',()=>{
+  for(const [question,reply,change] of [
+    [questions.name,'Yes.'],[questions.name,'Hello.'],[questions.name,'Alex?'],
+    [questions.name,'I see smoke.'],[questions.name,'No texts.'],[questions.name,'Someone else.'],
+    [questions.houseNumber,'Alex.'],[questions.name,'Alex.',r=>{r.at(-1).metadata={llmConsumedTranscript:'Hello.'};}],
+    [questions.name,'Alex.',r=>{r.at(-2).time=r.at(-5).endTime;}],
+    [questions.name,'Alex.',r=>{r.at(-1).time=r.at(-2).time;}],
+    [questions.name,'Alex.',r=>{r.splice(-2,0,{role:'user',message:'Actually no.',time:r.at(-2).time-100});}]
+  ]){
+    const c=recap.create(),rows=disputed();
+    const first=ask(c,'a',rows);
+    const next=afterCheck(rows,'a',first,question,reply);change?.(next);
+    assert.equal(ask(c,'b',next),'HOLD');
+    const more=afterCheck(next,'b','HOLD',questions.name,'Alex.');
+    assert.equal(ask(c,'c',more),'HOLD');
+    assert.throws(()=>c.previewHistory(more));
+  }
+});
+test('a protected conflict always outranks an ordinary dispute and cannot be clarified away',()=>{
+  for(const [i,other] of [[3,'Yes.'],[9,'There are sparks.'],[11,'Do not text me.'],[13,'Stop.'],[1,'A different job.']]){
+    const rows=disputed();rows[i].metadata={llmConsumedTranscript:other};
+    assert.equal(recap.missingField(rows),'HOLD');
+  }
+  const r=disputed();r[9].message='Smoke.';
+  assert.equal(recap.missingField(r),'HOLD');
+  const service=structuredClone(pairs);
+  service[0][1]='I need a service visit for a breaker.';
+  service.splice(3,1,['Minimum service visit 500 dollars. Labour 50 dollars per hour. We assess the work. Would you like to continue?','Yes.'],['Your name?','Alex.']);
+  const v=turns(service);v[7].metadata={llmConsumedTranscript:'No.'};
+  assert.equal(recap.missingField(v),'HOLD');
+});
+test('clarification requires the original authenticated history and cannot be replayed across calls',()=>{
+  const c=recap.create(),r=disputed();
+  const first=ask(c,'a',r);
+  const next=afterCheck(r,'a',first,questions.name,'Alex.');
+  assert.throws(()=>ask(recap.create(),'b',next));
+  const forged=structuredClone(next);forged.at(-3).result='READY';
+  assert.throws(()=>ask(c,'b',forged));
+  const edited=structuredClone(next);edited[7].message='Alec.';
+  assert.throws(()=>ask(c,'b',edited));
+  assert.equal(c.answer(tool('b'),next,next.at(-1).endTime+100,next.at(-2).time,0),'HOLD');
+});
+
+// Exercise the signed dispatcher and both independent SMS proof passes.
+async function runClarified(t,{reply='Yes.',recapText=summary,index=7,other='Hello.',key='name',repeat='Alex.'}={}){
+  const s=await session(t),now=Date.now();
+  const rows=atEnd(disputed(index,other),now-19000);
+  let stamp=now-18500;
+  const clock=t.mock.method(Date,'now',()=>stamp);
+  const first=await s.invoke(tool('a'),rows);
+  assert.equal(first.results[0].result,'CLARIFY '+key);
+  const next=afterCheck(rows,'a','CLARIFY '+key,questions[key],repeat);
+  stamp=now-16000;
+  const ready=await s.invoke(tool('b'),next);
+  assert.equal(ready.results[0].result,'READY');
+  assert(!(await s.log()).some(x=>x.kind==='verdict'));
+  clock.mock.restore();
+  const tail=atEnd(turns([[recapText,'Yep.'],[guard.previewAsk,reply]]),now-1100);
+  const history=[...next,...record('b','READY',next.at(-1).endTime),...tail];
+  await s.play('confirm');await s.play('approve');
+  await s.event({type:'speech-update',role:'user',status:'started',timestamp:now-1750});
+  await s.event({type:'speech-update',role:'user',status:'stopped',timestamp:now-1000});
+  await s.event({type:'transcript',role:'user',transcriptType:'final',transcript:reply,timestamp:now-900});
+  await s.invoke(previewTool,history);
+  return (await s.log()).find(x=>x.kind==='verdict');
+}
+test('the clarified name passes both checks only after recap confirmation and separate permission',async t=>{
+  assert.equal((await runClarified(t)).copies,2);
+});
+test('a refusal remains final after a resolved name',async t=>{
+  assert.equal((await runClarified(t,{reply:'No.'})).copies,0);
+});
+test('clarified house number must be read back with the original street',async t=>{
+  const options={index:9,other:'13 Sample Street.',key:'houseNumber',repeat:'13.'};
+  assert.equal((await runClarified(t,options)).copies,0);
+});
+test('the corrected house number is usable after a matching readback',async t=>{
+  const options={index:9,other:'13 Sample Street.',key:'houseNumber',repeat:'13.',recapText:summary.replace('12','13')};
+  assert.equal((await runClarified(t,options)).copies,2);
 });
