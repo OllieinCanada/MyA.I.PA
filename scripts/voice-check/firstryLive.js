@@ -39,7 +39,8 @@ function plan(c,a,tools,host,key){
    'unexpected-voice-config');
  ensure(c.stage===stage&&c.permission===ask&&c.qaLabel===label&&c.inCallSms===true&&
    !c.review&&!c.directory&&!c.setupOnly&&c.name===cfg.name,'unexpected-plan');
- return voicePlan(c.toolIds,host,key);
+ const plan=voicePlan(c.toolIds,host,key);
+ return c.hybridPhone===true?require('./firstryHybrid').configure(plan,{phone:true}):plan;
 }
 // Shared voice configuration. The isolated simulation replaces all tool
 // bindings with inline, non-delivering tools and has no phone transport.
@@ -77,7 +78,7 @@ function checkProof(rows,expected,resolved){
     norm(raw)!==norm(expected===ask?previewAsk:ask),'wrong-question');
   return norm(raw)===norm(expected)?{...r,message:sms,content:sms}:r;
  });
- const findings=review(mapped,{testCopies:true,hybrid:expected===previewAsk,resolved});
+ const findings=review(mapped,{testCopies:true,hybrid:expected===previewAsk||resolved instanceof Map,resolved});
  ensure(!findings.length,'guard-'+findings.join('-'));
  return mapped;
 }
@@ -94,19 +95,27 @@ function labTurn(edges,transcripts,answer,questionEnd){
  if(!stop||!finals.length)return 'waiting';
  const [final]=finals;
  if(final.time<stop.time||final.time-stop.time>1500||transcripts.at(-1)!==final||
-    transcripts.some(t=>t.time<start.time||(!t.final&&(t.time>stop.time||/\?/.test(t.text))))||
+    // On this transport an interim can precede the detector by a fraction
+    // of a second. It must belong to the same answer after the question.
+    // Never extend either the question boundary or the final-answer window.
+    transcripts.some(t=>t.time<questionEnd||t.time<start.time-300||
+      (!t.final&&(t.time>stop.time||/\?/.test(t.text)||
+        !norm(t.text)||!(norm(final.text)+' ').startsWith(norm(t.text)+' '))))||
     norm(final.text)!==norm(answer.message??answer.content))return 'invalid';
  return 'complete';
 }
 function create(c,host,claims,bind){
  const edges=[];
- const intake=c.simulationOnly===true?recap.create():null;
+ const simulation=c.simulationOnly===true;
+ const phone=c.firstry===true&&c.hybridPhone===true&&c.inCallSms===true;
+ ensure(!(simulation&&phone),'ambiguous-transport');
+ const intake=simulation||phone?recap.create():null;
  function previewRows(messages){
   const rows=publicMessages(messages);
   return intake?intake.previewHistory(rows):rows;
  }
- const expected=c.simulationOnly===true?previewAsk:ask;
- const verify=intake?rows=>checkProof(rows,previewAsk,intake.resolutions(rows)):proof;
+ const expected=simulation?previewAsk:ask;
+ const verify=intake?rows=>checkProof(rows,expected,intake.resolutions(rows)):proof;
  const key=crypto.randomBytes(32).toString('hex');
  let ended=false,used=false,pending,lastSpeech=0,lastInterrupt=0,reason='waiting',transcripts=[];
  function finish(status=claims,interrupt=false){

@@ -589,3 +589,25 @@ for(const [label,change,expected] of [
   assert.equal((await s.invoke(tool('b'),next)).results[0].result,expected);
   assert(!(await s.log()).some(x=>x.kind==='verdict'));
 });
+
+// The first interim in the recorded installation preceded speech-start
+// by 84 ms. An interim alone can never stand in for the final answer.
+for(const [label,alter,copies] of [
+  ['matching partial 84ms early',()=>{},2],
+  ['unrelated earlier audio',e=>{e[0].timestamp=e[1].timestamp-400;},0],
+  ['questioning partial',e=>{e[0].transcript='Yes?';},0],
+  ['refusal before detector',e=>{e[0].transcript='No.';},0],
+  ['filtered partial',e=>{e[0].isFiltered=true;},0],
+  ['no matching final',e=>{e.pop();},0],
+  ['contradictory final',e=>{e.at(-1).transcript='Yes, but no texts.';},0],
+  ['second speech burst',e=>{e.push({...e[1],timestamp:Date.now()});},0],
+  ['late cancellation',e=>{e.push({...e[3],transcript:'Stop',timestamp:Date.now()});},0],
+  ['partial before question ended',e=>{e[0].timestamp-=3300;e[1].timestamp-=3300;},0]
+])test('out-of-order SMS detection: '+label,async t=>{
+  const v=await approval(t,events=>{
+    const [start,partial]=events;
+    events.splice(0,2,{...partial,timestamp:start.timestamp-84,transcript:'Yes.'},start);
+    alter(events);
+  });
+  assert.equal(v.copies,copies);
+});

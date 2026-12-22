@@ -17,8 +17,8 @@ test('full permission and separate callback are mandatory',()=>{
   const r=fixture();r[idx].message=s;assert.throws(()=>proof(r));
  }
 });
-async function setup(){
- const c={firstry:true,inCallSms:true,prior:id(),assistant:id(),phone:id(),toolIds:[id()],
+async function setup(hybridPhone=false){
+ const c={firstry:true,hybridPhone,inCallSms:true,prior:id(),assistant:id(),phone:id(),toolIds:[id()],
   from:'+14165550121',to:'+14165550122',stage,permission:ask,qaLabel:label,
   name:cfg.name,first:cfg.firstMessage,prompt:crypto.createHash('sha256').update(cfg.instructions).digest('hex')};
  const call={type:'outboundPhoneCall',id:id(),assistantId:c.assistant,phoneNumberId:c.phone,customer:{number:c.to},status:'in-progress'};
@@ -50,13 +50,13 @@ async function setup(){
  const opts=plan.assistantOverrides;
  assert(!opts.model.messages[0].content.includes('preview_pair'));
  assert(opts.model.messages[0].content.includes(ask));
- assert.equal(opts.model.tools.length,1);
+ assert.equal(opts.model.tools.length,hybridPhone?2:1);
  const key=opts.server.headers['x-private-call'];
  const live=m=>run.live({message:{call,timestamp:Date.now(),...m}},key);
  const rows=fixture(),tool={id:id(),function:{name:stage,arguments:{}}};
  const request={type:'tool-calls',artifact:{messages:rows},toolCallList:[tool]};
  const transcript={type:'transcript',role:'user',transcriptType:'final',transcript:rows.at(-1).message};
- return {run,live,request,transcript,auth,sent,call};
+ return {run,live,request,transcript,auth,sent,call,opts};
 }
 test('signed control gates both test copies and verifies independent receipts',async()=>{
  const {run,live,request,transcript,auth,sent}=await setup();
@@ -217,3 +217,45 @@ test('price agreement accepts equivalent final yes, never scheduling information
  }
  r[11].metadata.llmConsumedTranscript='No';assert.throws(()=>proof(r));
 });
+
+for(const [label,partial,copies] of [['agreement','Yes.',2],['conflict','No.',0]]){
+ test('isolated phone uses the hybrid intake and independent final SMS proof: '+label,async t=>{
+  const {run,live,request,auth,sent,opts}=await setup(true);
+  const {name}=require('./firstryRecap');
+  const {previewAsk}=require('./firstryLive');
+  assert.equal(opts.model.model,'gpt-4o');
+  assert.equal(opts.model.tools[1].function.name,name);
+  assert(opts.model.messages[0].content.includes(ask));
+  assert(!opts.model.messages[0].content.includes(previewAsk));
+  assert(!/mock receipts|No real texts/.test(opts.model.messages[0].content));
+  assert(opts.transcriber.keyterm.includes('lighting installation'));
+  const rows=fixture('Yes. You may.'),head=rows.slice(0,-4);
+  const now=Date.now();
+  head.forEach((r,i)=>{r.time=now-26500+i*1000;r.endTime=r.time+750;});
+  const check={id:id(),function:{name,arguments:{}}};
+  const clock=t.mock.method(Date,'now',()=>now-8200);
+  const result=await live({type:'tool-calls',toolCallList:[check],artifact:{messages:head}});
+  clock.mock.restore();
+  assert.equal(result.results[0].result,'READY');
+  const tail=rows.slice(-4);
+  for(const [i,r] of tail.entries()){
+   r.time=now-8000+[0,2250,3300,5900][i];
+   r.endTime=r.time+[2000,600,1900,1000][i];
+  }
+  request.artifact.messages=[...head,
+    {role:'tool_calls',time:now-8200,toolCalls:[check]},
+    {role:'tool_call_result',time:now-8100,toolCallId:check.id,result:'READY'},...tail];
+  const edge={role:'user',type:'speech-update'};
+  live({role:'user',type:'transcript',transcriptType:'partial',transcript:partial,timestamp:now-1984});
+  live({...edge,status:'started',timestamp:now-1900});
+  live({...edge,status:'stopped',timestamp:now-930});
+  live({role:'user',type:'transcript',transcriptType:'final',transcript:'Yes. You may.',timestamp:now-800});
+  const response=live(request);
+  await new Promise(r=>setTimeout(r,550));
+  assert.equal((await run({action:'watch'})).ready,!!copies);
+  if(copies)await run({action:'pair',...auth});
+  else await assert.rejects(run({action:'pair',...auth}));
+  await response;
+  assert.equal(sent.length,copies);
+ });
+}

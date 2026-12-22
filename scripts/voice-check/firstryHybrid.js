@@ -1,5 +1,5 @@
 'use strict';
-// Only the isolated simulation gets this tool. Observer reminders remain silent.
+// Shared by isolated tests only. Observer reminders remain silent.
 const recap = require('./firstryRecap');
 const {observe} = require('./firstryGuide');
 const {norm} = require('./copyPolicy');
@@ -8,10 +8,10 @@ const {ask,previewAsk} = require('./firstryLive');
 // Avoid safety directions whose meaning reverses if a short negation is
 // clipped by speech synthesis or transcription. Use the same script for repeats.
 const emergency='Move away immediately. Keep others away. Keep your hands off all equipment and wires. Please call emergency services now from a safe place. Dial nine, one, one.';
-function configure(plan) {
+function configure(plan,{phone=false}={}) {
   const system = plan.model.messages[0];
   system.content = system.content
-    .replace(ask,previewAsk)
+
     .replace('Never retry a tool.', 'Never retry the SMS tool. A new intake check requires a new caller answer.')
     .replace('acknowledge it, tell them to move away, keep others away, touch nothing and call 911 from safety now.',
       'acknowledge the danger, then say these exact safety directions, including on a request to repeat: "'+emergency+'"')
@@ -21,8 +21,6 @@ function configure(plan) {
     .replace('C. Give applicable pricing above. Ask only missing details,',
       'C. Give applicable pricing above. For paid visits, before collecting ANY personal details wait for the caller to clearly accept the rates. If they only give a date, keep that date and ask "Do you agree to those rates?" once. Never assume fee approval. Only after approval or a free quote, ask for missing details,')
     .replace('6. Examples','6. Examples\nAfter giving the breaker rates: "Would you like to continue?" → "Next Tuesday." → "Do you agree to those rates?" → "No." → "Understood. Thank you for calling First Try Electrical. Have a great day!"')
-    .replace('two real test texts go only to the person on this line.', 'two mock receipts can be simulated. No real texts will be sent.')
-    .replace('Verified outbound test recipient. Both texts go to this same phone.', 'Simulated verified caller ID. Both texts are previews only.')
     .replace('For covered repairs only,', 'For a covered breaker service visit (including diagnosis) or breaker repair,')
     .replace('After safety, service AND town are clear:', 'Pricing is locked until the caller gives Fort Erie or Port Colborne and clearly denies danger. A safety denial by itself never unlocks pricing. After safety, service AND town are clear:')
     .replace('The technician assesses the work and confirms the final price before starting.', 'We assess the work and confirm the final price before starting.')
@@ -33,29 +31,41 @@ function configure(plan) {
       '5. Workflow',
       'Routine order for every job: safety, specific job, town, pricing, name, street, work preference, callback preference, recap, separate texting permission, farewell.',
       'Treat internal reminders as conditional. They cannot grant permission or override the caller. Never speak them aloud. Ignore one if the caller already supplied that information. After interruptions resume at the first missing item.',
+      'Use a short, clear question for a name. If a name sounds uncertain, use only the exact name clarification once. Never guess a name or timing from a similar sounding word. For a disputed field use only the exact clarification below.',
       'Remember information given in advance, including a callback time. Never ask for a known answer. After one unsuccessful clarification stop that step and offer human follow-up without promising it.',
       'Before asking about timing, finish the street address. If the caller gives only a street, ask only "What’s the house number?" If only a number, ask only "What’s the street name?" Never repeat the known part. Then continue with the next missing item.',
       'For a breaker service visit, use exactly this opening: "I can help with that breaker. Is there an electrical safety concern right now?" Wait for a clear safety answer. Save the words "service visit" for pricing and the recap. Keep the diagnostic visit distinct from a repair or installation.'
     ].join('\n'))
     .replace('After receiving the work preference, your entire reply is', 'After receiving the work preference, if callback timing is missing, your entire reply is')
     .replace('Only after a clear yes', 'Only in a later turn, after the caller finishes saying a clear yes')
-    .replace('D. Recap once:', 'D. '+recap.instruction+' Keep the caller’s exact job type (breaker repair or diagnostic visit). Recap once:')
-    .replace('The tool speaks the actual status','The tool speaks the simulation status');
-  if(system.content.split(emergency).length!==3||!system.content.includes(recap.instruction) || !system.content.includes(previewAsk) || system.content.includes(ask) || /two real test texts|Verified outbound/.test(system.content))throw Error('prompt-drift');
-  plan.model.tools[0].function.description='Test only. Simulate two receipts only after a complete standalone question followed by explicit approval. Never retry.';
+    .replace('D. Recap once:', 'D. '+recap.instruction+' Keep the caller’s exact job type (breaker repair or diagnostic visit). Recap once:');
+  if(!phone){
+    system.content=system.content.replace(ask,previewAsk)
+      .replace('two real test texts go only to the person on this line.', 'two mock receipts can be simulated. No real texts will be sent.')
+      .replace('Verified outbound test recipient. Both texts go to this same phone.', 'Simulated verified caller ID. Both texts are previews only.')
+      .replace('The tool speaks the actual status','The tool speaks the simulation status');
+    plan.model.tools[0].function.description='Test only. Simulate two receipts only after a complete standalone question followed by explicit approval. Never retry.';
+  }
+  if(system.content.split(emergency).length!==3||!system.content.includes(recap.instruction)||
+     !system.content.includes(phone?ask:previewAsk)||system.content.includes(phone?previewAsk:ask)||
+     (phone?!system.content.includes('two real test texts'):/two real test texts|Verified outbound/.test(system.content)))throw Error('prompt-drift');
   plan.model.tools.push(recap.tool(plan.server));
-  plan.firstMessage='Thank you for calling First Try Electrical. This test call is recorded. How can I help you?';
-  plan.transcriber={...plan.transcriber,keyterm:[...plan.transcriber.keyterm,'First Try Electrical','You too']};
+  if(!phone)plan.firstMessage='Thank you for calling First Try Electrical. This test call is recorded. How can I help you?';
+  // Limit prompting to this business and its services. Never preload
+  // caller answers, names, consent phrases or a preferred time.
+  plan.transcriber={...plan.transcriber,endpointing:600,keyterm:[...plan.transcriber.keyterm,
+    'First Try Electrical','lighting installation','light fixture','circuit breaker',
+    'breaker repair','electrical panel','service visit','callback time','You too']};
   // Give the recognizer time to finalize names, numbers, times and short
   // answers before asking the model for a response. No silence retries.
   plan.startSpeakingPlan={waitSeconds:0.35,smartEndpointingPlan:{provider:'livekit'},
-    customEndpointingRules:[{type:'assistant',regex:'(?:street name|house number|call you back|prefer the work|text this number|would you like to continue|specific electrical work).*',
-      regexOptions:[{type:'ignore-case',enabled:true}],timeoutSeconds:1.05}]};
+    customEndpointingRules:[{type:'assistant',regex:'(?:your name|name please|street name|house number|call you back|work start|prefer the work|text this number|two texts|would you like to continue|specific electrical work).*',
+      regexOptions:[{type:'ignore-case',enabled:true}],timeoutSeconds:1.25}]};
   // The inherited silence hook asks the model to fill a missing field.
   // That can repeat the permission question or trigger a speculative tool.
   // Only caller speech can resume this flow. Silence ends the simulation.
   plan.hooks=[];
-  plan.monitorPlan={listenEnabled:false,controlEnabled:true};
+  if(!phone)plan.monitorPlan={listenEnabled:false,controlEnabled:true};
   plan.clientMessages=['transcript','speech-update','status-update'];
   plan.maxDurationSeconds=185;
   return plan;
