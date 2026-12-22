@@ -47,22 +47,34 @@ function intakePrefix(r,next,q){
 function review(rows,options){
  return analyze(rows,options).issues;
 }
-// Share presence bits with the recap check. Only review() decides the
-// transcript findings used for SMS. Never return caller data to the model.
-// A split address must be two direct answers to adjacent address questions.
-// Do not assemble an address from loose facts elsewhere in the transcript.
+// Pair only direct answers to an address question and its targeted follow-up.
+// The silent pre-recap check can also prompt this after the two timing turns.
 function splitAddress(turns,i){
- const [firstQ,first,lastQ,last]=turns.slice(i-3,i+1);
- if(i<3||!isBot(firstQ)||first.role!=='user'||!isBot(lastQ)||last.role!=='user'||
-    !/^(?:whats|what is) (?:the |your )?house number and street name$/.test(norm(said(firstQ)))||
+ const lastQ=turns[i-1],last=turns[i];
+ const pos=turns.findLastIndex((r,j)=>j<i-1&&isBot(r)&&/house number|street name|address|what street/.test(norm(said(r))));
+ if(pos<0||pos+2>i-1)return;
+ const firstQ=turns[pos],first=turns[pos+1];
+ if(first.role!=='user'||!/^(?:whats|what is) (?:the |your )?house number and street name$/.test(norm(said(firstQ)))||
     [first,last].some(row=>said(row).includes('?')||!(row.endTime>row.time))||
-    !(first.endTime<=lastQ.time&&lastQ.endTime<=last.time))return;
+    !(firstQ.endTime<=first.time&&first.endTime<=lastQ.time&&lastQ.endTime<=last.time))return;
+ for(let j=pos+2;j<i-1;j++){
+  const r=turns[j],prev=turns[j-1],text=norm(said(r));
+  if(isBot(r)){
+   if(!/^(when would you prefer the work to start|what time is best for the team to call you back|please hold for a moment while i check the intake)$/.test(text))return;
+  }else if(isBot(prev)){
+   if(!/^(?:when |what time )/.test(norm(said(prev)))||said(r).includes('?')||
+      /street|house|address|actually|instead|correction|change/.test(text))return;
+  }else if(!(r.time>=prev.time&&r.endTime<=prev.endTime&&norm(said(prev)).startsWith(text+' ')))return;
+ }
  const a=norm(said(first)),b=norm(said(last)),q=norm(said(lastQ));
  const number=/^[1-9]\d{0,5}$/;
  const street=/^[a-z]+(?: [a-z]+){0,3} (?:street|road|avenue|drive|st|rd)$/;
- if(street.test(a)&&number.test(b)&&/^(?:whats|what is) (?:the |your )?house number$/.test(q))return b+' '+a;
+ const house=q.match(/^(?:whats|what is) (?:the |your )?house number(?: on (.+))?$/);
+ if(street.test(a)&&number.test(b)&&house&&(!house[1]||house[1]===a))return b+' '+a;
  if(number.test(a)&&street.test(b)&&/^(?:whats|what is) (?:the |your )?street name$/.test(q))return a+' '+b;
 }
+// Share presence bits with the recap check. Only review() decides the
+// transcript findings used for SMS. Never return caller data to the model.
 function analyze(rows,{testCopies=false,hybrid=false}={}){
  const issues=new Set(),flag=s=>issues.add(s);
  let safe=false,city='',task='',start='',time='',name='',address='',recap=false,asks=0,recaps=0,yes=false,price=false,proceed=false;
@@ -165,7 +177,7 @@ function analyze(rows,{testCopies=false,hybrid=false}={}){
    const startConfirmed=!clippedStart||(start===clippedStart&&
     parts[0].trim().endsWith(' preferred start '+start));
    const addressConfirmed=!joinedAddress||(joinedAddress===address&&
-    (' '+parts[0]+' ').includes(' at '+address+' '+city+' '));
+    [' ',' in '].some(link=>(' '+parts[0]+' ').includes(' at '+address+link+city+' ')));
    recap=startConfirmed&&addressConfirmed&&!!fixture&&fixture.test(q)&&parts.length===2&&parts[0].includes(start)&&parts[1].includes(time)&&safe&&!!city&&!!task&&!!name&&!!address&&!!start&&!!time&&
     [city,address,start,time].every(v=>(' '+readback+' ').includes(' '+v+' '))&&
     recapApproval(said(r));

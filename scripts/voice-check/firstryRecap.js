@@ -6,10 +6,10 @@ const {analyze} = require('./firstry');
 const {norm} = require('./copyPolicy');
 const name = 'check_firstry_intake';
 const instruction = [
-  'Immediately before any routine recap, silently call '+name+' alone and wait. Never announce this check or read its result.',
+  'Immediately before any routine recap, silently call '+name+' alone and wait. Call the function with no spoken text before it. Never ask them to hold. Keep all checks, errors and internal steps private.',
   'READY means recap once using the caller’s latest answers. It never means permission to text.',
   'MISSING plus a field means ask just for that field, then check again after the caller answers. Keep all other details. Never restart. Work time and callback time are separate.',
-  'For streetAddress ask “What’s the house number and street name?” For houseNumber or streetName ask only for that part.',
+  'For streetAddress ask “What’s the house number and street name?” For houseNumber ask only “What’s the house number?” For streetName ask only “What’s the street name?” Then wait for the answer and call the function again silently.',
   'On HOLD, a failed check or no result, skip the recap and texts. Respect refusals. For routine requests offer human follow-up without promising it. Never retry the same question.',
   'Danger or uncertainty about safety always overrides the check. Handle it immediately. Never check during an emergency or after a recap.'
 ].join(' ');
@@ -101,7 +101,15 @@ function create(){
     for(const [id,record] of checks){
       if(id===retryId)break;
       while(out.length<record.length&&index<rows.length)out.push(rows[index++]);
-      const request=rows[index++],response=rows[index++],t=request?.toolCalls?.[0];
+      const request=rows[index++],t=request?.toolCalls?.[0];
+      // Vapi can interleave assistant audio with a synchronous tool result.
+      // Keep this non-substantive announcement in the immutable history.
+      // Never skip a user turn, another tool or a consent question.
+      const voice=rows[index];
+      if(record.result.startsWith('MISSING ')&&voice&&bot(voice)&&
+         norm(said(voice))==='please hold for a moment while i check the intake'&&
+         request?.time<=voice.time&&voice.time<=rows[index+1]?.time)out.push(rows[index++]);
+      const response=rows[index++];
       ensure(request?.role==='tool_calls'&&request.toolCalls?.length===1&&isCheck(t)&&t.id===id&&
         response?.role==='tool_call_result'&&response.toolCallId===id&&
         [record.result,JSON.stringify(record.result)].includes(response.result));

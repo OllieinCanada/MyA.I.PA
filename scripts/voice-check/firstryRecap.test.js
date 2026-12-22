@@ -304,3 +304,34 @@ for(const [name,alter] of Object.entries({
     assert.equal((await approval(t,alter)).copies,0);
   });
 }
+
+test('a targeted house number can complete a street after timing without skipping any speech',()=>{
+  const rows=turns();
+  rows[9].message='Sample Street.';
+  const callback=rows.at(-1);
+  rows.push({...callback,message:'After',time:callback.time+10,endTime:callback.endTime-20});
+  const c=recap.create();
+  assert.equal(ask(c,'one',rows),'MISSING houseNumber');
+  const [request,result]=record('one','MISSING houseNumber',callback.endTime);
+  const wait={role:'bot',message:'Please hold for a moment while I check the intake.',
+    time:request.time+30,endTime:request.time+1000};
+  const extra=atEnd(turns([["What's the house number on Sample Street?",'12.']]),callback.endTime+4000);
+  const after=[...rows,request,wait,result,...extra];
+  assert.equal(ask(c,'two',after),'READY');
+  const tail=atEnd(turns([[summary,'Yep.'],[guard.previewAsk,'Yes. You may.']]),extra.at(-1).endTime+5200);
+  const history=[...after,...record('two','READY',extra.at(-1).endTime),...tail];
+  const speech=c.previewHistory(history);
+  assert.deepEqual(speech,[...rows,wait,...extra,...tail]);
+  assert.ok(guard.previewProof(speech));
+  for(const message of ["What's the house number on Other Street?",'How much is the fee?']){
+    const v=structuredClone(speech);v.at(-6).message=message;
+    assert.throws(()=>guard.previewProof(v));
+  }
+  for(const injected of [{...wait,role:'user'}, {...wait,message:guard.previewAsk},
+    {...wait,message:'Do not text me.'},{...wait,time:result.time+1},request]){
+    assert.throws(()=>c.previewHistory(history.map(r=>r===wait?injected:r)));
+  }
+  const wrong=structuredClone(speech);
+  wrong[11].message='Next Tuesday. Actually my house number is 13.';
+  assert.throws(()=>guard.previewProof(wrong));
+});
