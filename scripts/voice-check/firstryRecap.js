@@ -8,7 +8,7 @@ const {norm} = require('./copyPolicy');
 const name = 'check_firstry_intake';
 const instruction = [
   'Immediately before any routine recap, silently call '+name+' alone and wait. Call the function with no spoken text before it. Never ask them to hold. Keep all checks, errors and internal steps private.',
-  'READY means recap once using the caller’s latest answers. Use the exact town the caller gave (Fort Erie or Port Colborne), even after a clarification. It never means permission to text.',
+  'READY means recap once using the caller’s latest answers. Use the exact town the caller gave (Fort Erie or Port Colborne), even after a clarification. If the caller asked for a service visit to check a breaker, say “breaker service visit” in the recap. Never change a diagnostic visit to a repair. READY never means permission to text.',
   'MISSING plus a field means ask just for that field, then check again after the caller answers. Keep all other details. Never restart. Work time and callback time are separate.',
   'For streetAddress ask “What’s the house number and street name?” For houseNumber ask only “What’s the house number?” For streetName ask only “What’s the street name?” Then wait for the answer and call the function again silently.',
   'If two names, work dates, or callback times are offered as alternatives, keep them both for this check. Never echo the options or address the caller by name. After an ambiguous name, say only “What’s the house number and street name?” if the address is missing. Let the check select the clarification.',
@@ -39,13 +39,27 @@ function missingField(rows){
   const decision=assess(rows,new Map());
   return decision.code;
 }
-function assess(rows,resolved){
+function assess(rows,resolved,lastInterrupt=0,requested=new Set()){
   const analysis=analyze(rows,{hybrid:true,resolved});
   const missing=presence(rows,analysis);
   if(missing==='HOLD')return {code:'HOLD'};
   const target=disputes.next(rows,analysis.conflicts,resolved);
   if(target==='HOLD')return {code:'HOLD'};
-  if(target)return {code:'CLARIFY '+target.field,target};
+  if(target){
+    // A proactive question already spoken by Vapi is the caller's one
+    // attempt. Require the same exact, adjacent exchange as after a tool.
+    const i=target.index,question=rows[i+1],reply=rows[i+2];
+    if(question&&bot(question)&&norm(said(question))===norm(disputes.questions[target.field])){
+      if(requested.has(target.field)||!reply||rows[i+3]?.role==='user'||
+         !(lastInterrupt<rows[i].time&&rows[i].endTime>rows[i].time))return {code:'HOLD'};
+      const prior=disputes.answer(target,[question,reply],rows[i].endTime);
+      if(!prior)return {code:'HOLD'};
+      requested.add(target.field);
+      resolved.set(i,prior.value);
+      return assess(rows,resolved,lastInterrupt,requested);
+    }
+    return {code:'CLARIFY '+target.field,target};
+  }
   return {code:missing};
 }
 function presence(rows,{issues,fields,protectedConflict}){
@@ -167,7 +181,7 @@ function create(){
         pending=null;
       }
       if(valid){
-        const {code,target}=assess(rows,resolved);
+        const {code,target}=assess(rows,resolved,lastInterrupt,requested);
         const field=code.split(' ')[1];
         result=field&&requested.has(field)?'HOLD':code;
         if(result!=='HOLD'&&field){

@@ -81,27 +81,33 @@ function next(rows,conflicts,resolved){
   }
   return target;
 }
+// Vapi can report overlapping versions of the SAME timing answer in
+// either order. Never combine words or infer a weekday or meridiem.
+function timingAnswer(field,[a,b]){
+  const overlap=Math.min(a.endTime,b.endTime)-Math.max(a.time,b.time);
+  if(!['workTime','callbackTime'].includes(field)||Math.abs(a.time-b.time)>250||
+     overlap<Math.min(a.endTime-a.time,b.endTime-b.time)/2)return;
+  const [short,full]=[norm(said(a)),norm(said(b))].sort((x,y)=>x.length-y.length);
+  if(short===full)return full;
+  if(field==='workTime'&&short==='next'&&
+     /^next (monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/.test(full))return full;
+  if(field==='callbackTime'&&/^(?:(?:after|before) )?(?:[1-9]|1[0-2])$/.test(short)&&
+     full.startsWith(short+' ')&&/^[ap] ?m$/.test(full.slice(short.length+1)))return full;
+}
 function answer(target,extra,checkedAt){
-  const q=extra[0],a=extra.at(-1);
-  if(![2,3].includes(extra.length)||!bot(q)||a?.role!=='user'||norm(said(q))!==norm(questions[target.field])||
-     !(q.time>=checkedAt&&q.endTime>q.time&&a.time>=q.endTime&&a.endTime>a.time)||
-     said(a).includes('?'))return;
-  const value=norm(said(a)),heard=a.metadata?.llmConsumedTranscript;
-  if(!target.valid.includes(value)||protectedWords.test(value)||
-     (heard!=null&&(norm(heard)!==value||heard.includes('?'))))return;
-  // Vapi sometimes emits "Next." and the full weekday for the very same
-  // audio. Never join separate turns or infer the day from the fragment.
-  if(extra.length===3){
-    const p=extra[1],early=p.metadata?.llmConsumedTranscript;
-    if(target.field!=='workTime'||p.role!=='user'||norm(said(p))!=='next'||said(p).includes('?')||
-       (early!=null&&(norm(early)!=='next'||early.includes('?')))||
-       !/^next (monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/.test(value)||
-       !(p.time>=q.endTime&&p.time<=a.time&&a.time<p.endTime&&p.endTime<a.endTime&&
-         p.endTime-p.time<=750))return;
-    return {value,overlappingPrefix:true};
+  const [q,...replies]=extra;
+  if(![1,2].includes(replies.length)||!bot(q)||norm(said(q))!==norm(questions[target.field])||
+     !(q.time>=checkedAt&&q.endTime>q.time))return;
+  for(const a of replies){
+    const heard=a.metadata?.llmConsumedTranscript;
+    if(a.role!=='user'||!(a.time>=q.endTime&&a.endTime>a.time&&Number.isFinite(a.endTime))||
+       said(a).includes('?')||protectedWords.test(norm(said(a)))||
+       (heard!=null&&(norm(heard)!==norm(said(a))||heard.includes('?'))))return;
   }
+  const value=replies.length===2?timingAnswer(target.field,replies):norm(said(replies[0]));
+  if(!value||!target.valid.includes(value))return;
   if(target.part==='n')return {value:value+' '+target.whole.st};
   if(target.part==='st')return {value:target.whole.n+' '+value};
-  return {value};
+  return {value,overlappingPrefix:replies.length===2};
 }
 module.exports={questions,next,answer};

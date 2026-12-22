@@ -528,3 +528,37 @@ test('an overlapping Next fragment and its full weekday are one work-date clarif
     assert(review(raw,options).includes('no-clear-consent'));
   }
 });
+
+test('an earlier targeted question counts once and cannot create a permission or a second attempt',()=>{
+  for(const [reply,expected] of [['Alex.','READY'],['Jamie.','READY'],['No.','HOLD'],['Alex?','HOLD'],['Hello.','HOLD'],['There is smoke.','HOLD']]){
+    const lines=structuredClone(pairs);lines[3][1]='Alex or Jamie?';
+    lines.splice(4,0,[questions.name,reply]);
+    const r=turns(lines),c=recap.create();
+    assert.equal(ask(c,'A',r),expected);
+    if(expected==='READY'){
+      const raw=c.previewHistory([...r,...record('A',expected,r.at(-1).endTime)]);
+      assert.equal(c.resolutions(raw).get(7),reply.slice(0,-1).toLowerCase());
+      assert(require('./firstry').review(raw,{hybrid:true,resolved:c.resolutions(raw)}).includes('permission'));
+    }
+    assert.equal(recap.create().answer(tool('B'),r,r.at(-1).endTime+100,r[8].time,0),'HOLD');
+  }
+});
+test('only overlapping identical timing or a matching clock fragment may accompany the full answer',()=>{
+  for(const [row,field,full,echo,expected] of [
+    [11,'workTime','Next Tuesday.','Next Tuesday.','READY'],
+    [11,'workTime','Next Tuesday.','Next Thursday.','HOLD'],
+    [13,'callbackTime','After 6 PM.','After 6','READY'],
+    [13,'callbackTime','After 6 PM.','After 7','HOLD'],
+    [13,'callbackTime','After 6 PM.','After 6 AM','HOLD'],
+    [13,'callbackTime','After 6 PM.','After 6?','HOLD'],
+    [13,'callbackTime','After 6 PM.','Yes.','HOLD']
+  ]){
+    const c=recap.create(),r=disputed(row,row===11?'Next Thursday.':'After 7 PM.');
+    const first=ask(c,'a',r);
+    assert.equal(first,'CLARIFY '+field);
+    const next=afterCheck(r,'a',first,questions[field],full);
+    const t=next.at(-1).time;
+    next.push({role:'user',message:echo,time:t+50,endTime:t+650});
+    assert.equal(ask(c,'b',next),expected);
+  }
+});
