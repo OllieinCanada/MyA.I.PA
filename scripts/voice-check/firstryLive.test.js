@@ -163,3 +163,34 @@ test('a late town must still be supported and independently confirmed, even with
  rows[11].metadata.llmConsumedTranscript='Fort Erie. Actually Welland.';
  assert.throws(()=>proof(rows));
 });
+test('number prefix and plural callback still require an exact street, confirmed timing and explicit consent',()=>{
+ const r=fixture();
+ r[13].metadata={llmConsumedTranscript:'12'};
+ r[18].message=r[18].message.replace('Requested callback','Requested callbacks');
+ assert.ok(proof(r));
+ for(const [idx,msg] of [[13,'123 Maple Street'],[13,'12'],[13,'12 Cedar Street'],[17,'Tomorrow'],[19,'No'],[21,'Wait'],[21,'No thanks']]){
+  const v=structuredClone(r);v[idx].message=msg;assert.throws(()=>proof(v));
+ }
+ for(const text of ['13','12 Cherry','Stop','No','12?']){
+  const v=structuredClone(r);v[13].metadata.llmConsumedTranscript=text;assert.throws(()=>proof(v));
+ }
+});
+test('only an adjacent lighting installation fragment can complete a matching provisional job',()=>{
+ const r=fixture();
+ r[6].message='What specific electrical work do you need?';
+ r[7].message='I need new light';r[7].metadata={llmConsumedTranscript:'I need new lights installed.'};
+ r.splice(8,0,{role:'user',message:'Installed in my kitchen.',time:r[7].endTime+40,endTime:r[7].endTime+180});
+ assert.ok(proof(r));
+ for(const msg of ['Smoke','Installed but there are sparks','Actually stop','No.','Installed?']){
+  const v=structuredClone(r);v[8].message=msg;assert.throws(()=>proof(v));
+ }
+ const later=structuredClone(r);later[8].time+=800;assert.throws(()=>proof(later));
+ const x=structuredClone(r);x[7].metadata.llmConsumedTranscript='I need new panel installed.';assert.throws(()=>proof(x));
+});
+test('acknowledging a service visit is distinct from quoting one before safety clearance',()=>{
+ const r=fixture();
+ r[2].message='I can help with a breaker service visit. Is there an electrical safety concern right now?';
+ assert.ok(proof(r));
+ r[2].message='The service visit costs 500 dollars. Is there an electrical safety concern right now?';
+ assert.throws(()=>proof(r));
+});

@@ -20,6 +20,25 @@ const repeat=/^(repeat|please repeat|say that again|pardon|what texts|which text
 const said=r=>r?.message??r?.content??'';
 const isBot=r=>r?.role==='bot'||r?.role==='assistant';
 const heard=r=>r.metadata?.llmConsumedTranscript;
+// A provisional word fragment can only describe intake. Never use this
+// path for safety, a confirmation, price consent or the final SMS answer.
+function intakePrefix(r,next,q){
+ const early=norm(heard(r)),final=norm(said(r));
+ if(!q || /safety|danger|correct|continue|texts?/.test(q) || /[?]/.test(said(r)+heard(r)))return false;
+ if(/house number|street name|street address/.test(q)) {
+  // The numeric prefix alone is never the saved address. The complete
+  // street and the exact same house number must still pass the recap.
+  return /^\d{1,6}$/.test(early)&&final.startsWith(early+' ')&&
+    /^\d+ [a-z]+(?: [a-z]+){0,3} (street|road|avenue|drive|st|rd)$/.test(final);
+ }
+ if(!/what .*work|what .*wiring/.test(q)||next?.role!=='user'||
+    !(next.time>=r.endTime&&next.time-r.endTime<=450)||said(next).includes('?'))return false;
+ // Match the same lighting installation across two adjacent ASR chunks.
+ const singular=s=>s.replace(/\blights\b/g,'light');
+ return /\bnew light installed$/.test(singular(early))&&
+   singular(final+' '+norm(said(next))+' ').startsWith(singular(early)+' ')&&
+   /^installed\b/.test(norm(said(next)))&&/\bnew light$/.test(singular(final));
+}
 function review(rows,{testCopies=false}={}){
  const issues=new Set(),flag=s=>issues.add(s);
  let safe=false,city='',task='',start='',time='',name='',address='',recap=false,asks=0,recaps=0,yes=false,price=false,proceed=false;
@@ -31,7 +50,8 @@ function review(rows,{testCopies=false}={}){
   if(isBot(r)){
    if(/(?:\d\s*){7}/.test(a)||/best (callback )?number|number.*best.*callback/.test(a))flag('number-readback');
    if(/will call|booked for|scheduled for|well call you|will be there/.test(a))flag('promise');
-   if(/quote|estimate|your name|street address|house number|street name|per hour|service visit/.test(a)){
+   const serviceAck=/^i can help with (?:a |your )?(?:breaker )?service visit(?: is there an electrical safety concern right now)?$/.test(a);
+   if(!serviceAck&&/quote|estimate|your name|street address|house number|street name|per hour|service visit/.test(a)){
     if(task==='install'&&/per hour|service visit/.test(a))flag('wrong-price');
     if(task==='repair'&&/free (quote|estimate)/.test(a))flag('wrong-price');
     if(!safe)flag('before-safety');
@@ -63,7 +83,7 @@ function review(rows,{testCopies=false}={}){
    const townPrefix=/\b(town|city|municipality|fort erie)\b/.test(q)&&
     /^(4|four|fort)$/.test(norm(heard(r)))&&a==='fort erie'&&!said(r).includes('?');
    const townEcho=a==='fort erie'&&norm(heard(r))==='fort erie erie'&&!/[?]/.test(said(r)+heard(r));
-   if(!samePermission&&!sameRecap&&!townPrefix&&!townEcho)flag('conflicting-transcript');
+   if(!samePermission&&!sameRecap&&!townPrefix&&!townEcho&&!intakePrefix(r,t[i+1],q))flag('conflicting-transcript');
   }
   if(safety.test(q)){
    safe=clear.test(a)&&!said(r).includes('?');
@@ -95,7 +115,7 @@ function review(rows,{testCopies=false}={}){
   if(timing&&work&&!cb&&!/correct$/.test(q))start=preference(a);
   if(timing&&cb&&!work&&!/number|correct$/.test(q))time=preference(a);
   if(/is that correct$/.test(q)&&/callback|call you back|call back/.test(q)){
-   const parts=q.split(/\b(?:requested )?call ?back\b|\bcall you back\b/);
+   const parts=q.split(/\b(?:requested )?call ?backs?\b|\bcall you back\b/);
    recap=!!fixture&&fixture.test(q)&&parts.length===2&&parts[0].includes(start)&&parts[1].includes(time)&&safe&&!!city&&!!task&&!!name&&!!address&&!!start&&!!time&&
     [city,address,start,time].every(v=>(' '+q+' ').includes(' '+v+' '))&&
     recapApproval(said(r));

@@ -5,7 +5,7 @@ const {norm} = require('./copyPolicy');
 const {review} = require('./firstry');
 
 const notes = {
-  town: 'For a routine request, after safety and the specific job are clear, check the town before pricing or personal details. Ask only if still missing. Use the caller’s latest answer even if it came early.',
+  town: 'Wait for a clear safety denial. Any danger or uncertainty overrides this note. If the job is clear but the town is still missing, your next entire question is "Which town is the work in?" Wait for a covered town before quoting or asking for personal details. Skip if already answered.',
   callback: 'Keep work timing and callback timing separate. Before the recap, ask for a callback time only if still missing. Keep the latest correction. Do not repeat a question.'
 };
 const scopeQuestion = /what (specific |kind of |type of )?(electrical )?work|what (?:specifically )?needs wiring|what .*install/;
@@ -25,12 +25,19 @@ function inspect(rows) {
   const stopped = ['hazard','unsupported','outside-area','refusal',
     'price-declined','city-change','unknown-town','conflicting-transcript'].some(f => flags.has(f));
   if (stopped || bot.some(s => terminal.test(s))) return {closed:true};
-  if (flags.has('safety') || flags.has('safety-unresolved')) return {};
   const missingTown = flags.has('coverage');
   const mentionedCallback = [...caller,...bot].some(s => callback.test(s) && !recap.test(s));
   const last = rows.at(-1);
   const assistant = last.role !== 'user';
   const line = norm(last.message);
+  // For a specific job the next reply can start as soon as the caller
+  // says "No". Stage a conditional reminder during the safety question.
+  if (flags.has('safety-unresolved')) return {};
+  if (flags.has('safety')) {
+    if (assistant && /safety concern right now$/.test(line) && missingTown &&
+        !flags.has('scope') && !bot.some(s => townQuestion.test(s) || commercial.test(s))) return {note:'town'};
+    return {};
+  }
   if (assistant && commercial.test(line) && missingTown) return {issue:'pricing-or-intake-before-town'};
   if (assistant && recap.test(line)) {
     if (!mentionedCallback) return {issue:'recap-before-callback'};

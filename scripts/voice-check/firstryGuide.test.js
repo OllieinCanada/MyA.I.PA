@@ -70,3 +70,11 @@ test('an uncertain safety reply pauses reminders until an explicit clarification
   lines[5]='Actually there is smoke.';
   assert.deepEqual(notes(lines),[]);
 });
+test('a named repair stages one conditional hint before the safety reply, never on known danger',()=>{
+ const start=['How can I help?', 'I need my breaker repaired.', safety[2]];
+ assert.deepEqual(replay(rows([...start,'No.','Which town is the work in?'])),[{turn:3,note:'town'}]);
+ for (const job of ['My breaker is sparking.','I need breaker service in Fort Erie.','I need a breaker fixed in Welland.']){
+  assert.deepEqual(notes([start[0],job,start[2]]),[]);
+ }
+ assert.deepEqual(notes([...start,'Yes. There is smoke.', 'Call 911 from safety.']),['town']);
+});

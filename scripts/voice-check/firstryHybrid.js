@@ -10,6 +10,8 @@ function configure(plan) {
     .replace('two real test texts go only to the person on this line.', 'two mock receipts can be simulated. No real texts will be sent.')
     .replace('Verified outbound test recipient. Both texts go to this same phone.', 'Simulated verified caller ID. Both texts are previews only.')
     .replace('For covered repairs only,', 'For a covered breaker service visit (including diagnosis) or breaker repair,')
+    .replace('After safety, service AND town are clear:', 'Pricing is locked until the caller gives Fort Erie or Port Colborne and clearly denies danger. A safety denial by itself never unlocks pricing. After safety, service AND town are clear:')
+    .replace('B. Clarify', 'B. If a caller already specified the job but gave no town, the first question after safety clearance must be "Which town is the work in?" This includes breaker repairs. Never quote first. Clarify')
     .replace('No filler or repeated questions.', 'Never repeat a completed question or a greeting. Don’t echo the town, caller name, street, date or time before the recap.')
     .replace('5. Workflow', [
       '5. Workflow',
@@ -23,6 +25,8 @@ function configure(plan) {
     .replace('The tool speaks the actual status','The tool speaks the simulation status');
   if(!system.content.includes(ask) || /two real test texts|Verified outbound/.test(system.content))throw Error('prompt-drift');
   plan.model.tools[0].function.description='Test only. Simulate two receipts only after a complete standalone question followed by explicit approval. Never retry.';
+  plan.firstMessage='Thank you for calling First Try Electrical. This test call is recorded. How can I help you?';
+  plan.transcriber={...plan.transcriber,keyterm:[...plan.transcriber.keyterm,'First Try Electrical','You too']};
   plan.monitorPlan={listenEnabled:false,controlEnabled:true};
   plan.clientMessages=['transcript','speech-update','status-update'];
   plan.maxDurationSeconds=185;
