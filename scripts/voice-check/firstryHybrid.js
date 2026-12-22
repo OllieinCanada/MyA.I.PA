@@ -53,7 +53,7 @@ function configure(plan,{phone=false}={}) {
   if(!phone)plan.firstMessage='Thank you for calling First Try Electrical. This test call is recorded. How can I help you?';
   // Limit prompting to this business and its services. Never preload
   // caller answers, names, consent phrases or a preferred time.
-  plan.transcriber={...plan.transcriber,endpointing:600,keyterm:[...plan.transcriber.keyterm,
+  plan.transcriber={...plan.transcriber,endpointing:500,keyterm:[...plan.transcriber.keyterm,
     'First Try Electrical','lighting installation','light fixture','circuit breaker',
     'breaker repair','electrical panel','service visit','callback time','You too']};
   // Give the recognizer time to finalize names, numbers, times and short

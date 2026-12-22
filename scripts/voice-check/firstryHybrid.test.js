@@ -11,6 +11,9 @@ test('V2 uses only a transient voice test, silent intake check, simulation valid
  assert.deepEqual(Object.keys(p),['assistant','transport']);
  assert.equal(p.transport.provider,'vapi.websocket');
  assert.equal(a.model.model,'gpt-4o');
+ assert(a.transcriber.endpointing>=10&&a.transcriber.endpointing<=500);
+ assert(a.transcriber.keyterm.includes('lighting installation'));
+ assert(!a.transcriber.keyterm.some(t=>/\b(?:alex|jamie|yes|no|sure|tuesday|pm)\b/i.test(t)));
  assert.deepEqual(a.model.tools.map(t=>t.function?.name||t.type),[guard.stage,'check_firstry_intake','endCall']);
  assert.equal(a.model.toolIds,undefined);
  assert.equal(a.server.url,host+'/private-live');
