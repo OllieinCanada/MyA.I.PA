@@ -35,6 +35,9 @@ test('silent synchronous tool on the isolated plan only',()=>{
   assert.deepEqual(check.function.parameters.properties,{});
   assert(check.messages.every(m=>m.content===''));
   assert(a.model.messages[0].content.includes(recap.instruction));
+  assert.match(a.model.messages[0].content,/FULL safety instructions.*Wait for the caller.*immediately invoke endCall alone.*stay on the line/);
+  assert.equal(a.model.tools.find(t=>t.type==='endCall').messages[0].blocking,true);
+  assert.deepEqual(a.endCallPhrases,[]);
   assert.equal(guard.create({},'',[],()=>{}).simulationPlan,undefined);
 });
 
@@ -170,6 +173,8 @@ test('check, targeted answer, recheck and two simulated receipts require separat
   const end=turns([[summary,'Yep.'],[guard.previewAsk,'Yes.']]).map((r,i)=>({...r,time:now-2400+i*500,endTime:now-2000+i*500}));
   const history=[...next,...record('b','READY',next.at(-1).endTime),...end];
   await s.play('confirm');await s.play('approve');
+  await s.event({type:'speech-update',role:'user',status:'started',timestamp:now-800});
+  await s.event({type:'speech-update',role:'user',status:'stopped',timestamp:now-490});
   await s.event({type:'transcript',role:'user',transcriptType:'final',transcript:'Yes.',timestamp:now-450});
   const out=await s.invoke(previewTool,history);
   assert.match(out.results[0].result,/Two previews simulated/);
@@ -205,3 +210,97 @@ test('two timing preferences can be volunteered together in either order',()=>{
   const r=skip(6);r[7].message='Alex, call me after 6 PM.';
   assert.equal(recap.missingField(r),'READY');
 });
+
+function confirmed(lines){
+  return turns([...lines,[summary,'Yep.'],[guard.previewAsk,'Yes. You may.']]);
+}
+test('use only an adjacent, explicitly requested address part and a matching confirmed recap',()=>{
+  for(const [first,question,answer] of [
+    ['Sample Street.',"What's the house number?",'12.'],
+    ['12.',"What's the street name?",'Sample Street.']
+  ]){
+    const lines=structuredClone(pairs);
+    lines[4][1]=first;
+    lines.splice(5,0,[question,answer]);
+    const full=confirmed(lines),original=structuredClone(full);
+    assert.ok(guard.previewProof(full));
+    assert.deepEqual(full,original);
+    for(const [index,message] of [[10,'What is the estimate?'],[11,'Never mind.'],[11,'12?'],
+      [-4,summary.replace('12','13')],[-4,summary.replace('Sample','Other')],[-3,'No.'],[-1,'Yes, actually no.']]){
+      const rows=structuredClone(full);
+      rows.at(index).message=message;
+      assert.throws(()=>guard.previewProof(rows));
+    }
+    const other=structuredClone(full);
+    other.splice(10,0,...turns([['What time?', '12.']]));
+    assert.throws(()=>guard.previewProof(other));
+    full.at(-2).message=guard.ask;
+    assert.throws(()=>guard.proof(full));
+  }
+});
+
+test('a clipped work weekday must be complete in both the final answer and the work slot',()=>{
+  const full=confirmed(pairs);
+  full[11].metadata={llmConsumedTranscript:'Next,'};
+  assert.ok(guard.previewProof(full));
+  for(const [index,message] of [[11,'Next'],[11,'Next Tuesday?'],[11,'Next Tuesday or Wednesday'],
+    [-4,summary.replace('next Tuesday','Wednesday')],[-4,summary.replace('Preferred start','Requested callback')],
+    [-3,'Not quite.'],[-1,'No thanks.']]){
+    const rows=structuredClone(full);
+    rows.at(index).message=message;
+    assert.throws(()=>guard.previewProof(rows));
+  }
+  for(const [index,other] of [[11,'Next Wednesday'],[11,'Not next'],[3,'Yes.'],[7,'Hello.'],[-1,'Next'],[-1,'No.']]){
+    const rows=structuredClone(full);
+    rows.at(index).metadata={llmConsumedTranscript:other};
+    assert.throws(()=>guard.previewProof(rows));
+  }
+  full.at(-2).message=guard.ask;
+  assert.throws(()=>guard.proof(full));
+});
+
+// Reproduce the two clocks observed on the installation. A speech start
+// arrives 76ms after the last word's estimated end. No actual SMS transport.
+async function approval(t,alter=()=>{}){
+  const s=await session(t),now=Date.now(),rows=atEnd(turns(),now-12500);
+  const clock=t.mock.method(Date,'now',()=>now-12000);
+  rows[11].metadata={llmConsumedTranscript:'Next,'};
+  const result=await s.invoke(tool('check'),rows);
+  clock.mock.restore();
+  assert.equal(result.results[0].result,'READY');
+  const tail=turns([[summary,'Yep.'],[guard.previewAsk,'Yes. You may.']]);
+  const base=now-4800;
+  tail.forEach((r,i)=>{
+    r.time=base+[-7300,-4400,-3800,2220][i];
+    r.endTime=base+[-4800,-4000,0,3180][i];
+  });
+  const events=[
+    {type:'speech-update',status:'started',timestamp:base+3256},
+    {type:'transcript',transcriptType:'partial',transcript:'Yes. You',timestamp:base+3658},
+    {type:'speech-update',status:'stopped',timestamp:base+4065},
+    {type:'transcript',transcriptType:'final',transcript:'Yes. You may.',timestamp:base+4664}
+  ];
+  alter(events);
+  await s.play('confirm');await s.play('approve');
+  for(const e of events)await s.event({role:'user',...e});
+  await s.invoke(previewTool,[...rows,...record('check','READY',rows.at(-1).endTime),...tail]);
+  return (await s.log()).find(x=>x.kind==='verdict');
+}
+test('one intact approval survives speech detection latency and independent snapshot validation',async t=>{
+  assert.equal((await approval(t)).copies,2);
+});
+for(const [name,alter] of Object.entries({
+  restart:events=>events.push({...events[0],timestamp:Date.now()}),
+  interruption:events=>events.push({type:'user-interrupted'}),
+  conflict:events=>{events[1].transcript='No.';},
+  withdrawal:events=>events.push({...events[3],transcript:'Stop.',timestamp:Date.now()}),
+  disputed:events=>{events[3].originalTranscript='Wait.';},
+  latePartial:events=>events.push({...events[1],timestamp:Date.now()}),
+  noStop:events=>events.splice(2,1),
+  noFinal:events=>events.pop(),
+  tooLate:events=>{events[0].timestamp+=600;}
+})){
+  test('approval timing fails closed on '+name,async t=>{
+    assert.equal((await approval(t,alter)).copies,0);
+  });
+}

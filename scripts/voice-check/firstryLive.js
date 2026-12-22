@@ -77,11 +77,29 @@ function checkProof(rows,expected){
     norm(raw)!==norm(expected===ask?previewAsk:ask),'wrong-question');
   return norm(raw)===norm(expected)?{...r,message:sms,content:sms}:r;
  });
- const findings=review(mapped,{testCopies:true});
+ const findings=review(mapped,{testCopies:true,hybrid:expected===previewAsk});
  ensure(!findings.length,'guard-'+findings.join('-'));
  return mapped;
 }
+// In the WebSocket lab, word timestamps and speech detection timestamps
+// have different latency. Correlate one complete start/stop pair with one
+// final transcript. A second speech burst can never be counted as consent.
+function labTurn(edges,transcripts,answer,questionEnd){
+ const turn=edges.filter(e=>e.time>=questionEnd);
+ const [start,stop]=turn;
+ const finals=transcripts.filter(t=>t.final);
+ if(turn.length>2||finals.length>1||turn.some(e=>e.disputed)||
+    (start&&(start.status!=='started'||Math.abs(start.time-answer.time)>1500))||
+    (stop&&(stop.status!=='stopped'||stop.time<=start.time||Math.abs(stop.time-answer.endTime)>1500)))return 'invalid';
+ if(!stop||!finals.length)return 'waiting';
+ const [final]=finals;
+ if(final.time<stop.time||final.time-stop.time>1500||transcripts.at(-1)!==final||
+    transcripts.some(t=>t.time<start.time||(!t.final&&(t.time>stop.time||/\?/.test(t.text))))||
+    norm(final.text)!==norm(answer.message??answer.content))return 'invalid';
+ return 'complete';
+}
 function create(c,host,claims,bind){
+ const edges=[];
  const intake=c.simulationOnly===true?recap.create():null;
  function previewRows(messages){
   const rows=publicMessages(messages);
@@ -142,19 +160,22 @@ function create(c,host,claims,bind){
   const questionEnd=mapped.at(-2).endTime;
   const relevant=transcripts.filter(t=>t.time>=questionEnd);
   const final=relevant.findLast(t=>t.final);
-  if(lastInterrupt>=questionEnd||lastSpeech>=(pending.prefix?answer.endTime:Math.min(answer.endTime,stageTime))||
-     relevant.some(t=>t.disputed||(!t.final&&(t.time>=answer.endTime||!t.text||
+  const turn=intake?labTurn(edges,relevant,answer,questionEnd):null;
+  if(lastInterrupt>=questionEnd||turn==='invalid'||
+     (!intake&&lastSpeech>=(pending.prefix?answer.endTime:Math.min(answer.endTime,stageTime)))||
+     relevant.some(t=>t.disputed||(!t.final&&((!intake&&t.time>=answer.endTime)||!norm(t.text)||
       !(norm(answer.message??answer.content)+' ').startsWith(norm(t.text)+' ')))||
       (t.final&&(!permission(t.text)||norm(t.text)!==norm(answer.message??answer.content)&&
         !(pending.prefix&&t.time<answer.endTime&&norm(answer.message??answer.content).startsWith(norm(t.text)+' ')))))){
     reason='interrupted';finish(claims,true);return;
   }
+  if(turn==='waiting')return;
   if(!call.liveStage.confirmation){
     if(!final||relevant.at(-1)!==final||final.time<answer.time||norm(final.text)!==norm(answer.message??answer.content)||
        now<Math.max(final.received,answer.endTime,pending.observed||0)+500)return;
     const rows=[...mapped.slice(0,-1),{...mapped.at(-1),message:final.text}];
     const verdict=preview(mapped,[{session:call.id,rows,kind:'snapshot',final:true,at:Math.max(answer.endTime,final.received)}],
-     {session:call.id,verified:true,now,testCopies:true});
+     {session:call.id,verified:true,now,testCopies:true,hybrid:!!intake});
     if(verdict.copies!==2){reason='unsettled';finish();return;}
     call.liveStage.confirmation={settledAt:now};
     reason='verified';
@@ -174,6 +195,11 @@ function create(c,host,claims,bind){
    if(m.type==='user-interrupted'||m.type==='speech-update'&&m.role==='user'&&m.status==='started')
     lastSpeech=Math.max(lastSpeech,Number.isFinite(m.timestamp)?m.timestamp:now);
    if(pending?.prefix&&m.type==='user-interrupted'){reason='interrupted';finish(claims,true);}
+   if(intake&&m.type==='speech-update'&&m.role==='user'){
+    if(edges.length>=300)ended=true;
+    else edges.push({status:m.status,time:Number.isFinite(m.timestamp)?m.timestamp:now,
+     disputed:!Number.isFinite(m.timestamp)||m.timestamp>now+1000||m.interrupted});
+   }
    if(m.type==='transcript'&&m.role==='user'){
     if(transcripts.length>=480)ended=true;
     else transcripts.push({time:Number.isFinite(m.timestamp)?m.timestamp:now,received:now,

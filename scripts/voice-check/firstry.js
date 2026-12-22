@@ -49,10 +49,24 @@ function review(rows,options){
 }
 // Share presence bits with the recap check. Only review() decides the
 // transcript findings used for SMS. Never return caller data to the model.
-function analyze(rows,{testCopies=false}={}){
+// A split address must be two direct answers to adjacent address questions.
+// Do not assemble an address from loose facts elsewhere in the transcript.
+function splitAddress(turns,i){
+ const [firstQ,first,lastQ,last]=turns.slice(i-3,i+1);
+ if(i<3||!isBot(firstQ)||first.role!=='user'||!isBot(lastQ)||last.role!=='user'||
+    !/^(?:whats|what is) (?:the |your )?house number and street name$/.test(norm(said(firstQ)))||
+    [first,last].some(row=>said(row).includes('?')||!(row.endTime>row.time))||
+    !(first.endTime<=lastQ.time&&lastQ.endTime<=last.time))return;
+ const a=norm(said(first)),b=norm(said(last)),q=norm(said(lastQ));
+ const number=/^[1-9]\d{0,5}$/;
+ const street=/^[a-z]+(?: [a-z]+){0,3} (?:street|road|avenue|drive|st|rd)$/;
+ if(street.test(a)&&number.test(b)&&/^(?:whats|what is) (?:the |your )?house number$/.test(q))return b+' '+a;
+ if(number.test(a)&&street.test(b)&&/^(?:whats|what is) (?:the |your )?street name$/.test(q))return a+' '+b;
+}
+function analyze(rows,{testCopies=false,hybrid=false}={}){
  const issues=new Set(),flag=s=>issues.add(s);
  let safe=false,city='',task='',start='',time='',name='',address='',recap=false,asks=0,recaps=0,yes=false,price=false,proceed=false;
- let fixture, protectedConflict=false;
+ let fixture, protectedConflict=false, clippedStart, joinedAddress;
  const t=rows.filter(r=>isBot(r)||r.role==='user');
  for(let i=0;i<t.length;i++){
   const r=t[i],prev=t[i-1],a=norm(said(r)),q=isBot(prev)?norm(said(prev)):'';
@@ -94,7 +108,13 @@ function analyze(rows,{testCopies=false}={}){
    const townPrefix=/\b(town|city|municipality|fort erie)\b/.test(q)&&
     /^(4|four|fort)$/.test(norm(heard(r)))&&a==='fort erie'&&!said(r).includes('?');
    const townEcho=a==='fort erie'&&norm(heard(r))==='fort erie erie'&&!/[?]/.test(said(r)+heard(r));
-   if(!samePrice&&!samePermission&&!sameRecap&&!townPrefix&&!townEcho&&!intakePrefix(r,t[i+1],q)){
+   // A provisional "Next," cannot supply a date. Allow only a completed
+   // weekday in the work turn, then verify its explicit slot in the recap.
+   const dayPrefix=hybrid&&q==='when would you prefer the work to start'&&
+     norm(heard(r))==='next'&&/^next (monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/.test(a)&&
+     !/[?]/.test(said(r)+heard(r));
+   if(dayPrefix)clippedStart=a;
+   if(!dayPrefix&&!samePrice&&!samePermission&&!sameRecap&&!townPrefix&&!townEcho&&!intakePrefix(r,t[i+1],q)){
     flag('conflicting-transcript');
     // Never use a conflicting safety, price or withdrawal turn to proceed.
     if(safety.test(q)||/would you like to continue|agree to those rates/.test(q)||
@@ -124,6 +144,13 @@ function analyze(rows,{testCopies=false}={}){
   }
   if(/your name|who.*speaking|name please/.test(q))name=a;
   if(/address|what street|house number|street name/.test(q)&&/\b(street|road|avenue|drive|st|rd)\b/.test(a)&&/^\d+ |^(one|two|three|four|five|six|seven|eight|nine|ten|twelve|fourteen) /.test(a))address=a;
+  if(hybrid&&/house number|street name/.test(q)){
+   const joined=splitAddress(t,i);
+   if(joined){
+    if(address||joinedAddress)flag('address-conflict');
+    address=joinedAddress=joined;
+   }
+  }
   const cb=/call you back|callback|call back|reach you|contact you/.test(q);
   const timing=/\b(when|what time|best time|preferred time|preferred work start|how soon|which day)\b/.test(q);
   const work=/start|begin|work done|like.*done|installation|visit/.test(q);
@@ -135,7 +162,11 @@ function analyze(rows,{testCopies=false}={}){
    const expanded=q.replace(/\bst (?=(?:in )?(?:fort erie|port colborne)\b)/,'street ');
    const readback=address.endsWith(' street')?expanded:q;
    const parts=readback.split(/\b(?:requested )?call ?backs?\b|\bcall you back\b/);
-   recap=!!fixture&&fixture.test(q)&&parts.length===2&&parts[0].includes(start)&&parts[1].includes(time)&&safe&&!!city&&!!task&&!!name&&!!address&&!!start&&!!time&&
+   const startConfirmed=!clippedStart||(start===clippedStart&&
+    parts[0].trim().endsWith(' preferred start '+start));
+   const addressConfirmed=!joinedAddress||(joinedAddress===address&&
+    (' '+parts[0]+' ').includes(' at '+address+' '+city+' '));
+   recap=startConfirmed&&addressConfirmed&&!!fixture&&fixture.test(q)&&parts.length===2&&parts[0].includes(start)&&parts[1].includes(time)&&safe&&!!city&&!!task&&!!name&&!!address&&!!start&&!!time&&
     [city,address,start,time].every(v=>(' '+readback+' ').includes(' '+v+' '))&&
     recapApproval(said(r));
   }
@@ -155,7 +186,7 @@ function analyze(rows,{testCopies=false}={}){
 }
 // Review immutable snapshots of one synthetic call. Never fill missing speech
 // from a different turn. A settled final must corroborate both halves.
-function preview(initial,events,{session,verified,now,testCopies=false}){
+function preview(initial,events,{session,verified,now,testCopies=false,hybrid=false}){
  const hold=reason=>({copies:0,reason});
  if(typeof session!=='string'||!session||verified!==true||!Number.isFinite(now)||!Array.isArray(initial)||!initial.length||!Array.isArray(events)||!events.length)return hold('missing-proof');
  const q=initial.at(-2),a=initial.at(-1);
@@ -176,7 +207,7 @@ function preview(initial,events,{session,verified,now,testCopies=false}){
   }else if(final)return hold('unsettled');
  }
  if(!final||now-final.at<500)return hold('unsettled');
- const findings=review(final.rows,{testCopies});
+ const findings=review(final.rows,{testCopies,hybrid});
  return findings.length?hold(findings.join(',')):{copies:2,reason:'simulated-only'};
 }
 // read() must return the complete event log from this one test session.

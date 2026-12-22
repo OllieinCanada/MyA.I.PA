@@ -12,6 +12,8 @@ function configure(plan) {
     .replace('Never retry a tool.', 'Never retry the SMS tool. A new intake check requires a new caller answer.')
     .replaceAll('call 911 from safety now','call emergency services now from a safe place by dialing nine, one, one')
     .replaceAll('call 911 now from safety','call emergency services now from a safe place. Dial nine, one, one')
+    .replace('After emergency directions and acknowledgment end without routine intake.',
+      'Emergency ending: first give the FULL safety instructions, including dialing nine, one, one from safety. Wait for the caller. If their entire next reply is a simple acknowledgment such as "Okay, thank you", immediately invoke endCall alone. Its blocking message acknowledges them. No spoken reply of your own and no additional wait. If they mention a concern, ask a question or are still talking, stay on the line and prioritize safety.')
     .replace('C. Give applicable pricing above. Ask only missing details,',
       'C. Give applicable pricing above. For paid visits, before collecting ANY personal details wait for the caller to clearly accept the rates. If they only give a date, keep that date and ask "Do you agree to those rates?" once. Never assume fee approval. Only after approval or a free quote, ask for missing details,')
     .replace('6. Examples','6. Examples\nAfter giving the breaker rates: "Would you like to continue?" → "Next Tuesday." → "Do you agree to those rates?" → "No." → "Understood. Thank you for calling First Try Electrical. Have a great day!"')
