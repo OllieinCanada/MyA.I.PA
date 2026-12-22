@@ -66,8 +66,10 @@ function next(rows,conflicts,resolved){
     const ambiguous=field&&alternatives.length===2&&
       ['name','workTime','callbackTime'].includes(field)&&alternatives.every(choices[field]);
     if(!conflict&&!ambiguous)continue;
+    // A question containing two choices is a reason to ask, never evidence
+    // of the answer. Require an independent, declarative reply in answer().
     if(!field||!q||protectedWords.test(value)||protectedWords.test(other)||
-       /[?]/.test(said(r)+(r.metadata?.llmConsumedTranscript??'')))return 'HOLD';
+       (!ambiguous&&/[?]/.test(said(r)+(r.metadata?.llmConsumedTranscript??''))))return 'HOLD';
     const options=ambiguous?alternatives:[value,other];
     const whole=address(value);
     const part=whole&&field==='houseNumber'?'n':whole&&field==='streetName'?'st':null;

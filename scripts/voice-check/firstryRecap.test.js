@@ -481,3 +481,22 @@ test('the corrected house number is usable after a matching readback',async t=>{
   const options={index:9,other:'13 Sample Street.',key:'houseNumber',repeat:'13.',recapText:summary.replace('12','13')};
   assert.equal((await runClarified(t,options)).copies,2);
 });
+
+test('a question with two explicit options prompts clarification but a questioning reply never resolves it',()=>{
+  for(const [index,key,choice,repeat] of [
+    [7,'name','Alex or Jamie?','Alex.'],
+    [11,'workTime','Next Tuesday or next Wednesday?','Next Tuesday.'],
+    [13,'callbackTime','After 6 PM or after 7 PM?','After 6 PM.']
+  ]){
+    for(const tentative of [true,false]){
+      const c=recap.create(),rows=turns();
+      rows[index].message=choice;
+      const first=ask(c,'a',rows);
+      assert.equal(first,'CLARIFY '+key);
+      const next=afterCheck(rows,'a',first,questions[key],tentative?repeat.replace('.','?'):repeat);
+      assert.equal(ask(c,'b',next),tentative?'HOLD':'READY');
+    }
+  }
+  const unsafe=turns();unsafe[7].message='Alex or smoke?';
+  assert.equal(recap.missingField(unsafe),'HOLD');
+});

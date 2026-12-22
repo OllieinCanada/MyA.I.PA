@@ -8,10 +8,10 @@ const {norm} = require('./copyPolicy');
 const name = 'check_firstry_intake';
 const instruction = [
   'Immediately before any routine recap, silently call '+name+' alone and wait. Call the function with no spoken text before it. Never ask them to hold. Keep all checks, errors and internal steps private.',
-  'READY means recap once using the caller’s latest answers. It never means permission to text.',
+  'READY means recap once using the caller’s latest answers. Use the exact town the caller gave (Fort Erie or Port Colborne), even after a clarification. It never means permission to text.',
   'MISSING plus a field means ask just for that field, then check again after the caller answers. Keep all other details. Never restart. Work time and callback time are separate.',
   'For streetAddress ask “What’s the house number and street name?” For houseNumber ask only “What’s the house number?” For streetName ask only “What’s the street name?” Then wait for the answer and call the function again silently.',
-  'If two names, work dates, or callback times are offered as alternatives, keep them both for this check. Do not guess or ask twice. Let the check select the clarification.',
+  'If two names, work dates, or callback times are offered as alternatives, keep them both for this check. Never echo the options or address the caller by name. After an ambiguous name, say only “What’s the house number and street name?” if the address is missing. Let the check select the clarification.',
   'CLARIFY means one disputed detail. Ask only its exact question below, without suggesting answers. Never mention disagreement, checks or the transcript. Wait for the reply. Then silently check again before any recap. Do not restart, ask a second time, or treat a clarification as consent.',
   ...Object.entries(disputes.questions).map(([key,q])=>'CLARIFY '+key+' → “'+q+'”'),
   'On HOLD, a failed check or no result, skip the recap and texts. Respect refusals. For routine requests offer human follow-up without promising it. Never retry the same question.',
