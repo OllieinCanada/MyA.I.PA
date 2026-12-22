@@ -1,6 +1,6 @@
 'use strict';
 const {randomBytes,createHash}=require('node:crypto');
-const {spokenName,prompt,closing,review,norm,turns}=require('./copyPolicy');
+const {spokenName,prompt,closing,review,settled,turns}=require('./copyPolicy');
 const {trace,finished,observe,stream}=require('./labStream');
 const hash=x=>createHash('sha256').update(x).digest('hex');
 function check(x,code='denied'){if(!x)throw Object.assign(Error(code),{safe:code});}
@@ -59,13 +59,18 @@ function create(c,host,vapi){
   const plays=session.events.filter(e=>e.kind==='caller').map(e=>e.name);
   if(session.scenario!=='install'||!c.positive.every(name=>plays.includes(name))||plays.at(-1)!=='approve'||plays.some(n=>['refuse','crane','hazard'].includes(n)))reasons.push('test-boundary');
   if(!reasons.length){
-    await new Promise(resolve=>setTimeout(resolve,Math.max(360,answer.end-now+360)));
-    const recent=session.events.filter(e=>e.src==='server'&&e.role==='user'&&e.at>=answer.at);
-    const finals=recent.filter(e=>e.kind==='transcript');
-    if(!finals.length||finals.some(e=>!e.final||norm(e.words)!==answer.text)||
-      recent.some(e=>e.kind==='speech'&&e.status==='started'&&e.at>=answer.end)||
-      session.events.some(e=>e.kind==='interrupt'&&e.ms+session.start>=answer.end)||
-      session.done||session!==s)reasons.push('unsettled');
+    // The tool can arrive before the signed final transcript. A timeout,
+    // withdrawal, or a partial transcript alone must never create previews.
+    const deadline=now+2400;
+    do {
+      await new Promise(resolve=>setTimeout(resolve,100));
+      const final=session.events.findLast(e=>e.src==='server'&&e.role==='user'&&
+        e.kind==='transcript'&&e.at>=answer.at);
+      if(final&&Date.now()>=Math.max(now,answer.end,session.start+final.ms)+500)break;
+    }while(!session.done&&Date.now()<deadline);
+    const last=session.events.findLast(e=>e.src==='server'&&e.role==='user'&&e.kind==='transcript');
+    if(session!==s||!settled(session,answer)||!last||Date.now()<Math.max(now,answer.end,session.start+last.ms)+500)
+      reasons.push('unsettled');
   }
   const copies=reasons.length?0:2;
   trace(session,'verdict',{reasons,copies});

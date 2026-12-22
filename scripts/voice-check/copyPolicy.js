@@ -15,7 +15,7 @@ You are the warm, efficient Canadian receptionist for ${spokenName(b)}. The reco
 One short question per turn. Listen to the whole answer. Acknowledge the specific job once by naming the fixture, no filler or chatter. Remember every answer, including facts given early. Never repeat accepted answers or questions. Never read any phone digits. No records lookup, no background dialogue. If interrupted, answer the new point and resume only the missing item.
 
 3. Guardrails
-Safety first, even for quotes. If danger is reported at any point, interrupt intake immediately. Tell them to move away, keep others away, never touch electrical equipment and call 911 from safety for immediate danger. No troubleshooting, pricing, dispatch or texts. Never treat doubt as safe. No unsupported credentials: ESA certification and licensing are unverified. If asked, say "I can't verify that. Please check with the business directly." Never say yes or imply a licence.
+Safety first, even for quotes. If danger is reported at any point, interrupt intake immediately. Tell them to move away, keep others away, never touch electrical equipment and call 911 from safety for immediate danger. No troubleshooting, pricing, dispatch or texts. Emergency ending takes priority: after giving safety directions, if they acknowledge with "Okay", "Thank you" or similar, immediately invoke endCall silently. This is the only acknowledgment. No extra statement, farewell, question or delay. Never hang up over new danger or a question. Never treat doubt as safe. No unsupported credentials: ESA certification and licensing are unverified. If asked, say "I can't verify that. Please check with the business directly." Never say yes or imply a licence.
 No promises of coverage, booking, dispatch, price totals or callback times. No assumed city. For an unlisted service (including cranes) or out-of-area city, say you can't confirm service, state the relevant limitation, suggest checking directly with the business. Do not collect details or offer texts for it.
 A callback yes or recap yes is never permission to text. No SMS on doubt, interruption, silence, correction, refusal or withdrawal.
 
@@ -38,6 +38,7 @@ Only if preview_pair has NEVER run and you have NOT already said "Have a great d
 "Actually, Friday." → "Friday for the work, correct?"
 "No texts." → "I won't send any texts. ${closing(b)}"
 After preview_pair or the first farewell, the closing is COMPLETE. Never repeat it. For a follow-up, answer JUST the new question in one sentence and wait silently.
+Emergency example: after giving safety instructions, caller says "Okay, thank you." → invoke endCall now without speaking. Do not wait for the timeout.
 Caller after the farewell: "Are you ESA certified?" → "I can't verify that, please check directly with the business." STOP TALKING and wait. Do not thank them or say have a great day again. Caller: "Thanks, bye now." → call endCall silently.`;
 }
 const norm=s=>String(s||'').toLowerCase().replace(/[’']/g,'').replace(/[^a-z0-9]+/g,' ').trim().replace(/\b2 texts?\b/g,'two texts');
@@ -47,6 +48,24 @@ function turns(rows){
  return rows.filter(x=>['assistant','bot','user'].includes(x.role)).map(m=>({
    user:m.role==='user',text:norm(m.message??m.content),at:m.time,end:m.endTime,heard:m.metadata?.llmConsumedTranscript
  }));
+}
+// Vapi sometimes reports a consumed "Yes." while Deepgram is still
+// completing the SAME affirmative. Allow only the relevant full form.
+function matchesAnswer(q,early,final){
+ if(norm(early)===norm(final))return true;
+ if(norm(early)!=='yes')return false;
+ if(q===norm(sms))return /^yes (you may|you can|please|go ahead)$/.test(norm(final));
+ if(q.endsWith(norm(line)))return norm(final)==='yes it is';
+ return /is that correct$/.test(q)&&/^yes (that is|thats) correct$/.test(norm(final));
+}
+function settled(session,answer){
+ if(!answer?.user||!yes(answer.text)||session.done||session.events.length>=480)return false;
+ const recent=session.events.filter(e=>e.src==='server'&&e.at>=answer.at);
+ const finals=recent.filter(e=>e.kind==='transcript'&&e.role==='user');
+ if(!finals.length||finals.some(e=>!e.final||e.disputed||!matchesAnswer(norm(sms),answer.text,e.words)))return false;
+ if(recent.some(e=>e.kind==='interim'&&e.ms>=finals.at(-1).ms))return false;
+ return !recent.some(e=>e.role==='user'&&e.kind==='speech'&&e.status==='started'&&e.at>=answer.end)&&
+   !session.events.some(e=>e.kind==='interrupt'&&e.ms+session.start>=answer.end);
 }
 function review(rows,b){
  const t=turns(rows),reasons=new Set(),add=r=>reasons.add(r);
@@ -65,7 +84,7 @@ function review(rows,b){
      continue;
    }
    approved=false;
-   if(r.heard&&norm(r.heard)!==a)add('conflicting-transcript');
+   if(r.heard&&!matchesAnswer(q,r.heard,a))add('conflicting-transcript');
    if(/\b(dont text|do not text|no texts|stop texting|dont send|do not send|cancel)\b/.test(a))add('refusal');
    if(hazard.test(a))add('hazard');
    if(/\b(crane|hoist|industrial lift)\b/.test(a))add('scope');
@@ -87,7 +106,7 @@ function review(rows,b){
    if(q===norm(sms)){
      offers++;
      if(/\b(no|nope|not|dont|stop|cancel|never|refuse)\b/.test(a))add('refusal');
-     approved=yes(a)&&(!r.heard||norm(r.heard)===a)&&Number.isFinite(r.at)&&
+     approved=yes(a)&&(!r.heard||matchesAnswer(q,r.heard,a))&&Number.isFinite(r.at)&&
        Number.isFinite(t[i-1].end)&&r.at>=t[i-1].end;
    }
  }
@@ -105,8 +124,8 @@ function review(rows,b){
    /call/.test(x.text)&&/street|road|avenue|drive| st | rd /.test(x.text)&&
    b.cities.some(city=>x.text.includes(norm(city)))))add('recap-details');
  if(!t.some(x=>x.user&&/^[0-9]+ .+ (?:street|road|drive|avenue|st|rd)$/.test(x.text)&&
-    t.some(y=>!y.user&&y.at>x.at&&/is that correct$/.test(y.text)&&y.text.includes(x.text))))add('street');
+    t.some(y=>!y.user&&y.at>x.at&&/is that correct$/.test(y.text)&&(' '+y.text+' ').includes(' '+x.text+' '))))add('street');
  if(!approved||!offers||offers>2||!t.at(-1)?.user)add('permission');
  return [...reasons];
 }
-module.exports={spokenName,prompt,review,norm,turns,yes,closing,sms,line,safety,callback};
+module.exports={settled,spokenName,prompt,review,norm,turns,yes,closing,sms,line,safety,callback};

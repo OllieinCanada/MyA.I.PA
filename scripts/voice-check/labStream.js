@@ -12,7 +12,7 @@ function finished(s,why){
 function observe(s,m,src){
   if(!m)return;
   if(m.type==='transcript' && m.transcriptType!=='partial')
-    trace(s,'transcript',{src,role:m.role,words:String(m.transcript||'').slice(0,500),at:m.timestamp,final:m.transcriptType==='final'});
+    trace(s,'transcript',{src,role:m.role,words:String(m.transcript||'').slice(0,500),at:m.timestamp,final:m.transcriptType==='final',disputed:!!(m.isFiltered||m.detectedThreats?.length||m.interrupted||m.transcript?.length>500)});
   else if(src==='server' && m.type==='transcript' && m.role==='user')
     trace(s,'interim',{src,at:m.timestamp,chars:String(m.transcript||'').length});
   else if(m.type==='speech-update')trace(s,'speech',{src,role:m.role,status:m.status,at:m.timestamp});

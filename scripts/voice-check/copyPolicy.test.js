@@ -59,3 +59,44 @@ test('a repeated safety check after a simple clarification is detected',()=>{
  const copy=structuredClone(rows);copy.splice(4,0,...copy.slice(2,4));
  assert(review(copy,b).includes('repeated-safety'));
 });
+
+test('emergency acknowledgment closes immediately without reopening intake',()=>{
+ const s=plan(b,{}).model.messages[0].content;
+ assert.match(s,/Emergency ending takes priority/);
+ assert.match(s,/immediately invoke endCall silently/);
+ assert.match(s,/Never hang up over new danger or a question/);
+});
+
+test('a doubled house number cannot pass as a suffix of the recapped number',()=>{
+ const copy=structuredClone(rows);
+ copy[16].message=copy[16].message.replace('12 Maple','1212 Maple');
+ assert(review(copy,b).includes('street'));
+});
+
+test('consumed yes must agree with each specific completed answer',()=>{
+ const x=structuredClone(rows);
+ x[6].message='Thank you. '+line;
+ for(const [i,v] of [[7,'Yes. It is.'],[17,'Yes. That is correct.'],[19,'Yes. You may.']]){
+  x[i].message=v;x[i].metadata={llmConsumedTranscript:'Yes.'};
+ }
+ assert.deepEqual(review(x,b),[]);
+ for(const [i,v] of [[7,'Yes. You may.'],[17,'Yes it is'],[19,'Yes. That is correct.'],[19,'Yes but no texts']]){
+  const y=structuredClone(x);y[i].message=v;
+  assert(review(y,b).includes('conflicting-transcript'));
+ }
+});
+test('tool at 96164 ms waits for final at 96301 ms and holds on any conflict',()=>{
+ const {settled}=require('./copyPolicy');
+ const session={start:0,events:[{kind:'interim',src:'server',at:95106,ms:95106}]};
+ const answer={user:true,text:'yes',at:94900,end:95800};
+ assert(!settled(session,answer));
+ const final={src:'server',role:'user',at:96250,ms:96301,kind:'transcript',final:true,words:'Yes. You may.'};
+ session.events.push(final);
+ assert(settled(session,answer));
+ for(const change of [{words:'No'},{words:'Yes, wait'},{final:false},{src:'socket'},{disputed:true},{at:93000}]){
+   assert(!settled({...session,events:[{...final,...change}]},answer));
+ }
+ for(const e of [{kind:'interrupt'},{kind:'interim'},{kind:'speech',status:'started'},{words:'no'}]){
+   assert(!settled({...session,events:[final,{...final,ms:96400,...e}]},answer));
+ }
+});
