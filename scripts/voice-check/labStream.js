@@ -1,0 +1,61 @@
+'use strict';
+function ok(t,code){if(!t)throw Object.assign(Error('stream'),{safe:code});}
+const trace=(s,kind,detail={})=>{
+  if(s.events.length<480)s.events.push({ms:Date.now()-s.start,kind,...detail});
+};
+function finished(s,why){
+  if(s.done)return;
+  s.done=why;clearInterval(s.timer);clearTimeout(s.timeout);
+  s.window.finish();trace(s,'closed',{why});
+  if(s.socket?.readyState===1)s.socket.close();
+}
+function observe(s,m,src){
+  if(!m)return;
+  if(m.type==='transcript' && m.transcriptType!=='partial')
+    trace(s,'transcript',{src,role:m.role,words:String(m.transcript||'').slice(0,500),at:m.timestamp,final:m.transcriptType==='final'});
+  else if(src==='server' && m.type==='transcript' && m.role==='user')
+    trace(s,'interim',{src,at:m.timestamp,chars:String(m.transcript||'').length});
+  else if(m.type==='speech-update')trace(s,'speech',{src,role:m.role,status:m.status,at:m.timestamp});
+  else if(m.type==='status-update')trace(s,'status',{src,status:m.status});
+  else if(m.type==='user-interrupted')trace(s,'interrupt',{src});
+  else if(m.type==='tool-calls')trace(s,'tool',{src,name:(m.toolCallList||m.toolCalls)?.[0]?.function?.name});
+}
+function stream(s,url){
+  const address=new URL(url);
+  ok(address.protocol==='wss:' && /(^|\.)vapi\.ai$/.test(address.hostname) &&
+    !address.username && !address.password,'lab-transport');
+  const socket=s.socket=new WebSocket(url);
+  socket.binaryType='arraybuffer';
+  const silence=Buffer.alloc(640);
+  socket.onopen=()=>{
+    trace(s,'open');
+    s.timer=setInterval(()=>{
+      if(socket.readyState!==1)return;
+      const buf=s.play;
+      let chunk=silence;
+      if(buf?.length){
+        chunk=buf.subarray(0,640);s.play=buf.subarray(chunk.length);
+        if(!s.play.length)trace(s,'spoken');
+      }
+      socket.send(chunk);
+    },20);
+  };
+  socket.onmessage=e=>{
+    if(typeof e.data==='string'){
+      try{const msg=JSON.parse(e.data);observe(s,msg.message||msg,'socket');}catch{}
+      return;
+    }
+    const data=Buffer.from(e.data);
+    if(!data.length || data.length%2)return;
+    const at=Math.max(32*(Date.now()-s.start),s.end);
+    if(at+data.length>s.audio.length)return finished(s,'time-bound');
+    data.copy(s.audio,at);s.end=at+data.length;
+    for(let i=0;i<data.length;i+=12)if(Math.abs(data.readInt16LE(i))>300){
+      s.voiced=Math.ceil(s.end/32);break;
+    }
+  };
+  socket.onclose=e=>finished(s,'socket-'+e.code);
+  socket.onerror=()=>finished(s,'socket-error');
+  s.timeout=setTimeout(()=>finished(s,'timeout'),s.timeoutMs||165000);
+}
+module.exports={trace,finished,observe,stream};

@@ -347,6 +347,7 @@ function makeServer(keys=pins,create=cfg=>operator(cfg.config,cfg.host,providers
 }
 module.exports={makeServer,operator};
 if(require.main===module)makeServer(pins,({config,host,directoryBytes})=>{
+  if(pins.voiceLab===true && pins.copy===true)return require('./copyLab').create(config,host,voiceProvider(process.env));
   if(pins.voiceLab===true)return require('./voiceLab').voiceLab({config,host,directoryBytes},voiceProvider(process.env));
   const api=providers(process.env);
   return config.review?reviewOnly(config,api.vapi,fetch,host):operator(config,host,api,directoryBytes);
