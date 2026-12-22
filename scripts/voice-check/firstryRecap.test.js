@@ -617,6 +617,9 @@ for(const [label,alter,copies] of [
 // diagnostic distinguishes them without recording the caller's words.
 for(const [label,edit,reason] of [
   ['consistent interim',()=>{},'verified'],
+  ['explicit affirmative variant',e=>{e[0].transcript='Yep';},'verified'],
+  ['withdrawal after affirmative variant',e=>{e[0].transcript='Yeah.';e[2].transcript='Actually stop.';},'conflicting-partial'],
+  ['partial is not a final',e=>{e[0].transcript=e[2].transcript=e.at(-1).transcript='Yeah.';},'conflicting-final'],
   ['conflicting interim',e=>{e[0].transcript='No.';},'conflicting-partial'],
   ['uncertain interim',e=>{e[2].transcript='Yes. You may?';},'questioning-partial'],
   ['disputed interim',e=>{e[0].isFiltered=true;},'disputed-partial'],

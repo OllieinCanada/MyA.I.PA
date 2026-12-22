@@ -8,6 +8,8 @@ const guard=require('./firstryLive');
 const recap=require('./firstryRecap');
 const {guide,configure,controlUrl}=require('./firstryHybrid');
 const cfg=require('./firstry.json');
+const {norm}=require('./copyPolicy');
+const {permission}=require('./firstry');
 const check=(ok,code='denied')=>{if(!ok)throw Object.assign(Error(code),{safe:code});};
 function plan(validator){
   const assistant=configure(validator.simulationPlan());
@@ -59,6 +61,17 @@ function create(c,host,vapi){
     // Authenticate and bind before letting anything reach the observer.
     const response=s.validator.event(event,key);
     observe(s,m,'server');
+    // Synthetic WebSocket fixtures only. Record a category, never raw
+    // partial text. The observer cannot influence the validator.
+    if(m.type==='transcript'&&m.role==='user'&&m.transcriptType==='partial'&&
+       s.events.findLast(e=>e.kind==='caller')?.name==='approve'){
+      const words=norm(m.transcript);
+      const category=!words?'empty':/[?]/.test(m.transcript)?'question':
+        /^(yeah|yep|yup)$/.test(words)?'alternate-yes':
+        permission(m.transcript)?'affirmative':
+        /\b(no|not|stop|never|dont|cancel)\b/.test(words)?'negative':'other';
+      trace(s,'approval-interim',{category});
+    }
     s.url??=controlUrl(m.call.monitor?.controlUrl,s.id);
     try{s.guide.accept(m);}catch{s.guide.stop();trace(s,'guide-disabled');}
     if(m.type!=='tool-calls')return response;

@@ -218,7 +218,9 @@ test('price agreement accepts equivalent final yes, never scheduling information
  r[11].metadata.llmConsumedTranscript='No';assert.throws(()=>proof(r));
 });
 
-for(const [label,partial,copies] of [['agreement','Yes.',2],['conflict','No.',0]]){
+for(const [label,partial,copies] of [['agreement','Yes.',2],['conflict','No.',0],
+ ['affirmative variant','Yeah.',2],['question','Yeah?',0],['withdrawal','Yeah but no.',0],
+ ['unrelated words','Guess',0],['uncertain','Maybe',0]]){
  test('isolated phone uses the hybrid intake and independent final SMS proof: '+label,async t=>{
   const {run,live,request,auth,sent,opts}=await setup(true);
   const {name}=require('./firstryRecap');

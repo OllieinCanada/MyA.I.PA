@@ -82,6 +82,16 @@ function checkProof(rows,expected,resolved){
  ensure(!findings.length,'guard-'+findings.join('-'));
  return mapped;
 }
+// Partial hypotheses can only veto a reply. A standalone affirmative may
+// be revised to another affirmative from the same family during one turn.
+// The independent final and the complete answer must still match exactly.
+function consistentPartial(partial,answer){
+ const words=norm(partial);
+ if(!words||/[?]/.test(partial))return false;
+ if((norm(answer)+' ').startsWith(words+' '))return true;
+ return /^(yes|yeah|yep|yup)$/.test(words)&&permission(partial)&&
+   /^(yes|yeah|yep|yup)\b/.test(norm(answer))&&permission(answer);
+}
 // Private lab and isolated phone operator only. Return fixed codes, never
 // the partial words. Only "complete" can qualify a turn for further checks.
 function labTurn(edges,transcripts,answer,questionEnd){
@@ -104,7 +114,7 @@ function labTurn(edges,transcripts,answer,questionEnd){
    if(t.time>stop.time)return 'after-speech-window';
    if(/\?/.test(t.text))return 'questioning-partial';
    if(!norm(t.text))return 'empty-partial';
-   if(!(norm(final.text)+' ').startsWith(norm(t.text)+' '))return 'conflicting-partial';
+   if(!consistentPartial(t.text,final.text))return 'conflicting-partial';
  }
  if(norm(final.text)!==norm(answer.message??answer.content))return 'conflicting-final';
  return 'complete';
@@ -182,8 +192,10 @@ function create(c,host,claims,bind){
   else for(const t of relevant){
     if(t.disputed){hold=t.final?'disputed-final':'disputed-partial';break;}
     if(!t.final){
-      if((!intake&&t.time>=answer.endTime)||!norm(t.text)||
-         !(norm(answer.message??answer.content)+' ').startsWith(norm(t.text)+' ')){
+      const words=answer.message??answer.content;
+      const consistent=intake?consistentPartial(t.text,words):
+        t.time<answer.endTime&&norm(t.text)&&(norm(words)+' ').startsWith(norm(t.text)+' ');
+      if(!consistent){
         hold='conflicting-partial';break;
       }
     }else if(!permission(t.text)||norm(t.text)!==norm(answer.message??answer.content)&&
