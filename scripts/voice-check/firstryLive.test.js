@@ -194,3 +194,26 @@ test('acknowledging a service visit is distinct from quoting one before safety c
  r[2].message='The service visit costs 500 dollars. Is there an electrical safety concern right now?';
  assert.throws(()=>proof(r));
 });
+test('callback fragment can never fill a missing or different AM/PM in the confirmed recap',()=>{
+ const r=fixture();
+ r[17].message='After 6 PM.';r[17].metadata={llmConsumedTranscript:'After 6'};
+ r[18].message=r[18].message.replace('Street','St.').replace('between 3 and 4 PM','after 6 PM');
+ assert.ok(proof(r));
+ for(const text of ['after 6 AM','after 6','after 7 PM']){
+  const v=structuredClone(r);v[18].message=v[18].message.replace('after 6 PM',text);
+  assert.throws(()=>proof(v));
+ }
+ r[17].metadata.llmConsumedTranscript='After 6 AM';assert.throws(()=>proof(r));
+});
+test('price agreement accepts equivalent final yes, never scheduling information or a refusal',()=>{
+ const r=fixture();
+ r[7].message='My circuit breaker needs repair.';
+ r.splice(10,1,{...r[10],message:'The minimum service visit is five hundred dollars. Labour is fifty dollars per hour. We assess the work and confirm the final price before starting. Would you like to continue?'},
+  {...r[11],message:'Yes, please.',metadata:{llmConsumedTranscript:'Yes.'}},{...r[10],message:'What is your name?'});
+ r[20].message=r[20].message.replace('Kitchen lights','Breaker repair');
+ assert.ok(proof(r));
+ for(const phrase of ['Next Tuesday','No','Yes?','Yes but wait','Call after six']){
+  const v=structuredClone(r);v[11].message=phrase;assert.throws(()=>proof(v));
+ }
+ r[11].metadata.llmConsumedTranscript='No';assert.throws(()=>proof(r));
+});

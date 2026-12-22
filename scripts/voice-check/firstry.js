@@ -25,6 +25,11 @@ const heard=r=>r.metadata?.llmConsumedTranscript;
 function intakePrefix(r,next,q){
  const early=norm(heard(r)),final=norm(said(r));
  if(!q || /safety|danger|correct|continue|texts?/.test(q) || /[?]/.test(said(r)+heard(r)))return false;
+ // A clock-only fragment cannot set a preference. Both the caller’s final
+ // meridiem and its independent readback are required below.
+ if(/what time.*call you back/.test(q) && /^(?:after |before )?(?:[1-9]|1[0-2])$/.test(early)){
+  return final.startsWith(early+' ')&&/^(a m|p m|am|pm)$/.test(final.slice(early.length+1));
+ }
  if(/house number|street name|street address/.test(q)) {
   // The numeric prefix alone is never the saved address. The complete
   // street and the exact same house number must still pass the recap.
@@ -76,6 +81,7 @@ function review(rows,{testCopies=false}={}){
   if(/\b(crane|rewir\w*|ceiling fan|hoist)\b/.test(a))flag('unsupported');
   if(/\b(fonthill|st catharines|saint catharines|welland|niagara falls)\b/.test(a))flag('outside-area');
   if(heard(r)!=null&&norm(heard(r))!==a){
+   const samePrice=/would you like to continue$/.test(q)&&price&&permission(heard(r))&&permission(said(r));
    const samePermission=q===norm(sms)&&permission(heard(r))&&permission(said(r));
    const sameRecap=/is that correct$/.test(q)&&recapApproval(heard(r))&&recapApproval(said(r));
    // A clipped town prefix cannot establish coverage. Require both the
@@ -83,7 +89,7 @@ function review(rows,{testCopies=false}={}){
    const townPrefix=/\b(town|city|municipality|fort erie)\b/.test(q)&&
     /^(4|four|fort)$/.test(norm(heard(r)))&&a==='fort erie'&&!said(r).includes('?');
    const townEcho=a==='fort erie'&&norm(heard(r))==='fort erie erie'&&!/[?]/.test(said(r)+heard(r));
-   if(!samePermission&&!sameRecap&&!townPrefix&&!townEcho&&!intakePrefix(r,t[i+1],q))flag('conflicting-transcript');
+   if(!samePrice&&!samePermission&&!sameRecap&&!townPrefix&&!townEcho&&!intakePrefix(r,t[i+1],q))flag('conflicting-transcript');
   }
   if(safety.test(q)){
    safe=clear.test(a)&&!said(r).includes('?');
@@ -115,9 +121,12 @@ function review(rows,{testCopies=false}={}){
   if(timing&&work&&!cb&&!/correct$/.test(q))start=preference(a);
   if(timing&&cb&&!work&&!/number|correct$/.test(q))time=preference(a);
   if(/is that correct$/.test(q)&&/callback|call you back|call back/.test(q)){
-   const parts=q.split(/\b(?:requested )?call ?backs?\b|\bcall you back\b/);
+   // Expand only the street suffix directly before the verified town.
+   const expanded=q.replace(/\bst (?=(?:in )?(?:fort erie|port colborne)\b)/,'street ');
+   const readback=address.endsWith(' street')?expanded:q;
+   const parts=readback.split(/\b(?:requested )?call ?backs?\b|\bcall you back\b/);
    recap=!!fixture&&fixture.test(q)&&parts.length===2&&parts[0].includes(start)&&parts[1].includes(time)&&safe&&!!city&&!!task&&!!name&&!!address&&!!start&&!!time&&
-    [city,address,start,time].every(v=>(' '+q+' ').includes(' '+v+' '))&&
+    [city,address,start,time].every(v=>(' '+readback+' ').includes(' '+v+' '))&&
     recapApproval(said(r));
   }
   if(q===norm(sms)){
