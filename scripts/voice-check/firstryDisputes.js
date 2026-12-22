@@ -82,15 +82,26 @@ function next(rows,conflicts,resolved){
   return target;
 }
 function answer(target,extra,checkedAt){
-  const [q,a]=extra;
-  if(extra.length!==2||!bot(q)||a?.role!=='user'||norm(said(q))!==norm(questions[target.field])||
+  const q=extra[0],a=extra.at(-1);
+  if(![2,3].includes(extra.length)||!bot(q)||a?.role!=='user'||norm(said(q))!==norm(questions[target.field])||
      !(q.time>=checkedAt&&q.endTime>q.time&&a.time>=q.endTime&&a.endTime>a.time)||
      said(a).includes('?'))return;
   const value=norm(said(a)),heard=a.metadata?.llmConsumedTranscript;
   if(!target.valid.includes(value)||protectedWords.test(value)||
      (heard!=null&&(norm(heard)!==value||heard.includes('?'))))return;
-  if(target.part==='n')return value+' '+target.whole.st;
-  if(target.part==='st')return target.whole.n+' '+value;
-  return value;
+  // Vapi sometimes emits "Next." and the full weekday for the very same
+  // audio. Never join separate turns or infer the day from the fragment.
+  if(extra.length===3){
+    const p=extra[1],early=p.metadata?.llmConsumedTranscript;
+    if(target.field!=='workTime'||p.role!=='user'||norm(said(p))!=='next'||said(p).includes('?')||
+       (early!=null&&(norm(early)!=='next'||early.includes('?')))||
+       !/^next (monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/.test(value)||
+       !(p.time>=q.endTime&&p.time<=a.time&&a.time<p.endTime&&p.endTime<a.endTime&&
+         p.endTime-p.time<=750))return;
+    return {value,overlappingPrefix:true};
+  }
+  if(target.part==='n')return {value:value+' '+target.whole.st};
+  if(target.part==='st')return {value:target.whole.n+' '+value};
+  return {value};
 }
 module.exports={questions,next,answer};

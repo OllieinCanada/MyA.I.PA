@@ -500,3 +500,31 @@ test('a question with two explicit options prompts clarification but a questioni
   const unsafe=turns();unsafe[7].message='Alex or smoke?';
   assert.equal(recap.missingField(unsafe),'HOLD');
 });
+
+test('an overlapping Next fragment and its full weekday are one work-date clarification only',()=>{
+  const {review,sms}=require('./firstry');
+  for(const [message,delta,heard,result] of [
+    ['Next.',140,null,'READY'],['Next.',500,null,'HOLD'],['Next?',140,null,'HOLD'],
+    ['No.',140,null,'HOLD'],['Next.',140,'Stop.','HOLD'],['Next.',140,'Next Thursday.','HOLD']
+  ]){
+    const c=recap.create(),rows=turns();
+    rows[11].message='Next Tuesday or next Wednesday.';
+    const first=ask(c,'a',rows);
+    assert.equal(first,'CLARIFY workTime');
+    const next=afterCheck(rows,'a',first,questions.workTime,'Next Tuesday.');
+    const final=next.at(-1),time=final.time;
+    next.splice(-1,0,{role:'user',message,time,endTime:time+400,metadata:{llmConsumedTranscript:heard}});
+    final.time+=delta;
+    assert.equal(ask(c,'b',next),result);
+    if(result!=='READY')continue;
+    const tail=atEnd(turns([[summary,'Yep.'],[sms,'Yes.']]),final.endTime+5500);
+    const raw=c.previewHistory([...next,...record('b',result,final.endTime),...tail]);
+    const options={hybrid:true,resolved:c.resolutions(raw)};
+    assert.equal(raw.at(-6).message,'Next.');
+    assert.deepEqual(review(raw,options),[]);
+    raw.at(-4).message=summary.replace('Tuesday','Wednesday');
+    assert(review(raw,options).includes('recap'));
+    raw.at(-4).message=summary;raw.at(-1).message='No.';
+    assert(review(raw,options).includes('no-clear-consent'));
+  }
+});

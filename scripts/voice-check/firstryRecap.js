@@ -158,9 +158,12 @@ function create(){
        (!previous.length||rows.slice(previous.length).some(bot))){
       let valid=true;
       if(pending){
-        const value=disputes.answer(pending,rows.slice(previous.length),pending.checkedAt);
-        valid=!!value&&lastInterrupt<pending.checkedAt;
-        if(valid)resolved.set(pending.index,value);
+        const reply=disputes.answer(pending,rows.slice(previous.length),pending.checkedAt);
+        valid=!!reply&&lastInterrupt<pending.checkedAt;
+        if(valid){
+          resolved.set(pending.index,reply.value);
+          if(reply.overlappingPrefix)resolved.set(rows.length-2,reply.value);
+        }
         pending=null;
       }
       if(valid){
