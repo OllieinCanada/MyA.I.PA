@@ -1,6 +1,7 @@
 'use strict';
 // Shared by isolated tests only. Observer reminders remain silent.
 const recap = require('./firstryRecap');
+const rates = require('./firstryRates');
 const {observe} = require('./firstryGuide');
 const {norm} = require('./copyPolicy');
 const {ask,stage} = require('./firstryLive');
@@ -23,7 +24,7 @@ function configure(plan,{phone=false}={}) {
       'C. Give applicable pricing above. For paid visits, before collecting ANY personal details wait for the caller to clearly accept the rates. If they only give a date, keep that date and ask "Do you agree to those rates?" once. Never assume fee approval. Only after approval or a free quote, ask for missing details,')
     .replace('6. Examples','6. Examples\nAfter giving the breaker rates: "Would you like to continue?" → "Next Tuesday." → "Do you agree to those rates?" → "No." → "Understood. Thank you for calling First Try Electrical. Have a great day!"')
     .replace('After safety, service AND town are clear:', 'Pricing is locked until the caller gives Fort Erie or Port Colborne and clearly denies danger. A safety denial by itself never unlocks pricing. After safety, service AND town are clear:')
-    .replace('The technician assesses the work and confirms the final price before starting.', 'We assess the work and confirm the final price before starting.')
+    .replace('For repairs and diagnostic service visits, say "The minimum service visit is five hundred dollars. Labour is fifty dollars per hour. The technician assesses the work and confirms the final price before starting. Would you like to continue?"',rates.instruction)
     .replace('Wait for approval.', 'Stop and wait for an explicit yes before asking for a name. A date, callback time, question or silence is not approval. Remember a volunteered preference, then ask once whether they want to continue at those rates. Stop if they decline or this is still unclear.')
     .replace('B. Clarify', 'B. If a caller already specified the task and job type but gave no town, the first question after safety clearance must be "Which town is the work in?" Never quote first. Clarify')
     .replace('No filler or repeated questions.', 'Never repeat a completed question or a greeting. Don’t echo the town, caller name, street, date or time before the recap.')
@@ -55,10 +56,10 @@ function configure(plan,{phone=false}={}) {
   }
   plan.model.tools[0].function.description=(phone?'Isolated test. ':'Simulation only. ')+
     'Check a finished reply to the two-text question. One unclear reply may trigger a spoken clarification. Only a fresh explicit yes permits both texts. Never on refusal, withdrawal or silence. Never retry the same reply.';
-  if(system.content.split(emergency).length!==3||!system.content.includes(recap.instruction)||
+  if(system.content.split(emergency).length!==3||!system.content.includes(recap.instruction)||!system.content.includes(rates.instruction)||
      !system.content.includes(clarifyAsk)||system.content.split(ask).length!==2||!system.content.includes('Wait for the entire reply')||
      (phone?!system.content.includes('two real test texts'):/two real test texts|Verified outbound/.test(system.content)))throw Error('prompt-drift');
-  plan.model.tools.push(recap.tool(plan.server));
+  plan.model.tools.push(recap.tool(plan.server),rates.tool(plan.server));
   if(!phone)plan.firstMessage='Thank you for calling First Try Electrical. This test call is recorded. How can I help you?';
   // Limit prompting to this business and its services. Never preload
   // caller answers, names, consent phrases or a preferred time.
@@ -68,7 +69,7 @@ function configure(plan,{phone=false}={}) {
   // Give the recognizer time to finalize names, numbers, times and short
   // answers before asking the model for a response. No silence retries.
   plan.startSpeakingPlan={waitSeconds:0.35,smartEndpointingPlan:{provider:'livekit'},
-    customEndpointingRules:[{type:'assistant',regex:'(?:your name|name please|street name|house number|call you back|work start|prefer the work|text this number|two texts|both texts|would you like to continue|specific electrical work).*',
+    customEndpointingRules:[{type:'assistant',regex:'(?:your name|name please|street name|house number|call you back|work start|prefer the work|text messages|both texts|would you like to continue|specific electrical work).*',
       regexOptions:[{type:'ignore-case',enabled:true}],timeoutSeconds:1.25}]};
   // The inherited silence hook asks the model to fill a missing field.
   // That can repeat the permission question or trigger a speculative tool.

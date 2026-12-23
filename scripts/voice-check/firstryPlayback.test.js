@@ -5,9 +5,9 @@ const {ask,same,playback}=require('./firstryPlayback');
 const q={message:ask,time:3000,endTime:7360},answer={time:9700};
 const events=()=>[
  {type:'speech-update',status:'started',timestamp:2590},
- {type:'transcript',transcriptType:'final',timestamp:6870,transcript:'Can I send 2 texts to this number?'},
+ {type:'transcript',transcriptType:'final',timestamp:6870,transcript:'Can I send you 2'},
  {type:'speech-update',status:'stopped',timestamp:7720},
- {type:'transcript',transcriptType:'final',timestamp:8210,transcript:'1 for the team and one for you.'}
+ {type:'transcript',transcriptType:'final',timestamp:8210,transcript:'text messages?'}
 ];
 function check(es,interrupted=0){
  const s=playback();
@@ -15,11 +15,12 @@ function check(es,interrupted=0){
  return s.complete(q,answer,ask,interrupted);
 }
 test('the exact two-text question can span final chunks either side of speech stop',()=>{
- assert.equal(ask,'Can I send two texts to this number, one for the team and one for you?');
+ assert.equal(ask,'Can I send you two text messages?');
  assert(check(events()));
  assert(check(events().reverse()));
- assert(!same(ask,ask.replace('two texts','2 text')));
- assert(!same(ask,ask.replace('one for you','one for another number')));
+ assert(same(ask,'can I send you 2 text messages.'));
+ assert(!same(ask,ask.replace('two text messages','2 text')));
+ assert(!same(ask,ask.replace('you','another number')));
  assert(!check(events(),4800));
  assert(!check(events(),7950));
 });

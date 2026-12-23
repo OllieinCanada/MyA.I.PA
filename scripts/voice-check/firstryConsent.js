@@ -78,12 +78,12 @@ function checkpoint(previous,resolved){
 
 // A late, full update can revoke the pair. A partial update containing
 // only the permission exchange supplies no new intake evidence.
-function changedDecisions(rows,{decisions}){
+function changedDecisions(rows,{decisions},ratesChanged){
   if(!rows.some(r=>bot(r)&&safety.test(norm(said(r))))||
      !rows.some(r=>bot(r)&&same(said(r),ask)))return false;
   try{
     const speech=rows.filter(r=>bot(r)||r.role==='user');
-    return disputed(speech)||!isDeepStrictEqual(protectedTurns(speech),decisions);
+    return disputed(speech)||ratesChanged?.(speech)||!isDeepStrictEqual(protectedTurns(speech),decisions);
   }catch{return true;}
 }
 

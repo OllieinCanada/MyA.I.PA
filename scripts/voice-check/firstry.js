@@ -5,6 +5,9 @@ const scope=require('./firstryScope');
 const preference=s=>s.replace(/^(?:uh|um) /,'').replace(/ please$/,'');
 const sms='May I text the team a summary and send a confirmation text to this number?';
 const permission=s=>!/\?/.test(s)&&/^(yes|yep|yeah|yup|sure|sure go ahead|absolutely|yes please|yes you may|yes go ahead|sure please|yes you can)$/.test(norm(s));
+const priceApproval=s=>permission(s)||!/\?/.test(s)&&norm(s)==='yes thats fine';
+const dateOnly=s=>!/\?/.test(s)&&/^(?:today|tomorrow|(?:(?:next|this) )?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))$/.test(norm(s));
+const priceFollowup='Do you agree to those rates?';
 // Only the isolated hybrid can ask this, after a complete two-text offer.
 // This allowlist is NEVER a source of consent. Mixed replies, corrections,
 // refusals, withdrawals, hazards and arbitrary words stay outside it.
@@ -215,7 +218,12 @@ function analyze(rows,{testCopies=false,hybrid=false,resolved,clarified=false}={
    if(job.fixture&&job.kind)task=job.kind==='install'?'install':'repair';
   }
   if(/would you like to continue/.test(q)){
-   proceed=price&&(permission(said(r))||a==='yes thats fine'&&!said(r).includes('?'));
+   // A volunteered day can supply the work preference only. The next
+   // separate answer must explicitly accept the rates.
+   const deferred=hybrid&&dateOnly(said(r))&&isBot(t[i+1])&&norm(said(t[i+1]))===norm(priceFollowup);
+   if(deferred)start=a;
+   const answer=deferred?t[i+2]:r;
+   proceed=price&&answer?.role==='user'&&priceApproval(said(answer));
    if(!proceed)flag('price-declined');
   }
   if(/your name|who.*speaking|name please/.test(q))name=a;
@@ -260,7 +268,7 @@ function analyze(rows,{testCopies=false,hybrid=false,resolved,clarified=false}={
  if(!start||!time)flag('separate-timing');
  if(!recap)flag('recap');
  if(!yes||!asks)flag('permission');
- return {issues:[...issues],protectedConflict,conflicts,fields:{job:!!task,town:!!city,address:!!address}};
+ return {issues:[...issues],protectedConflict,conflicts,paid:task==='repair',fields:{job:!!task,town:!!city,address:!!address}};
 }
 // Review immutable snapshots of one synthetic call. Never fill missing speech
 // from a different turn. A settled final must corroborate both halves.
@@ -304,5 +312,5 @@ async function waitForPreview(initial,{session,verified,read,clock=Date.now,slee
  }
  return {copies:0,reason:'timeout'};
 }
-module.exports={review,analyze,preview,sms,permission,unclear,clarifyAsk,denied,repeat,waitForPreview,
+module.exports={review,analyze,preview,sms,permission,priceApproval,dateOnly,priceFollowup,unclear,clarifyAsk,denied,repeat,waitForPreview,
  recapApproval,safety,danger};

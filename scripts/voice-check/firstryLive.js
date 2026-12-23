@@ -7,6 +7,7 @@ const {policy}=require('./firstryScope');
 const {preview,review,sms,permission,unclear,clarifyAsk,repeat}=require('./firstry');
 const {norm}=require('./copyPolicy');
 const recap=require('./firstryRecap');
+const rates=require('./firstryRates');
 const consent=require('./firstryConsent');
 const {spokenStatus,publicMessages}=require('./inCall');
 const {ask,same,playback}=require('./firstryPlayback');
@@ -164,8 +165,12 @@ function canClarify(turn,rows,relevant){
  if(rows.filter(r=>r.role!=='user'&&same(words(r),ask)).length!==1||
     !(q.time<q.endTime&&q.endTime<=answer.time&&answer.time<answer.endTime)||
     !possibleReply(words(answer))||(heard!=null&&!possibleReply(heard)))return false;
+ // A partial "may" is only a prefix if both completed transcripts are
+ // "maybe". It can route to clarification, never to authorization.
+ const maybe=norm(words(answer))==='maybe'&&norm(relevant.at(-1)?.text)==='maybe'&&
+   (heard==null||norm(heard)==='maybe');
  return relevant.every(t=>!t.disputed&&(possibleReply(t.text)||
-   (!t.final&&/^(?:ye|yea|y|you|guess)$/.test(norm(t.text)))));
+   (!t.final&&(/^(?:ye|yea|y|you|guess)$/.test(norm(t.text))||maybe&&norm(t.text)==='may'))));
 }
 // Conversation updates can arrive before the tool, between questions or
 // even after approval. They may revoke a decision but never grant it.
@@ -216,11 +221,12 @@ function create(c,host,claims,bind){
  function consentRows(messages){
   if(intake)ensure(Array.isArray(messages)&&!consent.disputed(messages),'disputed-answer');
   const history=publicMessages(messages);
-  const rows=intake?intake.consentHistory(history):history;
+  const rows=intake?intake.consentHistory(pricing.history(history,false)):history;
   return clarification?afterClarification(rows,clarification):rows;
  }
  const expected=ask;
  const spoken=playback();
+ const pricing=intake?rates.create(spoken):null;
  const verify=intake?rows=>consent.verify(rows,!!clarification):proof;
  const key=crypto.randomBytes(32).toString('hex');
  let ended=false,used=false,pending,lastSpeech=0,lastInterrupt=0,reason='waiting',transcripts=[];
@@ -371,7 +377,7 @@ function create(c,host,claims,bind){
    if(intake&&m.type==='conversation-update'){
     const rows=m.messages??m.artifact?.messages;
     const since=clarification?.history.at(-2).endTime??pending?.mapped?.at(-2).endTime;
-    if(Array.isArray(rows)&&(vetoInUpdate(rows,expected,since)||intake.changedDecisions(rows)))veto=true;
+    if(Array.isArray(rows)&&(vetoInUpdate(rows,expected,since)||intake.changedDecisions(rows,pricing.changed)))veto=true;
     if(Array.isArray(rows)&&pending?.call.liveStage.confirmation&&rows.some(r=>
        r.role==='user'&&r.time>=pending.answer.time&&
        (r.time!==pending.answer.time||!permission(words(r))||
@@ -405,6 +411,10 @@ function create(c,host,claims,bind){
   ensure((!used||followup)&&!veto&&!ended&&!call.endedAt&&!call.endedReason&&Number.isFinite(m.timestamp)&&
    now-m.timestamp<5000&&m.timestamp<=now+2000,'inactive');
   const tools=m.toolCallList||m.toolCalls,t=tools?.[0];
+  if(!used&&pricing&&tools?.length===1&&t?.function?.name===rates.name){
+   ensure(Array.isArray(m.artifact?.messages)&&!consent.disputed(m.artifact.messages),'history');
+   return {results:[pricing.issue(t,publicMessages(m.artifact.messages),now,lastInterrupt,lastSpeech)]};
+  }
   if(!used&&intake&&tools?.length===1&&t?.function?.name===recap.name){
    ensure(Array.isArray(m.artifact?.messages),'history');
    // Word and speech clocks can also drift on a short clarification.
@@ -419,7 +429,14 @@ function create(c,host,claims,bind){
       (!x.final&&x.time>=start-300&&x.time<=stop&&!x.text.includes('?')&&norm(x.text)&&
         (norm(final.text)+' ').startsWith(norm(x.text)+' '))));
    }
-   const result=intake.answer(t,publicMessages(m.artifact.messages),now,lastInterrupt,lastSpeech,confirmDelayedTurn);
+   let history;
+   try{history=pricing.history(publicMessages(m.artifact.messages),true);}
+   catch(e){
+    if(e.safe!=='unverified-rates')throw e;
+    veto=true;
+    return {results:[{toolCallId:t.id,result:'HOLD'}]};
+   }
+   const result=intake.answer(t,history,now,lastInterrupt,lastSpeech,confirmDelayedTurn);
    return {results:[{toolCallId:t.id,result}]};
   }
   ensure(tools?.length===1&&t.id&&t.function?.name===stage,'tool');

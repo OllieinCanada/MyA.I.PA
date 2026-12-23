@@ -6,6 +6,7 @@ const {createHash}=require('node:crypto');
 const {trace,finished,observe,stream}=require('./labStream');
 const guard=require('./firstryLive');
 const recap=require('./firstryRecap');
+const rates=require('./firstryRates');
 const {guide,configure,controlUrl}=require('./firstryHybrid');
 const cfg=require('./firstry.json');
 const {norm}=require('./copyPolicy');
@@ -16,8 +17,8 @@ function plan(validator){
   assistant.name='Firstry V2 isolated voice QA';
   assistant.model.tools.push({type:'endCall',messages:[{type:'request-start',content:'Thank you.',blocking:true}]});
   delete assistant.model.toolIds;
-  check(assistant.model.tools.length===3 && assistant.model.tools[0].function.name===guard.stage &&
-    assistant.model.tools[1].function.name===recap.name);
+  check(assistant.model.tools.length===4 && assistant.model.tools[0].function.name===guard.stage &&
+    assistant.model.tools[1].function.name===recap.name && assistant.model.tools[2].function.name===rates.name);
   return {assistant,transport:{provider:'vapi.websocket',audioFormat:{format:'pcm_s16le',container:'raw',sampleRate:16000}}};
 }
 function create(c,host,vapi){
@@ -65,18 +66,27 @@ function create(c,host,vapi){
     // Synthetic WebSocket fixtures only. Record a category, never raw
     // partial text. The observer cannot influence the validator.
     if(m.type==='transcript'&&m.role==='user'&&m.transcriptType==='partial'&&
-       ['approve','natural'].includes(s.events.findLast(e=>e.kind==='caller')?.name)){
+       ['approve','natural','unclear'].includes(s.events.findLast(e=>e.kind==='caller')?.name)){
       const words=norm(m.transcript);
       const category=!words?'empty':/[?]/.test(m.transcript)?'question':
+        words==='may'?'uncertain-prefix':words==='maybe'?'uncertain':
         /^(yeah|yep|yup)$/.test(words)?'alternate-yes':
         permission(m.transcript)?'affirmative':
         /\b(no|not|stop|never|dont|cancel)\b/.test(words)?'negative':'other';
       trace(s,'approval-interim',{category});
     }
     s.url??=controlUrl(m.call.monitor?.controlUrl,s.id);
+    const name=m.type==='tool-calls'&&(m.toolCallList||m.toolCalls)[0].function.name;
+    // The rates tool runs before intake. Keep observing the caller for
+    // the silent callback reminder, unless the rate disclosure was held.
+    if(name===rates.name){
+      if(!response.results[0].message)s.guide.stop();
+      trace(s,'rates',{result:response.results[0].result});
+      return response;
+    }
     try{s.guide.accept(m);}catch{s.guide.stop();trace(s,'guide-disabled');}
     if(m.type!=='tool-calls')return response;
-    if((m.toolCallList||m.toolCalls)[0].function.name===recap.name){
+    if(name===recap.name){
       trace(s,'intake-check',{result:response.results[0].result});
       return response;
     }

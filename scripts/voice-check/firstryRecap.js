@@ -2,7 +2,7 @@
 // Read-only, call-local check for Firstry's WebSocket lab. The function takes
 // no model-supplied facts. Its only outputs are fixed codes, never speech.
 const {isDeepStrictEqual} = require('node:util');
-const {analyze} = require('./firstry');
+const {analyze,dateOnly} = require('./firstry');
 const disputes = require('./firstryDisputes');
 const consent = require('./firstryConsent');
 const {norm} = require('./copyPolicy');
@@ -78,6 +78,7 @@ function presence(rows,{issues,fields,protectedConflict}){
     if(bot(row)){question=text;continue;}
     if(!text||noAnswer.test(text)||said(row).includes('?'))continue;
     const first=text.split(callbackCue)[0].trim();
+    if(/would you like to continue$/.test(question)&&dateOnly(said(row)))work=true;
     if((/\byour name\b|who.*speaking|name please/.test(question)&&/^[a-z]+(?: [a-z]+){0,3}$/.test(first)) ||
        /\bmy name is [a-z]+\b|^(?:hi )?(?:this is|im) (?!calling\b|looking\b|at\b|in\b|having\b|trying\b|not\b|a\b|the\b)[a-z]+(?: [a-z]+)?$/.test(text))caller=true;
     if(location.test(text))fields.address=true;
@@ -219,7 +220,7 @@ function create(){
     ready??=consent.checkpoint(previous,resolved);
     return consent.exchange(rows,{...ready,checks,isCheck});
   }
-  const changedDecisions=rows=>ready&&consent.changedDecisions(rows,ready);
+  const changedDecisions=(rows,ratesChanged)=>ready&&consent.changedDecisions(rows,ready,ratesChanged);
   return {answer,previewHistory,resolutions,consentHistory,changedDecisions};
 }
 module.exports={name,instruction,tool,missingField,create};

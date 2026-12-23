@@ -14,11 +14,17 @@ test('V2 uses only a transient voice test, silent intake check, simulation valid
  assert(a.transcriber.endpointing>=10&&a.transcriber.endpointing<=500);
  assert(a.transcriber.keyterm.includes('lighting installation'));
  assert(!a.transcriber.keyterm.some(t=>/\b(?:alex|jamie|yes|no|sure|tuesday|pm)\b/i.test(t)));
- assert.deepEqual(a.model.tools.map(t=>t.function?.name||t.type),[guard.stage,'check_firstry_intake','endCall']);
+ assert.deepEqual(a.model.tools.map(t=>t.function?.name||t.type),[guard.stage,'check_firstry_intake','speak_firstry_rates','endCall']);
+ assert.equal(a.model.tools[2].server,a.server);
+ assert.equal(a.model.tools[2].async,false);
+ assert.deepEqual(a.model.tools[2].function.parameters.properties,{});
  assert.equal(a.model.toolIds,undefined);
  assert.equal(a.server.url,host+'/private-live');
  assert.equal(a.model.tools[0].server,a.server);
  const text=a.model.messages[0].content;
+ assert.match(text,/call speak_firstry_rates alone and silently once/);
+ assert.doesNotMatch(text,/hundred dollars|fifty dollars|per hour|one for the team/);
+ assert(new RegExp(a.startSpeakingPlan.customEndpointingRules[0].regex,'i').test(guard.ask));
  assert.deepEqual(a.hooks,[]);
  assert.match(text,/call emergency services now from a safe place/);
  assert.match(text,/Dial nine, one, one/);
@@ -78,7 +84,9 @@ test('one complete question in both offline checks, never a partial or the old w
  assert.ok(guard.proof(rows));
  for (const question of ['May I send the team summary and your confirmation as two texts to this number?',
    'May I text this number twice, once for the team summary, once for your confirmation?',
-   guard.ask.replace('two texts','a text'),guard.ask.replace('one for the team and ',''),guard.ask.replace(' and one for you',''), 'Is that correct?']){
+   'Can I send two texts to this number, one for the team and one for you?',
+   'Can I send two texts to this number, one for the teen and one for you?',
+   'Can I send you a text message?', 'Can I send you text messages?', 'Is that correct?']){
   const r=structuredClone(rows);r.at(-2).message=question;assert.throws(()=>guard.previewProof(r));assert.throws(()=>guard.proof(r));
  }
  for(const reply of ['','Maybe','No','Yes, but wait','Yes?','No texts','Yes, actually no']){

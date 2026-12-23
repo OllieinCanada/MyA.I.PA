@@ -56,7 +56,7 @@ async function setup(hybridPhone=false){
  const opts=plan.assistantOverrides;
  assert(!opts.model.messages[0].content.includes('preview_pair'));
  assert(opts.model.messages[0].content.includes(ask));
- assert.equal(opts.model.tools.length,hybridPhone?2:1);
+ assert.equal(opts.model.tools.length,hybridPhone?3:1);
  const key=opts.server.headers['x-private-call'];
  const live=m=>run.live({message:{call,timestamp:Date.now(),...m}},key);
  const rows=fixture(),tool={id:id(),function:{name:stage,arguments:{}}};
@@ -92,7 +92,7 @@ async function earlyRequest(){
  rows.splice(8,4,rows[10],rows[11],rows[8],rows[9]);
  rows[11].metadata={llmConsumedTranscript:'Fort Erie. Erie.'};
  rows[17].message='Uh, between 3 and 4 PM.';
- rows[20].message=ask.replace('two texts','2 texts');
+ rows[20].message=ask.replace('two','2');
  const at=Date.now()-1600;
  rows.forEach((r,i)=>{r.time=at-21800+i*1000;r.endTime=r.time+750;});
  const stageRow={role:'tool_calls',time:at,toolCalls:request.toolCallList};
@@ -274,6 +274,18 @@ for(const [label,partial,copies] of [['agreement','Yes.',2],['conflict','No.',0]
   const now=Date.now();
   head.forEach((r,i)=>{r.time=now-26500+i*1000;r.endTime=r.time+750;});
   const check={id:id(),function:{name,arguments:{}}};
+  if(label.startsWith('ceiling fan')){
+   const rate={id:id(),function:{name:require('./firstryRates').name,arguments:{}}};
+   const at=head[5].endTime+50;
+   const clock=t.mock.method(Date,'now',()=>at);
+   const quote=(await live({type:'tool-calls',toolCallList:[rate],artifact:{messages:head.slice(0,6)}})).results[0];
+   clock.mock.restore();
+   assert.equal(quote.result,'RATES_ISSUED');
+   head[6].message=quote.message.content.replace('five hundred','500').replace('fifty','50');
+   playback(live,head[6]);
+   head.splice(6,0,{role:'tool_calls',time:at,toolCalls:[rate]});
+   head.splice(8,0,{role:'tool_call_result',time:head[7].endTime+10,toolCallId:rate.id,result:quote.result});
+  }
   const clock=t.mock.method(Date,'now',()=>now-8200);
   const result=await live({type:'tool-calls',toolCallList:[check],artifact:{messages:head}});
   clock.mock.restore();
@@ -486,6 +498,7 @@ async function consentSession(t,{reply='Maybe.',partial,final=reply,heard,edit=(
 }
 for(const [label,options] of [
  ['an uncertain caller',{}],
+ ['the interim May becoming Maybe',{partial:'May'}],
  ['an early tool request',{earlyStart:true}],
  ['a questioning reply',{reply:'Yes?'}],
  ['a provisional ASR fragment',{reply:'Yes. You may.',partial:['Yea','Yes.']}],
@@ -519,6 +532,10 @@ for(const [label,options] of [
  ['a refusal overlapping the original offer',{reply:'Yes.',overlap:'No.'}],
  ['a withdrawal overlapping the original offer',{overlap:'Do not text me.'}],
  ['a negative interim',{reply:'Yes.',partial:['Yea','No','Yes.']}],
+ ['May followed by a yes',{reply:'Yes.',partial:'May'}],
+ ['a refusal before Maybe',{partial:['No','May']}],
+ ['an unknown partial before Maybe',{partial:'Mud'}],
+ ['a conflicting final after May',{partial:'May',final:'Yes.'}],
  ['a withdrawn final',{reply:'Yes.',partial:'Yea',final:'Do not text me.'}],
  ['negative model input',{heard:'No thanks.'}],['a missing final',{final:null}],
  ['a missing recap confirmation',{edit:r=>{r.at(-3).message='Maybe.';}}],

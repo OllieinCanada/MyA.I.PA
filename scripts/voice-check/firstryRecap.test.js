@@ -4,6 +4,7 @@ const assert=require('node:assert/strict');
 const recap=require('./firstryRecap');
 const guard=require('./firstryLive');
 const lab=require('./firstryLab');
+const rates=require('./firstryRates');
 
 const pairs=[
   ['How can I help?', 'I need new lights installed.'],
@@ -170,6 +171,23 @@ async function playback(s,q){
   await s.event({type:'transcript',role:'assistant',timestamp:q.endTime-1,transcriptType:'final',transcript:q.message});
   await s.event({...edge,status:'stopped',timestamp:q.endTime});
 }
+test('a paid visit keeps the silent callback reminder after the rates tool',async t=>{
+  const s=await session(t,'repair');
+  let now=Date.now();
+  t.mock.method(Date,'now',()=>now);
+  const before=turns([['How can I help?','My ceiling fan needs repair in Fort Erie.'],pairs[1]]);
+  async function speak(r){
+    now=r.endTime+100;
+    await s.event({type:'transcript',role:r.role==='bot'?'assistant':'user',transcriptType:'final',transcript:r.message});
+  }
+  for(const r of before)await speak(r);
+  const rate={id:'rates',function:{name:rates.name,arguments:{}}};
+  const result=(await s.invoke(rate,before)).results[0];
+  const rest=turns([[result.message.content,'Yes.'],['Your name?','Alex.'],...pairs.slice(4,6)]);
+  for(const r of atEnd(rest,now+10000))await speak(r);
+  const hints=(await s.log()).filter(e=>e.kind==='hint');
+  assert.deepEqual(hints.map(e=>e.note),['callback']);
+});
 for(const scenario of ['install','service','repair']){
  test(scenario+' WebSocket lab asks once on uncertain evidence and waits for a separate answer',async t=>{
   const s=await session(t,scenario);
@@ -177,10 +195,22 @@ for(const scenario of ['install','service','repair']){
   let recapText=summary;
   if(scenario!=='install'){
     inputs[0][1]=scenario==='service'?'I need a service visit to check my breaker.':'I need a breaker repair.';
-    inputs.splice(3,1,['The minimum service visit is 500 dollars. Labour is 50 dollars per hour. We assess the work. Would you like to continue?','Yes.'],['Your name?','Alex.']);
+    inputs.splice(3,1,[rates.quote,'Yes.'],['Your name?','Alex.']);
     recapText=summary.replace('Kitchen lights','Breaker '+(scenario==='service'?'service visit':'repair'));
   }
   const initial=atEnd(turns(inputs),Date.now()-300);
+  if(scenario!=='install'){
+    const quote={id:'price',function:{name:rates.name,arguments:'{}'}};
+    const at=initial[5].endTime+50;
+    const clock=t.mock.method(Date,'now',()=>at);
+    const {result,message}=(await s.invoke(quote,initial.slice(0,6))).results[0];
+    clock.mock.restore();
+    assert.equal(message.content,rates.quote);
+    await playback(s,initial[6]);
+    initial.splice(6,0,{role:'tool_calls',time:at,toolCalls:[quote]},
+      {role:'tool_call_result',time:at+30,toolCallId:quote.id,result});
+    assert.deepEqual((await s.log()).filter(e=>e.kind==='rates').map(e=>e.result),['RATES_ISSUED']);
+  }
   assert.equal((await s.invoke(tool('ready'),initial)).results[0].result,'READY');
   const head=[...initial,...record('ready','READY',initial.at(-1).endTime)];
   let now=Date.now()+5500;
