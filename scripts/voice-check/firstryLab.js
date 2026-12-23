@@ -12,10 +12,14 @@ const cfg=require('./firstry.json');
 const {norm}=require('./copyPolicy');
 const {permission,priceApproval,recapApproval,unclear}=require('./firstry');
 const check=(ok,code='denied')=>{if(!ok)throw Object.assign(Error(code),{safe:code});};
-function plan(validator,ordered=false,vapiLed=false){
+function plan(validator,ordered=false,vapiLed=false,balanced=false){
   const assistant=configure(validator.simulationPlan());
   assistant.name='Firstry V2 isolated voice QA';
   if(ordered)require('./firstryOrder').configure(assistant);
+  if(ordered&&balanced&&!vapiLed){
+    assistant.name='Firstry V3.1 isolated voice QA';
+    assistant.model.messages[0].content+=' Capture all volunteered details in additional, even mid-intake. Use the caller’s words. A new answer may also supply a later field. Resolve only genuine alternatives, including two dates. Never infer agreement or consent.';
+  }
   if(ordered&&vapiLed)require('./firstryV3').configure(assistant);
   if(!ordered){
     assistant.model.tools.push({type:'endCall',messages:[{type:'request-start',content:'Thank you.',blocking:true}]});
@@ -46,10 +50,10 @@ function create(c,host,vapi){
       check(!closed && !s.done && s.id && s.id===call?.id && call.type==='vapi.websocketCall' &&
         !call.customer?.number && !call.phoneNumberId && !call.assistantId,'binding');
     }
-    s.validator=guard.create({simulationOnly:true,vapiLed:c.vapiLed===true,ordered:c.ordered===true},host,[],bind);
+    s.validator=guard.create({simulationOnly:true,balanced:c.balanced===true,vapiLed:c.vapiLed===true,ordered:c.ordered===true},host,[],bind);
     let r;
     opening++;
-    try{r=await vapi('call','POST',plan(s.validator,c.ordered===true,c.vapiLed===true));}
+    try{r=await vapi('call','POST',plan(s.validator,c.ordered===true,c.vapiLed===true,c.balanced===true));}
     finally{opening--;}
     check(r.id&&r.transport?.provider==='vapi.websocket'&&!sessions.has(r.id),'transport');
     s.id=r.id;bind(r);
@@ -177,7 +181,7 @@ function create(c,host,vapi){
   }
   async function run(p){
     check(!closed);
-    if(p.action==='preflight')return {hybrid:true,...(c.vapiLed?{vapiLed:true}:{}),phone:false,sms:false,...(c.ordered===true?{ordered:true}:{})};
+    if(p.action==='preflight')return {hybrid:true,...(c.balanced?{balanced:true}:{}),...(c.vapiLed?{vapiLed:true}:{}),phone:false,sms:false,...(c.ordered===true?{ordered:true}:{})};
     if(p.action==='priorAudio'){
       check(Array.isArray(c.reviewCalls)&&c.reviewCalls.length<=3&&c.reviewCalls.includes(p.id),'review-binding');
       return require('./recording').labRecording(p.id,vapi);

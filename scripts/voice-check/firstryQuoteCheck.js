@@ -12,7 +12,7 @@ function words(actual){
     .replace(/\blabor\b/g,'labour');
 }
 
-const visit=/^(?:the |our )?(?:minimum (?:charge for (?:a |the )?)?service visit|service visit minimum)(?: costs| is| of)? 500(?: dollars)? /;
+const visit=/^(?:the |our )?(?:minimum (?:charge for (?:a |the )?)?service visit|service visit minimum)(?: costs?| is| of)? 500(?: dollars)? /;
 const labour=/^(?:the |our )?labour(?: rate)?(?: costs| is| of)? 50(?: dollars)? (?:per hour|an hour|hourly) /;
 const assessment=/^(?:we|we will|well|the technician|our technician) (?:assess|assesses|evaluate|evaluates) the (?:job|work) (?:and |then )?/;
 const confirmation=/^(?:(?:we|we will|well|the technician|our technician) )?confirms? the (?:final )?(?:price|cost) /;

@@ -126,7 +126,7 @@ function singleApproval(rows,question,now){
 }
 // Private lab and isolated phone operator only. Return fixed codes, never
 // the partial words. Only "complete" can qualify a turn for further checks.
-function labTurn(edges,transcripts,answer,questionEnd){
+function labTurn(edges,transcripts,answer,questionEnd,balanced=false){
  const turn=edges.filter(e=>e.time>=questionEnd);
  const [start,stop]=turn;
  const finals=transcripts.filter(t=>t.final);
@@ -146,7 +146,7 @@ function labTurn(edges,transcripts,answer,questionEnd){
    if(t.final)continue;
    // A completed affirmative may be echoed by the recognizer just after
    // stop, before the final. A fragment, change or later turn cannot qualify.
-   if(t.time>stop.time&&(t.time-stop.time>200||t.time>=final.time||t.disputed||
+   if(t.time>stop.time&&(t.time-stop.time>(balanced?500:200)||t.time>=final.time||t.disputed||
      !permission(t.text)||norm(t.text)!==norm(final.text)))return 'after-speech-window';
    if(!norm(t.text))return 'empty-partial';
    if(/\?/.test(t.text))conflict??='questioning-partial';
@@ -222,6 +222,21 @@ function create(c,host,claims,bind){
  // A snapshot can invalidate an approval but never supply one.
  let snapshotHazard=false;
  const revisions=new Map();
+ const balanced=simulation&&c.ordered===true&&c.balanced===true&&!c.vapiLed;
+ // One tool snapshot, one utterance. Never drop a version before the
+ // router has checked every original for danger, disagreement and vetoes.
+ let echo;
+ function sameAnswer(rows,question,now){
+   echo=undefined;
+   if(rows.length!==3)return false;
+   const [,p,a]=rows;
+   if(![p,a].every(r=>r.originalTranscript==null||
+      permission(r.originalTranscript)&&norm(r.originalTranscript)===norm(words(r))))return false;
+   try{singleApproval(rows.slice(),question,now);}catch{return false;}
+   if(p.time>=a.time||p.endTime>=a.endTime)return false;
+   echo={time:p.time,answer:a.time,text:norm(words(p))};
+   return true;
+ }
  function observeUpdate(rows){
    for(const r of rows){
      if(r.role!=='user')continue;
@@ -231,6 +246,8 @@ function create(c,host,claims,bind){
         r.isFiltered||r.interrupted||r.detectedThreats?.length){veto=true;continue;}
      const prev=revisions.get(r.time);
      revisions.set(r.time,{
+       consistent:(prev?.consistent??true)&&texts.every(x=>norm(x)===norm(texts[0]))&&(!prev||prev.text===norm(texts[0])),
+       text:norm(texts[0]),
        positive:(prev?.positive??true)&&texts.every(permission),
        negative:prev?.negative||texts.some(x=>/^(no|nope|nah|stop|wait|dont|do not)\b/.test(norm(x)))
      });
@@ -240,6 +257,7 @@ function create(c,host,claims,bind){
    const offer=mapped[0],q=mapped.at(-2),answer=mapped.at(-1);
    for(const [time,row] of revisions){
      if(time>=offer.time&&row.negative)return true;
+     if(balanced&&echo?.time===time&&echo.answer===answer.time&&row.positive&&row.consistent&&row.text===echo.text)continue;
      if(time>=q.time&&(time!==answer.time||permission(words(answer))&&!row.positive))return true;
    }
    return false;
@@ -255,7 +273,7 @@ function create(c,host,claims,bind){
  const pricing=intake?rates.create(spoken):null;
  const consumed=new Set();
  const v3=simulation&&c.ordered===true&&c.vapiLed===true;
- const ordered=v3?require('./firstryV3').create():simulation&&c.ordered===true?require('./firstryOrder').create(spoken):null;
+ const ordered=v3?require('./firstryV3').create():simulation&&c.ordered===true?require('./firstryOrder').create(spoken,balanced?sameAnswer:null):null;
  const verify=intake?rows=>consent.verify(rows,!!clarification):proof;
  const key=crypto.randomBytes(32).toString('hex');
  let ended=false,used=false,pending,lastSpeech=0,lastInterrupt=0,reason='waiting',transcripts=[];
@@ -327,7 +345,7 @@ function create(c,host,claims,bind){
   }
   const relevant=transcripts.filter(t=>t.time>=questionEnd);
   const final=relevant.findLast(t=>t.final);
-  const turn=intake?labTurn(edges,relevant,answer,questionEnd):null;
+  const turn=intake?labTurn(edges,relevant,answer,questionEnd,balanced):null;
   // A refusal can overlap the offer, or predate a request to repeat it.
   // An ordinary "No" to the earlier safety question is unrelated.
   if(intake){

@@ -60,7 +60,7 @@ const check=(ok,safe)=>{if(!ok)throw Object.assign(Error('Invalid turn'),{safe})
 function valid(t){
   return t?.function?.name===name&&typeof t.id==='string'&&!!t.id&&t.id.length<=200;
 }
-function create(spoken){
+function create(spoken,sameAnswer=null){
   let areaConflict=false,state='opening',expected=greeting,priorEnd=0,botCount=0,firstPair,clarifying,job,fixture,city,paid=false,safe=false;
   const ids=new Set(),fields={},protectedTurns=[],asked=new Set(),clarifiedFields=new Set();
   let retrySummary,diagnostic,corrections=0,recapFacts=[],freeIssued=false;
@@ -137,7 +137,7 @@ function create(spoken){
        transcripts.some(x=>x.originalBlocked||consent.blocked(x.text)))return hold('VETO');
     if(alters(rows,true))return hold('CHANGED_DECISION');
     if(state==='offer'||state==='clarification'){
-      if(!same(said(q),expected)||replies.length!==1)return hold('OFFER_MISMATCH');
+      if(!same(said(q),expected)||(replies.length!==1&&!sameAnswer?.([q,...replies],expected,now)))return hold('OFFER_MISMATCH');
       const pair=[q,last],clarified=state==='clarification';
       if(clarified){
         const original=rows[i-2],reply=rows[i-1];
@@ -324,6 +324,16 @@ function create(spoken){
           edits[change.field]=v;
         }
         Object.assign(fields,edits);
+      }
+      // Keep grounded extras without overwriting a known answer or
+      // silently applying a correction to a different field.
+      if(sameAnswer&&!correcting&&!atRecap&&a.intent==='answer'){
+        const extras=details.volunteered({additional:a.additional},final,replies);
+        for(const k of ['streetAddress','workTime','callbackTime']){
+          if(k===field||known(k)||!extras[k])continue;
+          if(k==='streetAddress'&&(part(field)||fields.houseNumber||fields.streetName))continue;
+          fields[k]=extras[k];
+        }
       }
       fields[field]=detail;
       if(field==='streetAddress'){

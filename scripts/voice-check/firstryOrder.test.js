@@ -8,14 +8,14 @@ const {ask}=require('./firstryPlayback');
 const {clarifyAsk}=require('./firstry');
 const host='https://test.onrender.com';
 
-function build(){
-  const guard=live.create({simulationOnly:true,ordered:true},host,[],c=>assert.equal(c.id,'lab'));
-  const {assistant,transport}=plan(guard,true);
+function build(balanced=false){
+  const guard=live.create({simulationOnly:true,ordered:true,balanced},host,[],c=>assert.equal(c.id,'lab'));
+  const {assistant,transport}=plan(guard,true,false,balanced);
   const call={id:'lab',type:'vapi.websocketCall'};
   const send=message=>guard.event({message:{timestamp:Date.now(),call,...message}},assistant.server.headers['x-private-call']);
   let prompt=assistant.firstMessage,seq=0;
   const rows=[],steps=[];
-  function turn(value,{override,skipPlayback=false,partial,heard,args={},extraArgs,finalDelay=50,reverse=false,originalTranscript,eventOriginal,overlap,skipFinal=false,final=value}={}){
+  function turn(value,{override,skipPlayback=false,partial,echoDelay,heard,args={},extraArgs,finalDelay=50,reverse=false,originalTranscript,eventOriginal,overlap,skipFinal=false,final=value}={}){
     const clock=Date.now()-3000;
     const q={role:'bot',message:override||prompt,time:clock,endTime:clock+1200};
     const a={role:'user',message:value,time:clock+2100,endTime:clock+2700,metadata:{llmConsumedTranscript:heard},originalTranscript};
@@ -34,6 +34,7 @@ function build(){
     edge('user','started',a.time);
     if(partial)text('user',partial,a.time+20,'partial');
     edge('user','stopped',a.endTime);
+    if(echoDelay)text('user',value,a.endTime+echoDelay,'partial');
     if(!skipFinal)text('user',final,a.endTime+finalDelay);
     const t={id:'t'+(++seq),function:{name:router.name,arguments:JSON.stringify(args)}};
     const toolCallList=[t];
@@ -50,11 +51,11 @@ function build(){
   }
   return {turn,rows,steps,assistant,transport,guard,send};
 }
-function clocked(t){
+function clocked(t,balanced=false){
   // Keep live freshness checks enabled for each synthetic reply.
   let now=Date.now();
   t.mock.method(Date,'now',()=>now);
-  const f=build();
+  const f=build(balanced);
   const original=f.turn;
   f.turn=(...args)=>{now+=4000;return original(...args);};
   f.advance=ms=>{now+=ms;};
@@ -496,4 +497,36 @@ test('a revised conversation cannot silently approve a disputed clarification',a
   f.advance(100);
   f.send({type:'conversation-update',messages:[...f.rows.slice(0,-1),{...f.rows.at(-1),message:'Which texts?'}]});
   assert.equal((await settle(f,p)).result,'NO_TEXTS');
+});
+
+test('V3.1 replay overlapping Sure and the 221/248 ms exact affirmative echoes',async t=>{
+  for(const opt of [{overlap:'Sure.'},{echoDelay:221},{echoDelay:248},{echoDelay:248,overlap:'Sure.'}]){
+    const f=clocked(t,true);intake(f);
+    assert.equal((await settle(f,f.turn('Sure. Go ahead.',{...opt,finalDelay:280}))).result,'PREVIEWS');
+  }
+});
+test('V3.1 does not convert an echo into consent without independent proof',async t=>{
+  for(const opt of [{overlap:'No'},{overlap:'Sure?'},{overlap:'Maybe'},{overlap:'Stop'},
+    {partial:'No'},{skipPlayback:true},{skipFinal:true},{final:'No'},{originalTranscript:'Stop.'},
+    {echoDelay:240,finalDelay:100},{overlap:'Yes'}]){
+    const f=clocked(t,true);intake(f);
+    const r=await settle(f,f.turn('Sure. Go ahead.',{overlap:'Sure.',...opt}));
+    assert.notEqual(r.result,'PREVIEWS');
+  }
+});
+test('V3.1 quote replay tolerates the recorded singular verb but no amount change',()=>{
+  const {matchesPrice}=require('./firstryQuoteCheck');
+  const text='The minimum service visit cost 500 dollars. Labor costs 50 dollars per hour. We assess the work and confirm the final price before starting. Would you like to continue?';
+  assert.equal(matchesPrice(text),'complete');
+  assert.equal(matchesPrice(text.replace('500','5000')),'missing');
+});
+test('V3.1 keeps a volunteered callback during intake only if grounded',t=>{
+  for(const volunteered of [true,false]){
+    const f=clocked(t,true);
+    for(const x of ['Repair my ceiling fan','No','Fort Erie','Yes please'])f.turn(x);
+    f.turn(volunteered?'Alex, call me back after 6 PM':'Alex',{args:{
+      field:'name',intent:'answer',value:'Alex',additional:[{field:'callbackTime',value:'After 6 PM'}]}});
+    f.turn('12 Maple Street');
+    assert.equal(f.turn('Next Tuesday').result,volunteered?'RECAP':'CALLBACKTIME');
+  }
 });
