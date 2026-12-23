@@ -17,7 +17,7 @@ const instruction=[
   'For a name, address, desired work date or callback time, give intent answer, field and value. Quote just the relevant words from this caller turn. Keep all timing qualifiers. Never guess or use a value from a previous turn.',
   'For a change give intent correction, the field being changed and only its corrected value. If two choices remain or a detail is genuinely unclear, give intent unclear and the field. Ordinary recognition or spelling variations alone are not a conflict.',
   'For a clear confirmation of the recap only, use intent confirmed. For a correction to the recap, use correction instead. Never treat a recap confirmation as text permission.',
-  'For all other turns, including safety, pricing, job type, town, permission to text, refusals and closing, pass an empty object.'
+  'Report a volunteered detail even in an opening job or town answer. For other turns without ordinary details and all safety, pricing, permission, refusal or closing turns, pass an empty object.'
 ].join(' ');
 function read(t){
   let a=t?.function?.arguments;
@@ -92,4 +92,24 @@ function confirmed(a,rows,turn,end){
   return turn.every(x=>positive(x.text)||(!x.final&&!x.text.includes('?')&&norm(x.text)&&
     (norm(finals[0].text)+' ').startsWith(norm(x.text)+' ')))?positive:false;
 }
-module.exports={fields,parameters,instruction,read,detail,confirmed};
+// Keep volunteered facts only when grounded in this completed caller turn.
+// An early detail can skip its question but cannot answer any protected step.
+function volunteered(a,final,rows){
+  const result={};
+  if(/\b(?:or|maybe|unsure|not|dont|instead|actually)\b/.test(final))return result;
+  if(a.intent==='answer'&&a.field&&a.value&&phrase(canonical(final),canonical(a.value))){
+    const v=detail(a.field,a,final,rows);
+    if(v&&((a.field!=='name')||/\b(?:my name is|i am|im|this is)\b/.test(final)))result[a.field]=v;
+  }
+  for(const [field,re] of [
+    ['callbackTime',/\b(?:call (?:me )?back|call me|reach me|callback) (.+)$/],
+    ['workTime',/\b(?:start (?:the )?work|work to start|start) (.+)$/],
+    ['streetAddress',/\b(?:address is|i live at|job is at) (.+)$/],
+    ['name',/\bmy name is (.+)$/]
+  ]){
+    const candidate=canonical(final).match(re)?.[1].split(/\b(?:please|and|in|for)\b/)[0].trim();
+    if(candidate&&acceptable(field,candidate,false))result[field]=candidate;
+  }
+  return result;
+}
+module.exports={fields,parameters,instruction,read,detail,confirmed,volunteered};

@@ -108,12 +108,14 @@ test('a disputed ordinary field is clarified once without repeating the rest',t=
   assert.equal(f.turn('20').result,'WORKTIME');
   f.turn('Tomorrow');assert.match(f.turn('Anytime').message.content,/20 maple street/);
 });
-test('danger preempts the price, and only a clear acknowledgement ends the call',t=>{
+test('danger ends after all instructions play without waiting for a transcript of thanks',t=>{
   const f=clocked(t);
   f.turn('Repair a panel in Fort Erie');
-  assert.match(f.turn('Yes, smoke and sparks').message.content,/Move away.*safe place/);
-  assert.equal(f.turn('Okay, but what if I am trapped?').message.endCallAfterSpokenEnabled,false);
-  assert.equal(f.turn('Okay thank you').message.endCallAfterSpokenEnabled,true);
+  const hazard=f.turn('Yes, smoke and sparks');
+  assert.match(hazard.message.content,/Move away.*Keep others away.*equipment and wires.*safe place.*nine, one, one/i);
+  assert.equal(hazard.message.endCallAfterSpokenEnabled,true);
+  // If the safety speech was interrupted, no ordinary conversation can resume.
+  assert.equal(f.turn('Okay, but what if I am trapped?').result,'DANGER');
   assert.ok(!f.steps.includes('RATES'));
 });
 test('uncertain safety and later danger can never lead to a preview',t=>{
@@ -274,4 +276,125 @@ test('equivalent recap wording does not relax protected decisions or SMS proof',
   assert.equal(blocked.result,'NO_TEXTS');
   const g=clocked(t);g.turn('Check my panel in Fort Erie');g.turn('No');
   assert.equal(g.turn('Yes',{eventOriginal:'Maybe'}).result,'INCOMPLETE');
+});
+test('stage controls ordinary wording and tolerates fragments without accepting the wrong subject',t=>{
+  const f=clocked(t);
+  f.turn('I need an electrician');f.turn('No');
+  assert.equal(f.turn('Wire up a fan',{override:'What specific work do you need done?'}).result,'TOWN');
+  assert.equal(f.turn('Fort Erie',{override:'Could you tell me the city please?'}).result,'NAME');
+  f.turn('Alex');
+  assert.equal(f.turn('12 Maple Street',{override:'And the address please?'}).result,'WORKTIME');
+  const name=f.rows[6];
+  f.rows.splice(6,1,{...name,endTime:name.time+600,message:'We offer a free quote for new installations.'},
+    {...name,time:name.time+650,message:'May I have your name?'});
+  assert.equal(f.turn('Tomorrow',{override:'What day should we begin?'}).result,'CALLBACKTIME');
+  assert.equal(f.turn('Anytime',{override:'When can we reach you?'}).result,'RECAP');
+  const bad=clocked(t);
+  bad.turn('I need an electrician');bad.turn('No');
+  assert.equal(bad.turn('Wire up a fan',{override:'Who am I speaking with?'}).result,'UNEXPECTED_PROMPT');
+});
+test('a volunteered callback skips only its own question',t=>{
+  for(const opts of [{},ordinary('callbackTime','after 6 PM')]){
+    const f=clocked(t);
+    f.turn('Install a ceiling fan in Fort Erie and please call me back after 6 PM.',opts);
+    f.turn('No');f.turn('Alex');f.turn('12 Maple Street');
+    const r=f.turn('Next Tuesday');
+    assert.match(r.message.content,/next tuesday.*after 6 pm/i);
+    assert.deepEqual(f.steps,['SAFETY','NAME','STREETADDRESS','WORKTIME','RECAP']);
+  }
+});
+test('early name preserves the free installation quote before the address',t=>{
+  const f=clocked(t);
+  f.turn('Install lights in Fort Erie. My name is Alex.',ordinary('name','Alex'));
+  const addr=f.turn('No');
+  assert.match(addr.message.content,/free quote.*house number/i);
+  assert.equal(f.turn('12 Maple Street').result,'WORKTIME');
+});
+test('a price revision with all terms intact survives, a changed amount does not',t=>{
+  const f=clocked(t);
+  f.turn('Repair a fan in Fort Erie');f.turn('No');
+  assert.equal(f.turn('Yes',{override:quote.replace('final price','price')}).result,'NAME');
+  f.rows[4].message=quote;
+  assert.equal(f.turn('Sam').result,'STREETADDRESS');
+  f.rows[4].message=quote.replace('fifty','sixty');
+  assert.equal(f.turn('12 Maple Street').result,'CHANGED_DECISION');
+});
+test('missing timing requires complete disclosure and a new unambiguous yes',t=>{
+  for(const [reply,opts,expected] of [['Yes',{},'NAME'],['Maybe',{},'RATES_DECLINED'],['No',{},'RATES_DECLINED'],
+    ['Yes',{skipPlayback:true},'UNVERIFIED_RATES'],['Yes',{heard:'No'},'RATES_DECLINED']]){
+    const f=clocked(t);
+    f.turn('Repair a fan in Fort Erie');f.turn('No');
+    const r=f.turn('Yes',{override:quote.replace('before starting','starting')});
+    assert.equal(r.result,'PRICETIMING');
+    assert.match(r.message.content,/confirm the final price before starting.*agree to those rates/);
+    assert.equal(f.turn(reply,opts).result,expected);
+    if(expected==='NAME')assert.equal(f.turn('Alex').result,'STREETADDRESS');
+  }
+});
+test('a late withdrawal under the original transcript vetoes permission even during the offer',async t=>{
+  const f=clocked(t);intake(f);
+  const a=f.turn('Yes');
+  f.send({type:'transcript',role:'user',timestamp:f.rows.at(-2).time+300,transcript:'Thanks',
+    transcriptType:'final',originalTranscript:"Don't text me"});
+  assert.equal((await settle(f,a)).result,'NO_TEXTS');
+  assert.equal(f.guard.current(),undefined);
+});
+test('changed address or timing cannot be confirmed by a generic yes',t=>{
+  for(const bad of ['20 Maple Street','12 Maple Street, after 5 pm']){
+    const f=clocked(t);toRecap(f);
+    const prompt='Fan installation at '+bad+', Port Colborne. Preferred start next Tuesday. Requested callback after 6 PM. Is that right?';
+    assert.equal(f.turn('Yes',{override:prompt}).result,'UNEXPECTED_PROMPT');
+  }
+});
+test('missing installation offer, unsolicited pricing and extra permission questions stay blocked',t=>{
+  for(const override of ['May I have your name?', 'Free quote for repairs. What is your name?','May I text you?']){
+    const f=clocked(t);
+    f.turn('Install lights in Fort Erie');f.turn('No');
+    assert.equal(f.turn('Alex',{override}).result,'UNEXPECTED_PROMPT');
+  }
+});
+test('safety cannot be replaced by a historical or compound question',t=>{
+  for(const override of ['Is there any danger in the past?', 'Is there a safety concern and can you confirm the work?']){
+    const f=clocked(t);f.turn('Install lights in Fort Erie');
+    assert.equal(f.turn('No',{override}).result,'UNEXPECTED_PROMPT');
+  }
+});
+test('one part of a volunteered address asks for the other part only',t=>{
+  for(const [value,expected] of [['Maple Street','HOUSENUMBER'],['12','STREETNAME']]){
+    const f=clocked(t);f.turn('Install lights in Fort Erie');f.turn('No');f.turn('Alex');
+    assert.equal(f.turn(value,ordinary('streetAddress',value)).result,expected);
+  }
+});
+test('recap paraphrases retain the actual callback, start, location and work',t=>{
+  for(const [start,callback,town,expected] of [
+    ['next Tuesday','after six PM','Port Colborne','OFFER'],
+    ['after six PM','next Tuesday','Port Colborne','UNEXPECTED_PROMPT'],
+    ['next Tuesday','after six PM','Port Colborne and Fort Erie','UNEXPECTED_PROMPT']]){
+    const f=clocked(t);toRecap(f);
+    const override='Fan installation at 12 Maple Street in '+town+'. Work to begin '+start+'. Call back '+callback+'. Sound right?';
+    assert.equal(f.turn('Yes',{override}).result,expected);
+  }
+});
+test('only the signed ordered matrix allows 15 separate test labels, one attempt each',async t=>{
+  const digest=require('node:crypto').createHash('sha256').update('demo').digest('hex');
+  const sample={action:'sample',name:'demo',pcm:Buffer.from('demo').toString('base64')};
+  const simulate=scenario=>({action:'simulate',scenario});
+  let attempts=0;
+  const make=cfg=>require('./firstryLab').create({host,firstryHybrid:true,clips:{demo:digest},...cfg},host,
+    async()=>{attempts++;throw Error('provider stub');});
+  const run=make({ordered:true,variants:3});
+  await run(sample);
+  for(const group of ['install','repair','service','clarify','danger']){
+    for(const id of [1,2,3]){
+      await assert.rejects(run(simulate(group+id)),/provider stub/);
+      await assert.rejects(run(simulate(group+id)),/scenario/);
+    }
+  }
+  for(const id of ['install','repair4','other1'])await assert.rejects(run(simulate(id)),/scenario/);
+  assert.equal(attempts,15);
+  for(const other of [make({ordered:true}),make({variants:3})]){
+    await other(sample);
+    await assert.rejects(other(simulate('install1')),/scenario/);
+    await assert.rejects(other(simulate('install')),/provider stub/);
+  }
 });

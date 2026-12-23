@@ -4,11 +4,13 @@
 const details=require('./firstryDetails');
 const {norm}=require('./copyPolicy');
 const {identify,policy}=require('./firstryScope');
-const {clear,town,danger,permission,unclear,priceApproval,clarifyAsk,repeat}=require('./firstry');
+const {clear,town,danger,permission,unclear,priceApproval,clarifyAsk}=require('./firstry');
 const {same,ask}=require('./firstryPlayback');
 const consent=require('./firstryConsent');
 const rates=require('./firstryRates');
 const {choices,questions}=require('./firstryDisputes');
+const {speechTurns,validQuestion,free}=require('./firstryPrompts');
+const {pricePlayback,matchesPrice,timingMatches}=require('./firstryQuoteCheck');
 const name='next_firstry_turn';
 const greeting='Thank you for calling First Try Electrical. This test call is recorded. How can I help you?';
 const farewell='Thank you for calling First Try Electrical. Have a great day!';
@@ -19,6 +21,7 @@ const prompts={
   task:'What specific electrical work do you need done?',
   town:questions.town,
   rates:rates.quote,
+  priceTiming:'We confirm the final price before starting. Do you agree to those rates?',
   name:'May I have your name?',
   streetAddress:"What's the house number and street name?",
   houseNumber:questions.houseNumber,streetName:questions.streetName,
@@ -49,11 +52,7 @@ const said=r=>r.message??r.content;
 const versions=r=>[said(r),r.content,r.originalTranscript,r.metadata?.llmConsumedTranscript].filter(x=>x!=null);
 const risk=s=>danger.test(norm(s))||/\b(?:unsafe|electrocut\w*|electric shock|live cable|on fire|immediate danger|emergency)\b/.test(norm(s));
 const outside=/\b(fonthill|st catharines|saint catharines|welland|niagara falls)\b/;
-const format=s=>norm(s).replace(/\bfirst try\b/g,'1st try').replace(/\bsafe concern\b/g,'safety concern')
-  .replace(/\b([ap]) m\b/g,'$1m').replace(/\bnine one one\b/g,'9 1 1').replace(/\b911\b/g,'9 1 1');
-const matches=(a,b)=>same(a,b)||format(a)===format(b);
 const emergency=()=>'That sounds dangerous. '+require('./firstryHybrid').emergency;
-const ack=/^(?:(?:okay|ok|yes|alright|i understand|got it|i will) )?(?:thanks|thank you|okay|ok|i will|understood|bye|goodbye)$/;
 const courtesy=/^(?:you too|youtube|you tube|thanks|thank you|no|no thanks|bye|goodbye|same to you|thats all)(?: thanks| thank you| bye)?$/;
 const check=(ok,safe)=>{if(!ok)throw Object.assign(Error('Invalid turn'),{safe});};
 function valid(t){
@@ -62,11 +61,12 @@ function valid(t){
 function create(spoken){
   let areaConflict=false,state='opening',expected=greeting,priorEnd=0,botCount=0,firstPair,clarifying,job,fixture,city,paid=false,safe=false;
   const ids=new Set(),fields={},protectedTurns=[],asked=new Set(),clarifiedFields=new Set();
-  let corrections=0;
+  let corrections=0,recapFacts=[],freeIssued=false;
   const alters=(rows,full=false)=>{
-    const speech=rows.filter(r=>bot(r)||r.role==='user');
-    return protectedTurns.some(({q,a,allow,recap})=>{
-      const i=speech.findLastIndex(r=>bot(r)&&rates.matches(said(r),q));
+    const speech=speechTurns(rows);
+    return protectedTurns.some(({q,at,a,allow,recap,match})=>{
+      const i=speech.findLastIndex(r=>bot(r)&&(r.time===at||rates.matches(said(r),q)));
+      if(i>=0&&!match(said(speech[i])))return true;
       if(i<0)return full;
       const reply=speech[i+1];
       if(recap){
@@ -75,12 +75,12 @@ function create(spoken){
           echo?.role==='user'&&(echo.time>=reply.endTime||!versions(echo).every(allow)||speech[i+3]?.role==='user');
       }
       return reply?.role!=='user'||!versions(reply).every(allow)||norm(said(reply))!==a||
-        speech[i+2]?.role==='user'||speech.filter(r=>bot(r)&&rates.matches(said(r),q)).length!==1;
+        speech[i+2]?.role==='user'||speech.filter(r=>bot(r)&&match(said(r))).length!==1;
     });
   };
   function speak(id,to,content=prompts[to],result=to.toUpperCase()){
     state=to;expected=content;
-    return {toolCallId:id,result,message:{type:'request-complete',role:'assistant',content,endCallAfterSpokenEnabled:to==='done'}};
+    return {toolCallId:id,result,message:{type:'request-complete',role:'assistant',content,endCallAfterSpokenEnabled:to==='done'||to==='danger'}};
   }
   function settle(id,clarifying,success,hazard){
     check(state==='pending','unexpected-settlement');
@@ -93,9 +93,11 @@ function create(spoken){
     const id=t.id;
     ids.add(id);
     const tell=(...args)=>speak(id,...args);
-    const hold=(code='HOLD')=>tell('closing',noTexts,code);
+    const hold=(code='HOLD')=>tell('closing',
+      ['offer','clarification'].includes(state)?noTexts:
+      (code==='RATES_DECLINED'?'I’ll leave it there. ':'I couldn’t complete the request. ')+farewell,code);
     const alert=()=>tell('danger',emergency());
-    const rows=raw.filter(r=>bot(r)||r.role==='user');
+    const rows=speechTurns(raw);
     const i=rows.findLastIndex(bot),q=rows[i],replies=rows.slice(i+1),last=replies.at(-1);
     const fresh=transcripts.filter(x=>x.time>=(q?.endTime??priorEnd));
     if(fresh.some(x=>x.originalRisk||risk(x.text))||replies.some(r=>versions(r).some(risk))){
@@ -110,10 +112,9 @@ function create(spoken){
     const value=norm(replies.map(said).join(' '));
     const interpretation=details.read(t);
     const question=versions(last).some(s=>s.includes('?'));
-    if(state==='danger'){
-      if(!question&&ack.test(value)&&ack.test(final)&&versions(last).every(s=>ack.test(norm(s))))return tell('done');
-      return repeat.test(value)?alert():tell('danger','If there is danger, please call emergency services now from a safe place.');
-    }
+    // The spoken safety instruction itself ends the call. If an
+    // interruption reached us before hang-up, give the full warning again.
+    if(state==='danger')return alert();
     if(state==='closing'||state==='followup'){
       if(!question&&courtesy.test(value)&&courtesy.test(final)&&versions(last).every(s=>courtesy.test(norm(s))))return tell('done');
       if(state==='followup')return tell('followup','Please check with the business directly.');
@@ -145,32 +146,46 @@ function create(spoken){
       state='pending';
       return {mapped,clarified};
     }
-    if(state==='rates'?!rates.matches(said(q),expected):!matches(said(q),expected))return hold('UNEXPECTED_PROMPT');
+    if(!['rates','priceTiming'].includes(state)&&
+       !validQuestion(state,said(q),expected,clarifying,recapFacts))return hold('UNEXPECTED_PROMPT');
     // No authority delegated for a safety or rate answer. A stale model
     // interpretation is ignored at both gates and throughout the SMS exchange.
     const ordinary=details.fields.includes(state)||state==='resolve';
     if(!final||turn.some(x=>x.disputed&&!(ordinary&&x.revisionOnly))||
        interrupt>=q.time||!value)return hold('INCOMPLETE');
-    function decision(allow){
+    function decision(allow,match){
       const ok=replies.length===1&&q.endTime<=last.time&&versions(last).every(allow)&&
         turn.filter(x=>x.final).length===1&&turn.every(x=>!x.text.includes('?')&&
           (x.final?allow(x.text):(final+' ').startsWith(norm(x.text)+' ')))&&value===final;
-      if(ok)protectedTurns.push({q:said(q),a:value,allow});
+      if(ok)protectedTurns.push({q:said(q),at:q.time,a:value,allow,match});
       return ok;
     }
     if(state==='safety'){
-      if(!decision(s=>clear.test(norm(s))&&!s.includes('?')))return alert();
+      const safetyText=expected;
+      if(!decision(s=>clear.test(norm(s))&&!s.includes('?'),line=>validQuestion('safety',line,safetyText)))return alert();
       safe=true;
     }else if(state==='rates'){
-      if(!spoken.complete(q,last,rates.quote,interrupt,rates.matches))return hold('UNVERIFIED_RATES');
-      if(!decision(priceApproval))return hold('RATES_DECLINED');
+      const verified=pricePlayback(q,last,spoken,interrupt);
+      if(verified==='missing')return hold('UNVERIFIED_RATES');
+      if(!decision(priceApproval,line=>matchesPrice(line)===verified||matchesPrice(line)==='complete'))return hold('RATES_DECLINED');
+      if(verified==='timing')return tell('priceTiming');
+      paid=true;
+    }else if(state==='priceTiming'){
+      const timing=line=>timingMatches(line,prompts.priceTiming);
+      if(!spoken.complete(q,last,prompts.priceTiming,interrupt,timing))return hold('UNVERIFIED_RATES');
+      if(!decision(priceApproval,timing))return hold('RATES_DECLINED');
       paid=true;
     }else if(state==='recap'&&interpretation.intent!=='correction'&&interpretation.intent!=='unclear'){
       const allow=details.confirmed(interpretation,replies,turn,q.endTime);
       if(!allow)return hold('RECAP_UNCONFIRMED');
-      protectedTurns.push({q:said(q),a:norm(said(last)),allow,recap:true});
+      const summary=expected,facts=recapFacts;
+      protectedTurns.push({q:said(q),at:q.time,a:norm(said(last)),allow,recap:true,
+        match:line=>validQuestion('recap',line,summary,null,facts)});
       return tell('offer');
     }else if(['opening','task','town'].includes(state)){
+      for(const [field,v] of Object.entries(details.volunteered(interpretation,final,replies))){
+        if(!fields[field])fields[field]=v;
+      }
       const place=final.match(town)?.[0];
       areaConflict=outside.test(value)||outside.test(final)||policy.excluded(value)||(place&&city&&place!==city)||
          (state==='town'&&(!place||/\b(?:not|except|outside|or)\b/.test(final)))||new Set(value.match(new RegExp(town,'g'))).size>1||
@@ -206,7 +221,7 @@ function create(spoken){
       }
       if(!details.fields.includes(field))return hold('MISSING_FIELD');
       if(field==='streetAddress'&&part(a.field)&&!known('streetAddress')&&!choices.streetAddress(final))field=a.field;
-      if(field==='streetAddress'&&!a.field){
+      if(field==='streetAddress'&&(!a.field||a.field==='streetAddress')){
         if(choices.houseNumber(final))field='houseNumber';
         else if(choices.streetName(final))field='streetName';
       }
@@ -251,6 +266,10 @@ function create(spoken){
     }
     function once(key,content){
       if(asked.has(key))return hold('MISSING_FIELD');
+      if(job?.kind==='install'&&!freeIssued&&['name','streetAddress','workTime','callbackTime','recap'].includes(key)){
+        freeIssued=true;
+        content=free+' '+(content||prompts[key]);
+      }
       asked.add(key);return tell(key,content);
     }
     if(!safe)return hold('NO_CLEARANCE');
@@ -259,11 +278,12 @@ function create(spoken){
     if(!city)return once('town');
     const install=job.kind==='install';
     if(!install&&!paid)return once('rates');
-    if(!fields.name)return once('name',(install?'We offer a free quote for new installations. ':'')+prompts.name);
+    if(!fields.name)return once('name');
     if(!fields.streetAddress)return once(fields.houseNumber?'streetName':fields.streetName?'houseNumber':'streetAddress');
     if(!fields.workTime)return once('workTime');
     if(!fields.callbackTime)return once('callbackTime');
     const work=fixture+' '+(install?'installation':job.kind==='repair'?'repair':'service visit');
+    recapFacts=[fixture,install?'installation':job.kind,fields.streetAddress,city,fields.workTime,fields.callbackTime];
     const recap=work+' at '+fields.streetAddress+', '+city+'. Preferred start, '+fields.workTime+
       '. Requested callback, '+fields.callbackTime+'. Is that correct?';
     return once('recap',recap);

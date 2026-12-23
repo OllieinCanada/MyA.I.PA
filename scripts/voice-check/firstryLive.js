@@ -404,13 +404,19 @@ function create(c,host,claims,bind){
      const invalid=!Number.isFinite(m.timestamp)||!['partial','final'].includes(m.transcriptType)||
        m.timestamp>now+2000||m.interrupted||m.isFiltered||m.detectedThreats?.length;
      const revised=m.originalTranscript!=null&&norm(m.originalTranscript)!==norm(m.transcript);
+     // A late withdrawal can predate the end of the permission question.
+     // Preserve it even if the provider revised the text to an innocuous final.
+     if(ordered&&pending&&(consent.blocked(m.originalTranscript)||consent.blocked(m.transcript)||
+        require('./firstryOrder').risk(m.originalTranscript)||require('./firstryOrder').risk(m.transcript))){
+       veto=true;reason='withdrawn';
+     }
      transcripts.push({time:Number.isFinite(m.timestamp)?m.timestamp:now,received:now,
        text:m.transcript,final:m.transcriptType==='final',disputed:invalid||revised,
        ...(ordered&&revised?{revisionOnly:!invalid,originalBlocked:consent.blocked(m.originalTranscript),
          originalRisk:require('./firstryOrder').risk(m.originalTranscript)}:{})});
     }
    }
-   if(ended)finish(claims,true);else current();
+   if(ended||ordered&&veto)finish(claims,true);else current();
    return {};
   }
   if(ordered){

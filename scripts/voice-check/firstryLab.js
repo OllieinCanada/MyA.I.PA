@@ -27,21 +27,29 @@ function plan(validator,ordered=false){
 function create(c,host,vapi){
   check(c.firstryHybrid===true&&host===c.host&&/^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(host));
   const clips=new Map(), sessions=new Map();
-  let starts=0, closed=false;
+  // Only the signed ordered matrix opts in to three variants. Legacy
+  // runs retain the single five-case limit. Reserve before provider I/O.
+  const matrix=c.ordered===true&&c.variants===3;
+  const labels=['install','repair','service','clarify','danger'];
+  const allowed=new Set(matrix?labels.flatMap(k=>[1,2,3].map(i=>k+i)):labels);
+  const attempts=new Set();
+  let opening=0,closed=false;
   async function simulate(scenario) {
-    check(!closed && starts<5 && ![...sessions.values()].some(s=>s.scenario===scenario)&&
-      [...sessions.values()].filter(s=>!s.done).length<3 &&
-      ['install','repair','service','clarify','danger'].includes(scenario),'scenario');
+    check(!closed&&allowed.has(scenario)&&!attempts.has(scenario)&&
+      opening+[...sessions.values()].filter(s=>!s.done).length<3,'scenario');
     check(clips.size===Object.keys(c.clips).length && clips.size>0,'missing-samples');
-    starts++;
-    const s={scenario,start:Date.now(),events:[],timeoutMs:190000,
+    attempts.add(scenario);
+    const s={scenario:scenario.replace(/[123]$/,''),start:Date.now(),events:[],timeoutMs:190000,
       audio:Buffer.alloc(195000*32),end:0,voiced:0};
     function bind(call){
       check(!closed && !s.done && s.id && s.id===call?.id && call.type==='vapi.websocketCall' &&
         !call.customer?.number && !call.phoneNumberId && !call.assistantId,'binding');
     }
     s.validator=guard.create({simulationOnly:true,ordered:c.ordered===true},host,[],bind);
-    const r=await vapi('call','POST',plan(s.validator,c.ordered===true));
+    let r;
+    opening++;
+    try{r=await vapi('call','POST',plan(s.validator,c.ordered===true));}
+    finally{opening--;}
     check(r.id&&r.transport?.provider==='vapi.websocket'&&!sessions.has(r.id),'transport');
     s.id=r.id;bind(r);
     s.url=controlUrl(r.monitor?.controlUrl,s.id);
@@ -162,7 +170,7 @@ function create(c,host,vapi){
     }
     if(p.action==='sample'){
       const bytes=Buffer.from(p.pcm,'base64');
-      check(starts===0 && bytes.length<=270000 && createHash('sha256').update(bytes).digest('hex')===c.clips[p.name]);
+      check(!attempts.size && bytes.length<=270000 && createHash('sha256').update(bytes).digest('hex')===c.clips[p.name]);
       clips.set(p.name,bytes);return {size:bytes.length};
     }
     if(p.action==='simulate')return simulate(p.scenario);

@@ -27,7 +27,7 @@ function playback(){
       events.push({at,kind:m.status,bad:bad||!['started','stopped'].includes(m.status)});
     }else{
       const text=words(m.transcript);
-      events.push({at,kind:'words',text,bad:bad||m.transcriptType!=='final'||!text||text.length>500||
+      events.push({at,kind:'words',text,raw:m.transcript,bad:bad||m.transcriptType!=='final'||!text||text.length>500||
         (m.originalTranscript!=null&&!same(m.originalTranscript,text))});
     }
   }
@@ -43,7 +43,7 @@ function playback(){
     const edges=turn.filter(e=>e.kind!=='words');
     return !turn.some(e=>e.bad)&&edges.length===2&&edges[0].kind==='started'&&edges[1].kind==='stopped'&&
       edges[1].at>start&&Math.abs(edges[1].at-q.endTime)<=1000&&
-      matches(turn.filter(e=>e.kind==='words').map(e=>e.text).join(' '),expected);
+      matches(turn.filter(e=>e.kind==='words').map(e=>e.raw).join(' '),expected);
   }
   return {record,complete};
 }
