@@ -12,12 +12,18 @@ const cfg=require('./firstry.json');
 const {norm}=require('./copyPolicy');
 const {permission,priceApproval,recapApproval,unclear}=require('./firstry');
 const check=(ok,code='denied')=>{if(!ok)throw Object.assign(Error(code),{safe:code});};
-function plan(validator,ordered=false,vapiLed=false,balanced=false){
+function plan(validator,ordered=false,vapiLed=false,balanced=false,conversation=false){
   const assistant=configure(validator.simulationPlan());
   assistant.name='Firstry V2 isolated voice QA';
   if(ordered)require('./firstryOrder').configure(assistant);
   if(ordered&&balanced&&!vapiLed){
-    assistant.name='Firstry V3.1 isolated voice QA';
+    assistant.name=conversation?'Firstry V3.2 isolated voice QA':'Firstry V3.1 isolated voice QA';
+    if(conversation){
+      const fn=assistant.model.tools[0].function;
+      fn.parameters=structuredClone(fn.parameters);
+      fn.parameters.properties.closing={type:'string',enum:['courtesy','question'],description:'Only after farewell. Identify a polite response or a real follow-up.'};
+      assistant.model.messages[0].content+=' At recap, treat natural agreement such as sounds good as confirmed. For a disputed detail identify the field. Exception to empty closing arguments: after the farewell only, set closing to courtesy for a polite response (including YouTube meaning you too), or question for a real follow-up even after polite words.';
+    }
     assistant.model.messages[0].content+=' Capture all volunteered details in additional, even mid-intake. Use the caller’s words. A new answer may also supply a later field. Resolve only genuine alternatives, including two dates. Never infer agreement or consent.';
   }
   if(ordered&&vapiLed)require('./firstryV3').configure(assistant);
@@ -37,6 +43,8 @@ function create(c,host,vapi){
   const matrix=c.ordered===true&&c.variants===3;
   const labels=['install','repair','service','clarify','danger'];
   const allowed=new Set(matrix?labels.flatMap(k=>[1,2,3].map(i=>k+i)):labels);
+  const conversation=matrix&&c.balanced===true&&!c.vapiLed&&c.conversation===true;
+  if(conversation&&c.farewellTests===true)for(const n of [1,2,3])allowed.add('farewell'+n);
   const attempts=new Set();
   let opening=0,closed=false;
   async function simulate(scenario) {
@@ -50,10 +58,10 @@ function create(c,host,vapi){
       check(!closed && !s.done && s.id && s.id===call?.id && call.type==='vapi.websocketCall' &&
         !call.customer?.number && !call.phoneNumberId && !call.assistantId,'binding');
     }
-    s.validator=guard.create({simulationOnly:true,balanced:c.balanced===true,vapiLed:c.vapiLed===true,ordered:c.ordered===true},host,[],bind);
+    s.validator=guard.create({simulationOnly:true,conversation,balanced:c.balanced===true,vapiLed:c.vapiLed===true,ordered:c.ordered===true},host,[],bind);
     let r;
     opening++;
-    try{r=await vapi('call','POST',plan(s.validator,c.ordered===true,c.vapiLed===true,c.balanced===true));}
+    try{r=await vapi('call','POST',plan(s.validator,c.ordered===true,c.vapiLed===true,c.balanced===true,conversation));}
     finally{opening--;}
     check(r.id&&r.transport?.provider==='vapi.websocket'&&!sessions.has(r.id),'transport');
     s.id=r.id;bind(r);
@@ -121,7 +129,7 @@ function create(c,host,vapi){
         s.validator.finish();
       }
       const result=await response,receipt=result.results[0];
-      const interpretation=require('./firstryDetails').read((m.toolCallList||m.toolCalls)[0]);
+      const interpretation=require('./firstryDetails').read((m.toolCallList||m.toolCalls)[0],conversation);
       const diagnostic=s.validator.diagnostic();
       if(diagnostic)trace(s,'decision-detail',diagnostic);
       trace(s,'order',{step:receipt.result,intent:interpretation?.intent,field:interpretation?.field});
@@ -181,7 +189,7 @@ function create(c,host,vapi){
   }
   async function run(p){
     check(!closed);
-    if(p.action==='preflight')return {hybrid:true,...(c.balanced?{balanced:true}:{}),...(c.vapiLed?{vapiLed:true}:{}),phone:false,sms:false,...(c.ordered===true?{ordered:true}:{})};
+    if(p.action==='preflight')return {hybrid:true,...(conversation?{conversation:true}:{}),...(c.balanced?{balanced:true}:{}),...(c.vapiLed?{vapiLed:true}:{}),phone:false,sms:false,...(c.ordered===true?{ordered:true}:{})};
     if(p.action==='priorAudio'){
       check(Array.isArray(c.reviewCalls)&&c.reviewCalls.length<=3&&c.reviewCalls.includes(p.id),'review-binding');
       return require('./recording').labRecording(p.id,vapi);

@@ -22,9 +22,14 @@ const instruction=[
   'For a clear confirmation of the recap only, use intent confirmed. For a correction to the recap, use correction instead. Never treat a recap confirmation as text permission.',
   'Report a volunteered detail even in an opening job or town answer. For other turns without ordinary details and all safety, pricing, permission, refusal or closing turns, pass an empty object.'
 ].join(' ');
-function read(t){
+function read(t,conversation=false){
   let a=t?.function?.arguments;
   if(typeof a==='string'){try{a=JSON.parse(a);}catch{return;}}
+  if(conversation&&['courtesy','question'].includes(a?.closing)){
+    const {closing,...rest}=a;
+    const value=read({function:{arguments:rest}});
+    return value&&{...value,closing};
+  }
   if(a?.additional!==undefined){
     if(!Array.isArray(a.additional)||a.additional.length>5||
        new Set([a.field,...a.additional.map(x=>x?.field)]).size!==a.additional.length+1||

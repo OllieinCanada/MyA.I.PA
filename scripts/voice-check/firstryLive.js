@@ -273,7 +273,7 @@ function create(c,host,claims,bind){
  const pricing=intake?rates.create(spoken):null;
  const consumed=new Set();
  const v3=simulation&&c.ordered===true&&c.vapiLed===true;
- const ordered=v3?require('./firstryV3').create():simulation&&c.ordered===true?require('./firstryOrder').create(spoken,balanced?sameAnswer:null):null;
+ const ordered=v3?require('./firstryV3').create():simulation&&c.ordered===true?require('./firstryOrder').create(spoken,balanced?sameAnswer:null,balanced&&c.conversation===true):null;
  const verify=intake?rows=>consent.verify(rows,!!clarification):proof;
  const key=crypto.randomBytes(32).toString('hex');
  let ended=false,used=false,pending,lastSpeech=0,lastInterrupt=0,reason='waiting',transcripts=[];

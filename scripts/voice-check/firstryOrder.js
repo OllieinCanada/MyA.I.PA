@@ -60,12 +60,19 @@ const check=(ok,safe)=>{if(!ok)throw Object.assign(Error('Invalid turn'),{safe})
 function valid(t){
   return t?.function?.name===name&&typeof t.id==='string'&&!!t.id&&t.id.length<=200;
 }
-function create(spoken,sameAnswer=null){
+function create(spoken,sameAnswer=null,conversation=false){
+  const dialogue=require('./firstryConversation');
+  let short=false,revisionField;
+  const priorSummaries=[];
   let areaConflict=false,state='opening',expected=greeting,priorEnd=0,botCount=0,firstPair,clarifying,job,fixture,city,paid=false,safe=false;
   const ids=new Set(),fields={},protectedTurns=[],asked=new Set(),clarifiedFields=new Set();
   let retrySummary,diagnostic,corrections=0,recapFacts=[],freeIssued=false;
   const alters=(rows,full=false)=>{
     const speech=speechTurns(rows);
+    for(const saved of priorSummaries){
+      const r=speech.find(x=>bot(x)&&x.time===saved.at);
+      if(r?!saved.matches(said(r)):full)return true;
+    }
     if(retrySummary){
       const prior=speech.find(r=>bot(r)&&r.time===retrySummary.time);
       if(prior ? !validQuestion('recap',said(prior),retrySummary.text,null,retrySummary.facts) : full)return true;
@@ -105,6 +112,7 @@ function create(spoken,sameAnswer=null){
       (code==='RATES_DECLINED'?'I’ll leave it there. ':'I couldn’t complete the request. ')+farewell,code);
     const alert=()=>tell('danger',emergency());
     const rows=speechTurns(raw);
+    let changes;
     const i=rows.findLastIndex(bot),q=rows[i],replies=rows.slice(i+1),last=replies.at(-1);
     const fresh=transcripts.filter(x=>x.time>=(q?.endTime??priorEnd));
     if(snapshotHazard||fresh.some(x=>x.originalRisk||risk(x.text))||replies.some(r=>versions(r).some(risk))){
@@ -117,13 +125,13 @@ function create(spoken,sameAnswer=null){
     const turn=transcripts.filter(x=>x.time>=q.endTime);
     const final=norm(turn.filter(x=>x.final).map(x=>x.text).join(' '));
     const value=norm(replies.map(said).join(' '));
-    const interpretation=details.read(t);
+    const interpretation=details.read(t,conversation);
     const question=versions(last).some(s=>s.includes('?'));
     // The spoken safety instruction itself ends the call. If an
     // interruption reached us before hang-up, give the full warning again.
     if(state==='danger')return alert();
     if(state==='closing'||state==='followup'){
-      if(!question&&courtesy.test(value)&&courtesy.test(final)&&versions(last).every(s=>courtesy.test(norm(s))))return tell('done');
+      if(conversation?dialogue.closing(replies,turn,interpretation?.closing):!question&&courtesy.test(value)&&courtesy.test(final)&&versions(last).every(s=>courtesy.test(norm(s))))return tell('done');
       if(state==='followup')return tell('followup','Please check with the business directly.');
       return tell('followup',/\b(?:towns|cities|areas|serve|service area)\b/.test(value)?
         'We serve Port Colborne and Fort Erie. Was there something else?':'Was there something else?');
@@ -153,7 +161,9 @@ function create(spoken,sameAnswer=null){
       state='pending';
       return {mapped,clarified};
     }
-    if(state==='recap'&&expected===prompts.recapCheck){
+    if(conversation&&state==='recap'&&short){
+      if(!dialogue.matches(said(q),expected))return hold('CHANGED_DECISION');
+    }else if(state==='recap'&&expected===prompts.recapCheck){
       if(!same(said(q),expected)||!rows.some(r=>bot(r)&&r.time===retrySummary.time&&
          validQuestion('recap',said(r),retrySummary.text,null,recapFacts)))return hold('CHANGED_DECISION');
     }else if(!['rates','priceTiming','priceAgreement'].includes(state)&&
@@ -194,6 +204,10 @@ function create(spoken,sameAnswer=null){
       });
       return !ok?'decline':reconfirm?'clarify':'approved';
     }
+    if(conversation&&state==='recap'&&['correction','unclear'].includes(interpretation.intent)){
+      const summary=expected,facts=recapFacts,isShort=short;
+      priorSummaries.push({at:q.time,matches:line=>isShort?dialogue.matches(line,summary):validQuestion('recap',line,summary,null,facts)});
+    }
     if(state==='safety'){
       const safetyText=expected;
       if(!decision(s=>(clear.test(norm(s))||/^(no everything is safe|there is no danger)$/.test(norm(s)))&&!s.includes('?'),line=>validQuestion('safety',line,safetyText)))return alert();
@@ -217,14 +231,14 @@ function create(spoken,sameAnswer=null){
       if(priceDecision(match)!=='approved')return hold('RATES_DECLINED');
       paid=true;
     }else if(state==='recap'&&interpretation.intent!=='correction'&&interpretation.intent!=='unclear'){
-      const allow=details.confirmed(interpretation,replies,turn,q.endTime);
+      const allow=(conversation?dialogue.confirmed:details.confirmed)(interpretation,replies,turn,q.endTime);
       if(!allow){
         // Only a new, independent reply can confirm a disputed recap.
         diagnostic={stage:'recap',reason:replies.length!==1?'multiple-rows':
           turn.filter(x=>x.final).length!==1?'final-count':
           !versions(last).every(require('./firstry').recapApproval)?'answer-version':'confirmation-evidence',
           rows:replies.length,interims:turn.filter(x=>!x.final).length};
-        if(!retrySummary&&interpretation.intent==='confirmed'&&require('./firstry').recapApproval(final)&&
+        if(!conversation&&!retrySummary&&interpretation.intent==='confirmed'&&require('./firstry').recapApproval(final)&&
            !turn.some(x=>x.text.includes('?')||/\b(no|not|wait|maybe|stop|wrong|actually|instead)\b/.test(norm(x.text)))&&
            replies.every(r=>versions(r).every(require('./firstry').recapApproval))){
           retrySummary={time:q.time,text:expected,facts:recapFacts};
@@ -234,7 +248,7 @@ function create(spoken,sameAnswer=null){
       }
       const summary=expected,facts=recapFacts;
       protectedTurns.push({q:said(q),at:q.time,a:norm(said(last)),allow,recap:true,
-        match:line=>summary===prompts.recapCheck?same(line,summary):validQuestion('recap',line,summary,null,facts)});
+        match:line=>short?dialogue.matches(line,summary):summary===prompts.recapCheck?same(line,summary):validQuestion('recap',line,summary,null,facts)});
       return tell('offer');
     }else if(state==='recap'&&interpretation.field==='town'&&interpretation.intent==='correction'){
       const places=final.match(new RegExp(town,'g'))||[];
@@ -242,6 +256,7 @@ function create(spoken,sameAnswer=null){
          !final.includes(norm(interpretation.value))||norm(interpretation.value)!==places[0]||
          interpretation.additional?.length||corrections++>=2)return hold('AREA');
       city=places[0];
+      if(conversation)changes={town:city};
       asked.delete('recap');
     }else if(['opening','task','town'].includes(state)){
       for(const [field,v] of Object.entries(details.volunteered(interpretation,final,replies))){
@@ -301,6 +316,7 @@ function create(spoken,sameAnswer=null){
       if(!detail){
         if(clarifiedFields.has(field))return tell('closing','Please check with the business directly. '+farewell,'UNRESOLVED_FIELD');
         clarifiedFields.add(field);
+        if(conversation&&atRecap)revisionField=field;
         clarifying=field;
         return tell('resolve',questions[field],'CLARIFY_FIELD');
       }
@@ -310,20 +326,21 @@ function create(spoken,sameAnswer=null){
         fields.streetName=road.join(' ');
       }
       if(atRecap&&correcting){
-        const changes=[...(a.additional||[])];
+        const updates=[...(a.additional||[])];
         // A model may report just the callback even when the day changed too.
         const days=final.match(/\b(?:(?:next |this )?(?:mon|tues|wednes|thurs|fri|satur|sun)day|today|tomorrow)\b/g)||[];
         if(days.length>1&&field==='callbackTime')return hold('RECAP_UNCONFIRMED');
         const day=days.length===1&&/\b(?:make that|work|start|change the date)\b/.test(final)&&days[0];
-        if(day&&field==='callbackTime'&&!changes.some(x=>x.field==='workTime'))changes.push({field:'workTime',value:day});
+        if(day&&field==='callbackTime'&&!updates.some(x=>x.field==='workTime'))updates.push({field:'workTime',value:day});
         const edits={};
-        for(const change of changes){
+        for(const change of updates){
           if(!known(change.field)||part(change.field)||part(field))return hold('RECAP_UNCONFIRMED');
           const v=details.detail(change.field,{...change,intent:'correction'},final,replies);
           if(!v)return hold('RECAP_UNCONFIRMED');
           edits[change.field]=v;
         }
         Object.assign(fields,edits);
+        if(conversation)changes=edits;
       }
       // Keep grounded extras without overwriting a known answer or
       // silently applying a correction to a different field.
@@ -336,6 +353,10 @@ function create(spoken,sameAnswer=null){
         }
       }
       fields[field]=detail;
+      if(conversation&&(atRecap||revisionField)){
+        changes={...changes,[field]:detail};
+        revisionField=undefined;
+      }
       if(field==='streetAddress'){
         delete fields.houseNumber;
         delete fields.streetName;
@@ -373,7 +394,8 @@ function create(spoken,sameAnswer=null){
     recapFacts=[fixture,install?'installation':job.kind,fields.streetAddress,city,fields.workTime,fields.callbackTime];
     const recap=work+' at '+fields.streetAddress+', '+city+'. Preferred start, '+fields.workTime+
       '. Requested callback, '+fields.callbackTime+'. Is that correct?';
-    return once('recap',recap);
+    short=!!changes;
+    return once('recap',short?dialogue.changes(changes):recap);
   }
   return {step,settle,alters,diagnostic:()=>diagnostic,isOpening:()=>state==='opening'};
 }

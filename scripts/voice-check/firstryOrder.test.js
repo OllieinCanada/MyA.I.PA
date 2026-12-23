@@ -8,9 +8,9 @@ const {ask}=require('./firstryPlayback');
 const {clarifyAsk}=require('./firstry');
 const host='https://test.onrender.com';
 
-function build(balanced=false){
-  const guard=live.create({simulationOnly:true,ordered:true,balanced},host,[],c=>assert.equal(c.id,'lab'));
-  const {assistant,transport}=plan(guard,true,false,balanced);
+function build(balanced=false,conversation=false){
+  const guard=live.create({simulationOnly:true,ordered:true,balanced,conversation},host,[],c=>assert.equal(c.id,'lab'));
+  const {assistant,transport}=plan(guard,true,false,balanced,conversation);
   const call={id:'lab',type:'vapi.websocketCall'};
   const send=message=>guard.event({message:{timestamp:Date.now(),call,...message}},assistant.server.headers['x-private-call']);
   let prompt=assistant.firstMessage,seq=0;
@@ -51,11 +51,11 @@ function build(balanced=false){
   }
   return {turn,rows,steps,assistant,transport,guard,send};
 }
-function clocked(t,balanced=false){
+function clocked(t,balanced=false,conversation=false){
   // Keep live freshness checks enabled for each synthetic reply.
   let now=Date.now();
   t.mock.method(Date,'now',()=>now);
-  const f=build(balanced);
+  const f=build(balanced,conversation);
   const original=f.turn;
   f.turn=(...args)=>{now+=4000;return original(...args);};
   f.advance=ms=>{now+=ms;};
@@ -528,5 +528,47 @@ test('V3.1 keeps a volunteered callback during intake only if grounded',t=>{
       field:'name',intent:'answer',value:'Alex',additional:[{field:'callbackTime',value:'After 6 PM'}]}});
     f.turn('12 Maple Street');
     assert.equal(f.turn('Next Tuesday').result,volunteered?'RECAP':'CALLBACKTIME');
+  }
+});
+
+test('V3.2 one recap and a separate mandatory permission turn',async t=>{
+  for(const value of ['Yep.','Yep. Yes.','Sounds good','That sounds right','Exactly']){
+    const f=clocked(t,true,true);toRecap(f);
+    assert.equal(f.turn(value,{partial:'Yeh',args:{intent:'confirmed'}}).message.content,ask);
+    assert.equal((await settle(f,f.turn('No'))).result,'NO_TEXTS');
+  }
+  for(const partial of ['No','Maybe','Wrong','Wait','Stop','Actually','Yep?']){
+    const f=clocked(t,true,true);toRecap(f);
+    assert.notEqual(f.turn('Yep',{partial,args:{intent:'confirmed'}}).result,'OFFER');
+  }
+});
+test('V3.2 read only the changed field and never infer SMS approval from it',async t=>{
+  const f=clocked(t,true,true);toRecap(f);
+  const r=f.turn('Actually please call me back after 7 PM.',ordinary('callbackTime','after 7 PM','correction'));
+  assert.match(r.message.content,/^Requested callback, after 7 pm. Is that correct\?$/i);
+  assert.equal(f.turn('Yep.').message.content,ask);
+  assert.equal((await settle(f,f.turn('Sure. Go ahead.'))).result,'PREVIEWS');
+  const g=clocked(t,true,true);toRecap(g);
+  assert.equal(g.turn('The callback is unclear',{args:{intent:'unclear',field:'callbackTime'}}).result,'CLARIFY_FIELD');
+  assert.doesNotMatch(g.turn('After 5 PM').message.content,/tuesday/i);
+});
+test('V3.2 farewell variants only apply after closing, preserve questions and danger',async t=>{
+  for(const value of ['You too','YouTube','You two','You tube','You do','Likewise','Thanks, you too','Same to you']){
+    const f=clocked(t,true,true);intake(f);
+    assert.equal((await settle(f,f.turn(value))).result==='PREVIEWS',false);
+    const out=f.turn(value,{overlap:value});
+    assert.equal(out.result,'DONE');
+    assert.equal(out.message.endCallAfterSpokenEnabled,true);
+  }
+  for(const [value,result] of [['You too, which towns do you serve?','FOLLOWUP'],['YouTube channel?','FOLLOWUP'],['You too. I see sparks','DANGER']]){
+    const f=clocked(t,true,true);intake(f);await settle(f,f.turn('No'));
+    assert.equal(f.turn(value).result,result);
+  }
+});
+test('V3.2 closing interpretation has no power outside a polite farewell',async t=>{
+  for(const [words,closing,expected] of [['Cheers','courtesy','DONE'],['YouTube YouTube','courtesy','DONE'],['Thanks, can I change the address','courtesy','FOLLOWUP'],['You too','question','FOLLOWUP']]){
+    const f=clocked(t,true,true);intake(f);
+    await settle(f,f.turn('No'));
+    assert.equal(f.turn(words,{args:{closing}}).result,expected);
   }
 });
