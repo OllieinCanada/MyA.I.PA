@@ -4,6 +4,7 @@
 const {isDeepStrictEqual} = require('node:util');
 const {analyze} = require('./firstry');
 const disputes = require('./firstryDisputes');
+const consent = require('./firstryConsent');
 const {norm} = require('./copyPolicy');
 const name = 'check_firstry_intake';
 const instruction = [
@@ -118,13 +119,12 @@ function isCheck(t){
   return isDeepStrictEqual(args,{});
 }
 
-// Keep a private ledger for this one WebSocket session. Remove ONLY previously
-// answered, matching tool pairs before running the existing speech validator.
-// A tool result cannot impersonate a spoken answer, recap or permission.
+// Intake rechecks and offline audits retain their exact history. The live
+// permission exchange uses a separate record of protected decisions.
 function create(){
   const checks=new Map(), requested=new Set();
   const resolved=new Map();
-  let previous=[],last,latestId,pending;
+  let previous=[],last,latestId,pending,ready;
   function speech(rows,retryId){
     const out=[];
     let index=0;
@@ -213,6 +213,13 @@ function create(){
     ensure(isDeepStrictEqual(rows.slice(0,previous.length),previous),'intake-prefix-changed');
     return new Map(resolved);
   }
-  return {answer,previewHistory,resolutions};
+  function consentHistory(rows){
+    ensure(last==='READY'&&checks.get(latestId)?.result==='READY','intake-not-ready');
+    // Only prepare SMS evidence when requested, never during the intake.
+    ready??=consent.checkpoint(previous,resolved);
+    return consent.exchange(rows,{...ready,checks,isCheck});
+  }
+  const changedDecisions=rows=>ready&&consent.changedDecisions(rows,ready);
+  return {answer,previewHistory,resolutions,consentHistory,changedDecisions};
 }
 module.exports={name,instruction,tool,missingField,create};

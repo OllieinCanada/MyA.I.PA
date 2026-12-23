@@ -302,6 +302,104 @@ for(const [label,partial,copies] of [['agreement','Yes.',2],['conflict','No.',0]
  });
 }
 
+// Replay two independent transcript clocks through the real isolated phone
+// operator. All calls and both SMS submissions use the fakes in setup().
+async function revisedHistory(t,{change=()=>{},late,expect=true,early=false}={}){
+ const {run,live,request,auth,sent,call}=await setup(true);
+ const head=fixture().slice(0,-4),base=Date.now();
+ let now=base;
+ t.mock.method(Date,'now',()=>now);
+ head.forEach((r,i)=>{r.time=base-18000+i*1000;r.endTime=r.time+750;});
+ const tool={id:id(),function:{name:require('./firstryRecap').name,arguments:{}}};
+ const result=await live({type:'tool-calls',toolCallList:[tool],artifact:{messages:structuredClone(head)}});
+ assert.equal(result.results[0].result,'READY');
+ const summary={role:'bot',message:'Kitchen lights at 12 Main Street in Fort Erie. Preferred start next Tuesday. Requested callback between three and four PM. Is that correct?',time:base+300,endTime:base+8000};
+ const yep={role:'user',message:'Yep.',time:base+9700,endTime:base+10100};
+ const offer={role:'bot',message:ask,time:base+11500,endTime:base+15400};
+ const answer={role:'user',message:'Sure. Go ahead.',time:base+17500,endTime:base+18540};
+ const prefix={...answer,time:answer.time-140,endTime:answer.time+260,message:'Sure.'};
+ const history=[...head,{role:'tool_calls',toolCalls:[tool],time:base+10},
+   {role:'tool_call_result',toolCallId:tool.id,result:'READY',time:base+170},
+   summary,yep,{...yep,time:yep.time+60,endTime:yep.endTime+60},offer,prefix,answer];
+ // Vapi dropped a provisional intake row and rewrote punctuation and times.
+ history[11].message='Dave.';history[13].message='12 Main St.';
+ history[13].originalTranscript='12 Maine Street.';
+ history[17].message='Between three and four p.m.';
+ history.splice(16,0,{...history[15],message:'Next',endTime:history[15].endTime-200});
+ change(history);
+ const invoke=rows=>live({...request,artifact:{messages:structuredClone(rows)}});
+ now=offer.endTime;playback(live,offer);
+ let pending;
+ if(early){
+   now+=80;
+   const first=history.slice(0,-2);
+   first[11].message='Dave';
+   pending=invoke(first);
+ }
+ const edge={role:'user',type:'speech-update'};
+ now=answer.time+710;live({...edge,status:'started'});
+ now+=170;live({type:'transcript',role:'user',transcriptType:'partial',transcript:'Sure.'});
+ now+=730;live({...edge,status:'stopped'});
+ now+=700;
+ if(early)live({type:'conversation-update',messages:history});
+ else pending=invoke(history);
+ const watch=()=>run({action:'watch'});
+ const send=()=>run({action:'pair',...auth,checkedAt:now});
+ assert.equal((await watch()).ready,false);
+ assert.deepEqual(sent,[]);
+ // The final arrived 92 ms after the tool and 42 ms after the old hold.
+ now+=92;live({type:'transcript',role:'user',transcriptType:'final',transcript:answer.message});
+ now+=499;assert.equal((await watch()).ready,false);
+ now+=1;
+ if(late){
+   assert((await watch()).ready);
+   live(late(history,now));
+ }
+ assert.equal((await watch()).ready,expect);
+ if(expect){
+   assert.throws(()=>live({type:'status-update',call:{...call,customer:{number:'+14165550199'}}}));
+   await send();
+   assert.equal(sent.length,2);
+ }else assert.equal(sent.length,0);
+ await assert.rejects(send);
+ assert.equal(sent.length,expect?2:0);
+ await run({action:'hold'});
+ await pending;
+}
+test('intake edits, an overlapping recap echo and a late final allow exactly the authorized pair',t=>revisedHistory(t));
+test('an early request waits for a verified reply even if intake formatting changes',t=>revisedHistory(t,{early:true}));
+test('the local intake receipt survives an omitted echo from the same call',t=>
+ revisedHistory(t,{change:r=>r.splice(-8,2)}));
+for(const [name,change] of Object.entries({
+  mismatchedReceipt:r=>{r.at(-7).toolCallId=id();},
+  forgedResult:r=>{r.at(-7).result='HOLD';},
+  halfReceipt:r=>{r.splice(-8,1);},
+  earlierWithdrawal:r=>{r[11].message='Do not text me.';},
+  wrongNumber:r=>{r[11].message='Wrong number.';},
+  changedSafety:r=>{r[5].message='Yes.';},
+  changedOriginal:r=>{r[5].originalTranscript='Yes.';},
+  alternateDanger:r=>{r[13].originalTranscript='There is smoke.';},
+  hiddenWithdrawal:r=>{r[13].originalTranscript='Please stop.';},
+  extraSafetyAnswer:r=>{r.splice(6,0,{...r[5],message:'Yes.'});},
+  missingSafety:r=>{r.splice(2,4);},
+  newDanger:r=>{r[13].message='There are sparks.';},
+  hiddenDanger:r=>{r[13].metadata={llmConsumedTranscript:'I see smoke.'};},
+  recapDisagreement:r=>{r.at(-4).message='No.';},
+  separateReply:r=>{r.at(-4).time+=500;r.at(-4).endTime+=500;},
+  noOffer:r=>{r.splice(-3,1);},
+  differentOffer:r=>{r.at(-3).message='May I send you something?';},
+  noConsent:r=>{r.splice(-2,2);},
+  withdrawal:r=>{r.at(-1).message='No thanks.';}
+}))test('revised history cannot grant permission on '+name,t=>revisedHistory(t,{change,expect:false}));
+test('a late stop revokes a pair even after a matching final',t=>revisedHistory(t,{expect:false,
+ late:()=>({type:'transcript',role:'user',transcriptType:'final',transcript:'Stop.'})}));
+test('new danger in a later update revokes the pair',t=>revisedHistory(t,{expect:false,
+ late:rows=>({type:'conversation-update',messages:[...rows,{role:'user',message:'There are sparks.'}]})}));
+test('an updated safety answer alone revokes the pair',t=>revisedHistory(t,{expect:false,
+ late:rows=>{rows[5].message='Yes.';return {type:'conversation-update',messages:rows};}}));
+test('a street spelling change during settlement leaves the authorized pair alone',t=>revisedHistory(t,{
+ late:rows=>{rows[13].message='12 Main Street.';return {type:'conversation-update',messages:rows};}}));
+
 // Drive the actual isolated phone operator with fake Vapi and Twilio. Keep
 // the original offer, first reply and tool receipt in all follow-up turns.
 async function consentSession(t,{reply='Maybe.',partial,final=reply,heard,edit=()=>{},earlyStart=false,overlap,spoken={}}={}){

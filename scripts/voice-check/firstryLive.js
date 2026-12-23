@@ -4,9 +4,10 @@ const crypto=require('node:crypto');
 const {isDeepStrictEqual}=require('node:util');
 const cfg=require('./firstry.json');
 const {policy}=require('./firstryScope');
-const {preview,review,sms,permission,unclear,clarifyAsk,denied,repeat}=require('./firstry');
+const {preview,review,sms,permission,unclear,clarifyAsk,repeat}=require('./firstry');
 const {norm}=require('./copyPolicy');
 const recap=require('./firstryRecap');
+const consent=require('./firstryConsent');
 const {spokenStatus,publicMessages}=require('./inCall');
 const {ask,same,playback}=require('./firstryPlayback');
 const farewell='Thank you for calling First Try Electrical. Have a great day!';
@@ -77,17 +78,12 @@ const proof=rows=>checkProof(rows,false);
 const previewProof=rows=>checkProof(rows,true);
 const words=r=>r.message??r.content;
 const possibleReply=s=>permission(s)||unclear(s);
-function checkProof(rows,hybrid,resolved,clarified=false){
+function checkProof(rows,hybrid){
  ensure(rows.length>=2&&rows.length<150,'history');
  const last=rows.at(-1),q=rows.at(-2);
  const heard=last.metadata?.llmConsumedTranscript;
- const uncertain=!permission(words(last))||(heard!=null&&!permission(heard));
  ensure(last.role==='user'&&['bot','assistant'].includes(q.role)&&
-   same(words(q),clarified?clarifyAsk:ask),'incomplete-consent');
- // An unclear answer may only be considered for a question, never a send.
- // Audit the entire prefix, including the confirmed recap and first offer.
- if(uncertain)ensure(!clarified&&resolved instanceof Map&&possibleReply(words(last))&&
-   (heard==null||possibleReply(heard)),'incomplete-consent');
+   same(words(q),ask)&&permission(words(last))&&(heard==null||permission(heard)),'incomplete-consent');
  const mapped=rows.map(r=>{
   const raw=r.message??r.content;
   ensure(typeof raw==='string'&&(!r.content||!r.message||r.content===r.message),'ambiguous');
@@ -96,9 +92,8 @@ function checkProof(rows,hybrid,resolved,clarified=false){
     (!/^(?:may|can) i (?:send|text)\b/.test(norm(raw))||same(raw,ask)||same(raw,clarifyAsk)),'wrong-question');
   return same(raw,ask)?{...r,message:sms,content:sms}:r;
  });
- const findings=review(uncertain?mapped.slice(0,-1):mapped,
-   {testCopies:true,hybrid,resolved,clarified});
- ensure(uncertain?isDeepStrictEqual(findings,['permission']):!findings.length,'guard-'+findings.join('-'));
+ const findings=review(mapped,{testCopies:true,hybrid});
+ ensure(!findings.length,'guard-'+findings.join('-'));
  return mapped;
 }
 // Partial hypotheses can only veto a reply. A standalone affirmative may
@@ -166,7 +161,7 @@ function labTurn(edges,transcripts,answer,questionEnd){
 function canClarify(turn,rows,relevant){
  if(!['complete','conflicting-partial','questioning-partial','conflicting-final'].includes(turn))return false;
  const answer=rows.at(-1),q=rows.at(-2),heard=answer.metadata?.llmConsumedTranscript;
- if(rows.filter(r=>r.role!=='user'&&norm(words(r))===norm(sms)).length!==1||
+ if(rows.filter(r=>r.role!=='user'&&same(words(r),ask)).length!==1||
     !(q.time<q.endTime&&q.endTime<=answer.time&&answer.time<answer.endTime)||
     !possibleReply(words(answer))||(heard!=null&&!possibleReply(heard)))return false;
  return relevant.every(t=>!t.disputed&&(possibleReply(t.text)||
@@ -179,9 +174,9 @@ function vetoInUpdate(rows,offer,since){
  for(const r of rows){
   if(['bot','assistant'].includes(r.role)&&[offer,clarifyAsk].some(q=>same(words(r),q)))asked=true;
   if(r.role!=='user')continue;
-  for(const text of [r.message,r.content,r.metadata?.llmConsumedTranscript]){
+  for(const text of [r.message,r.content,r.originalTranscript,r.metadata?.llmConsumedTranscript]){
    if(text==null)continue;
-   if(denied.test(norm(text)))return true;
+   if(consent.blocked(text))return true;
    if((asked||r.time>=since)&&!possibleReply(text)&&!repeat.test(norm(text)))return true;
   }
  }
@@ -218,14 +213,15 @@ function create(c,host,claims,bind){
  ensure(!(simulation&&phone),'ambiguous-transport');
  const intake=simulation||phone?recap.create():null;
  let clarification,veto=false;
- function previewRows(messages){
+ function consentRows(messages){
+  if(intake)ensure(Array.isArray(messages)&&!consent.disputed(messages),'disputed-answer');
   const history=publicMessages(messages);
-  const rows=intake?intake.previewHistory(history):history;
+  const rows=intake?intake.consentHistory(history):history;
   return clarification?afterClarification(rows,clarification):rows;
  }
  const expected=ask;
  const spoken=playback();
- const verify=intake?rows=>checkProof(rows,true,intake.resolutions(rows),!!clarification):proof;
+ const verify=intake?rows=>consent.verify(rows,!!clarification):proof;
  const key=crypto.randomBytes(32).toString('hex');
  let ended=false,used=false,pending,lastSpeech=0,lastInterrupt=0,reason='waiting',transcripts=[];
  function clarify(now,why){
@@ -251,7 +247,7 @@ function create(c,host,claims,bind){
  // snapshot of the same conversation AND a separate final transcript event.
  function snapshot(m,now){
   const {prefix,row,call}=pending;
-  const rows=previewRows(m.messages??m.artifact?.messages);
+  const rows=consentRows(m.messages??m.artifact?.messages);
   ensure(Number.isFinite(m.timestamp)&&m.timestamp>=row.time&&m.timestamp<=now+1000&&
    isDeepStrictEqual(rows.slice(0,prefix.length),prefix),'changed-history');
   const tail=rows.slice(prefix.length);
@@ -300,8 +296,8 @@ function create(c,host,claims,bind){
   // A refusal can overlap the offer, or predate a request to repeat it.
   // An ordinary "No" to the earlier safety question is unrelated.
   if(intake){
-   const offer=mapped.find(r=>r.role!=='user'&&norm(words(r))===norm(sms));
-   if(transcripts.some(t=>t.time<questionEnd&&(denied.test(norm(t.text))||
+   const offer=mapped[0];
+   if(transcripts.some(t=>t.time<questionEnd&&(consent.blocked(t.text)||
       (t.time>=offer.time&&/\b(no|nope|nah|never|dont|do not|wait|hold on|not now|not yet)\b/.test(norm(t.text)))))){
      reason='withdrawn';finish(claims,true);return;
    }
@@ -347,10 +343,20 @@ function create(c,host,claims,bind){
   if(!call.liveStage.confirmation){
     if(!final||relevant.at(-1)!==final||final.time<answer.time||norm(final.text)!==norm(answer.message??answer.content)||
        now<Math.max(final.received,answer.endTime,pending.observed||0)+500)return;
-    const rows=[...mapped.slice(0,-1),{...mapped.at(-1),message:final.text}];
-    const verdict=preview(mapped,[{session:call.id,rows,kind:'snapshot',final:true,at:Math.max(answer.endTime,final.received)}],
-     {session:call.id,verified:true,now,testCopies:true,hybrid:!!intake,resolved:intake?.resolutions(mapped),clarified:!!clarification});
-    if(verdict.copies!==2){reason='unsettled';finish();return;}
+    // In the hybrid operator the same-call playback, one completed speech
+    // turn and independent matching final above are authoritative. Never
+    // re-run field extraction against a mutable conversation snapshot.
+    if(intake){
+      if(turn!=='complete'||now-answer.endTime>5000||final.time>now||final.disputed||
+         !permission(final.text)||!permission(words(answer))){
+        reason='unsettled';finish();return;
+      }
+    }else{
+      const rows=[...mapped.slice(0,-1),{...mapped.at(-1),message:final.text}];
+      const verdict=preview(mapped,[{session:call.id,rows,kind:'snapshot',final:true,at:Math.max(answer.endTime,final.received)}],
+       {session:call.id,verified:true,now,testCopies:true});
+      if(verdict.copies!==2){reason='unsettled';finish();return;}
+    }
     call.liveStage.confirmation={settledAt:now};
     reason='verified';
   }
@@ -365,7 +371,7 @@ function create(c,host,claims,bind){
    if(intake&&m.type==='conversation-update'){
     const rows=m.messages??m.artifact?.messages;
     const since=clarification?.history.at(-2).endTime??pending?.mapped?.at(-2).endTime;
-    if(Array.isArray(rows)&&vetoInUpdate(rows,expected,since))veto=true;
+    if(Array.isArray(rows)&&(vetoInUpdate(rows,expected,since)||intake.changedDecisions(rows)))veto=true;
     if(Array.isArray(rows)&&pending?.call.liveStage.confirmation&&rows.some(r=>
        r.role==='user'&&r.time>=pending.answer.time&&
        (r.time!==pending.answer.time||!permission(words(r))||
@@ -423,10 +429,7 @@ function create(c,host,claims,bind){
     clarification.attempted=true;
     ensure(t.id!==clarification.id&&m.timestamp>clarification.issued,'replayed-clarification');
    }
-   if(intake)ensure(!m.artifact.messages.some(r=>r.role==='user'&&
-     (r.interrupted||r.isFiltered||r.detectedThreats?.length||
-      (r.originalTranscript!=null&&norm(r.originalTranscript)!==norm(words(r))))),'disputed-answer');
-   const msgs=previewRows(m.artifact.messages);
+   const msgs=consentRows(m.artifact.messages);
    const row=msgs.at(-1).role==='tool_calls'?msgs.pop():{role:'tool_calls',time:m.timestamp,toolCalls:[t]};
    ensure(row.toolCalls?.length===1&&row.toolCalls[0].id===t.id&&row.toolCalls[0].function.name===stage&&
     row.time<=now&&row.time>msgs.at(-1).time&&now-msgs.at(-1).endTime<5000,'stage');
