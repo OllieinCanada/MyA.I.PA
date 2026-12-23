@@ -111,4 +111,4 @@ function answer(target,extra,checkedAt){
   if(target.part==='st')return {value:target.whole.n+' '+value};
   return {value,overlappingPrefix:replies.length===2};
 }
-module.exports={questions,next,answer};
+module.exports={questions,next,answer,choices,protectedWords};

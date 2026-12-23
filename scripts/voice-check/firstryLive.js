@@ -227,6 +227,7 @@ function create(c,host,claims,bind){
  const expected=ask;
  const spoken=playback();
  const pricing=intake?rates.create(spoken):null;
+ const ordered=simulation&&c.ordered===true?require('./firstryOrder').create(spoken):null;
  const verify=intake?rows=>consent.verify(rows,!!clarification):proof;
  const key=crypto.randomBytes(32).toString('hex');
  let ended=false,used=false,pending,lastSpeech=0,lastInterrupt=0,reason='waiting',transcripts=[];
@@ -377,13 +378,13 @@ function create(c,host,claims,bind){
    if(intake&&m.type==='conversation-update'){
     const rows=m.messages??m.artifact?.messages;
     const since=clarification?.history.at(-2).endTime??pending?.mapped?.at(-2).endTime;
-    if(Array.isArray(rows)&&(vetoInUpdate(rows,expected,since)||intake.changedDecisions(rows,pricing.changed)))veto=true;
+    if(Array.isArray(rows)&&(vetoInUpdate(rows,expected,since)||(ordered?ordered.alters(rows):intake.changedDecisions(rows,pricing.changed))))veto=true;
     if(Array.isArray(rows)&&pending?.call.liveStage.confirmation&&rows.some(r=>
        r.role==='user'&&r.time>=pending.answer.time&&
        (r.time!==pending.answer.time||!permission(words(r))||
         (r.metadata?.llmConsumedTranscript!=null&&!permission(r.metadata.llmConsumedTranscript)))))veto=true;
    }
-   if(veto){reason='withdrawn';finish(claims,true);return {};}
+   if(veto){reason='withdrawn';finish(claims,true);if(!ordered)return {};}
    if(pending?.prefix&&m.type==='conversation-update'){
     try{snapshot(m,now);}catch(e){reason=e.safe||'invalid-update';finish(claims,true);}
    }
@@ -406,6 +407,31 @@ function create(c,host,claims,bind){
    }
    if(ended)finish(claims,true);else current();
    return {};
+  }
+  if(ordered){
+   const tools=m.toolCallList||m.toolCalls,t=tools?.[0];
+   ensure(!pending&&!ended&&!call.endedAt&&!call.endedReason&&Number.isFinite(m.timestamp)&&
+     now-m.timestamp<5000&&m.timestamp<=now+2000&&tools?.length===1&&Array.isArray(m.artifact?.messages),'inactive');
+   const choice=ordered.step(t,m.artifact.messages,now,lastInterrupt,transcripts,veto);
+   if(!choice.mapped)return {results:[choice]};
+   // Reuse the original single-window proof and 500 ms settlement. The
+   // router cannot approve its own result or authorize a transport.
+   const {mapped,clarified}=choice;
+   ensure(!used||clarified&&clarification&&!clarification.attempted&&clarification.callId===call.id&&
+     m.timestamp>clarification.issued&&t.id!==clarification.id,'invalid-clarification');
+   if(clarified)clarification.attempted=true;
+   used=true;
+   const row={role:'tool_calls',time:m.timestamp,toolCalls:[t]};
+   const evidence={id:call.id,type:call.type,artifact:{messages:[...mapped,row]},liveStage:{time:now,toolCallId:t.id}};
+   return new Promise(resolve=>{
+    pending={call:evidence,mapped,stageTime:m.timestamp,answer:mapped.at(-1),row,resolve,timer:setTimeout(()=>finish(),6000)};
+    reason='settling';current();
+   }).then(response=>{
+    const clarify=response.results[0].result===clarifyCode;
+    const verified=!!evidence.liveStage.confirmation&&!ended&&!veto&&reason==='verified';
+    const hazard=transcripts.some(x=>require('./firstryOrder').risk(x.text));
+    return {results:[ordered.settle(t.id,clarify,verified,hazard)]};
+   });
   }
   const followup=clarification&&!clarification.attempted&&!claims.length&&clarification.callId===call.id;
   ensure((!used||followup)&&!veto&&!ended&&!call.endedAt&&!call.endedReason&&Number.isFinite(m.timestamp)&&

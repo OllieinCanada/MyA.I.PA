@@ -103,4 +103,4 @@ function create(spoken){
   }
   return {issue,history,changed};
 }
-module.exports={name,quote,instruction,tool,create};
+module.exports={name,quote,instruction,tool,create,matches};

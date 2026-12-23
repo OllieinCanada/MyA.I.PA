@@ -126,4 +126,4 @@ function guide(id,send,log){
   }
   return {accept,stop};
 }
-module.exports={guide,configure,controlUrl};
+module.exports={guide,configure,controlUrl,emergency};

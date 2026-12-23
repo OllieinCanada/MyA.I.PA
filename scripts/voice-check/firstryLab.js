@@ -12,13 +12,16 @@ const cfg=require('./firstry.json');
 const {norm}=require('./copyPolicy');
 const {permission}=require('./firstry');
 const check=(ok,code='denied')=>{if(!ok)throw Object.assign(Error(code),{safe:code});};
-function plan(validator){
+function plan(validator,ordered=false){
   const assistant=configure(validator.simulationPlan());
   assistant.name='Firstry V2 isolated voice QA';
-  assistant.model.tools.push({type:'endCall',messages:[{type:'request-start',content:'Thank you.',blocking:true}]});
-  delete assistant.model.toolIds;
-  check(assistant.model.tools.length===4 && assistant.model.tools[0].function.name===guard.stage &&
-    assistant.model.tools[1].function.name===recap.name && assistant.model.tools[2].function.name===rates.name);
+  if(ordered)require('./firstryOrder').configure(assistant);
+  else {
+    assistant.model.tools.push({type:'endCall',messages:[{type:'request-start',content:'Thank you.',blocking:true}]});
+    delete assistant.model.toolIds;
+    check(assistant.model.tools.length===4 && assistant.model.tools[0].function.name===guard.stage &&
+      assistant.model.tools[1].function.name===recap.name && assistant.model.tools[2].function.name===rates.name);
+  }
   return {assistant,transport:{provider:'vapi.websocket',audioFormat:{format:'pcm_s16le',container:'raw',sampleRate:16000}}};
 }
 function create(c,host,vapi){
@@ -37,12 +40,12 @@ function create(c,host,vapi){
       check(!closed && !s.done && s.id && s.id===call?.id && call.type==='vapi.websocketCall' &&
         !call.customer?.number && !call.phoneNumberId && !call.assistantId,'binding');
     }
-    s.validator=guard.create({simulationOnly:true},host,[],bind);
-    const r=await vapi('call','POST',plan(s.validator));
+    s.validator=guard.create({simulationOnly:true,ordered:c.ordered===true},host,[],bind);
+    const r=await vapi('call','POST',plan(s.validator,c.ordered===true));
     check(r.id&&r.transport?.provider==='vapi.websocket'&&!sessions.has(r.id),'transport');
     s.id=r.id;bind(r);
     s.url=controlUrl(r.monitor?.controlUrl,s.id);
-    s.guide=guide(r.id,async draft=>{
+    s.guide=c.ordered===true?null:guide(r.id,async draft=>{
       if(s.done||closed)return 'cancelled';
       if(!s.url) {
         check(s.socket?.readyState===1);
@@ -53,7 +56,7 @@ function create(c,host,vapi){
         body:JSON.stringify(draft),redirect:'error',signal:AbortSignal.timeout(1700)});
       return res.ok&&(await res.json()).status==='ok'?'accepted':'rejected-'+res.status;
     },(k,x)=>trace(s,k,x));
-    s.window={finish(){s.guide.stop();s.validator.finish();}};
+    s.window={finish(){s.guide?.stop();s.validator.finish();}};
     sessions.set(r.id,s);stream(s,r.transport.websocketCallUrl);
     return {id:s.id,start:s.start,scenario};
   }
@@ -61,7 +64,13 @@ function create(c,host,vapi){
     const m=event.message,s=sessions.get(m?.call?.id);
     check(s && !s.done);
     // Authenticate and bind before letting anything reach the observer.
-    const response=s.validator.event(event,key);
+    let response;
+    try{response=s.validator.event(event,key);}
+    catch(error){
+      if(c.ordered===true&&m.type==='tool-calls'&&error.safe!=='private'&&error.safe!=='binding')
+        trace(s,'order',{step:'REJECTED',reason:error.safe||'invalid'});
+      throw error;
+    }
     observe(s,m,'server');
     // Synthetic WebSocket fixtures only. Record a category, never raw
     // partial text. The observer cannot influence the validator.
@@ -77,6 +86,28 @@ function create(c,host,vapi){
     }
     s.url??=controlUrl(m.call.monitor?.controlUrl,s.id);
     const name=m.type==='tool-calls'&&(m.toolCallList||m.toolCalls)[0].function.name;
+    if(c.ordered===true){
+      if(!name)return response;
+      if(response instanceof Promise){
+        const deadline=Date.now()+5500;
+        while(!closed&&!s.done&&Date.now()<deadline&&s.validator.reason()==='settling'){
+          if(s.validator.current())break;
+          await new Promise(resolve=>setTimeout(resolve,50));
+        }
+        s.validator.finish();
+      }
+      const result=await response,receipt=result.results[0];
+      trace(s,'order',{step:receipt.result});
+      if(receipt.result==='RATES')trace(s,'rates',{result:'RATES_ISSUED'});
+      if(receipt.result==='RECAP')trace(s,'intake-check',{result:'READY'});
+      if(['PREVIEWS','CLARIFY_SMS','NO_TEXTS','VETO'].includes(receipt.result)){
+        const copies=receipt.result==='PREVIEWS'?2:0;
+        if(copies)check(isApproval(s,s.events.findLast(e=>e.kind==='caller')?.name),'unexpected-preview');
+        trace(s,'verdict',{copies,reason:copies||response instanceof Promise?s.validator.reason():receipt.result,
+          clarification:receipt.result==='CLARIFY_SMS'});
+      }
+      return result;
+    }
     // The rates tool runs before intake. Keep observing the caller for
     // the silent callback reminder, unless the rate disclosure was held.
     if(name===rates.name){
@@ -123,7 +154,7 @@ function create(c,host,vapi){
   }
   async function run(p){
     check(!closed);
-    if(p.action==='preflight')return {hybrid:true,phone:false,sms:false};
+    if(p.action==='preflight')return {hybrid:true,phone:false,sms:false,...(c.ordered===true?{ordered:true}:{})};
     if(p.action==='priorAudio'){
       check(Array.isArray(c.reviewCalls)&&c.reviewCalls.length<=3&&c.reviewCalls.includes(p.id),'review-binding');
       return require('./recording').labRecording(p.id,vapi);

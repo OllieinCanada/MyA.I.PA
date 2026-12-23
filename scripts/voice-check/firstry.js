@@ -313,4 +313,4 @@ async function waitForPreview(initial,{session,verified,read,clock=Date.now,slee
  return {copies:0,reason:'timeout'};
 }
 module.exports={review,analyze,preview,sms,permission,priceApproval,dateOnly,priceFollowup,unclear,clarifyAsk,denied,repeat,waitForPreview,
- recapApproval,safety,danger};
+ recapApproval,safety,danger,clear,town};
