@@ -261,3 +261,184 @@ for(const [label,partial,copies] of [['agreement','Yes.',2],['conflict','No.',0]
   assert.equal(sent.length,copies);
  });
 }
+
+// Drive the actual isolated phone operator with fake Vapi and Twilio. Keep
+// the original offer, first reply and tool receipt in all follow-up turns.
+async function consentSession(t,{reply='Maybe.',partial,final=reply,heard,edit=()=>{},earlyStart=false,overlap}={}){
+ const {live,run,sent,opts}=await setup(true);
+ const {clarifyAsk}=require('./firstryLive');
+ const {name}=require('./firstryRecap');
+ const start=Date.now();
+ let now=start;
+ t.mock.method(Date,'now',()=>now);
+ const rows=fixture(reply),head=rows.slice(0,-4);
+ head.forEach((r,i)=>{r.time=start-18500+i*1000;r.endTime=r.time+750;});
+ const check={id:id(),function:{name,arguments:{}}};
+ function invoke(tool,history){
+  return live({type:'tool-calls',toolCallList:[tool],artifact:{messages:structuredClone(history)}});
+ }
+ const ready=await invoke(check,head);
+ assert.equal(ready.results[0].result,'READY');
+ function receipt(tool,result,time){
+  return [{role:'tool_calls',time,toolCalls:[tool]},
+   {role:'tool_call_result',time:now+10,toolCallId:tool.id,result}];
+ }
+ function speech(a,text,interim){
+  const edge={type:'speech-update',role:'user'},tr={type:'transcript',role:'user'};
+  live({...edge,status:'started',timestamp:a.time});
+  for(const [i,transcript] of [interim].flat().filter(Boolean).entries())
+   live({...tr,transcriptType:'partial',transcript,timestamp:a.time+100+i*80});
+  live({...edge,status:'stopped',timestamp:a.endTime});
+  if(text!=null)live({...tr,transcriptType:'final',transcript:text,timestamp:a.endTime+50});
+ }
+ const tail=rows.slice(-4);
+ tail.forEach((r,i)=>{r.time=now+500+i*1100;r.endTime=r.time+800;});
+ if(heard!=null)tail.at(-1).metadata={llmConsumedTranscript:heard};
+ const first={id:id(),function:{name:stage,arguments:{}}};
+ const history=[...head,...receipt(check,'READY',now),...tail];
+ edit(history);
+ let at,response;
+ if(earlyStart){
+  now=at=tail.at(-2).endTime+50;
+  response=invoke(first,history.slice(0,-1));
+ }
+ now=tail.at(-1).endTime+100;
+ if(overlap)live({type:'transcript',role:'user',transcriptType:'partial',transcript:overlap,timestamp:tail.at(-2).endTime-50});
+ speech(tail.at(-1),final,partial);
+ if(earlyStart)live({type:'conversation-update',messages:history});
+ else {at=now;response=invoke(first,history);}
+ const watch=()=>run({action:'watch'});
+ const send=()=>run({action:'pair',appEnabled:true,checkedAt:now});
+ now+=550;
+ const state=await watch();
+ assert.equal(state.ready,false);
+ await assert.rejects(send);
+ assert.equal(sent.length,0);
+ if(state.reason==='settling'){now+=3000;await watch();}
+ const firstResult=(await response).results[0];
+ const firstPair=receipt(first,firstResult.result,at);
+ async function second({answer='Yes, please.',last=answer,interim,change=()=>{},early=false}={}){
+  const q={role:'bot',message:clarifyAsk,time:now+300,endTime:now+1800};
+  const a={role:'user',message:answer,time:now+2100,endTime:now+2900};
+  const tool={id:id(),function:{name:stage,arguments:{}}};
+  const messages=structuredClone([...history,...firstPair,q,a]);
+  if(earlyStart){
+   const [request]=messages.splice(-4,1);
+   messages.splice(-4,0,request);
+  }
+  change(messages,tool);
+  let result;
+  if(early){
+   now=q.endTime+50;
+   result=invoke(tool,messages.slice(0,-1));
+  }
+  now=a.endTime+100;
+  speech(a,last,interim);
+  if(early)live({type:'conversation-update',messages});
+  else result=invoke(tool,messages);
+  now+=550;
+  const state=await watch();
+  if(state.reason==='settling'){now+=5500;await watch();}
+  return {result,state,messages};
+ }
+ return {firstResult,live,watch,send,second,sent,opts};
+}
+for(const [label,options] of [
+ ['an uncertain caller',{}],
+ ['an early tool request',{earlyStart:true}],
+ ['a questioning reply',{reply:'Yes?'}],
+ ['a provisional ASR fragment',{reply:'Yes. You may.',partial:['Yea','Yes.']}],
+ ['an uncertain model transcript',{reply:'Sure.',heard:'Okay?'}],
+ ['an uncertain independent final',{reply:'Yes.',final:'Yes?'}]
+]){
+ test('one short clarification, then fresh permission for both copies after '+label,async t=>{
+  const {firstResult,second,send,sent,opts}=await consentSession(t,options);
+  assert.equal(firstResult.result,'CLARIFY_SMS');
+  assert.equal(firstResult.message.content,'May I send both texts to this number?');
+  assert.equal(firstResult.message.endCallAfterSpokenEnabled,false);
+  const prompt=opts.model.messages[0].content;
+  assert(prompt.includes(firstResult.message.content));
+  assert(!prompt.includes('After refusal or doubt'));
+  const {state,result}=await second({early:label==='an uncertain caller'});
+  assert.equal(state.reason,'verified');
+  assert.equal(sent.length,0);
+  await send();
+  assert.equal(sent.length,2);
+  assert.match((await result).results[0].message.content,/Thank you for calling/);
+  await assert.rejects(send);
+ });
+}
+for(const [label,options] of [
+ ['no',{reply:'No.'}],['mixed permission',{reply:'Yes, but only one.'}],
+ ['withdrawal',{reply:'Actually, stop.'}],['a safety concern',{reply:'There are sparks.'}],
+ ['a refusal overlapping the original offer',{reply:'Yes.',overlap:'No.'}],
+ ['a withdrawal overlapping the original offer',{overlap:'Do not text me.'}],
+ ['a negative interim',{reply:'Yes.',partial:['Yea','No','Yes.']}],
+ ['a withdrawn final',{reply:'Yes.',partial:'Yea',final:'Do not text me.'}],
+ ['negative model input',{heard:'No thanks.'}],['a missing final',{final:null}],
+ ['a missing recap confirmation',{edit:r=>{r.at(-3).message='Maybe.';}}],
+ ['a changed intake',{edit:r=>{r[5].message='There is smoke.';}}],
+ ['a changed offer',{edit:r=>{r.at(-2).message='Can I text?';}}]
+])test('no clarification or messaging after '+label,async t=>{
+ const {firstResult,sent,second}=await consentSession(t,options);
+ assert.notEqual(firstResult.result,'CLARIFY_SMS');
+ await assert.rejects(second());
+ assert.equal(sent.length,0);
+});
+test('the exact clarification can be spoken before its matching tool result',async t=>{
+ const s=await consentSession(t);
+ const {state,result}=await s.second({change:rows=>{
+  const [receipt]=rows.splice(-3,1);
+  receipt.time=rows.at(-2).endTime+10;
+  rows.splice(-1,0,receipt);
+ }});
+ assert.equal(state.ready,true);
+ await s.send();
+ await result;
+ assert.equal(s.sent.length,2);
+});
+test('a refusal while the clarification is being spoken is final even when the model omits it',async t=>{
+ const s=await consentSession(t);
+ s.live({type:'transcript',role:'user',transcriptType:'partial',transcript:'No.'});
+ const {state,result}=await s.second();
+ assert.equal(state.ready,false);
+ await result;
+ await assert.rejects(s.send());
+ assert.equal(s.sent.length,0);
+});
+for(const [label,options] of [
+ ['a second unclear answer',{answer:'Maybe.'}],['refusal',{answer:'No.'}],
+ ['a withdrawal',{interim:'Stop.'}],['an uncertain partial',{interim:'Yea'}],
+ ['missing final',{last:null}],['a different question',{change:r=>{r.at(-2).message=ask;}}],
+ ['a changed first reply',{change:r=>{r.at(-5).message='No';}}],
+ ['missing tool pair',{change:r=>{r.splice(-4,2);}}],
+ ['a mismatched result',{change:r=>{r.at(-3).result='READY';}}],
+ ['replayed tool id',{change:(r,f)=>{f.id=r.at(-3).toolCallId;}}],
+ ['an extra turn',{change:r=>{r.splice(-2,0,{...r.at(-1),message:'Wait.'});}}],
+ ['an overlapping yes',{change:r=>{r.at(-1).time=r.at(-2).endTime-1;}}]
+])test('no third question and no copies after '+label,async t=>{
+ const {firstResult,second,send,sent}=await consentSession(t);
+ assert.equal(firstResult.result,'CLARIFY_SMS');
+ const {result,state}=await second(options);
+ assert.equal(state.ready,false);
+ assert.notEqual((await result).results[0].result,'CLARIFY_SMS');
+ await assert.rejects(send);
+ await assert.rejects(second());
+ assert.equal(sent.length,0);
+});
+for(const [label,withdraw] of [
+ ['late final',s=>s.live({type:'transcript',role:'user',transcriptType:'final',transcript:'Cancel.'})],
+ ['interruption',s=>s.live({type:'user-interrupted'})],
+ ['a revised answer',(s,messages)=>{messages.at(-1).message='Maybe.';s.live({type:'conversation-update',messages});}],
+ ['updated history',(s,messages)=>s.live({type:'conversation-update',messages:[...messages,
+   {role:'user',message:'Stop.',time:Date.now()-100,endTime:Date.now()}]})]
+])test('withdrawal via '+label+' revokes a verified clarification before dispatch',async t=>{
+ const s=await consentSession(t);
+ const {state,result,messages}=await s.second();
+ assert.equal(state.ready,true);
+ withdraw(s,messages);
+ assert.equal((await s.watch()).ready,false);
+ await assert.rejects(s.send());
+ assert.equal(s.sent.length,0);
+ await result;
+});

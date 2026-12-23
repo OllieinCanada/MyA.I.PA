@@ -3,7 +3,8 @@
 const recap = require('./firstryRecap');
 const {observe} = require('./firstryGuide');
 const {norm} = require('./copyPolicy');
-const {ask,previewAsk} = require('./firstryLive');
+const {ask,previewAsk,stage} = require('./firstryLive');
+const {clarifyAsk} = require('./firstry');
 
 // Avoid safety directions whose meaning reverses if a short negation is
 // clipped by speech synthesis or transcription. Use the same script for repeats.
@@ -12,7 +13,7 @@ function configure(plan,{phone=false}={}) {
   const system = plan.model.messages[0];
   system.content = system.content
 
-    .replace('Never retry a tool.', 'Never retry the SMS tool. A new intake check requires a new caller answer.')
+    .replace('Never retry a tool.', 'Never retry a failed tool. A new intake check requires a new caller answer.')
     .replace('acknowledge it, tell them to move away, keep others away, touch nothing and call 911 from safety now.',
       'acknowledge the danger, then say these exact safety directions, including on a request to repeat: "'+emergency+'"')
     .replace("Move away, keep others away, don't touch anything and call 911 now from safety.",emergency)
@@ -37,17 +38,24 @@ function configure(plan,{phone=false}={}) {
       'For a breaker service visit, use exactly this opening: "I can help with that breaker. Is there an electrical safety concern right now?" Wait for a clear safety answer. Save the words "service visit" for pricing and the recap. Keep the diagnostic visit distinct from a repair or installation.'
     ].join('\n'))
     .replace('After receiving the work preference, your entire reply is', 'After receiving the work preference, if callback timing is missing, your entire reply is')
-    .replace('Only after a clear yes', 'Only in a later turn, after the caller finishes saying a clear yes')
+    .replace(/For a request to repeat ask only that question once\..*If the tool fails, never claim success\./,[
+      'A refusal or withdrawal of text permission is final for this entire call, even if followed by yes. After a no to texts, stop, mixed answer, condition, request to wait or new danger, never ask again or use the text tool. Handle danger first. Otherwise say "I won’t send any texts." and close.',
+      'For a clear yes or a genuinely unclear first reply like “Maybe” or “Okay?”, silently call '+stage+' once and wait. The tool checks the evidence. Only explicit permission can authorize both texts. Never invoke it for silence.',
+      'CLARIFY_SMS means nothing was sent and the tool itself asks “'+clarifyAsk+'” once. Do not speak or repeat it. Wait for a NEW answer. Only a fresh explicit yes to that question permits one new check with '+stage+'. Otherwise skip texts and close. Never clarify twice.',
+      'An explicit request to repeat the original question uses the same one clarification. Repeat the full question once, then require a clear yes. Do not repeat the recap.',
+      'Normal result: The tool speaks the actual status and the full farewell. Wait for one final reply. Never repeat a farewell, retry a failed check or guess the outcome.'
+    ].join(' '))
     .replace('D. Recap once:', 'D. '+recap.instruction+' Keep the caller’s exact job type (breaker repair or diagnostic visit). Recap once:');
   if(!phone){
     system.content=system.content.replace(ask,previewAsk)
       .replace('two real test texts go only to the person on this line.', 'two mock receipts can be simulated. No real texts will be sent.')
       .replace('Verified outbound test recipient. Both texts go to this same phone.', 'Simulated verified caller ID. Both texts are previews only.')
       .replace('The tool speaks the actual status','The tool speaks the simulation status');
-    plan.model.tools[0].function.description='Test only. Simulate two receipts only after a complete standalone question followed by explicit approval. Never retry.';
   }
+  plan.model.tools[0].function.description=(phone?'Isolated test. ':'Simulation only. ')+
+    'Check a finished reply to the two-text question. One unclear reply may trigger a spoken clarification. Only a fresh explicit yes permits both texts. Never on refusal, withdrawal or silence. Never retry the same reply.';
   if(system.content.split(emergency).length!==3||!system.content.includes(recap.instruction)||
-     !system.content.includes(phone?ask:previewAsk)||system.content.includes(phone?previewAsk:ask)||
+     !system.content.includes(clarifyAsk)||!system.content.includes(phone?ask:previewAsk)||system.content.includes(phone?previewAsk:ask)||
      (phone?!system.content.includes('two real test texts'):/two real test texts|Verified outbound/.test(system.content)))throw Error('prompt-drift');
   plan.model.tools.push(recap.tool(plan.server));
   if(!phone)plan.firstMessage='Thank you for calling First Try Electrical. This test call is recorded. How can I help you?';
@@ -59,7 +67,7 @@ function configure(plan,{phone=false}={}) {
   // Give the recognizer time to finalize names, numbers, times and short
   // answers before asking the model for a response. No silence retries.
   plan.startSpeakingPlan={waitSeconds:0.35,smartEndpointingPlan:{provider:'livekit'},
-    customEndpointingRules:[{type:'assistant',regex:'(?:your name|name please|street name|house number|call you back|work start|prefer the work|text this number|two texts|would you like to continue|specific electrical work).*',
+    customEndpointingRules:[{type:'assistant',regex:'(?:your name|name please|street name|house number|call you back|work start|prefer the work|text this number|two texts|both texts|would you like to continue|specific electrical work).*',
       regexOptions:[{type:'ignore-case',enabled:true}],timeoutSeconds:1.25}]};
   // The inherited silence hook asks the model to fill a missing field.
   // That can repeat the permission question or trigger a speculative tool.

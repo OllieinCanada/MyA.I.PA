@@ -3,7 +3,7 @@
 const crypto=require('node:crypto');
 const {isDeepStrictEqual}=require('node:util');
 const cfg=require('./firstry.json');
-const {preview,review,sms,permission}=require('./firstry');
+const {preview,review,sms,permission,unclear,clarifyAsk,denied,repeat}=require('./firstry');
 const {norm}=require('./copyPolicy');
 const recap=require('./firstryRecap');
 const {spokenStatus,publicMessages}=require('./inCall');
@@ -65,11 +65,19 @@ function voicePlan(toolIds,host,key){
 // Never treat the old simulated question as real permission.
 const proof=rows=>checkProof(rows,ask);
 const previewProof=rows=>checkProof(rows,previewAsk);
-function checkProof(rows,expected,resolved){
+const words=r=>r.message??r.content;
+const possibleReply=s=>permission(s)||unclear(s);
+function checkProof(rows,expected,resolved,clarified=false){
  ensure(rows.length>=2&&rows.length<150,'history');
  const last=rows.at(-1),q=rows.at(-2);
- ensure(last.role==='user'&&permission(last.message??last.content)&&['bot','assistant'].includes(q.role)&&
-   norm(q.message??q.content)===norm(expected),'incomplete-consent');
+ const heard=last.metadata?.llmConsumedTranscript;
+ const uncertain=!permission(words(last))||(heard!=null&&!permission(heard));
+ ensure(last.role==='user'&&['bot','assistant'].includes(q.role)&&
+   norm(words(q))===norm(clarified?clarifyAsk:expected),'incomplete-consent');
+ // An unclear answer may only be considered for a question, never a send.
+ // Audit the entire prefix, including the confirmed recap and first offer.
+ if(uncertain)ensure(!clarified&&resolved instanceof Map&&possibleReply(words(last))&&
+   (heard==null||possibleReply(heard)),'incomplete-consent');
  const mapped=rows.map(r=>{
   const raw=r.message??r.content;
   ensure(typeof raw==='string'&&(!r.content||!r.message||r.content===r.message),'ambiguous');
@@ -78,8 +86,9 @@ function checkProof(rows,expected,resolved){
     norm(raw)!==norm(expected===ask?previewAsk:ask),'wrong-question');
   return norm(raw)===norm(expected)?{...r,message:sms,content:sms}:r;
  });
- const findings=review(mapped,{testCopies:true,hybrid:expected===previewAsk||resolved instanceof Map,resolved});
- ensure(!findings.length,'guard-'+findings.join('-'));
+ const findings=review(uncertain?mapped.slice(0,-1):mapped,
+   {testCopies:true,hybrid:expected===previewAsk||resolved instanceof Map,resolved,clarified});
+ ensure(uncertain?isDeepStrictEqual(findings,['permission']):!findings.length,'guard-'+findings.join('-'));
  return mapped;
 }
 // Partial hypotheses can only veto a reply. A standalone affirmative may
@@ -107,17 +116,70 @@ function labTurn(edges,transcripts,answer,questionEnd){
  const [final]=finals;
  if(final.time<stop.time||final.time-stop.time>1500)return 'final-timing';
  if(transcripts.at(-1)!==final)return 'after-final';
+ let conflict;
  for(const t of transcripts){
    if(t.time<questionEnd)return 'before-question-end';
    if(t.time<start.time-300)return 'before-speech-window';
    if(t.final)continue;
    if(t.time>stop.time)return 'after-speech-window';
-   if(/\?/.test(t.text))return 'questioning-partial';
    if(!norm(t.text))return 'empty-partial';
-   if(!consistentPartial(t.text,final.text))return 'conflicting-partial';
+   if(/\?/.test(t.text))conflict??='questioning-partial';
+   else if(!consistentPartial(t.text,final.text))conflict??='conflicting-partial';
  }
+ if(conflict)return conflict;
  if(norm(final.text)!==norm(answer.message??answer.content))return 'conflicting-final';
  return 'complete';
+}
+// A single, intact turn can be unclear even when its final sounds positive.
+// Inspect every hypothesis, including the one Vapi used, before asking again.
+// Unknown words are held, never dismissed as harmless ASR noise.
+function canClarify(turn,rows,relevant){
+ if(!['complete','conflicting-partial','questioning-partial','conflicting-final'].includes(turn))return false;
+ const answer=rows.at(-1),q=rows.at(-2),heard=answer.metadata?.llmConsumedTranscript;
+ if(rows.filter(r=>r.role!=='user'&&norm(words(r))===norm(sms)).length!==1||
+    !(q.time<q.endTime&&q.endTime<=answer.time&&answer.time<answer.endTime)||
+    !possibleReply(words(answer))||(heard!=null&&!possibleReply(heard)))return false;
+ return relevant.every(t=>!t.disputed&&(possibleReply(t.text)||
+   (!t.final&&/^(?:ye|yea|y|you|guess)$/.test(norm(t.text)))));
+}
+// Conversation updates can arrive before the tool, between questions or
+// even after approval. They may revoke a decision but never grant it.
+function vetoInUpdate(rows,offer,since){
+ let asked=false;
+ for(const r of rows){
+  if(['bot','assistant'].includes(r.role)&&[offer,clarifyAsk].some(q=>norm(words(r))===norm(q)))asked=true;
+  if(r.role!=='user')continue;
+  for(const text of [r.message,r.content,r.metadata?.llmConsumedTranscript]){
+   if(text==null)continue;
+   if(denied.test(norm(text)))return true;
+   if((asked||r.time>=since)&&!possibleReply(text)&&!repeat.test(norm(text)))return true;
+  }
+ }
+ return false;
+}
+const clarifyCode='CLARIFY_SMS';
+// Strip only this call's own non-sending tool exchange. Retain both spoken
+// question/answer pairs for independent review and never splice caller turns.
+function afterClarification(rows,record){
+ const {history,id,issued}=record;
+ // A premature request may precede the first answer. Vapi can also log
+ // blocking assistant audio just before its corresponding tool result.
+ const speech=rows.slice();
+ const index=history.length-(record.early&&rows[history.length-1]?.role==='tool_calls'?1:0);
+ const [request]=speech.splice(index,1);
+ const resultIndex=history.length+(speech[history.length]?.role==='tool_call_result'?0:1);
+ const [result]=speech.splice(resultIndex,1);
+ const question=speech[history.length];
+ const tool=request?.toolCalls?.[0];
+ ensure(isDeepStrictEqual(speech.slice(0,history.length),history)&&
+   request?.role==='tool_calls'&&request.toolCalls?.length===1&&tool.id===id&&tool.function.name===stage&&
+   result?.role==='tool_call_result'&&result.toolCallId===id&&
+   [clarifyCode,JSON.stringify(clarifyCode)].includes(result.result)&&
+   ['bot','assistant'].includes(question?.role)&&norm(words(question))===norm(clarifyAsk)&&
+   request.time>=(record.early?history.at(-2).endTime:history.at(-1).time)&&
+   request.time<=result.time&&request.time<=question.time&&
+   question.time>=issued&&question.endTime>question.time,'invalid-clarification');
+ return speech;
 }
 function create(c,host,claims,bind){
  const edges=[];
@@ -125,14 +187,27 @@ function create(c,host,claims,bind){
  const phone=c.firstry===true&&c.hybridPhone===true&&c.inCallSms===true;
  ensure(!(simulation&&phone),'ambiguous-transport');
  const intake=simulation||phone?recap.create():null;
+ let clarification,veto=false;
  function previewRows(messages){
-  const rows=publicMessages(messages);
-  return intake?intake.previewHistory(rows):rows;
+  const history=publicMessages(messages);
+  const rows=intake?intake.previewHistory(history):history;
+  return clarification?afterClarification(rows,clarification):rows;
  }
  const expected=simulation?previewAsk:ask;
- const verify=intake?rows=>checkProof(rows,expected,intake.resolutions(rows)):proof;
+ const verify=intake?rows=>checkProof(rows,expected,intake.resolutions(rows),!!clarification):proof;
  const key=crypto.randomBytes(32).toString('hex');
  let ended=false,used=false,pending,lastSpeech=0,lastInterrupt=0,reason='waiting',transcripts=[];
+ function clarify(now,why){
+  const {call,resolve,timer,prefix}=pending;
+  const id=call.liveStage.toolCallId;
+  clearTimeout(timer);
+  pending=null;
+  reason=why;
+  clarification={history:structuredClone(call.artifact.messages.slice(0,-1)),id,issued:now,early:!!prefix,
+    edgeCount:edges.length,transcriptCount:transcripts.length,callId:call.id};
+  resolve({results:[{toolCallId:id,result:clarifyCode,message:{role:'assistant',type:'request-complete',
+    content:clarifyAsk,endCallAfterSpokenEnabled:false}}]});
+ }
  function finish(status=claims,interrupt=false){
   if(!pending)return;
   const {timer,resolve,call}=pending;clearTimeout(timer);pending=null;
@@ -157,9 +232,10 @@ function create(c,host,claims,bind){
   }
   if(!tail.length&&!pending.answer)return;
   const a=tail.at(-1),start=tail[0]?.time;
-  ensure(tail.length<=2&&tail.every(r=>r.role==='user'&&permission(r.message??r.content)&&
+  const matches=intake&&!clarification&&tail.length===1?possibleReply:permission;
+  ensure(tail.length<=2&&tail.every(r=>r.role==='user'&&matches(r.message??r.content)&&
     (!r.content||!r.message||r.message===r.content)&&
-    (r.metadata?.llmConsumedTranscript==null||permission(r.metadata.llmConsumedTranscript))&&
+    (r.metadata?.llmConsumedTranscript==null||matches(r.metadata.llmConsumedTranscript))&&
     Number.isFinite(r.time)&&Number.isFinite(r.endTime)&&r.time>=row.time&&r.endTime>r.time&&r.endTime<=now)&&
     (tail.length===1||(start<=a.time&&tail[0].endTime>a.time&&tail[0].endTime<=a.endTime&&
      norm(a.message??a.content).startsWith(norm(tail[0].message??tail[0].content)+' '))),'disputed-answer');
@@ -185,9 +261,36 @@ function create(c,host,claims,bind){
   const relevant=transcripts.filter(t=>t.time>=questionEnd);
   const final=relevant.findLast(t=>t.final);
   const turn=intake?labTurn(edges,relevant,answer,questionEnd):null;
+  // A refusal can overlap the offer, or predate a request to repeat it.
+  // An ordinary "No" to the earlier safety question is unrelated.
+  if(intake){
+   const offer=mapped.find(r=>r.role!=='user'&&norm(words(r))===norm(sms));
+   if(transcripts.some(t=>t.time<questionEnd&&(denied.test(norm(t.text))||
+      (t.time>=offer.time&&/\b(no|nope|nah|never|dont|do not|wait|hold on|not now|not yet)\b/.test(norm(t.text)))))){
+     reason='withdrawn';finish(claims,true);return;
+   }
+  }
+  if(clarification&&(edges.slice(clarification.edgeCount).some(e=>e.time<questionEnd)||
+      transcripts.slice(clarification.transcriptCount).some(e=>e.time<questionEnd)||
+      lastInterrupt>=clarification.history.at(-2).endTime)){
+    reason='interrupted';finish(claims,true);return;
+  }
+  // No safety, timing, history or missing-final failure may prompt a retry.
+  // Wait for the same settlement window as an approval, with zero claims.
+  const heard=answer.metadata?.llmConsumedTranscript;
+  const uncertain=!permission(words(answer))||(heard!=null&&!permission(heard))||(final&&!permission(final.text));
+  if(intake&&!clarification&&!claims.length&&!call.liveStage.confirmation&&lastInterrupt<questionEnd&&
+     final?.time>=answer.time&&final.time<=now&&now-answer.endTime<=5000&&
+     (uncertain||turn!=='complete')&&canClarify(turn,mapped,relevant)){
+    if(now<Math.max(final.received,answer.endTime,pending.observed||0)+500)return;
+    clarify(now,turn==='complete'?'unclear-reply':turn);
+    return;
+  }
   let hold;
   if(lastInterrupt>=questionEnd)hold='interrupted';
+  else if(intake&&turn==='waiting'&&!relevant.some(t=>t.disputed))return;
   else if(intake&&turn!=='complete'&&turn!=='waiting')hold=turn;
+  else if(uncertain)hold='unclear-reply';
   else if(!intake&&lastSpeech>=(pending.prefix?answer.endTime:Math.min(answer.endTime,stageTime)))hold='interrupted';
   else for(const t of relevant){
     if(t.disputed){hold=t.final?'disputed-final':'disputed-partial';break;}
@@ -210,7 +313,7 @@ function create(c,host,claims,bind){
        now<Math.max(final.received,answer.endTime,pending.observed||0)+500)return;
     const rows=[...mapped.slice(0,-1),{...mapped.at(-1),message:final.text}];
     const verdict=preview(mapped,[{session:call.id,rows,kind:'snapshot',final:true,at:Math.max(answer.endTime,final.received)}],
-     {session:call.id,verified:true,now,testCopies:true,hybrid:!!intake,resolved:intake?.resolutions(mapped)});
+     {session:call.id,verified:true,now,testCopies:true,hybrid:!!intake,resolved:intake?.resolutions(mapped),clarified:!!clarification});
     if(verdict.copies!==2){reason='unsettled';finish();return;}
     call.liveStage.confirmation={settledAt:now};
     reason='verified';
@@ -222,6 +325,16 @@ function create(c,host,claims,bind){
   const m=event.message,{call}=m,now=Date.now();
   bind(call);
   if(m.type!=='tool-calls'){
+   if(intake&&m.type==='conversation-update'){
+    const rows=m.messages??m.artifact?.messages;
+    const since=clarification?.history.at(-2).endTime??pending?.mapped?.at(-2).endTime;
+    if(Array.isArray(rows)&&vetoInUpdate(rows,expected,since))veto=true;
+    if(Array.isArray(rows)&&pending?.call.liveStage.confirmation&&rows.some(r=>
+       r.role==='user'&&r.time>=pending.answer.time&&
+       (r.time!==pending.answer.time||!permission(words(r))||
+        (r.metadata?.llmConsumedTranscript!=null&&!permission(r.metadata.llmConsumedTranscript)))))veto=true;
+   }
+   if(veto){reason='withdrawn';finish(claims,true);return {};}
    if(pending?.prefix&&m.type==='conversation-update'){
     try{snapshot(m,now);}catch(e){reason=e.safe||'invalid-update';finish(claims,true);}
    }
@@ -245,10 +358,11 @@ function create(c,host,claims,bind){
    if(ended)finish(claims,true);else current();
    return {};
   }
-  ensure(!used&&!ended&&!call.endedAt&&!call.endedReason&&Number.isFinite(m.timestamp)&&
+  const followup=clarification&&!clarification.attempted&&!claims.length&&clarification.callId===call.id;
+  ensure((!used||followup)&&!veto&&!ended&&!call.endedAt&&!call.endedReason&&Number.isFinite(m.timestamp)&&
    now-m.timestamp<5000&&m.timestamp<=now+2000,'inactive');
   const tools=m.toolCallList||m.toolCalls,t=tools?.[0];
-  if(intake&&tools?.length===1&&t?.function?.name===recap.name){
+  if(!used&&intake&&tools?.length===1&&t?.function?.name===recap.name){
    ensure(Array.isArray(m.artifact?.messages),'history');
    // Word and speech clocks can also drift on a short clarification.
    // Require an independent matching final and exactly one completed turn.
@@ -268,16 +382,21 @@ function create(c,host,claims,bind){
   ensure(tools?.length===1&&t.id&&t.function?.name===stage,'tool');
   used=true;
   try{
+   if(followup){
+    clarification.attempted=true;
+    ensure(t.id!==clarification.id&&m.timestamp>clarification.issued,'replayed-clarification');
+   }
    const msgs=previewRows(m.artifact.messages);
    const row=msgs.at(-1).role==='tool_calls'?msgs.pop():{role:'tool_calls',time:m.timestamp,toolCalls:[t]};
    ensure(row.toolCalls?.length===1&&row.toolCalls[0].id===t.id&&row.toolCalls[0].function.name===stage&&
     row.time<=now&&row.time>msgs.at(-1).time&&now-msgs.at(-1).endTime<5000,'stage');
    const q=msgs.at(-1);
-   const early=['bot','assistant'].includes(q.role)&&norm(q.message??q.content)===norm(expected)&&
+   const early=['bot','assistant'].includes(q.role)&&norm(q.message??q.content)===norm(followup?clarifyAsk:expected)&&
      Number.isFinite(q.endTime)&&q.endTime<=row.time&&q.time<q.endTime;
    const mapped=early?null:verify(msgs);
    const evidence={id:call.id,type:call.type,assistantId:call.assistantId,phoneNumberId:call.phoneNumberId,
     status:'in-progress',customer:{number:c.to},artifact:{messages:[...msgs,row]},liveStage:{time:now,toolCallId:t.id}};
+   if(followup)evidence.liveStage.clarified=true;
    return new Promise(resolve=>{
     pending={call:evidence,mapped,stageTime:row.time,answer:early?null:q,prefix:early?msgs:null,row,resolve,timer:setTimeout(()=>finish(),14200)};
     reason='settling';current();
@@ -291,4 +410,4 @@ function create(c,host,claims,bind){
  return {plan:(a,tools)=>plan(c,a,tools,host,key),event,current,finish,reason:()=>reason,
   ...(c.simulationOnly===true?{simulationPlan:()=>voicePlan([],host,key)}:{})};
 }
-module.exports={create,proof,previewProof,ask,previewAsk,stage,label,bodies};
+module.exports={create,proof,previewProof,ask,previewAsk,clarifyAsk,stage,label,bodies};

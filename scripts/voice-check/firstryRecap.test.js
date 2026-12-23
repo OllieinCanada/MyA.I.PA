@@ -138,7 +138,7 @@ test('never loop, replay a different session, accept injected values or discard 
 
 // Exercise the actual private-live dispatcher, including consent, with an
 // in-memory transport and simulated audio. No external provider is contacted.
-async function session(t){
+async function session(t,scenario='install'){
   const crypto=require('node:crypto');
   const host='https://example.onrender.com',id=crypto.randomUUID();
   const clip=Buffer.alloc(0),digest=crypto.createHash('sha256').update(clip).digest('hex');
@@ -152,7 +152,7 @@ async function session(t){
   });
   t.after(()=>run.close());
   for(const name of ['confirm','approve'])await run({action:'sample',name,pcm:clip.toString('base64')});
-  await run({action:'simulate',scenario:'install'});
+  await run({action:'simulate',scenario});
   const event=(m,key=auth)=>run.live({message:{call,timestamp:Date.now(),...m}},key);
   const invoke=(fn,history,key)=>event({type:'tool-calls',toolCallList:[fn],artifact:{messages:history}},key);
   const play=name=>run({action:'play',id,name});
@@ -164,6 +164,49 @@ function atEnd(rows,end){
   return rows.map(r=>({...r,time:r.time+delta,endTime:r.endTime+delta}));
 }
 const previewTool={id:'preview',type:'function',function:{name:guard.stage,arguments:'{}'}};
+for(const scenario of ['install','service','repair']){
+ test(scenario+' WebSocket lab asks once on uncertain evidence and waits for a separate answer',async t=>{
+  const s=await session(t,scenario);
+  const inputs=structuredClone(pairs);
+  let recapText=summary;
+  if(scenario!=='install'){
+    inputs[0][1]=scenario==='service'?'I need a service visit to check my breaker.':'I need a breaker repair.';
+    inputs.splice(3,1,['The minimum service visit is 500 dollars. Labour is 50 dollars per hour. We assess the work. Would you like to continue?','Yes.'],['Your name?','Alex.']);
+    recapText=summary.replace('Kitchen lights','Breaker '+(scenario==='service'?'service visit':'repair'));
+  }
+  const initial=atEnd(turns(inputs),Date.now()-300);
+  assert.equal((await s.invoke(tool('ready'),initial)).results[0].result,'READY');
+  const head=[...initial,...record('ready','READY',initial.at(-1).endTime)];
+  let now=Date.now()+5500;
+  t.mock.method(Date,'now',()=>now);
+  const first=atEnd(turns([[recapText,'Yep.'],[guard.previewAsk,'Yes. You may.']]),now-750);
+  async function say(a,partial){
+    const edge={type:'speech-update',role:'user'},tr={type:'transcript',role:'user'};
+    await s.event({...edge,status:'started',timestamp:a.time});
+    if(partial)await s.event({...tr,transcriptType:'partial',timestamp:a.time+200,transcript:partial});
+    await s.event({...edge,status:'stopped',timestamp:a.endTime});
+    await s.event({...tr,transcriptType:'final',timestamp:a.endTime+100,transcript:a.message});
+    now+=550;
+  }
+  await s.play('confirm');
+  // The real conflicting fragment was not retained. This is a synthetic example.
+  await say(first.at(-1),'Yea');
+  const receipt=(await s.invoke(previewTool,[...head,...first])).results[0];
+  assert.equal(receipt.result,'CLARIFY_SMS');
+  assert.equal(receipt.message.content,guard.clarifyAsk);
+  const history=[...head,...first,{role:'tool_calls',time:now,toolCalls:[previewTool]},
+    {role:'tool_call_result',time:now+100,toolCallId:previewTool.id,result:receipt.result}];
+  now+=4000;
+  const refused=scenario==='service';
+  const second=atEnd(turns([[guard.clarifyAsk,refused?'No, do not text me.':'Sure, go ahead.']]),now-750);
+  if(!refused)await s.play('approve');
+  await say(second.at(-1));
+  const out=await s.invoke({...previewTool,id:'after-clarification'},[...history,...second]);
+  assert.notEqual(out.results[0].result,'CLARIFY_SMS');
+  const events=(await s.log()).filter(e=>e.kind==='verdict');
+  assert.deepEqual(events.map(e=>[e.clarification,e.copies]),[[true,0],[false,refused?0:2]]);
+ });
+}
 test('check, targeted answer, recheck and two simulated receipts require separate explicit consent',async t=>{
   const s=await session(t),now=Date.now();
   const rows=atEnd(skip(4),now-3300);

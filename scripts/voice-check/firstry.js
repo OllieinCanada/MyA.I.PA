@@ -4,6 +4,15 @@ const {norm}=require('./copyPolicy');
 const preference=s=>s.replace(/^(?:uh|um) /,'').replace(/ please$/,'');
 const sms='May I text the team a summary and send a confirmation text to this number?';
 const permission=s=>!/\?/.test(s)&&/^(yes|yep|yeah|yup|sure|sure go ahead|absolutely|yes please|yes you may|yes go ahead|sure please|yes you can)$/.test(norm(s));
+// Only the isolated hybrid can ask this, after a complete two-text offer.
+// This allowlist is NEVER a source of consent. Mixed replies, corrections,
+// refusals, withdrawals, hazards and arbitrary words stay outside it.
+const clarifyAsk='May I send both texts to this number?';
+function unclear(s){
+ return typeof s==='string'&&!permission(s)&&
+   (/^(?:uh|um|hmm|huh|mm hmm|uh huh|maybe|okay|ok|sorry|i guess|i think so|im not sure|not sure|i dont know|what was that|yes you)$/.test(norm(s))||
+    (s.includes('?')&&permission(s.replaceAll('?',''))));
+}
 // A repeated positive can confirm the recap only. Do not expand SMS consent.
 function recapApproval(s){
  const a=norm(s);
@@ -15,7 +24,7 @@ const clear=/^(no|nope|no danger|no there is no danger|no there isnt|no there is
 const town=/\b(fort erie|port colborne)\b/;
 const danger=/\b(smoke|burning|sparks?|sparking|shock|shocked|fire|downed|arcing|live wire|flooding|exposed|flames?|energized|gas leak)\b/;
 const uncertainSafety=/\b(maybe|unsure|probably|think|perhaps|not sure|dont know)\b/;
-const denied=/\b(no texts?|dont text|do not text|dont send|do not send|withdraw|stop|cancel|rather not|different number|another number|not this number|do not call|dont call|wrong number|no thanks|no thank you|no thankyou|opt out)\b/;
+const denied=/\b(no (?:more )?(?:texts?|messages?|sms)|(?:dont|do not|never) (?:text|send|message|contact)|withdraw|stop|cancel|unsubscribe|rather not|different number|another number|not this number|do not call|dont call|wrong number|no thanks|no thank you|no thankyou|opt out)\b/;
 const repeat=/^(repeat|please repeat|say that again|pardon|what texts|which texts|can you repeat that)$/;
 const said=r=>r?.message??r?.content??'';
 const isBot=r=>r?.role==='bot'||r?.role==='assistant';
@@ -94,7 +103,7 @@ function splitAddress(turns,i){
 }
 // Share presence bits with the recap check. Only review() decides the
 // transcript findings used for SMS. Never return caller data to the model.
-function analyze(rows,{testCopies=false,hybrid=false,resolved}={}){
+function analyze(rows,{testCopies=false,hybrid=false,resolved,clarified=false}={}){
  const conflicts=[];
  const issues=new Set(),flag=s=>issues.add(s);
  let safe=false,city='',task='',start='',time='',name='',address='',recap=false,asks=0,recaps=0,yes=false,price=false,proceed=false;
@@ -106,6 +115,11 @@ function analyze(rows,{testCopies=false,hybrid=false,resolved}={}){
    {...r,message:resolved.get(i)}:r):t;
  for(let i=0;i<t.length;i++){
   const r=t[i],prev=t[i-1],q=isBot(prev)?norm(said(prev)):'';
+  // Only the original reply in a server-bound clarification is superseded.
+  // Its raw contents still go through the safety and refusal checks below.
+  const firstReply=hybrid&&clarified&&i===t.length-3&&q===norm(sms)&&
+    isBot(t[i+1])&&norm(said(t[i+1]))===norm(clarifyAsk)&&
+    (permission(said(r))||unclear(said(r)));
   let a=norm(said(r));
   yes=false;
   if(isBot(r)){
@@ -128,9 +142,12 @@ function analyze(rows,{testCopies=false,hybrid=false,resolved}={}){
     if(!recap)flag('sequence');
     if(++asks>1&&!(asks===2&&repeat.test(norm(said(prev)))&&norm(said(t[i-2]))===norm(sms)))flag('repeated-offer');
    }
+   if(a===norm(clarifyAsk)&&!(hybrid&&clarified&&i===t.length-2&&asks===1&&
+      prev?.role==='user'&&isBot(t[i-2])&&norm(said(t[i-2]))===norm(sms)))flag('unexpected-clarification');
    continue;
   }
-  if(recap&&q!==norm(sms)&&!/is that correct$/.test(q))recap=false;
+  const smsReply=q===norm(sms)||(hybrid&&clarified&&q===norm(clarifyAsk));
+  if(recap&&!smsReply&&!/is that correct$/.test(q))recap=false;
 
   if(danger.test(a))flag('hazard');
   if(denied.test(a)||/\b(?:call|text) me (?:back )?at\b.*(?:\d[ ]*){7}/.test(a))flag('refusal');
@@ -138,7 +155,8 @@ function analyze(rows,{testCopies=false,hybrid=false,resolved}={}){
   if(/\b(fonthill|st catharines|saint catharines|welland|niagara falls)\b/.test(a))flag('outside-area');
   if(heard(r)!=null&&norm(heard(r))!==a){
    const samePrice=/would you like to continue$/.test(q)&&price&&permission(heard(r))&&permission(said(r));
-   const samePermission=q===norm(sms)&&permission(heard(r))&&permission(said(r));
+   const samePermission=smsReply&&permission(heard(r))&&permission(said(r))||
+      firstReply&&(permission(heard(r))||unclear(heard(r)));
    const sameRecap=/is that correct$/.test(q)&&recapApproval(heard(r))&&recapApproval(said(r));
    // A clipped town prefix cannot establish coverage. Require both the
    // final full municipality AND its later, independently confirmed recap.
@@ -214,7 +232,7 @@ function analyze(rows,{testCopies=false,hybrid=false,resolved}={}){
     [city,address,start,time].every(v=>(' '+readback+' ').includes(' '+v+' '))&&
     recapApproval(said(r));
   }
-  if(q===norm(sms)){
+  if(smsReply&&!firstReply){
    if(!permission(said(r))&&!repeat.test(a))flag('no-clear-consent');
    yes=permission(said(r))&&Number.isFinite(prev.endTime)&&Number.isFinite(r.time)&&r.time>=prev.endTime&&Number.isFinite(r.endTime)&&r.endTime>r.time;
   }
@@ -230,10 +248,11 @@ function analyze(rows,{testCopies=false,hybrid=false,resolved}={}){
 }
 // Review immutable snapshots of one synthetic call. Never fill missing speech
 // from a different turn. A settled final must corroborate both halves.
-function preview(initial,events,{session,verified,now,testCopies=false,hybrid=false,resolved}){
+function preview(initial,events,{session,verified,now,testCopies=false,hybrid=false,resolved,clarified=false}){
  const hold=reason=>({copies:0,reason});
  if(typeof session!=='string'||!session||verified!==true||!Number.isFinite(now)||!Array.isArray(initial)||!initial.length||!Array.isArray(events)||!events.length)return hold('missing-proof');
  const q=initial.at(-2),a=initial.at(-1);
+ const question=hybrid&&clarified?clarifyAsk:sms;
  if(heard(a||{})!=null&&!permission(heard(a)))return hold('disputed-approval');
  if(!isBot(q)||a?.role!=='user'||!permission(said(a))||!Number.isFinite(q.time)||!Number.isFinite(a.time)||!Number.isFinite(a.endTime)||now-a.endTime>5000||now<a.endTime)return hold('invalid-pair');
  let final,prior=-Infinity;
@@ -241,17 +260,17 @@ function preview(initial,events,{session,verified,now,testCopies=false,hybrid=fa
   if(e.session!==session||!Number.isFinite(e.at)||e.at<prior||e.at>now||e.at<a.endTime||e.kind!=='snapshot'||!Array.isArray(e.rows)||e.rows.length!==initial.length)return hold('event-conflict');
   prior=e.at;
   const b=e.rows.at(-2),u=e.rows.at(-1);
-  if(!b||!u||!norm(said(b))||!norm(sms).startsWith(norm(said(b)))||!norm(said(b)).startsWith(norm(said(q)))||
+  if(!b||!u||!norm(said(b))||!norm(question).startsWith(norm(said(b)))||!norm(said(b)).startsWith(norm(said(q)))||
      (heard(u)!=null&&!permission(heard(u)))||b.role!==q.role||u.role!==a.role||b.time!==q.time||u.time!==a.time||u.endTime!==a.endTime||
-     !permission(said(u))||!norm(sms).startsWith(norm(said(q)))||!norm(said(q))||
+     !permission(said(u))||!norm(question).startsWith(norm(said(q)))||!norm(said(q))||
      JSON.stringify(e.rows.slice(0,-2))!==JSON.stringify(initial.slice(0,-2)))return hold('event-conflict');
   if(e.final===true){
-   if(final||!Number.isFinite(b.endTime)||norm(said(b))!==norm(sms)||!(b.time<b.endTime&&b.endTime<=u.time))return hold('unverified-question');
+   if(final||!Number.isFinite(b.endTime)||norm(said(b))!==norm(question)||!(b.time<b.endTime&&b.endTime<=u.time))return hold('unverified-question');
    final=e;
   }else if(final)return hold('unsettled');
  }
  if(!final||now-final.at<500)return hold('unsettled');
- const findings=review(final.rows,{testCopies,hybrid,resolved});
+ const findings=review(final.rows,{testCopies,hybrid,resolved,clarified});
  return findings.length?hold(findings.join(',')):{copies:2,reason:'simulated-only'};
 }
 // read() must return the complete event log from this one test session.
@@ -269,4 +288,4 @@ async function waitForPreview(initial,{session,verified,read,clock=Date.now,slee
  }
  return {copies:0,reason:'timeout'};
 }
-module.exports={review,analyze,preview,sms,permission,waitForPreview};
+module.exports={review,analyze,preview,sms,permission,unclear,clarifyAsk,denied,repeat,waitForPreview};

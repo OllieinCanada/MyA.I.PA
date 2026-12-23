@@ -26,7 +26,7 @@ function create(c,host,vapi){
   let starts=0, closed=false;
   async function simulate(scenario) {
     check(!closed && starts<8 && [...sessions.values()].filter(s=>!s.done).length<3 &&
-      ['install','repair','service','danger'].includes(scenario),'scenario');
+      ['install','repair','service','clarify','danger'].includes(scenario),'scenario');
     check(clips.size===Object.keys(c.clips).length && clips.size>0,'missing-samples');
     starts++;
     const s={scenario,start:Date.now(),events:[],timeoutMs:190000,
@@ -64,7 +64,7 @@ function create(c,host,vapi){
     // Synthetic WebSocket fixtures only. Record a category, never raw
     // partial text. The observer cannot influence the validator.
     if(m.type==='transcript'&&m.role==='user'&&m.transcriptType==='partial'&&
-       s.events.findLast(e=>e.kind==='caller')?.name==='approve'){
+       ['approve','natural'].includes(s.events.findLast(e=>e.kind==='caller')?.name)){
       const words=norm(m.transcript);
       const category=!words?'empty':/[?]/.test(m.transcript)?'question':
         /^(yeah|yep|yup)$/.test(words)?'alternate-yes':
@@ -85,7 +85,7 @@ function create(c,host,vapi){
       const proof=s.validator.current(), reason=s.validator.reason();
       if(proof) {
         const played=s.events.filter(x=>x.kind==='caller').map(x=>x.name);
-        if(['install','repair'].includes(s.scenario)&&played.at(-1)==='approve'&&
+        if(isApproval(s,played.at(-1))&&
            played.includes('confirm')&&!played.some(x=>['refuse','hazard'].includes(x)))copies=2;
         break;
       }
@@ -94,12 +94,21 @@ function create(c,host,vapi){
     }
     s.validator.finish();
     const result=await response, receipt=result.results[0];
-    trace(s,'verdict',{copies,reason:s.validator.reason()});
+    trace(s,'verdict',{copies,reason:s.validator.reason(),clarification:receipt.result==='CLARIFY_SMS'});
     if(copies===2){
       receipt.result='Two previews simulated. Nothing delivered. Farewell already spoken.';
       receipt.message.content='The test is complete. No real texts were sent. Thank you for calling First Try Electrical. Have a great day!';
     }
     return result;
+  }
+  // This fixture is distinct from the refusal-only service case. An
+  // approval clip cannot be played until the lab actually asked once.
+  function isApproval(s,name){
+    if(name==='natural')return s.scenario==='repair';
+    if(name!=='approve')return false;
+    return ['install','repair'].includes(s.scenario)||(s.scenario==='clarify'&&
+      s.events.filter(x=>x.kind==='verdict'&&x.clarification&&x.copies===0).length===1&&
+      s.events.some(x=>x.kind==='caller'&&x.name==='unclear'));
   }
   async function run(p){
     check(!closed);
@@ -115,7 +124,7 @@ function create(c,host,vapi){
     if(p.action==='observe')return {events:s.events.slice(p.offset||0),done:s.done,ms:Date.now()-s.start,voiced:s.voiced,playing:!!s.play?.length};
     if(p.action==='play'){
       check(!s.done&&!s.play?.length&&clips.has(p.name));
-      check(p.name!=='approve'||['install','repair'].includes(s.scenario));
+      check(!['approve','natural'].includes(p.name)||isApproval(s,p.name));
       s.play=clips.get(p.name);trace(s,'caller',{name:p.name});return {played:true};
     }
     if(p.action==='stop'){finished(s,'stopped');return {stopped:true};}
