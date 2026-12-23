@@ -8,11 +8,14 @@ const {recapApproval}=require('./firstry');
 const fields=['name','streetAddress','houseNumber','streetName','workTime','callbackTime'];
 const intents=['answer','correction','unclear','confirmed'];
 const parameters={type:'object',properties:{
+  additional:{type:'array',maxItems:5,description:'Other ordinary details supplied in this same answer. Include each correction.',items:{
+    type:'object',properties:{field:{type:'string',enum:fields},value:{type:'string'}},required:['field','value'],additionalProperties:false}},
   intent:{type:'string',enum:intents,description:'Interpret this reply only. confirmed is for a correct recap only.'},
-  field:{type:'string',enum:fields,description:'Ordinary detail answered or corrected in this reply.'},
+  field:{type:'string',enum:[...fields,'town'],description:'Ordinary detail answered or corrected in this reply.'},
   value:{type:'string',description:'The exact short phrase from this reply containing the latest detail. Include AM or PM and timing qualifiers.'}
 },required:[]};
 const instruction=[
+  'Use one tool request even when several details change. Put the other changed fields in additional. Use town only for the municipality.',
   'Interpret ordinary answers, self-corrections and corrections to earlier details. Use the last clear answer. Ignore clipped fragments when a complete answer follows.',
   'For a name, address, desired work date or callback time, give intent answer, field and value. Quote just the relevant words from this caller turn. Keep all timing qualifiers. Never guess or use a value from a previous turn.',
   'For a change give intent correction, the field being changed and only its corrected value. If two choices remain or a detail is genuinely unclear, give intent unclear and the field. Ordinary recognition or spelling variations alone are not a conflict.',
@@ -22,10 +25,15 @@ const instruction=[
 function read(t){
   let a=t?.function?.arguments;
   if(typeof a==='string'){try{a=JSON.parse(a);}catch{return;}}
+  if(a?.additional!==undefined){
+    if(!Array.isArray(a.additional)||a.additional.length>5||
+       new Set([a.field,...a.additional.map(x=>x?.field)]).size!==a.additional.length+1||
+       a.additional.some(x=>!fields.includes(x?.field)||typeof x.value!=='string'||x.value.length>160||Object.keys(x).length!==2))return;
+  }
   if(!a||typeof a!=='object'||Array.isArray(a)||Object.keys(a).some(k=>!Object.hasOwn(parameters.properties,k))||
-     ('field' in a&&!fields.includes(a.field))||('intent' in a&&!intents.includes(a.intent))||
+     ('field' in a&&!parameters.properties.field.enum.includes(a.field))||('intent' in a&&!intents.includes(a.intent))||
      ('value' in a&&(typeof a.value!=='string'||a.value.length>160)))return;
-  return a;
+  return a.field==='town'&&a.intent!=='correction'?{additional:a.additional}:a;
 }
 const words=r=>r.message??r.content;
 const canonical=s=>norm(s).replace(/\b([ap]) m\b/g,'$1m');
@@ -53,9 +61,13 @@ function detail(field,a,final,rows){
   const value=canonical(a.value);
   const submitted=a.field===field&&phrase(full,value);
   if(/\bor\b/.test(full)||words(rows.at(-1)).includes('?'))return;
-  const [first,last]=rows;
+  // Vapi can order overlapping hypotheses by their start timestamps.
+  // Prefer the one that finished last only when the independent final
+  // agrees with it. Never combine two distinct caller turns.
+  const [first,last]=rows.slice().sort((a,b)=>a.endTime-b.endTime);
   const revised=rows.length===2&&Math.abs(first.time-last.time)<=250&&
-    first.endTime-last.time>=80&&last.endTime>first.endTime&&canonical(words(last))===full;
+    first.endTime-Math.max(first.time,last.time)>=80&&last.endTime>first.endTime&&
+    canonical(words(last))===full&&!rows.some(r=>words(r).includes('?'));
   if(a.intent==='unclear'&&!(revised&&choices[field](full)))return;
   const correction=a.intent==='correction';
   if(correction&&!submitted)return;
@@ -97,9 +109,20 @@ function confirmed(a,rows,turn,end){
 function volunteered(a,final,rows){
   const result={};
   if(/\b(?:or|maybe|unsure|not|dont|instead|actually)\b/.test(final))return result;
-  if(a.intent==='answer'&&a.field&&a.value&&phrase(canonical(final),canonical(a.value))){
+  const callbackContext=/\b(?:call (?:me )?back|callback|reach me|call me)\b/.test(final);
+  if(a.intent==='answer'&&fields.includes(a.field)&&a.value&&phrase(canonical(final),canonical(a.value))&&
+     !(a.field==='workTime'&&callbackContext)&&
+     !(a.field==='callbackTime'&&!callbackContext)){
     const v=detail(a.field,a,final,rows);
     if(v&&((a.field!=='name')||/\b(?:my name is|i am|im|this is)\b/.test(final)))result[a.field]=v;
+  }
+  for(const extra of a.additional||[]){
+    if(!phrase(canonical(final),canonical(extra.value)))continue;
+    if(extra.field==='name'&&!/\b(?:my name is|i am|im|this is)\b/.test(final))continue;
+    if(extra.field==='callbackTime'&&!callbackContext)continue;
+    if(extra.field==='workTime'&&callbackContext&&!/\b(?:work to start|start|begin)\b/.test(final))continue;
+    const v=detail(extra.field,{...extra,intent:'answer'},final,rows);
+    if(v)result[extra.field]=v;
   }
   for(const [field,re] of [
     ['callbackTime',/\b(?:call (?:me )?back|call me|reach me|callback) (.+)$/],

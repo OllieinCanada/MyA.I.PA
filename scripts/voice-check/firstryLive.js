@@ -218,6 +218,32 @@ function create(c,host,claims,bind){
  ensure(!(simulation&&phone),'ambiguous-transport');
  const intake=simulation||phone?recap.create():null;
  let clarification,veto=false;
+ // An update may precede the tool or arrive while it is settling.
+ // A snapshot can invalidate an approval but never supply one.
+ let snapshotHazard=false;
+ const revisions=new Map();
+ function observeUpdate(rows){
+   for(const r of rows){
+     if(r.role!=='user')continue;
+     const texts=[r.message,r.content,r.originalTranscript,r.metadata?.llmConsumedTranscript].filter(x=>typeof x==='string');
+     if(texts.some(require('./firstryOrder').risk))snapshotHazard=true;
+     if(!Number.isFinite(r.time)||!texts.length||revisions.size>=480||
+        r.isFiltered||r.interrupted||r.detectedThreats?.length){veto=true;continue;}
+     const prev=revisions.get(r.time);
+     revisions.set(r.time,{
+       positive:(prev?.positive??true)&&texts.every(permission),
+       negative:prev?.negative||texts.some(x=>/^(no|nope|nah|stop|wait|dont|do not)\b/.test(norm(x)))
+     });
+   }
+ }
+ function conflicts(mapped){
+   const offer=mapped[0],q=mapped.at(-2),answer=mapped.at(-1);
+   for(const [time,row] of revisions){
+     if(time>=offer.time&&row.negative)return true;
+     if(time>=q.time&&(time!==answer.time||permission(words(answer))&&!row.positive))return true;
+   }
+   return false;
+ }
  function consentRows(messages){
   if(intake)ensure(Array.isArray(messages)&&!consent.disputed(messages),'disputed-answer');
   const history=publicMessages(messages);
@@ -227,6 +253,7 @@ function create(c,host,claims,bind){
  const expected=ask;
  const spoken=playback();
  const pricing=intake?rates.create(spoken):null;
+ const consumed=new Set();
  const ordered=simulation&&c.ordered===true?require('./firstryOrder').create(spoken):null;
  const verify=intake?rows=>consent.verify(rows,!!clarification):proof;
  const key=crypto.randomBytes(32).toString('hex');
@@ -305,7 +332,7 @@ function create(c,host,claims,bind){
   if(intake){
    const offer=mapped[0];
    if(transcripts.some(t=>t.time<questionEnd&&(consent.blocked(t.text)||
-      (t.time>=offer.time&&/\b(no|nope|nah|never|dont|do not|wait|hold on|not now|not yet)\b/.test(norm(t.text)))))){
+      (t.time>=offer.time&&(t.originalNegative||/\b(no|nope|nah|never|dont|do not|wait|hold on|not now|not yet)\b/.test(norm(t.text))))))){
      reason='withdrawn';finish(claims,true);return;
    }
   }
@@ -318,9 +345,17 @@ function create(c,host,claims,bind){
   // Wait for the same settlement window as an approval, with zero claims.
   const heard=answer.metadata?.llmConsumedTranscript;
   const uncertain=!permission(words(answer))||(heard!=null&&!permission(heard))||(final&&!permission(final.text));
+  // A final may precede the speech stop very slightly. Only a genuinely
+  // unclear answer can request a fresh yes in that case. Never accept a
+  // positive response on this path or synthesize a consent timestamp.
+  const stop=edges.at(-1);
+  const earlyUnclear=ordered&&turn==='final-timing'&&unclear(words(answer))&&
+    final&&!final.disputed&&unclear(final.text)&&norm(final.text)===norm(words(answer))&&
+    relevant.at(-1)===final&&stop?.status==='stopped'&&stop.time>final.time&&stop.time-final.time<=100&&
+    relevant.every(x=>x.time>=questionEnd&&x.time<=final.time);
   if(intake&&!clarification&&!claims.length&&!call.liveStage.confirmation&&lastInterrupt<questionEnd&&
      final?.time>=answer.time&&final.time<=now&&now-answer.endTime<=5000&&
-     (uncertain||turn!=='complete')&&canClarify(turn,mapped,relevant)){
+     (uncertain||turn!=='complete')&&canClarify(earlyUnclear?'complete':turn,mapped,relevant)){
     if(now<Math.max(final.received,answer.endTime,pending.observed||0)+500)return;
     clarify(now,turn==='complete'?'unclear-reply':turn);
     return;
@@ -377,6 +412,10 @@ function create(c,host,claims,bind){
    if(intake)spoken.record(m,now);
    if(intake&&m.type==='conversation-update'){
     const rows=m.messages??m.artifact?.messages;
+    if(ordered&&Array.isArray(rows)){
+      observeUpdate(rows);
+      if(snapshotHazard||pending&&conflicts(pending.mapped))veto=true;
+    }
     const since=clarification?.history.at(-2).endTime??pending?.mapped?.at(-2).endTime;
     if(Array.isArray(rows)&&(vetoInUpdate(rows,expected,since)||(ordered?ordered.alters(rows):intake.changedDecisions(rows,pricing.changed))))veto=true;
     if(Array.isArray(rows)&&pending?.call.liveStage.confirmation&&rows.some(r=>
@@ -412,7 +451,9 @@ function create(c,host,claims,bind){
      }
      transcripts.push({time:Number.isFinite(m.timestamp)?m.timestamp:now,received:now,
        text:m.transcript,final:m.transcriptType==='final',disputed:invalid||revised,
-       ...(ordered&&revised?{revisionOnly:!invalid,originalBlocked:consent.blocked(m.originalTranscript),
+       ...(ordered&&revised?{revisionOnly:!invalid,
+         originalNegative:/\b(no|nope|nah|never|dont|do not|wait|hold on|stop)\b/.test(norm(m.originalTranscript)),
+         originalBlocked:consent.blocked(m.originalTranscript),
          originalRisk:require('./firstryOrder').risk(m.originalTranscript)}:{})});
     }
    }
@@ -422,9 +463,20 @@ function create(c,host,claims,bind){
   if(ordered){
    const tools=m.toolCallList||m.toolCalls,t=tools?.[0];
    ensure(!pending&&!ended&&!call.endedAt&&!call.endedReason&&Number.isFinite(m.timestamp)&&
-     now-m.timestamp<5000&&m.timestamp<=now+2000&&tools?.length===1&&Array.isArray(m.artifact?.messages),'inactive');
-   const choice=ordered.step(t,m.artifact.messages,now,lastInterrupt,transcripts,veto);
-   if(!choice.mapped)return {results:[choice]};
+     now-m.timestamp<5000&&m.timestamp<=now+2000&&Array.isArray(tools)&&Array.isArray(m.artifact?.messages),'inactive');
+   // A compound opening request can produce one tool for the job and
+   // another for a volunteered time. Both describe the SAME caller turn.
+   // Reply to both IDs, but allow only a single server transition. A batch
+   // is never accepted for pricing, safety clearance or SMS permission.
+   const batch=tools.length===2&&ordered.isOpening();
+   ensure((tools.length===1||batch)&&tools.every(item=>item?.function?.name===require('./firstryOrder').name&&
+     typeof item.id==='string'&&item.id&&item.id.length<=200&&!consumed.has(item.id))&&
+     new Set(tools.map(item=>item.id)).size===tools.length,'invalid-tools');
+   if(batch)ensure(tools.every(item=>require('./firstryDetails').read(item)),'invalid-arguments');
+   for(const item of tools)consumed.add(item.id);
+   const turn=batch?{...t,function:{name:t.function.name,arguments:{}}}:t;
+   const choice=ordered.step(turn,m.artifact.messages,now,lastInterrupt,transcripts,veto,snapshotHazard);
+   if(!choice.mapped)return {results:batch?[choice,{toolCallId:tools[1].id,result:'SAME_TURN'}]:[choice]};
    // Reuse the original single-window proof and 500 ms settlement. The
    // router cannot approve its own result or authorize a transport.
    const {mapped,clarified}=choice;
@@ -436,11 +488,13 @@ function create(c,host,claims,bind){
    const evidence={id:call.id,type:call.type,artifact:{messages:[...mapped,row]},liveStage:{time:now,toolCallId:t.id}};
    return new Promise(resolve=>{
     pending={call:evidence,mapped,stageTime:m.timestamp,answer:mapped.at(-1),row,resolve,timer:setTimeout(()=>finish(),6000)};
-    reason='settling';current();
+    reason='settling';
+    if(ordered&&conflicts(mapped)){veto=true;reason='changed-answer';finish(claims,true);}
+    else current();
    }).then(response=>{
     const clarify=response.results[0].result===clarifyCode;
     const verified=!!evidence.liveStage.confirmation&&!ended&&!veto&&reason==='verified';
-    const hazard=transcripts.some(x=>x.originalRisk||require('./firstryOrder').risk(x.text));
+    const hazard=snapshotHazard||transcripts.some(x=>x.originalRisk||require('./firstryOrder').risk(x.text));
     return {results:[ordered.settle(t.id,clarify,verified,hazard)]};
    });
   }
@@ -505,7 +559,7 @@ function create(c,host,claims,bind){
     content:"I didn't send any texts. "+farewell,endCallAfterSpokenEnabled:false}}]};
   }
  }
- return {plan:(a,tools)=>plan(c,a,tools,host,key),event,current,finish,reason:()=>reason,
+ return {plan:(a,tools)=>plan(c,a,tools,host,key),event,current,finish,diagnostic:()=>ordered?.diagnostic(),reason:()=>reason,
   ...(c.simulationOnly===true?{simulationPlan:()=>voicePlan([],host,key)}:{})};
 }
 module.exports={create,proof,previewProof,ask,previewAsk:ask,clarifyAsk,stage,label,bodies};

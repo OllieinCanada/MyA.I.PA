@@ -4,7 +4,7 @@
 const details=require('./firstryDetails');
 const {norm}=require('./copyPolicy');
 const {identify,policy}=require('./firstryScope');
-const {clear,town,danger,permission,unclear,priceApproval,clarifyAsk}=require('./firstry');
+const {clear,town,danger,permission,unclear,priceApproval,priceFollowup,clarifyAsk}=require('./firstry');
 const {same,ask}=require('./firstryPlayback');
 const consent=require('./firstryConsent');
 const rates=require('./firstryRates');
@@ -21,12 +21,14 @@ const prompts={
   task:'What specific electrical work do you need done?',
   town:questions.town,
   rates:rates.quote,
+  priceAgreement:priceFollowup,
   priceTiming:'We confirm the final price before starting. Do you agree to those rates?',
   name:'May I have your name?',
   streetAddress:"What's the house number and street name?",
   houseNumber:questions.houseNumber,streetName:questions.streetName,
   workTime:'When would you prefer the work to start?',
   callbackTime:'What time is best for the team to call you back?',
+  recapCheck:'Are those details correct?',
   offer:ask,clarification:clarifyAsk,done:'Thank you.'
 };
 function configure(plan){
@@ -61,9 +63,13 @@ function valid(t){
 function create(spoken){
   let areaConflict=false,state='opening',expected=greeting,priorEnd=0,botCount=0,firstPair,clarifying,job,fixture,city,paid=false,safe=false;
   const ids=new Set(),fields={},protectedTurns=[],asked=new Set(),clarifiedFields=new Set();
-  let corrections=0,recapFacts=[],freeIssued=false;
+  let retrySummary,diagnostic,corrections=0,recapFacts=[],freeIssued=false;
   const alters=(rows,full=false)=>{
     const speech=speechTurns(rows);
+    if(retrySummary){
+      const prior=speech.find(r=>bot(r)&&r.time===retrySummary.time);
+      if(prior ? !validQuestion('recap',said(prior),retrySummary.text,null,retrySummary.facts) : full)return true;
+    }
     return protectedTurns.some(({q,at,a,allow,recap,match})=>{
       const i=speech.findLastIndex(r=>bot(r)&&(r.time===at||rates.matches(said(r),q)));
       if(i>=0&&!match(said(speech[i])))return true;
@@ -88,7 +94,8 @@ function create(spoken){
     if(clarifying)return speak(id,'clarification',clarifyAsk,'CLARIFY_SMS');
     return speak(id,'closing',success?confirmed:noTexts,success?'PREVIEWS':'NO_TEXTS');
   }
-  function step(t,raw,now,interrupt,transcripts,veto){
+  function step(t,raw,now,interrupt,transcripts,veto,snapshotHazard=false){
+    diagnostic=undefined;
     check(valid(t)&&!ids.has(t.id)&&ids.size<24&&state!=='done'&&state!=='pending','unexpected-turn');
     const id=t.id;
     ids.add(id);
@@ -100,7 +107,7 @@ function create(spoken){
     const rows=speechTurns(raw);
     const i=rows.findLastIndex(bot),q=rows[i],replies=rows.slice(i+1),last=replies.at(-1);
     const fresh=transcripts.filter(x=>x.time>=(q?.endTime??priorEnd));
-    if(fresh.some(x=>x.originalRisk||risk(x.text))||replies.some(r=>versions(r).some(risk))){
+    if(snapshotHazard||fresh.some(x=>x.originalRisk||risk(x.text))||replies.some(r=>versions(r).some(risk))){
       if(last?.endTime>priorEnd)priorEnd=last.endTime;
       return alert();
     }
@@ -122,7 +129,7 @@ function create(spoken){
         'We serve Port Colborne and Fort Erie. Was there something else?':'Was there something else?');
     }
     if(rows.some(r=>r.role==='user'&&versions(r).some(risk))||transcripts.some(x=>x.originalRisk||risk(x.text)))return alert();
-    if(state==='safety'&&[value,final,...versions(last).map(norm)].some(x=>/^(yes|yeah|yep|sure|absolutely|there is)\b/.test(x)))return alert();
+    if(state==='safety'&&[value,final,...versions(last).map(norm)].some(x=>/^(yes|yeah|yep|sure|absolutely|there is(?! no danger$))\b/.test(x)))return alert();
     check(interpretation,'invalid-arguments');
     botCount++;
     if(rows.filter(bot).length!==botCount)return hold('EXTRA_SPEECH');
@@ -146,42 +153,96 @@ function create(spoken){
       state='pending';
       return {mapped,clarified};
     }
-    if(!['rates','priceTiming'].includes(state)&&
+    if(state==='recap'&&expected===prompts.recapCheck){
+      if(!same(said(q),expected)||!rows.some(r=>bot(r)&&r.time===retrySummary.time&&
+         validQuestion('recap',said(r),retrySummary.text,null,recapFacts)))return hold('CHANGED_DECISION');
+    }else if(!['rates','priceTiming','priceAgreement'].includes(state)&&
        !validQuestion(state,said(q),expected,clarifying,recapFacts))return hold('UNEXPECTED_PROMPT');
     // No authority delegated for a safety or rate answer. A stale model
     // interpretation is ignored at both gates and throughout the SMS exchange.
     const ordinary=details.fields.includes(state)||state==='resolve';
     if(!final||turn.some(x=>x.disputed&&!(ordinary&&x.revisionOnly))||
        interrupt>=q.time||!value)return hold('INCOMPLETE');
-    function decision(allow,match){
-      const ok=replies.length===1&&q.endTime<=last.time&&versions(last).every(allow)&&
-        turn.filter(x=>x.final).length===1&&turn.every(x=>!x.text.includes('?')&&
-          (x.final?allow(x.text):(final+' ').startsWith(norm(x.text)+' ')))&&value===final;
+    const prefix=text=>!text.includes('?')&&(final+' ').startsWith(norm(text)+' ');
+    function decision(allow,match,interim=prefix){
+      const finals=turn.filter(x=>x.final),partials=turn.filter(x=>!x.final);
+      const reason=replies.length!==1?'multiple-rows':q.endTime>last.time?'overlap':
+        !versions(last).every(allow)?'answer-version':finals.length!==1?'final-count':
+        !allow(finals[0].text)||finals[0].text.includes('?')?'final-answer':
+        !partials.every(x=>interim(x.text))?'inconsistent-interim':value!==final?'final-mismatch':null;
+      const ok=!reason;
+      if(reason)diagnostic={stage:state,reason,rows:replies.length,interims:partials.length};
       if(ok)protectedTurns.push({q:said(q),at:q.time,a:value,allow,match});
       return ok;
     }
+    function priceDecision(match){
+      const end=turn.at(-1);
+      if(!end?.final||end.time<last.time||end.time>now||turn.some(x=>x.time>end.time)){
+        diagnostic={stage:state,reason:'final-timing'};
+        return 'decline';
+      }
+      let reconfirm=false;
+      const ok=decision(priceApproval,match,text=>{
+        if(prefix(text))return true;
+        // Only the first answer can trigger a second question. Recognize
+        // affirmative revisions, a clipped word or a hesitation, never arbitrary
+        // speech. Both completed answers still have to give the same yes.
+        const part=norm(text);
+        if(state!=='rates'||(!priceApproval(part)&&!/^(well|um|uh|hmm)$/.test(part)&&!(part.length>=2&&final.startsWith(part))))return false;
+        reconfirm=true;
+        return true;
+      });
+      return !ok?'decline':reconfirm?'clarify':'approved';
+    }
     if(state==='safety'){
       const safetyText=expected;
-      if(!decision(s=>clear.test(norm(s))&&!s.includes('?'),line=>validQuestion('safety',line,safetyText)))return alert();
+      if(!decision(s=>(clear.test(norm(s))||/^(no everything is safe|there is no danger)$/.test(norm(s)))&&!s.includes('?'),line=>validQuestion('safety',line,safetyText)))return alert();
       safe=true;
     }else if(state==='rates'){
       const verified=pricePlayback(q,last,spoken,interrupt);
       if(verified==='missing')return hold('UNVERIFIED_RATES');
-      if(!decision(priceApproval,line=>matchesPrice(line)===verified||matchesPrice(line)==='complete'))return hold('RATES_DECLINED');
+      const answer=priceDecision(line=>matchesPrice(line)===verified||matchesPrice(line)==='complete');
+      if(answer==='decline'){
+        const refused=/^(?:no|nope|not now|stop|decline)\b/.test(final);
+        diagnostic={...diagnostic,outcome:refused?'declined':'unconfirmed'};
+        return hold('RATES_DECLINED');
+      }
       if(verified==='timing')return tell('priceTiming');
+      if(answer==='clarify')return tell('priceAgreement');
       paid=true;
-    }else if(state==='priceTiming'){
-      const timing=line=>timingMatches(line,prompts.priceTiming);
-      if(!spoken.complete(q,last,prompts.priceTiming,interrupt,timing))return hold('UNVERIFIED_RATES');
-      if(!decision(priceApproval,timing))return hold('RATES_DECLINED');
+    }else if(state==='priceTiming'||state==='priceAgreement'){
+      const prompt=prompts[state];
+      const match=state==='priceTiming'?line=>timingMatches(line,prompt):line=>same(line,prompt);
+      if(!spoken.complete(q,last,prompt,interrupt,match))return hold('UNVERIFIED_RATES');
+      if(priceDecision(match)!=='approved')return hold('RATES_DECLINED');
       paid=true;
     }else if(state==='recap'&&interpretation.intent!=='correction'&&interpretation.intent!=='unclear'){
       const allow=details.confirmed(interpretation,replies,turn,q.endTime);
-      if(!allow)return hold('RECAP_UNCONFIRMED');
+      if(!allow){
+        // Only a new, independent reply can confirm a disputed recap.
+        diagnostic={stage:'recap',reason:replies.length!==1?'multiple-rows':
+          turn.filter(x=>x.final).length!==1?'final-count':
+          !versions(last).every(require('./firstry').recapApproval)?'answer-version':'confirmation-evidence',
+          rows:replies.length,interims:turn.filter(x=>!x.final).length};
+        if(!retrySummary&&interpretation.intent==='confirmed'&&require('./firstry').recapApproval(final)&&
+           !turn.some(x=>x.text.includes('?')||/\b(no|not|wait|maybe|stop|wrong|actually|instead)\b/.test(norm(x.text)))&&
+           replies.every(r=>versions(r).every(require('./firstry').recapApproval))){
+          retrySummary={time:q.time,text:expected,facts:recapFacts};
+          return tell('recap',prompts.recapCheck,'RECHECK_RECAP');
+        }
+        return hold('RECAP_UNCONFIRMED');
+      }
       const summary=expected,facts=recapFacts;
       protectedTurns.push({q:said(q),at:q.time,a:norm(said(last)),allow,recap:true,
-        match:line=>validQuestion('recap',line,summary,null,facts)});
+        match:line=>summary===prompts.recapCheck?same(line,summary):validQuestion('recap',line,summary,null,facts)});
       return tell('offer');
+    }else if(state==='recap'&&interpretation.field==='town'&&interpretation.intent==='correction'){
+      const places=final.match(new RegExp(town,'g'))||[];
+      if(places.length!==1||outside.test(final)||/\b(?:not|or|except|outside)\b/.test(final)||
+         !final.includes(norm(interpretation.value))||norm(interpretation.value)!==places[0]||
+         interpretation.additional?.length||corrections++>=2)return hold('AREA');
+      city=places[0];
+      asked.delete('recap');
     }else if(['opening','task','town'].includes(state)){
       for(const [field,v] of Object.entries(details.volunteered(interpretation,final,replies))){
         if(!fields[field])fields[field]=v;
@@ -248,6 +309,22 @@ function create(spoken){
         fields.houseNumber=number;
         fields.streetName=road.join(' ');
       }
+      if(atRecap&&correcting){
+        const changes=[...(a.additional||[])];
+        // A model may report just the callback even when the day changed too.
+        const days=final.match(/\b(?:(?:next |this )?(?:mon|tues|wednes|thurs|fri|satur|sun)day|today|tomorrow)\b/g)||[];
+        if(days.length>1&&field==='callbackTime')return hold('RECAP_UNCONFIRMED');
+        const day=days.length===1&&/\b(?:make that|work|start|change the date)\b/.test(final)&&days[0];
+        if(day&&field==='callbackTime'&&!changes.some(x=>x.field==='workTime'))changes.push({field:'workTime',value:day});
+        const edits={};
+        for(const change of changes){
+          if(!known(change.field)||part(change.field)||part(field))return hold('RECAP_UNCONFIRMED');
+          const v=details.detail(change.field,{...change,intent:'correction'},final,replies);
+          if(!v)return hold('RECAP_UNCONFIRMED');
+          edits[change.field]=v;
+        }
+        Object.assign(fields,edits);
+      }
       fields[field]=detail;
       if(field==='streetAddress'){
         delete fields.houseNumber;
@@ -288,6 +365,6 @@ function create(spoken){
       '. Requested callback, '+fields.callbackTime+'. Is that correct?';
     return once('recap',recap);
   }
-  return {step,settle,alters};
+  return {step,settle,alters,diagnostic:()=>diagnostic,isOpening:()=>state==='opening'};
 }
 module.exports={name,configure,create,risk};

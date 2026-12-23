@@ -15,13 +15,15 @@ function build(){
   const send=message=>guard.event({message:{timestamp:Date.now(),call,...message}},assistant.server.headers['x-private-call']);
   let prompt=assistant.firstMessage,seq=0;
   const rows=[],steps=[];
-  function turn(value,{override,skipPlayback=false,partial,heard,args={},originalTranscript,eventOriginal,overlap,skipFinal=false,final=value}={}){
+  function turn(value,{override,skipPlayback=false,partial,heard,args={},extraArgs,finalDelay=50,reverse=false,originalTranscript,eventOriginal,overlap,skipFinal=false,final=value}={}){
     const clock=Date.now()-3000;
     const q={role:'bot',message:override||prompt,time:clock,endTime:clock+1200};
     const a={role:'user',message:value,time:clock+2100,endTime:clock+2700,metadata:{llmConsumedTranscript:heard},originalTranscript};
     rows.push(q);
-    if(overlap)rows.push({...a,message:overlap,time:a.time-50,endTime:a.time+230,metadata:{}});
+    const fragment={...a,message:overlap,time:a.time+(reverse?20:-50),endTime:a.time+230,metadata:{}};
+    if(overlap&&!reverse)rows.push(fragment);
     rows.push(a);
+    if(overlap&&reverse)rows.push(fragment);
     const edge=(role,status,timestamp)=>send({type:'speech-update',role,status,timestamp});
     const text=(role,transcript,timestamp,transcriptType='final')=>send({type:'transcript',role,transcriptType,transcript,timestamp,originalTranscript:role==='user'?eventOriginal:undefined});
     if(!skipPlayback){
@@ -32,11 +34,14 @@ function build(){
     edge('user','started',a.time);
     if(partial)text('user',partial,a.time+20,'partial');
     edge('user','stopped',a.endTime);
-    if(!skipFinal)text('user',final,a.endTime+50);
+    if(!skipFinal)text('user',final,a.endTime+finalDelay);
     const t={id:'t'+(++seq),function:{name:router.name,arguments:JSON.stringify(args)}};
-    const result=send({type:'tool-calls',artifact:{messages:rows.slice()},toolCallList:[t]});
+    const toolCallList=[t];
+    if(extraArgs)toolCallList.push({id:'extra'+seq,function:{name:router.name,arguments:extraArgs}});
+    const result=send({type:'tool-calls',artifact:{messages:rows.slice()},toolCallList});
     function receive(r){
       const out=r.results[0];steps.push(out.result);
+      if(extraArgs)assert.deepEqual(r.results[1],{toolCallId:'extra'+seq,result:'SAME_TURN'});
       prompt=out.message.content;
       return out;
     }
@@ -184,8 +189,9 @@ function toRecap(f){
 }
 test('the tool schema has no pricing, consent, safety or routing input',()=>{
   const [{function:fn}]=build().assistant.model.tools;
-  assert.deepEqual(Object.keys(fn.parameters.properties).sort(),['field','intent','value']);
-  assert.deepEqual(fn.parameters.properties.field.enum,['name','streetAddress','houseNumber','streetName','workTime','callbackTime']);
+  assert.deepEqual(Object.keys(fn.parameters.properties).sort(),['additional','field','intent','value']);
+  assert.deepEqual(fn.parameters.properties.field.enum,['name','streetAddress','houseNumber','streetName','workTime','callbackTime','town']);
+  assert.deepEqual(fn.parameters.properties.additional.items.properties.field.enum,fn.parameters.properties.field.enum.slice(0,-1));
 });
 test('Vapi selects natural job details and corrects a callback during recap',t=>{
   const f=clocked(t);
@@ -397,4 +403,97 @@ test('only the signed ordered matrix allows 15 separate test labels, one attempt
     await assert.rejects(other(simulate('install1')),/scenario/);
     await assert.rejects(other(simulate('install')),/provider stub/);
   }
+});
+test('callback final ending later than the second, stale partial supplies one readback',t=>{
+  const f=clocked(t);
+  for(const s of ['Wire up a ceiling fan in Fort Erie','No','Alex','12 Maple Street','Next Tuesday'])f.turn(s);
+  const answer=f.turn('After 6 PM.',{overlap:'After sick',reverse:true,...ordinary('callbackTime','After 6 PM')});
+  assert.equal(answer.result,'RECAP');
+  assert.match(answer.message.content,/after 6 pm/i);
+  assert.equal(f.turn('Yep').result,'OFFER');
+});
+test('compound opening can issue one question only, with no invented work date from the callback',t=>{
+  const f=clocked(t);
+  const q=f.turn('I need a ceiling fan installed in Fort Erie and please call me back after 6 PM.',
+    {...ordinary('workTime','after 6 PM'),extraArgs:{}});
+  assert.equal(q.result,'SAFETY');
+  f.turn('No');f.turn('Alex');
+  assert.equal(f.turn('12 Maple Street').result,'WORKTIME');
+  assert.match(f.turn('Tomorrow').message.content,/tomorrow.*after 6 pm/i);
+  assert.throws(()=>f.turn('Yep',{extraArgs:{}}));
+  const g=clocked(t);intake(g);
+  assert.throws(()=>g.turn('Yes',{extraArgs:{}}));
+  assert.equal(g.guard.current(),undefined);
+});
+test('town tool hints cannot supply or alter the actual service area',t=>{
+  for(const [answer,result] of [['Fort Erie','RATES'],['Welland','AREA'],['I am unsure','AREA']]){
+    const f=clocked(t);
+    f.turn('I need a fan repaired');f.turn('No');
+    assert.equal(f.turn(answer,ordinary('town','Fort Erie')).result,result);
+  }
+});
+test('slightly early Maybe may ask again once, but no early final can grant consent',async t=>{
+  for(const [reply,ms,expected] of [['Maybe',-34,'CLARIFY_SMS'],['Yes',-34,'NO_TEXTS'],['Maybe',-300,'NO_TEXTS']]){
+    const f=clocked(t);intake(f);
+    assert.equal((await settle(f,f.turn(reply,{finalDelay:ms}))).result,expected);
+    assert.equal(f.guard.current(),undefined);
+    if(expected==='CLARIFY_SMS')assert.equal((await settle(f,f.turn('No'))).result,'NO_TEXTS');
+  }
+});
+test('a later conversation update takes precedence over stale approval', async t=>{
+  for(const [message,expected] of [['Maybe','NO_TEXTS'],['Which texts?','NO_TEXTS'],['No','NO_TEXTS'],
+    ['Smoke is coming out of the panel','DANGER'],['Yes','PREVIEWS']]){
+    const f=clocked(t);intake(f);
+    const request=f.turn('Yes');
+    f.advance(150);
+    f.send({type:'conversation-update',messages:[...f.rows.slice(0,-1),{...f.rows.at(-1),message}]});
+    assert.equal((await settle(f,request)).result,expected);
+    t.mock.restoreAll();
+  }
+});
+test('a short withdrawal in the original overlapping transcript is binding',async t=>{
+  const f=clocked(t);intake(f);
+  const result=f.turn('Yes');
+  f.send({type:'transcript',role:'user',transcriptType:'final',transcript:'Thanks',
+    originalTranscript:'No',timestamp:f.rows.at(-2).endTime-100});
+  assert.equal((await settle(f,result)).result,'NO_TEXTS');
+});
+test('an ambiguous interim can ask once but never authorize the next step',async t=>{
+  const f=clocked(t);toRecap(f);
+  const opts={partial:'I think',args:{intent:'confirmed'}};
+  assert.equal(f.turn('Yep.',opts).result,'RECHECK_RECAP');
+  assert.equal(f.turn('Yep.',opts).result,'RECAP_UNCONFIRMED');
+  const g=clocked(t);toRecap(g);
+  assert.equal(g.turn('Yep.',opts).result,'RECHECK_RECAP');
+  assert.equal(g.turn('Yes').result,'OFFER');
+  assert.equal((await settle(g,g.turn('Maybe'))).result,'CLARIFY_SMS');
+  assert.equal((await settle(g,g.turn('No'))).result,'NO_TEXTS');
+});
+test('compound corrections must be grounded and a town must remain in area',t=>{
+  const f=clocked(t);toRecap(f);
+  const args={intent:'correction',field:'callbackTime',value:'after 7 PM',additional:[{field:'workTime',value:'next Wednesday'}]};
+  const edit='Actually make that next Wednesday and call me back after 7 PM.';
+  assert.match(f.turn(edit,{args}).message.content,/next wednesday.*after 7 pm/i);
+  assert.match(f.turn('Actually Fort Erie',ordinary('town','Fort Erie','correction')).message.content,/fort erie/i);
+  const g=clocked(t);toRecap(g);
+  assert.equal(g.turn('Actually call me back after 7 PM',{args}).result,'RECAP_UNCONFIRMED');
+  const h=clocked(t);toRecap(h);
+  assert.equal(h.turn('Actually Welland',ordinary('town','Fort Erie','correction')).result,'AREA');
+});
+test('clear safety paraphrases keep the safety question separate from price',t=>{
+  for(const answer of ['There is no danger','No, everything is safe.']){
+    const f=clocked(t);f.turn('Repair my ceiling fan in Fort Erie');
+    assert.equal(f.turn(answer).result,'RATES');
+    assert.equal(f.turn('Yes, please',{partial:'Well'}).result,'PRICEAGREEMENT');
+    assert.equal(f.turn('No').result,'RATES_DECLINED');
+    t.mock.restoreAll();
+  }
+});
+test('a revised conversation cannot silently approve a disputed clarification',async t=>{
+  const f=clocked(t);intake(f);
+  assert.equal((await settle(f,f.turn('Maybe'))).result,'CLARIFY_SMS');
+  const p=f.turn('Yes');
+  f.advance(100);
+  f.send({type:'conversation-update',messages:[...f.rows.slice(0,-1),{...f.rows.at(-1),message:'Which texts?'}]});
+  assert.equal((await settle(f,p)).result,'NO_TEXTS');
 });

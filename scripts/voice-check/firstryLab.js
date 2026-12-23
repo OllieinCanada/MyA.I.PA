@@ -10,7 +10,7 @@ const rates=require('./firstryRates');
 const {guide,configure,controlUrl}=require('./firstryHybrid');
 const cfg=require('./firstry.json');
 const {norm}=require('./copyPolicy');
-const {permission}=require('./firstry');
+const {permission,priceApproval,recapApproval,unclear}=require('./firstry');
 const check=(ok,code='denied')=>{if(!ok)throw Object.assign(Error(code),{safe:code});};
 function plan(validator,ordered=false){
   const assistant=configure(validator.simulationPlan());
@@ -82,6 +82,17 @@ function create(c,host,vapi){
     observe(s,m,'server');
     // Synthetic WebSocket fixtures only. Record a category, never raw
     // partial text. The observer cannot influence the validator.
+    if(c.ordered===true&&m.type==='transcript'&&m.role==='user'&&m.transcriptType==='partial'){
+      const previous=s.events.findLast(e=>e.kind==='order')?.step;
+      if(['RATES','PRICETIMING','PRICEAGREEMENT','RECAP'].includes(previous)){
+        const answer=norm(m.transcript);
+        const category=/\b(?:no|never|not|dont|stop|cancel|wait)\b/.test(answer)?'negative':
+          m.transcript.includes('?')?'question':
+          (previous==='RECAP'?recapApproval(m.transcript):priceApproval(m.transcript))?'positive':
+          unclear(m.transcript)?'unclear':'other';
+        trace(s,'decision-interim',{step:previous,category});
+      }
+    }
     if(m.type==='transcript'&&m.role==='user'&&m.transcriptType==='partial'&&
        ['approve','natural','unclear'].includes(s.events.findLast(e=>e.kind==='caller')?.name)){
       const words=norm(m.transcript);
@@ -106,6 +117,8 @@ function create(c,host,vapi){
       }
       const result=await response,receipt=result.results[0];
       const interpretation=require('./firstryDetails').read((m.toolCallList||m.toolCalls)[0]);
+      const diagnostic=s.validator.diagnostic();
+      if(diagnostic)trace(s,'decision-detail',diagnostic);
       trace(s,'order',{step:receipt.result,intent:interpretation?.intent,field:interpretation?.field});
       if(receipt.result==='RATES')trace(s,'rates',{result:'RATES_ISSUED'});
       if(receipt.result==='RECAP')trace(s,'intake-check',{result:'READY'});
