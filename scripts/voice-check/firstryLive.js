@@ -254,7 +254,8 @@ function create(c,host,claims,bind){
  const spoken=playback();
  const pricing=intake?rates.create(spoken):null;
  const consumed=new Set();
- const ordered=simulation&&c.ordered===true?require('./firstryOrder').create(spoken):null;
+ const v3=simulation&&c.ordered===true&&c.vapiLed===true;
+ const ordered=v3?require('./firstryV3').create():simulation&&c.ordered===true?require('./firstryOrder').create(spoken):null;
  const verify=intake?rows=>consent.verify(rows,!!clarification):proof;
  const key=crypto.randomBytes(32).toString('hex');
  let ended=false,used=false,pending,lastSpeech=0,lastInterrupt=0,reason='waiting',transcripts=[];
@@ -413,6 +414,7 @@ function create(c,host,claims,bind){
    if(intake&&m.type==='conversation-update'){
     const rows=m.messages??m.artifact?.messages;
     if(ordered&&Array.isArray(rows)){
+      ordered.observe?.(rows);
       observeUpdate(rows);
       if(snapshotHazard||pending&&conflicts(pending.mapped))veto=true;
     }
@@ -469,7 +471,7 @@ function create(c,host,claims,bind){
    // Reply to both IDs, but allow only a single server transition. A batch
    // is never accepted for pricing, safety clearance or SMS permission.
    const batch=tools.length===2&&ordered.isOpening();
-   ensure((tools.length===1||batch)&&tools.every(item=>item?.function?.name===require('./firstryOrder').name&&
+   ensure((tools.length===1||batch)&&tools.every(item=>(v3?require('./firstryV3').actions.includes(item?.function?.name):item?.function?.name===require('./firstryOrder').name)&&
      typeof item.id==='string'&&item.id&&item.id.length<=200&&!consumed.has(item.id))&&
      new Set(tools.map(item=>item.id)).size===tools.length,'invalid-tools');
    if(batch)ensure(tools.every(item=>require('./firstryDetails').read(item)),'invalid-arguments');

@@ -12,11 +12,12 @@ const cfg=require('./firstry.json');
 const {norm}=require('./copyPolicy');
 const {permission,priceApproval,recapApproval,unclear}=require('./firstry');
 const check=(ok,code='denied')=>{if(!ok)throw Object.assign(Error(code),{safe:code});};
-function plan(validator,ordered=false){
+function plan(validator,ordered=false,vapiLed=false){
   const assistant=configure(validator.simulationPlan());
   assistant.name='Firstry V2 isolated voice QA';
   if(ordered)require('./firstryOrder').configure(assistant);
-  else {
+  if(ordered&&vapiLed)require('./firstryV3').configure(assistant);
+  if(!ordered){
     assistant.model.tools.push({type:'endCall',messages:[{type:'request-start',content:'Thank you.',blocking:true}]});
     delete assistant.model.toolIds;
     check(assistant.model.tools.length===4 && assistant.model.tools[0].function.name===guard.stage &&
@@ -45,10 +46,10 @@ function create(c,host,vapi){
       check(!closed && !s.done && s.id && s.id===call?.id && call.type==='vapi.websocketCall' &&
         !call.customer?.number && !call.phoneNumberId && !call.assistantId,'binding');
     }
-    s.validator=guard.create({simulationOnly:true,ordered:c.ordered===true},host,[],bind);
+    s.validator=guard.create({simulationOnly:true,vapiLed:c.vapiLed===true,ordered:c.ordered===true},host,[],bind);
     let r;
     opening++;
-    try{r=await vapi('call','POST',plan(s.validator,c.ordered===true));}
+    try{r=await vapi('call','POST',plan(s.validator,c.ordered===true,c.vapiLed===true));}
     finally{opening--;}
     check(r.id&&r.transport?.provider==='vapi.websocket'&&!sessions.has(r.id),'transport');
     s.id=r.id;bind(r);
@@ -176,7 +177,7 @@ function create(c,host,vapi){
   }
   async function run(p){
     check(!closed);
-    if(p.action==='preflight')return {hybrid:true,phone:false,sms:false,...(c.ordered===true?{ordered:true}:{})};
+    if(p.action==='preflight')return {hybrid:true,...(c.vapiLed?{vapiLed:true}:{}),phone:false,sms:false,...(c.ordered===true?{ordered:true}:{})};
     if(p.action==='priorAudio'){
       check(Array.isArray(c.reviewCalls)&&c.reviewCalls.length<=3&&c.reviewCalls.includes(p.id),'review-binding');
       return require('./recording').labRecording(p.id,vapi);
