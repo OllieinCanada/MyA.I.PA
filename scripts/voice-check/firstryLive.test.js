@@ -220,7 +220,8 @@ test('price agreement accepts equivalent final yes, never scheduling information
 
 for(const [label,partial,copies] of [['agreement','Yes.',2],['conflict','No.',0],
  ['affirmative variant','Yeah.',2],['question','Yeah?',0],['withdrawal','Yeah but no.',0],
- ['unrelated words','Guess',0],['uncertain','Maybe',0]]){
+ ['unrelated words','Guess',0],['uncertain','Maybe',0],
+ ['ceiling fan repair','Yes.',2],['ceiling fan repair with withdrawal','No.',0]]){
  test('isolated phone uses the hybrid intake and independent final SMS proof: '+label,async t=>{
   const {run,live,request,auth,sent,opts}=await setup(true);
   const {name}=require('./firstryRecap');
@@ -232,6 +233,17 @@ for(const [label,partial,copies] of [['agreement','Yes.',2],['conflict','No.',0]
   assert(!/mock receipts|No real texts/.test(opts.model.messages[0].content));
   assert(opts.transcriber.keyterm.includes('lighting installation'));
   const rows=fixture('Yes. You may.'),head=rows.slice(0,-4);
+  if(label.startsWith('ceiling fan')){
+   assert.match(opts.model.messages[0].content,/including ceiling fan repair/);
+   head[1].message='Yes. I’m looking to get a ceiling fan repair.';
+   head[2].message='I can take your ceiling fan repair request. Is there an electrical safety concern right now?';
+   head[3].message='No.';
+   head.splice(4,6,head[8],head[9],
+    {...head[6],message:'The minimum service visit is 500 dollars. Labour is 50 dollars per hour. We assess the work and confirm the final price before starting. Would you like to continue?'},
+    {...head[7],message:'Yes, please.'});
+   head[8].message='May I have your name?';
+   rows.at(-4).message=rows.at(-4).message.replace('Kitchen lights','Ceiling fan repair');
+  }
   const now=Date.now();
   head.forEach((r,i)=>{r.time=now-26500+i*1000;r.endTime=r.time+750;});
   const check={id:id(),function:{name,arguments:{}}};

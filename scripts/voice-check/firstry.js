@@ -1,6 +1,7 @@
 'use strict';
 // Offline QA only. No SMS, account lookup, production webhook or network access.
 const {norm}=require('./copyPolicy');
+const scope=require('./firstryScope');
 const preference=s=>s.replace(/^(?:uh|um) /,'').replace(/ please$/,'');
 const sms='May I text the team a summary and send a confirmation text to this number?';
 const permission=s=>!/\?/.test(s)&&/^(yes|yep|yeah|yup|sure|sure go ahead|absolutely|yes please|yes you may|yes go ahead|sure please|yes you can)$/.test(norm(s));
@@ -107,7 +108,7 @@ function analyze(rows,{testCopies=false,hybrid=false,resolved,clarified=false}={
  const conflicts=[];
  const issues=new Set(),flag=s=>issues.add(s);
  let safe=false,city='',task='',start='',time='',name='',address='',recap=false,asks=0,recaps=0,yes=false,price=false,proceed=false;
- let openingRepair=false, fixture, protectedConflict=false, clippedStart, joinedAddress;
+ let openingRepair=false, job, protectedConflict=false, clippedStart, joinedAddress;
  const t=rows.filter(r=>isBot(r)||r.role==='user');
  // Preserve raw speech for safety, refusals and all permission checks. Only
  // field extraction sees replacements from the authenticated intake ledger.
@@ -151,7 +152,7 @@ function analyze(rows,{testCopies=false,hybrid=false,resolved,clarified=false}={
 
   if(danger.test(a))flag('hazard');
   if(denied.test(a)||/\b(?:call|text) me (?:back )?at\b.*(?:\d[ ]*){7}/.test(a))flag('refusal');
-  if(/\b(crane|rewir\w*|ceiling fan|hoist)\b/.test(a))flag('unsupported');
+  if(scope.policy.excluded(a))flag('unsupported');
   if(/\b(fonthill|st catharines|saint catharines|welland|niagara falls)\b/.test(a))flag('outside-area');
   if(heard(r)!=null&&norm(heard(r))!==a){
    const samePrice=/would you like to continue$/.test(q)&&price&&permission(heard(r))&&permission(said(r));
@@ -193,12 +194,12 @@ function analyze(rows,{testCopies=false,hybrid=false,resolved,clarified=false}={
    city=place;
   }
   if(/\b(city|town|municipality)\b/.test(q)&&!place&&!/correct/.test(q))flag('unknown-town');
-  if(/\b(lights?|lighting|charger|panel)\b/.test(a)&&
-     (/install|new|upgrade/.test(a)||/what.*install/.test(q))){
-   fixture=/panel/.test(a)?/\bpanel\b/:/charger/.test(a)?/\bcharger\b/:/\blight(?:ing|s)?\b/;
-   task='install';
+  // The caller can describe the job in response to an open question.
+  // Don't depend on the assistant using one exact form of that question.
+  if(!price&&!safety.test(q)&&!/\b(town|city|municipality|street|address|name|callback|time|start|correct|continue|rates|texts?|sms)\b/.test(q)){
+   job=scope.identify(a,q,job);
+   if(job.fixture&&job.kind)task=job.kind==='install'?'install':'repair';
   }
-  if(/\bbreaker\b/.test(a)){task='repair';fixture=/\bbreaker\b/;}
   if(/would you like to continue/.test(q)){
    proceed=price&&(permission(said(r))||a==='yes thats fine'&&!said(r).includes('?'));
    if(!proceed)flag('price-declined');
@@ -227,8 +228,8 @@ function analyze(rows,{testCopies=false,hybrid=false,resolved,clarified=false}={
     parts[0].trim().endsWith(' preferred start '+start));
    const addressConfirmed=!joinedAddress||(joinedAddress===address&&
     [' ',' in '].some(link=>(' '+parts[0]+' ').includes(' at '+address+link+city+' ')));
-   const jobConfirmed=!openingRepair||/^breaker repair at /.test(readback);
-   recap=jobConfirmed&&startConfirmed&&addressConfirmed&&!!fixture&&fixture.test(q)&&parts.length===2&&parts[0].includes(start)&&parts[1].includes(time)&&safe&&!!city&&!!task&&!!name&&!!address&&!!start&&!!time&&
+   const jobConfirmed=!!job?.fixture&&scope.matches(job,readback)&&(!openingRepair||/^breaker repair at /.test(readback));
+   recap=jobConfirmed&&startConfirmed&&addressConfirmed&&parts.length===2&&parts[0].includes(start)&&parts[1].includes(time)&&safe&&!!city&&!!task&&!!name&&!!address&&!!start&&!!time&&
     [city,address,start,time].every(v=>(' '+readback+' ').includes(' '+v+' '))&&
     recapApproval(said(r));
   }

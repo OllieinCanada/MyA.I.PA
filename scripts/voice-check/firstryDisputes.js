@@ -2,6 +2,7 @@
 // For the isolated WebSocket intake only. Never feed a disputed value to
 // the model. The server selects one fixed question, not a suggested answer.
 const {norm}=require('./copyPolicy');
+const {subject}=require('./firstryScope');
 const said=r=>r?.message??r?.content??'';
 const bot=r=>r?.role==='bot'||r?.role==='assistant';
 const questions={
@@ -68,7 +69,7 @@ function next(rows,conflicts,resolved){
     if(!conflict&&!ambiguous)continue;
     // A question containing two choices is a reason to ask, never evidence
     // of the answer. Require an independent, declarative reply in answer().
-    if(!field||!q||protectedWords.test(value)||protectedWords.test(other)||
+    if(!field||!q||protectedWords.test(value)||protectedWords.test(other)||subject(value)||subject(other)||
        (!ambiguous&&/[?]/.test(said(r)+(r.metadata?.llmConsumedTranscript??''))))return 'HOLD';
     const options=ambiguous?alternatives:[value,other];
     const whole=address(value);

@@ -3,6 +3,7 @@
 const crypto=require('node:crypto');
 const {isDeepStrictEqual}=require('node:util');
 const cfg=require('./firstry.json');
+const {policy}=require('./firstryScope');
 const {preview,review,sms,permission,unclear,clarifyAsk,denied,repeat}=require('./firstry');
 const {norm}=require('./copyPolicy');
 const recap=require('./firstryRecap');
@@ -17,6 +18,15 @@ const bodies=['team copy: Test request confirmed. No service order was created.'
  .map(body=>label+' - '+body+' Reply STOP to opt out.');
 const ensure=(value,reason)=>{if(!value)throw Object.assign(Error('Rejected QA event'),{safe:reason});};
 const prompt=cfg.instructions
+ .replace('ONLY panel upgrades, breaker issues, lighting installation, EV charger installation and emergency electrical service.',policy.instructions)
+ .replace(' A ceiling fan alone and whole-house rewiring are unlisted.','')
+ .replace('For a routine job respond "I can help with [specific job].', 'For a routine job respond "I can take your request for [specific job].')
+ .replace('Clarify generic wiring or installation with one question about the specific job.', 'Clarify only the missing task or job type. For example, “What do you need done with the fan?” Ask once and wait. If still unclear, offer human follow-up without promising it or sending texts.')
+ .replace('If service or town is outside the list, state the limitation, suggest checking directly with the business and close. No price, personal questions or texts.',
+  'If the town is outside the service area, the work is explicitly excluded or clearly unrelated to electrical work, explain the limitation and close without pricing, intake or texts. Otherwise continue with the usual intake.')
+ .replace('For covered repairs only,','For repairs and diagnostic service visits,')
+ .replace('new installations get a free quote offer once.', 'offer a free quote once for a new installation. For related work the team must confirm, present pricing conditionally, without guaranteeing the job.')
+ .replace('6. Examples','6. Examples\n“I’m looking to get a ceiling fan repair.” → “I can take your ceiling fan repair request. Is there an electrical safety concern right now?” → “No.” → “Which town is the work in?”')
  .replace('You cannot book, dispatch, contact anyone or send real texts.', 'You cannot book, dispatch or contact staff. With explicit consent, two real test texts go only to the person on this line.')
  .replace('Simulated verified incoming line.', 'Verified outbound test recipient. Both texts go to this same phone. No actual job will be created.')
  .replace('No preview on','No texts on')
@@ -31,6 +41,7 @@ const prompt=cfg.instructions
  .replace('After a work preference ask only the callback question without echoing the answer.',
  'After receiving the work preference, your entire reply is "What time is best for the team to call you back?" Do not echo or add anything.')
  .replace('preferred work start, then','"When would you prefer the work to start?", then');
+ensure(prompt.includes(policy.instructions)&&!/(?:outside the list|are unlisted|For covered repairs only)/.test(prompt),'scope-prompt-drift');
 function plan(c,a,tools,host,key){
  ensure(a.name===cfg.name&&a.model.messages[0].content===cfg.instructions&&
    a.firstMessage===cfg.firstMessage&&a.voice?.voiceId==='Jess'&&!a.server?.url&&!a.serverUrl&&

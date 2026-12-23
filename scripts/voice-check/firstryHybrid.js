@@ -22,11 +22,10 @@ function configure(plan,{phone=false}={}) {
     .replace('C. Give applicable pricing above. Ask only missing details,',
       'C. Give applicable pricing above. For paid visits, before collecting ANY personal details wait for the caller to clearly accept the rates. If they only give a date, keep that date and ask "Do you agree to those rates?" once. Never assume fee approval. Only after approval or a free quote, ask for missing details,')
     .replace('6. Examples','6. Examples\nAfter giving the breaker rates: "Would you like to continue?" → "Next Tuesday." → "Do you agree to those rates?" → "No." → "Understood. Thank you for calling First Try Electrical. Have a great day!"')
-    .replace('For covered repairs only,', 'For a covered breaker service visit (including diagnosis) or breaker repair,')
     .replace('After safety, service AND town are clear:', 'Pricing is locked until the caller gives Fort Erie or Port Colborne and clearly denies danger. A safety denial by itself never unlocks pricing. After safety, service AND town are clear:')
     .replace('The technician assesses the work and confirms the final price before starting.', 'We assess the work and confirm the final price before starting.')
     .replace('Wait for approval.', 'Stop and wait for an explicit yes before asking for a name. A date, callback time, question or silence is not approval. Remember a volunteered preference, then ask once whether they want to continue at those rates. Stop if they decline or this is still unclear.')
-    .replace('B. Clarify', 'B. If a caller already specified the job but gave no town, the first question after safety clearance must be "Which town is the work in?" This includes breaker repairs. Never quote first. Clarify')
+    .replace('B. Clarify', 'B. If a caller already specified the task and job type but gave no town, the first question after safety clearance must be "Which town is the work in?" Never quote first. Clarify')
     .replace('No filler or repeated questions.', 'Never repeat a completed question or a greeting. Don’t echo the town, caller name, street, date or time before the recap.')
     .replace('5. Workflow', [
       '5. Workflow',
@@ -45,7 +44,7 @@ function configure(plan,{phone=false}={}) {
       'An explicit request to repeat the original question uses the same one clarification. Repeat the full question once, then require a clear yes. Do not repeat the recap.',
       'Normal result: The tool speaks the actual status and the full farewell. Wait for one final reply. Never repeat a farewell, retry a failed check or guess the outcome.'
     ].join(' '))
-    .replace('D. Recap once:', 'D. '+recap.instruction+' Keep the caller’s exact job type (breaker repair or diagnostic visit). Recap once:');
+    .replace('D. Recap once:', 'D. '+recap.instruction+' Keep the caller’s exact equipment and job type (installation, repair or diagnostic visit). Recap once:');
   if(!phone){
     system.content=system.content.replace(ask,previewAsk)
       .replace('two real test texts go only to the person on this line.', 'two mock receipts can be simulated. No real texts will be sent.')
@@ -63,7 +62,7 @@ function configure(plan,{phone=false}={}) {
   // caller answers, names, consent phrases or a preferred time.
   plan.transcriber={...plan.transcriber,endpointing:500,keyterm:[...plan.transcriber.keyterm,
     'First Try Electrical','lighting installation','light fixture','circuit breaker',
-    'breaker repair','electrical panel','service visit','callback time','You too']};
+    'breaker repair','electrical panel','ceiling fan','service visit','callback time','You too']};
   // Give the recognizer time to finalize names, numbers, times and short
   // answers before asking the model for a response. No silence retries.
   plan.startSpeakingPlan={waitSeconds:0.35,smartEndpointingPlan:{provider:'livekit'},
