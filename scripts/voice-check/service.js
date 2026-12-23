@@ -354,7 +354,10 @@ function makeServer(keys=pins,create=cfg=>operator(cfg.config,cfg.host,providers
         const event=JSON.parse(Buffer.concat(chunks));
         const result=req.url==='/intake'?run.intake(event):await run.live(event,req.headers['x-private-call']);
         return finish(200,result);
-      }catch{return finish(403,{error:'invalid-intake'});}
+      }catch(e){
+        if(keys.firstryHybrid===true&&e.safe==='lab-offline')return finish(503,{error:'unavailable'});
+        return finish(403,{error:'invalid-intake'});
+      }
     }
     if(closed || req.url!=='/control' || req.method!=='POST' || Date.now()>=keys.until)return finish(404,{});
     let locked=false;

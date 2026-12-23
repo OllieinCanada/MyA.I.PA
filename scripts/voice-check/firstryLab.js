@@ -12,7 +12,7 @@ const cfg=require('./firstry.json');
 const {norm}=require('./copyPolicy');
 const {permission,priceApproval,recapApproval,unclear}=require('./firstry');
 const check=(ok,code='denied')=>{if(!ok)throw Object.assign(Error(code),{safe:code});};
-function plan(validator,ordered=false,vapiLed=false,balanced=false,conversation=false){
+function plan(validator,ordered=false,vapiLed=false,balanced=false,conversation=false,v4=false){
   const assistant=configure(validator.simulationPlan());
   assistant.name='Firstry V2 isolated voice QA';
   if(ordered)require('./firstryOrder').configure(assistant);
@@ -26,7 +26,7 @@ function plan(validator,ordered=false,vapiLed=false,balanced=false,conversation=
     }
     assistant.model.messages[0].content+=' Capture all volunteered details in additional, even mid-intake. Use the caller’s words. A new answer may also supply a later field. Resolve only genuine alternatives, including two dates. Never infer agreement or consent.';
   }
-  if(ordered&&vapiLed)require('./firstryV3').configure(assistant);
+  if(ordered&&vapiLed)require(v4?'./firstryV4':'./firstryV3').configure(assistant);
   if(!ordered){
     assistant.model.tools.push({type:'endCall',messages:[{type:'request-start',content:'Thank you.',blocking:true}]});
     delete assistant.model.toolIds;
@@ -44,7 +44,9 @@ function create(c,host,vapi){
   const labels=['install','repair','service','clarify','danger'];
   const allowed=new Set(matrix?labels.flatMap(k=>[1,2,3].map(i=>k+i)):labels);
   const conversation=matrix&&c.balanced===true&&!c.vapiLed&&c.conversation===true;
-  if(conversation&&c.farewellTests===true)for(const n of [1,2,3])allowed.add('farewell'+n);
+  const v4=matrix&&c.vapiLed===true&&c.advisory===true;
+  if(v4&&c.resilience===true)for(const n of ['slow','offline','offlineDanger'])allowed.add(n);
+  if((conversation||v4)&&c.farewellTests===true)for(const n of [1,2,3])allowed.add('farewell'+n);
   const attempts=new Set();
   let opening=0,closed=false;
   async function simulate(scenario) {
@@ -57,16 +59,22 @@ function create(c,host,vapi){
     function bind(call){
       check(!closed && !s.done && s.id && s.id===call?.id && call.type==='vapi.websocketCall' &&
         !call.customer?.number && !call.phoneNumberId && !call.assistantId,'binding');
+      // Only these signed synthetic sessions simulate a failed backend.
+      // Keep the separate WebSocket audio recorder alive for verification.
+      if(v4&&scenario.startsWith('offline'))throw Object.assign(Error('lab outage'),{safe:'lab-offline'});
     }
-    s.validator=guard.create({simulationOnly:true,conversation,balanced:c.balanced===true,vapiLed:c.vapiLed===true,ordered:c.ordered===true},host,[],bind);
+    s.validator=guard.create({simulationOnly:true,advisory:v4,conversation,balanced:c.balanced===true,vapiLed:c.vapiLed===true,ordered:c.ordered===true},host,[],bind);
     let r;
     opening++;
-    try{r=await vapi('call','POST',plan(s.validator,c.ordered===true,c.vapiLed===true,c.balanced===true,conversation));}
+    try{r=await vapi('call','POST',plan(s.validator,c.ordered===true,c.vapiLed===true,c.balanced===true,conversation,v4));}
     finally{opening--;}
     check(r.id&&r.transport?.provider==='vapi.websocket'&&!sessions.has(r.id),'transport');
-    s.id=r.id;bind(r);
+    s.id=r.id;
+    if(v4&&scenario.startsWith('offline')){
+      check(r.type==='vapi.websocketCall'&&!r.customer?.number&&!r.phoneNumberId&&!r.assistantId,'binding');
+    }else bind(r);
     s.url=controlUrl(r.monitor?.controlUrl,s.id);
-    s.guide=c.ordered===true?null:guide(r.id,async draft=>{
+    const sendHint=async draft=>{
       if(s.done||closed)return 'cancelled';
       if(!s.url) {
         check(s.socket?.readyState===1);
@@ -76,7 +84,10 @@ function create(c,host,vapi){
       const res=await fetch(s.url,{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify(draft),redirect:'error',signal:AbortSignal.timeout(1700)});
       return res.ok&&(await res.json()).status==='ok'?'accepted':'rejected-'+res.status;
-    },(k,x)=>trace(s,k,x));
+    };
+    const log=(k,x)=>trace(s,k,x);
+    s.guide=v4?require('./firstryV4').advisor(sendHint,log,scenario==='slow'?8000:0):
+      c.ordered===true?null:guide(r.id,sendHint,log);
     s.window={finish(){s.guide?.stop();s.validator.finish();}};
     sessions.set(r.id,s);stream(s,r.transport.websocketCallUrl);
     return {id:s.id,start:s.start,scenario};
@@ -88,11 +99,17 @@ function create(c,host,vapi){
     let response;
     try{response=s.validator.event(event,key);}
     catch(error){
+      if(v4&&error.safe==='lab-offline'){
+        if(!s.failed||m.type==='tool-calls')trace(s,'outage',{status:503,event:m.type,tool:m.toolCallList?.[0]?.function?.name});
+        s.failed=true;
+        throw error;
+      }
       if(c.ordered===true&&m.type==='tool-calls'&&error.safe!=='private'&&error.safe!=='binding')
         trace(s,'order',{step:'REJECTED',reason:error.safe||'invalid'});
       throw error;
     }
     observe(s,m,'server');
+    if(v4)try{s.guide.accept(m);}catch{s.guide.stop();trace(s,'guide-disabled');}
     // Synthetic WebSocket fixtures only. Record a category, never raw
     // partial text. The observer cannot influence the validator.
     if(c.ordered===true&&m.type==='transcript'&&m.role==='user'&&m.transcriptType==='partial'){
@@ -183,13 +200,14 @@ function create(c,host,vapi){
   function isApproval(s,name){
     if(name==='natural')return s.scenario==='repair';
     if(name!=='approve')return false;
+    if(v4&&s.scenario==='offline')return true;
     return ['install','repair'].includes(s.scenario)||(s.scenario==='clarify'&&
       s.events.filter(x=>x.kind==='verdict'&&x.clarification&&x.copies===0).length===1&&
       s.events.some(x=>x.kind==='caller'&&x.name==='unclear'));
   }
   async function run(p){
     check(!closed);
-    if(p.action==='preflight')return {hybrid:true,...(conversation?{conversation:true}:{}),...(c.balanced?{balanced:true}:{}),...(c.vapiLed?{vapiLed:true}:{}),phone:false,sms:false,...(c.ordered===true?{ordered:true}:{})};
+    if(p.action==='preflight')return {hybrid:true,...(v4?{advisory:true}:{}),...(conversation?{conversation:true}:{}),...(c.balanced?{balanced:true}:{}),...(c.vapiLed?{vapiLed:true}:{}),phone:false,sms:false,...(c.ordered===true?{ordered:true}:{})};
     if(p.action==='priorAudio'){
       check(Array.isArray(c.reviewCalls)&&c.reviewCalls.length<=3&&c.reviewCalls.includes(p.id),'review-binding');
       return require('./recording').labRecording(p.id,vapi);

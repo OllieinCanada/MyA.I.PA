@@ -3,11 +3,11 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const live=require('./firstryLive'),lab=require('./firstryLab');
 const {ask}=require('./firstryPlayback'),{clarifyAsk}=require('./firstry');
 const {quote}=require('./firstryRates');
-function scenario(t){
+function scenario(t,advisory=false){
  let now=Date.now(),seq=0;
  t.mock.method(Date,'now',()=>now);
- const g=live.create({simulationOnly:true,ordered:true,vapiLed:true},'https://test.onrender.com',[],c=>assert.equal(c.id,'v3'));
- const {assistant,transport}=lab.plan(g,true,true);
+ const g=live.create({simulationOnly:true,ordered:true,vapiLed:true,advisory},'https://test.onrender.com',[],c=>assert.equal(c.id,'v3'));
+ const {assistant,transport}=lab.plan(g,true,true,false,false,advisory);
  const rows=[];
  const send=m=>g.event({message:{call:{id:'v3',type:'vapi.websocketCall'},timestamp:now,...m}},assistant.server.headers['x-private-call']);
  function pair(q,a,options={}){
@@ -111,4 +111,45 @@ test('a final question is not a courtesy response',async t=>{
  assert.notEqual(f.tool('finish_call').results[0].result,'DONE');
  f.pair('We serve Fort Erie and Port Colborne. Anything else?','You too');
  assert.equal(f.tool('finish_call').results[0].result,'DONE');
+});
+
+test('V4 exposes no routine server control, only protected actions and native closing',t=>{
+ const f=scenario(t,true);
+ const [sms,danger,end]=f.assistant.model.tools;
+ assert.deepEqual(f.assistant.model.tools.map(x=>x.function?.name||x.type),['review_text_reply','emergency_exit','endCall']);
+ assert.equal(f.transport.provider,'vapi.websocket');
+ assert.equal(end.server,undefined);
+ assert.equal(end.messages[0].blocking,true);
+ assert.match(sms.messages[1].content,/won't send/);
+ assert.match(danger.messages[1].content,/nine, one, one/);
+ assert.equal(danger.messages[1].endCallAfterSpokenEnabled,true);
+ for(const action of ['check_details','next_firstry_turn','finish_call'])assert.throws(()=>f.tool(action));
+});
+test('V4 still requires independent SMS proof and prioritizes hazards',async t=>{
+ for(const [a,opts,expected] of [['Sure. Go ahead.',{},'PREVIEWS'],['Yes',{skip:true},'NO_TEXTS'],['No',{},'NO_TEXTS'],
+   ['Yes',{partial:'Stop'},'NO_TEXTS'],['Maybe',{},'CLARIFY_SMS'],['Sparks',{},'DANGER']]){
+   const f=scenario(t,true);f.pair(ask,a,opts);
+   assert.equal((await f.settle(f.tool('review_text_reply'))).result,expected);
+   t.mock.restoreAll();
+ }
+});
+test('V4 hints are silent, nonblocking and tolerate unavailable control',async()=>{
+ for(const fault of ['offline','pending','ok']){
+   const sent=[],results=[];
+   const a=require('./firstryV4').advisor(d=>{sent.push(d);if(fault==='offline')throw Error();return fault==='pending'?new Promise(()=>{}):'ok';},(k,x)=>results.push(x));
+   const m={type:'transcript',role:'assistant',transcriptType:'final',transcript:'Is there an electrical safety concern?'};
+   assert.equal(a.accept(m),undefined);
+   await new Promise(resolve=>setImmediate(resolve));
+   a.accept(m);a.stop();
+   assert.equal(sent.length,1);assert.equal(sent[0].triggerResponseEnabled,false);
+   if(fault==='offline')assert.equal(results.at(-1).status,'unavailable');
+ }
+});
+test('V4 delayed hint expires without a delivery after the next answer',async()=>{
+ let sent=0;
+ const a=require('./firstryV4').advisor(()=>sent++,()=>{},20);
+ const msg={type:'transcript',role:'assistant',transcriptType:'final',transcript:'Which town?'};
+ a.accept(msg);a.accept({...msg,role:'user',transcript:'Fort Erie'});
+ await new Promise(resolve=>setTimeout(resolve,35));
+ assert.equal(sent,0);
 });

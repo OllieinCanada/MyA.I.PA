@@ -45,7 +45,7 @@ const result=(toolCallId,result)=>({toolCallId,result});
 const say=(id,code,content,end=false)=>({...result(id,code),message:{type:'request-complete',role:'assistant',content,endCallAfterSpokenEnabled:end}});
 const alert=id=>say(id,'DANGER','That sounds dangerous. '+emergency,true);
 
-function create(){
+function create(sameAnswer=null){
  const memory=new Map();
  let first,finished=false,checked=false;
  function none(id){finished=true;return result(id,'NO_TEXTS');}
@@ -98,6 +98,8 @@ function create(){
    const clarified=!!first;
    const offers=rows.filter(r=>bot(r)&&same(words(r),ask));
    const followups=rows.filter(r=>bot(r)&&same(words(r),clarifyAsk));
+   if(sameAnswer&&i===rows.length-3&&!consent.disputed(rows.slice(i))&&
+      sameAnswer(rows.slice(i),clarified?clarifyAsk:ask,now))rows.splice(i+1,1);
    if(finished||veto||offers.length!==1||followups.length!==Number(clarified)||
       i!==rows.length-2||last.role!=='user'||!same(words(q),clarified?clarifyAsk:ask)||
       now-last.endTime>5000||last.endTime>now+500||interrupt>=q.time||
