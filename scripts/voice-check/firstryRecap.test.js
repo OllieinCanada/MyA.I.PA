@@ -342,7 +342,7 @@ async function approval(t,alter=()=>{}){
     {type:'transcript',transcriptType:'final',transcript:'Yes. You may.',timestamp:base+4664}
   ];
   alter(events,tail);
-  await playback(s,tail.at(-2));
+  await playback(s,tail[2]);
   await s.play('confirm');await s.play('approve');
   for(const e of events)await s.event({role:'user',...e});
   await s.invoke(previewTool,[...rows,...record('check','READY',rows.at(-1).endTime),...tail]);
@@ -351,6 +351,53 @@ async function approval(t,alter=()=>{}){
 test('one intact approval survives speech detection latency and independent snapshot validation',async t=>{
   assert.equal((await approval(t)).copies,2);
 });
+// The initial tool snapshot may contain a provisional row and its revision
+// despite one speech burst and one final. No SMS transport in this fixture.
+function revisions(first='Yes.',answer='Yes. You may.',change=()=>{}){
+  return (e,tail)=>{
+    const a=tail.at(-1);
+    a.message=e[3].transcript=answer;
+    e[1].transcript=first;
+    const p={...a,time:a.time-140,endTime:a.time+180,message:first};
+    tail.splice(-1,0,p);
+    change(p,a,e,tail);
+  };
+}
+test('one installation approval with a short overlapping affirmative prefix',async t=>{
+  assert.equal((await approval(t,revisions())).copies,2);
+});
+test('one repair approval with an overlapping duplicate and pre-final ASR echoes',async t=>{
+  const echo=revisions('Sure. Go ahead.','Sure. Go ahead.',(p,a,e)=>{
+    p.time=a.time-60;p.endTime=a.endTime-140;
+    e[1].timestamp=e[2].timestamp+128;
+    e.splice(3,0,{...e[1],timestamp:e[2].timestamp+182});
+  });
+  assert.equal((await approval(t,echo)).copies,2);
+});
+for(const [name,alter] of Object.entries({
+  refusal:p=>{p.message='No.';},
+  withdrawal:p=>{p.message='Yes, stop.';},
+  question:p=>{p.message='Yes?';},
+  different:p=>{p.message='Sure.';},
+  danger:p=>{p.message='Sparks.';},
+  consumed:p=>{p.metadata={llmConsumedTranscript:'Do not text.'};},
+  filtered:p=>{p.isFiltered=true;},
+  original:p=>{p.originalTranscript='Stop.';},
+  hidden:p=>{p.content='No.';},
+  separate:(p,a)=>{p.endTime=a.time-10;},
+  newStart:(p,a)=>{p.time=a.time-251;},
+  third:(p,a,e,tail)=>tail.splice(-1,0,{...p}),
+  secondBurst:(p,a,e)=>e.push({...e[0],timestamp:Date.now()}),
+  multipleFinals:(p,a,e)=>e.push({...e[3]}),
+  latePartial:(p,a,e)=>{e[1].timestamp=e[2].timestamp+201;e[1].transcript=a.message;},
+  lateFragment:(p,a,e)=>{e[1].timestamp=e[2].timestamp+120;},
+  lateWithdrawal:(p,a,e)=>{e[1].timestamp=e[2].timestamp+120;e[1].transcript='No.';},
+  afterFinal:(p,a,e)=>e.push({...e[1],transcript:a.message,timestamp:e[3].timestamp+20})
+})){
+  test('a revised approval cannot authorize on '+name,async t=>{
+    assert.equal((await approval(t,revisions(undefined,undefined,alter))).copies,0);
+  });
+}
 for(const [name,alter] of Object.entries({
   restart:events=>events.push({...events[0],timestamp:Date.now()}),
   interruption:events=>events.push({type:'user-interrupted'}),

@@ -76,6 +76,20 @@ function intakePrefix(r,next,q){
 function review(rows,options){
  return analyze(rows,options).issues;
 }
+// A callback answer can be logged twice, first as "After", then as the
+// full clock time. Keep both rows for all checks and bind only the complete
+// time to this field. The recap must independently read that same time back.
+function callbackCompletion(rows,i){
+ const q=rows[i-1],p=rows[i],a=rows[i+1];
+ if(!isBot(q)||norm(said(q))!=='what time is best for the team to call you back'||
+    a?.role!=='user'||rows[i+2]?.role==='user'||/[?]/.test(said(p)+said(a))||
+    ![p,a].every(r=>Number.isFinite(r.time)&&Number.isFinite(r.endTime)&&
+      (heard(r)==null||(!heard(r).includes('?')&&norm(heard(r))===norm(said(r)))))||
+    !(q.endTime<=p.time&&p.time<=a.time&&a.time-p.time<=250&&p.endTime-a.time>=80&&p.endTime<a.endTime))return;
+ const whole=norm(said(a)),first=norm(said(p));
+ if(/^(?:after|before)(?: [1-9]| 1[0-2])?$/.test(first)&&whole.startsWith(first+' ')&&
+    /^(?:after|before) (?:[1-9]|1[0-2]) (?:am|pm|a m|p m)$/.test(whole))return whole;
+}
 // Pair only direct answers to an address question and its targeted follow-up.
 // The silent pre-recap check can also prompt this after the two timing turns.
 function splitAddress(turns,i){
@@ -216,6 +230,7 @@ function analyze(rows,{testCopies=false,hybrid=false,resolved,clarified=false}={
   const cb=/call you back|callback|call back|reach you|contact you/.test(q);
   const timing=/\b(when|what time|best time|preferred time|preferred work start|how soon|which day)\b/.test(q);
   const work=/start|begin|work done|like.*done|installation|visit/.test(q);
+  if(hybrid&&timing&&cb&&!work&&facts[i]===r)a=callbackCompletion(t,i)??a;
   if(timing&&(work||cb)&&!a.match(/\b(week|day|monday|tuesday|wednesday|thursday|friday|saturday|sunday|am|pm|p m|a m|morning|afternoon|evening|midnight|noon|today|tomorrow|anytime|any time|asap|soon|possible|quote|first|month|weekend|flexible)\b/)&&!/correct$/.test(q))flag('timing-unclear');
   if(timing&&work&&!cb&&!/correct$/.test(q))start=preference(a);
   if(timing&&cb&&!work&&!/number|correct$/.test(q))time=preference(a);

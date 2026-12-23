@@ -211,6 +211,25 @@ test('callback fragment can never fill a missing or different AM/PM in the confi
  }
  r[17].metadata.llmConsumedTranscript='After 6 AM';assert.throws(()=>proof(r));
 });
+test('a complete callback time can revise an overlapping prefix only with exact readback',()=>{
+ const {previewProof}=require('./firstryLive');
+ const rows=fixture(),a=rows[17];
+ a.message='After 6 PM.';
+ rows[18].message=rows[18].message.replace('between 3 and 4 PM','after 6 PM');
+ rows.splice(17,0,{...a,message:'After',time:a.time-60,endTime:a.time+420});
+ assert.ok(previewProof(rows));
+ assert.throws(()=>proof(rows));
+ for(const alter of [
+   r=>{r[17].message='After 7';},r=>{r[17].message='Before';},
+   r=>{r[17].message='After?';},r=>{r[17].endTime=r[18].time;},
+   r=>{r[18].message='After 6';},r=>{r[18].message='After 6 AM.';},
+   r=>{r[18].metadata={llmConsumedTranscript:'Do not text me.'};},
+   r=>{r[18].message='After 6 PM, sparks.';},
+   r=>{r[19].message=r[19].message.replace('after 6 PM','after 7 PM');}
+ ]){
+  const v=structuredClone(rows);alter(v);assert.throws(()=>previewProof(v));
+ }
+});
 test('price agreement accepts equivalent final yes, never scheduling information or a refusal',()=>{
  const r=fixture();
  r[7].message='My circuit breaker needs repair.';

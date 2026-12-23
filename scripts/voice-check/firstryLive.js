@@ -111,6 +111,23 @@ function consistentPartial(partial,answer){
  return /^(yes|yeah|yep|yup)$/.test(words)&&permission(partial)&&
    /^(yes|yeah|yep|yup)\b/.test(norm(answer))&&permission(answer);
 }
+// Vapi can include two revisions of a single utterance in the initial tool
+// snapshot. Reject every other pair. This is never consent by itself: the
+// independent final, single speech window and complete playback still apply.
+function singleApproval(rows,question,now){
+ const a=rows.at(-1),p=rows.at(-2),q=rows.at(-3);
+ if(a?.role!=='user'||p?.role!=='user')return;
+ ensure(['bot','assistant'].includes(q?.role)&&same(words(q),question)&&
+   Number.isFinite(q.endTime)&&q.endTime<=p.time&&p.time<=a.time&&a.time-p.time<=250&&
+   p.endTime-a.time>=80&&p.endTime<=a.endTime&&a.endTime<=now&&
+   [p,a].every(r=>Number.isFinite(r.time)&&Number.isFinite(r.endTime)&&
+     typeof words(r)==='string'&&permission(words(r))&&
+     (r.content==null||r.message==null||r.message===r.content)&&
+     (r.metadata?.llmConsumedTranscript==null||
+       permission(r.metadata.llmConsumedTranscript)&&norm(r.metadata.llmConsumedTranscript)===norm(words(r))))&&
+   (norm(words(a))+' ').startsWith(norm(words(p))+' '),'disputed-answer');
+ rows.splice(-2,1);
+}
 // Private lab and isolated phone operator only. Return fixed codes, never
 // the partial words. Only "complete" can qualify a turn for further checks.
 function labTurn(edges,transcripts,answer,questionEnd){
@@ -131,7 +148,10 @@ function labTurn(edges,transcripts,answer,questionEnd){
    if(t.time<questionEnd)return 'before-question-end';
    if(t.time<start.time-300)return 'before-speech-window';
    if(t.final)continue;
-   if(t.time>stop.time)return 'after-speech-window';
+   // A completed affirmative may be echoed by the recognizer just after
+   // stop, before the final. A fragment, change or later turn cannot qualify.
+   if(t.time>stop.time&&(t.time-stop.time>200||t.time>=final.time||t.disputed||
+     !permission(t.text)||norm(t.text)!==norm(final.text)))return 'after-speech-window';
    if(!norm(t.text))return 'empty-partial';
    if(/\?/.test(t.text))conflict??='questioning-partial';
    else if(!consistentPartial(t.text,final.text))conflict??='conflicting-partial';
@@ -403,10 +423,14 @@ function create(c,host,claims,bind){
     clarification.attempted=true;
     ensure(t.id!==clarification.id&&m.timestamp>clarification.issued,'replayed-clarification');
    }
+   if(intake)ensure(!m.artifact.messages.some(r=>r.role==='user'&&
+     (r.interrupted||r.isFiltered||r.detectedThreats?.length||
+      (r.originalTranscript!=null&&norm(r.originalTranscript)!==norm(words(r))))),'disputed-answer');
    const msgs=previewRows(m.artifact.messages);
    const row=msgs.at(-1).role==='tool_calls'?msgs.pop():{role:'tool_calls',time:m.timestamp,toolCalls:[t]};
    ensure(row.toolCalls?.length===1&&row.toolCalls[0].id===t.id&&row.toolCalls[0].function.name===stage&&
     row.time<=now&&row.time>msgs.at(-1).time&&now-msgs.at(-1).endTime<5000,'stage');
+   if(intake)singleApproval(msgs,followup?clarifyAsk:expected,now);
    const q=msgs.at(-1);
    const early=['bot','assistant'].includes(q.role)&&same(q.message??q.content,followup?clarifyAsk:expected)&&
      Number.isFinite(q.endTime)&&q.endTime<=row.time&&q.time<q.endTime;

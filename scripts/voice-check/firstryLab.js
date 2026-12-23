@@ -25,7 +25,8 @@ function create(c,host,vapi){
   const clips=new Map(), sessions=new Map();
   let starts=0, closed=false;
   async function simulate(scenario) {
-    check(!closed && starts<8 && [...sessions.values()].filter(s=>!s.done).length<3 &&
+    check(!closed && starts<5 && ![...sessions.values()].some(s=>s.scenario===scenario)&&
+      [...sessions.values()].filter(s=>!s.done).length<3 &&
       ['install','repair','service','clarify','danger'].includes(scenario),'scenario');
     check(clips.size===Object.keys(c.clips).length && clips.size>0,'missing-samples');
     starts++;
