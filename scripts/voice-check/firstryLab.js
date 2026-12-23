@@ -97,7 +97,8 @@ function create(c,host,vapi){
         s.validator.finish();
       }
       const result=await response,receipt=result.results[0];
-      trace(s,'order',{step:receipt.result});
+      const interpretation=require('./firstryDetails').read((m.toolCallList||m.toolCalls)[0]);
+      trace(s,'order',{step:receipt.result,intent:interpretation?.intent,field:interpretation?.field});
       if(receipt.result==='RATES')trace(s,'rates',{result:'RATES_ISSUED'});
       if(receipt.result==='RECAP')trace(s,'intake-check',{result:'READY'});
       if(['PREVIEWS','CLARIFY_SMS','NO_TEXTS','VETO'].includes(receipt.result)){

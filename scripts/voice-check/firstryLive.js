@@ -400,10 +400,15 @@ function create(c,host,claims,bind){
    }
    if(m.type==='transcript'&&m.role==='user'){
     if(transcripts.length>=480)ended=true;
-    else transcripts.push({time:Number.isFinite(m.timestamp)?m.timestamp:now,received:now,
-     text:m.transcript,final:m.transcriptType==='final',disputed:!Number.isFinite(m.timestamp)||
-      !['partial','final'].includes(m.transcriptType)||m.timestamp>now+2000||m.interrupted||m.isFiltered||m.detectedThreats?.length||
-      (m.originalTranscript!=null&&norm(m.originalTranscript)!==norm(m.transcript))});
+    else{
+     const invalid=!Number.isFinite(m.timestamp)||!['partial','final'].includes(m.transcriptType)||
+       m.timestamp>now+2000||m.interrupted||m.isFiltered||m.detectedThreats?.length;
+     const revised=m.originalTranscript!=null&&norm(m.originalTranscript)!==norm(m.transcript);
+     transcripts.push({time:Number.isFinite(m.timestamp)?m.timestamp:now,received:now,
+       text:m.transcript,final:m.transcriptType==='final',disputed:invalid||revised,
+       ...(ordered&&revised?{revisionOnly:!invalid,originalBlocked:consent.blocked(m.originalTranscript),
+         originalRisk:require('./firstryOrder').risk(m.originalTranscript)}:{})});
+    }
    }
    if(ended)finish(claims,true);else current();
    return {};
@@ -429,7 +434,7 @@ function create(c,host,claims,bind){
    }).then(response=>{
     const clarify=response.results[0].result===clarifyCode;
     const verified=!!evidence.liveStage.confirmation&&!ended&&!veto&&reason==='verified';
-    const hazard=transcripts.some(x=>require('./firstryOrder').risk(x.text));
+    const hazard=transcripts.some(x=>x.originalRisk||require('./firstryOrder').risk(x.text));
     return {results:[ordered.settle(t.id,clarify,verified,hazard)]};
    });
   }
