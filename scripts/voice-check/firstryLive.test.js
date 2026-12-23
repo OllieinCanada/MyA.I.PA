@@ -5,6 +5,12 @@ const {operator}=require('./service');
 const {ask,proof,label,stage,bodies}=require('./firstryLive');
 const cfg=require('./firstry.json');
 const id=crypto.randomUUID;
+function playback(live,q,override={}){
+ const edge={role:'assistant',type:'speech-update'};
+ live({...edge,status:'started',timestamp:q.time});
+ live({role:'assistant',type:'transcript',transcriptType:'final',timestamp:q.endTime-1,transcript:q.message,...override});
+ live({...edge,status:'stopped',timestamp:q.endTime});
+}
 function fixture(reply='Sure, go ahead.'){
  const now=Date.now()-22000;
  return ['How can I help?', 'I need some wiring','Is there an electrical safety concern right now?', "I don't think so.", 'Is there any immediate danger, yes or no?', 'No.', 'What needs wiring?', 'New kitchen lights installed.', 'Which town?', 'Fort Erie', 'We offer a free quote. May I have your name?', 'Dave','What is the house number and street name?', '12 Maple Street','When should the work start?', 'Next Tuesday', 'What time is best for the team to call you back?', 'Between 3 and 4 PM','Kitchen lights at 12 Maple Street in Fort Erie. Preferred start next Tuesday. Requested callback between 3 and 4 PM. Is that correct?', 'Yep.',ask,reply]
@@ -229,7 +235,9 @@ for(const [label,partial,copies] of [['agreement','Yes.',2],['conflict','No.',0]
   assert.equal(opts.model.model,'gpt-4o');
   assert.equal(opts.model.tools[1].function.name,name);
   assert(opts.model.messages[0].content.includes(ask));
-  assert(!opts.model.messages[0].content.includes(previewAsk));
+  assert.equal(previewAsk,ask);
+  assert.match(opts.model.messages[0].content,/Wait for the entire reply.*courtesy followed by a question/);
+  assert.throws(()=>live({call:{type:'vapi.websocketCall'},type:'speech-update',role:'assistant',status:'started'}));
   assert(!/mock receipts|No real texts/.test(opts.model.messages[0].content));
   assert(opts.transcriber.keyterm.includes('lighting installation'));
   const rows=fixture('Yes. You may.'),head=rows.slice(0,-4);
@@ -259,6 +267,7 @@ for(const [label,partial,copies] of [['agreement','Yes.',2],['conflict','No.',0]
   request.artifact.messages=[...head,
     {role:'tool_calls',time:now-8200,toolCalls:[check]},
     {role:'tool_call_result',time:now-8100,toolCallId:check.id,result:'READY'},...tail];
+  playback(live,tail.at(-2));
   const edge={role:'user',type:'speech-update'};
   live({role:'user',type:'transcript',transcriptType:'partial',transcript:partial,timestamp:now-1984});
   live({...edge,status:'started',timestamp:now-1900});
@@ -276,7 +285,7 @@ for(const [label,partial,copies] of [['agreement','Yes.',2],['conflict','No.',0]
 
 // Drive the actual isolated phone operator with fake Vapi and Twilio. Keep
 // the original offer, first reply and tool receipt in all follow-up turns.
-async function consentSession(t,{reply='Maybe.',partial,final=reply,heard,edit=()=>{},earlyStart=false,overlap}={}){
+async function consentSession(t,{reply='Maybe.',partial,final=reply,heard,edit=()=>{},earlyStart=false,overlap,spoken={}}={}){
  const {live,run,sent,opts}=await setup(true);
  const {clarifyAsk}=require('./firstryLive');
  const {name}=require('./firstryRecap');
@@ -310,6 +319,8 @@ async function consentSession(t,{reply='Maybe.',partial,final=reply,heard,edit=(
  const history=[...head,...receipt(check,'READY',now),...tail];
  edit(history);
  let at,response;
+ now=tail.at(-2).endTime;
+ if(spoken)playback(live,tail.at(-2),spoken);
  if(earlyStart){
   now=at=tail.at(-2).endTime+50;
   response=invoke(first,history.slice(0,-1));
@@ -329,7 +340,7 @@ async function consentSession(t,{reply='Maybe.',partial,final=reply,heard,edit=(
  if(state.reason==='settling'){now+=3000;await watch();}
  const firstResult=(await response).results[0];
  const firstPair=receipt(first,firstResult.result,at);
- async function second({answer='Yes, please.',last=answer,interim,change=()=>{},early=false}={}){
+ async function second({answer='Yes, please.',last=answer,interim,change=()=>{},early=false,spoken={}}={}){
   const q={role:'bot',message:clarifyAsk,time:now+300,endTime:now+1800};
   const a={role:'user',message:answer,time:now+2100,endTime:now+2900};
   const tool={id:id(),function:{name:stage,arguments:{}}};
@@ -339,6 +350,7 @@ async function consentSession(t,{reply='Maybe.',partial,final=reply,heard,edit=(
    messages.splice(-4,0,request);
   }
   change(messages,tool);
+  if(spoken)playback(live,q,spoken);
   let result;
   if(early){
    now=q.endTime+50;
@@ -381,6 +393,10 @@ for(const [label,options] of [
  });
 }
 for(const [label,options] of [
+ ['no assistant playback',{reply:'Yes.',spoken:null}],
+ ['a clipped spoken offer',{reply:'Yes.',spoken:{transcript:'Can I send two texts?'}}],
+ ['an assistant partial only',{reply:'Yes.',spoken:{transcriptType:'partial'}}],
+ ['a filtered offer',{reply:'Yes.',spoken:{isFiltered:true}}],
  ['no',{reply:'No.'}],['mixed permission',{reply:'Yes, but only one.'}],
  ['withdrawal',{reply:'Actually, stop.'}],['a safety concern',{reply:'There are sparks.'}],
  ['a refusal overlapping the original offer',{reply:'Yes.',overlap:'No.'}],
@@ -419,6 +435,8 @@ test('a refusal while the clarification is being spoken is final even when the m
  assert.equal(s.sent.length,0);
 });
 for(const [label,options] of [
+ ['missing clarification audio',{spoken:null}],
+ ['mismatched clarification audio',{spoken:{transcript:'May I send one text?'}}],
  ['a second unclear answer',{answer:'Maybe.'}],['refusal',{answer:'No.'}],
  ['a withdrawal',{interim:'Stop.'}],['an uncertain partial',{interim:'Yea'}],
  ['missing final',{last:null}],['a different question',{change:r=>{r.at(-2).message=ask;}}],

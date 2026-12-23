@@ -172,8 +172,9 @@ function operator(c,host,{sid,twilio,vapi},directoryBytes) {
     const late=firstry && call.liveStage.snapshotAt>=answer?.endTime &&
       call.liveStage.confirmation?.settledAt>=call.liveStage.snapshotAt+500 &&
       stages[0].time>=question?.endTime && answer?.time>=stages[0].time;
-    const matchesOffer=r=>['assistant','bot'].includes(r?.role)&&['two texts','2 texts','2 text'].some(words=>
-      normalize(c.permission.replace('two texts',words))===normalize(r.message||r.content));
+    const matchesOffer=r=>['assistant','bot'].includes(r?.role)&&(firstry?
+      require('./firstryPlayback').same(c.permission,r.message||r.content):
+      ['two texts','2 texts','2 text'].some(words=>normalize(c.permission.replace('two texts',words))===normalize(r.message||r.content)));
     const clarified=firstry&&c.hybridPhone===true&&call.liveStage?.clarified===true;
     check((clarified?matchesOffer(rows[idx-4])&&rows[idx-3]?.role==='user'&&
       ['assistant','bot'].includes(question?.role)&&normalize(question.message||question.content)===normalize(firstry.clarifyAsk):

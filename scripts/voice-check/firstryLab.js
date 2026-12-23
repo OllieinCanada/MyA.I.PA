@@ -113,6 +113,10 @@ function create(c,host,vapi){
   async function run(p){
     check(!closed);
     if(p.action==='preflight')return {hybrid:true,phone:false,sms:false};
+    if(p.action==='priorAudio'){
+      check(Array.isArray(c.reviewCalls)&&c.reviewCalls.length<=3&&c.reviewCalls.includes(p.id),'review-binding');
+      return require('./recording').labRecording(p.id,vapi);
+    }
     if(p.action==='sample'){
       const bytes=Buffer.from(p.pcm,'base64');
       check(starts===0 && bytes.length<=270000 && createHash('sha256').update(bytes).digest('hex')===c.clips[p.name]);
@@ -121,6 +125,12 @@ function create(c,host,vapi){
     if(p.action==='simulate')return simulate(p.scenario);
     const s=sessions.get(p.id);
     check(s);
+    // These samples are the received assistant stream for this completed
+    // synthetic session. No inbound caller audio or persistent storage.
+    if(p.action==='assistantAudio'){
+      check(s.done&&s.end>0,'unfinished');
+      return {pcm:s.audio.subarray(0,s.end).toString('base64')};
+    }
     if(p.action==='observe')return {events:s.events.slice(p.offset||0),done:s.done,ms:Date.now()-s.start,voiced:s.voiced,playing:!!s.play?.length};
     if(p.action==='play'){
       check(!s.done&&!s.play?.length&&clips.has(p.name));

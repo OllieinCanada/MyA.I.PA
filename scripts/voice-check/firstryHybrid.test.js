@@ -25,7 +25,9 @@ test('V2 uses only a transient voice test, silent intake check, simulation valid
  assert.equal(text.match(/Move away immediately\. Keep others away\. Keep your hands off all equipment and wires\./g)?.length,2);
  assert.doesNotMatch(text,/touch anything|touch nothing/i);
  assert.match(text,/Next Tuesday\." → "Do you agree to those rates/);
- assert(text.includes(guard.previewAsk)&&!text.includes(guard.ask)&&text.includes('No real texts')&&!text.includes('two real test texts'));
+ assert.equal(guard.previewAsk,guard.ask);
+ assert(text.includes(guard.ask)&&text.includes('No real texts')&&!text.includes('two real test texts'));
+ assert.match(text,/Only immediately after that farewell.*sound-alike.*courtesy followed by a question.*Stay on the line/);
  assert.throws(()=>s.event({message:{call:{id}}},'invalid'));
 });
 test('control restricted to exact provider session and host',()=>{
@@ -70,13 +72,14 @@ test('no arbitrary tools or dial targets through control or events',async()=>{
  run.close();
 });
 
-test('only the complete V2 preview question can authorize a simulation, never a phone send',()=>{
+test('one complete question in both offline checks, never a partial or the old wording',()=>{
  const rows=fixture().map((message,i)=>({role:i%2?'user':'bot',message,time:i*1000,endTime:i*1000+800}));
  assert.ok(guard.previewProof(rows));
- assert.throws(()=>guard.proof(rows));
- for (const question of [guard.ask,'May I text this number twice with the team summary in your confirmation?',
-   guard.previewAsk.replace('twice, ',''),guard.previewAsk.replace('once for the team summary, ',''),guard.previewAsk.replace('your confirmation',''), 'Is that correct?']){
-  const r=structuredClone(rows);r.at(-2).message=question;assert.throws(()=>guard.previewProof(r));
+ assert.ok(guard.proof(rows));
+ for (const question of ['May I send the team summary and your confirmation as two texts to this number?',
+   'May I text this number twice, once for the team summary, once for your confirmation?',
+   guard.ask.replace('two texts','a text'),guard.ask.replace('one for the team and ',''),guard.ask.replace(' and one for you',''), 'Is that correct?']){
+  const r=structuredClone(rows);r.at(-2).message=question;assert.throws(()=>guard.previewProof(r));assert.throws(()=>guard.proof(r));
  }
  for(const reply of ['','Maybe','No','Yes, but wait','Yes?','No texts','Yes, actually no']){
   const r=structuredClone(rows);r.at(-1).message=reply;assert.throws(()=>guard.previewProof(r));

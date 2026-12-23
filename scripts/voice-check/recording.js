@@ -26,7 +26,24 @@ function reviewOnly(c,voice,request=fetch,host) {
     const call=await voice('call/'+c.review);
     if(call.status!=='ended' || call.type!=='outboundPhoneCall' || call.id!==c.review ||
       call.phoneNumberId!==c.phone || call.assistantId!==c.assistant || call.customer?.number!==c.to)fail('binding');
-    let result=await request('https://api.vapi.ai/call/'+c.review+'/stereo-recording',{
+    const data=await stereo(c.review,request);
+    recording={audio:data.toString('base64')};
+    return recording;
+  };
+}
+// Keep the original phone binding separate. The signed isolated lab can
+// review only preselected synthetic WebSocket calls from the same lab.
+async function labRecording(id,voice,request=fetch){
+  if(!/^[a-f0-9-]{36}$/.test(id))fail('bad-reference');
+  const call=await voice('call/'+id);
+  if(call.id!==id||call.status!=='ended'||call.type!=='vapi.websocketCall'||
+     call.transport?.provider!=='vapi.websocket'||call.phoneNumberId||call.assistantId||
+     call.customer?.number||call.assistant?.name!=='Firstry V2 isolated voice QA')fail('binding');
+  const bytes=await stereo(id,request);
+  return {audio:bytes.toString('base64')};
+}
+async function stereo(id,request){
+    let result=await request('https://api.vapi.ai/call/'+id+'/stereo-recording',{
       headers:{Authorization:'Bearer '+process.env.VAPI_API_KEY},redirect:'manual',signal:AbortSignal.timeout(12000)});
     if([301,302,303,307,308].includes(result.status)){
       const url=new URL(result.headers.get('location'));
@@ -39,8 +56,6 @@ function reviewOnly(c,voice,request=fetch,host) {
     const data=Buffer.from(await result.arrayBuffer());
     if(data.length>32000000||data.length<1000||!['RIFF','ID3','OggS','fLaC'].some(s=>data.toString('ascii',0,s.length)===s))
       fail('unexpected-audio-format');
-    recording={audio:data.toString('base64')};
-    return recording;
-  };
+    return data;
 }
-module.exports={reviewOnly};
+module.exports={reviewOnly,labRecording};

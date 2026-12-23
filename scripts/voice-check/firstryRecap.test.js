@@ -164,6 +164,12 @@ function atEnd(rows,end){
   return rows.map(r=>({...r,time:r.time+delta,endTime:r.endTime+delta}));
 }
 const previewTool={id:'preview',type:'function',function:{name:guard.stage,arguments:'{}'}};
+async function playback(s,q){
+  const edge={role:'assistant',type:'speech-update'};
+  await s.event({...edge,status:'started',timestamp:q.time});
+  await s.event({type:'transcript',role:'assistant',timestamp:q.endTime-1,transcriptType:'final',transcript:q.message});
+  await s.event({...edge,status:'stopped',timestamp:q.endTime});
+}
 for(const scenario of ['install','service','repair']){
  test(scenario+' WebSocket lab asks once on uncertain evidence and waits for a separate answer',async t=>{
   const s=await session(t,scenario);
@@ -190,6 +196,7 @@ for(const scenario of ['install','service','repair']){
   }
   await s.play('confirm');
   // The real conflicting fragment was not retained. This is a synthetic example.
+  await playback(s,first.at(-2));
   await say(first.at(-1),'Yea');
   const receipt=(await s.invoke(previewTool,[...head,...first])).results[0];
   assert.equal(receipt.result,'CLARIFY_SMS');
@@ -200,6 +207,7 @@ for(const scenario of ['install','service','repair']){
   const refused=scenario==='service';
   const second=atEnd(turns([[guard.clarifyAsk,refused?'No, do not text me.':'Sure, go ahead.']]),now-750);
   if(!refused)await s.play('approve');
+  await playback(s,second.at(-2));
   await say(second.at(-1));
   const out=await s.invoke({...previewTool,id:'after-clarification'},[...history,...second]);
   assert.notEqual(out.results[0].result,'CLARIFY_SMS');
@@ -225,6 +233,7 @@ test('check, targeted answer, recheck and two simulated receipts require separat
   const end=turns([[summary,'Yep.'],[guard.previewAsk,'Yes.']]).map((r,i)=>({...r,time:now-2400+i*500,endTime:now-2000+i*500}));
   const history=[...next,...record('b','READY',next.at(-1).endTime),...end];
   await s.play('confirm');await s.play('approve');
+  await playback(s,end.at(-2));
   await s.event({type:'speech-update',role:'user',status:'started',timestamp:now-800});
   await s.event({type:'speech-update',role:'user',status:'stopped',timestamp:now-490});
   await s.event({type:'transcript',role:'user',transcriptType:'final',transcript:'Yes.',timestamp:now-450});
@@ -333,6 +342,7 @@ async function approval(t,alter=()=>{}){
     {type:'transcript',transcriptType:'final',transcript:'Yes. You may.',timestamp:base+4664}
   ];
   alter(events,tail);
+  await playback(s,tail.at(-2));
   await s.play('confirm');await s.play('approve');
   for(const e of events)await s.event({role:'user',...e});
   await s.invoke(previewTool,[...rows,...record('check','READY',rows.at(-1).endTime),...tail]);
@@ -504,6 +514,7 @@ async function runClarified(t,{reply='Yes.',recapText=summary,index=7,other='Hel
   const tail=atEnd(turns([[recapText,'Yep.'],[guard.previewAsk,reply]]),now-1100);
   const history=[...next,...record('b','READY',next.at(-1).endTime),...tail];
   await s.play('confirm');await s.play('approve');
+  await playback(s,tail.at(-2));
   await s.event({type:'speech-update',role:'user',status:'started',timestamp:now-1750});
   await s.event({type:'speech-update',role:'user',status:'stopped',timestamp:now-1000});
   await s.event({type:'transcript',role:'user',transcriptType:'final',transcript:reply,timestamp:now-900});

@@ -8,8 +8,7 @@ const {preview,review,sms,permission,unclear,clarifyAsk,denied,repeat}=require('
 const {norm}=require('./copyPolicy');
 const recap=require('./firstryRecap');
 const {spokenStatus,publicMessages}=require('./inCall');
-const ask='May I send the team summary and your confirmation as two texts to this number?';
-const previewAsk='May I text this number twice, once for the team summary, once for your confirmation?';
+const {ask,same,playback}=require('./firstryPlayback');
 const farewell='Thank you for calling First Try Electrical. Have a great day!';
 const stage='confirm_firstry_test_texts';
 const label='Firstry Electrical TEST';
@@ -72,19 +71,19 @@ function voicePlan(toolIds,host,key){
     {type:'request-failed',role:'assistant',content:"I couldn't verify the text status. "+farewell,endCallAfterSpokenEnabled:false}]}]}
  };
 }
-// Use the same review policy for a more explicit, test-only permission sentence.
-// Never treat the old simulated question as real permission.
-const proof=rows=>checkProof(rows,ask);
-const previewProof=rows=>checkProof(rows,previewAsk);
+// These offline reviews cannot authorize a delivery. Transport, session and
+// completed speech are independently verified in the live operator.
+const proof=rows=>checkProof(rows,false);
+const previewProof=rows=>checkProof(rows,true);
 const words=r=>r.message??r.content;
 const possibleReply=s=>permission(s)||unclear(s);
-function checkProof(rows,expected,resolved,clarified=false){
+function checkProof(rows,hybrid,resolved,clarified=false){
  ensure(rows.length>=2&&rows.length<150,'history');
  const last=rows.at(-1),q=rows.at(-2);
  const heard=last.metadata?.llmConsumedTranscript;
  const uncertain=!permission(words(last))||(heard!=null&&!permission(heard));
  ensure(last.role==='user'&&['bot','assistant'].includes(q.role)&&
-   norm(words(q))===norm(clarified?clarifyAsk:expected),'incomplete-consent');
+   same(words(q),clarified?clarifyAsk:ask),'incomplete-consent');
  // An unclear answer may only be considered for a question, never a send.
  // Audit the entire prefix, including the confirmed recap and first offer.
  if(uncertain)ensure(!clarified&&resolved instanceof Map&&possibleReply(words(last))&&
@@ -93,12 +92,12 @@ function checkProof(rows,expected,resolved,clarified=false){
   const raw=r.message??r.content;
   ensure(typeof raw==='string'&&(!r.content||!r.message||r.content===r.message),'ambiguous');
   if(r.role==='user')return r;
-  ensure(['bot','assistant'].includes(r.role)&&norm(raw)!==norm(sms)&&
-    norm(raw)!==norm(expected===ask?previewAsk:ask),'wrong-question');
-  return norm(raw)===norm(expected)?{...r,message:sms,content:sms}:r;
+  ensure(['bot','assistant'].includes(r.role)&&!same(raw,sms)&&
+    (!/^(?:may|can) i (?:send|text)\b/.test(norm(raw))||same(raw,ask)||same(raw,clarifyAsk)),'wrong-question');
+  return same(raw,ask)?{...r,message:sms,content:sms}:r;
  });
  const findings=review(uncertain?mapped.slice(0,-1):mapped,
-   {testCopies:true,hybrid:expected===previewAsk||resolved instanceof Map,resolved,clarified});
+   {testCopies:true,hybrid,resolved,clarified});
  ensure(uncertain?isDeepStrictEqual(findings,['permission']):!findings.length,'guard-'+findings.join('-'));
  return mapped;
 }
@@ -158,7 +157,7 @@ function canClarify(turn,rows,relevant){
 function vetoInUpdate(rows,offer,since){
  let asked=false;
  for(const r of rows){
-  if(['bot','assistant'].includes(r.role)&&[offer,clarifyAsk].some(q=>norm(words(r))===norm(q)))asked=true;
+  if(['bot','assistant'].includes(r.role)&&[offer,clarifyAsk].some(q=>same(words(r),q)))asked=true;
   if(r.role!=='user')continue;
   for(const text of [r.message,r.content,r.metadata?.llmConsumedTranscript]){
    if(text==null)continue;
@@ -204,8 +203,9 @@ function create(c,host,claims,bind){
   const rows=intake?intake.previewHistory(history):history;
   return clarification?afterClarification(rows,clarification):rows;
  }
- const expected=simulation?previewAsk:ask;
- const verify=intake?rows=>checkProof(rows,expected,intake.resolutions(rows),!!clarification):proof;
+ const expected=ask;
+ const spoken=playback();
+ const verify=intake?rows=>checkProof(rows,true,intake.resolutions(rows),!!clarification):proof;
  const key=crypto.randomBytes(32).toString('hex');
  let ended=false,used=false,pending,lastSpeech=0,lastInterrupt=0,reason='waiting',transcripts=[];
  function clarify(now,why){
@@ -269,6 +269,11 @@ function create(c,host,claims,bind){
   }
   if(!answer)return;
   const questionEnd=mapped.at(-2).endTime;
+  if(intake&&!spoken.complete(call.artifact.messages.at(-3),answer,clarification?clarifyAsk:ask,lastInterrupt)){
+   reason=lastInterrupt>=questionEnd?'interrupted':'unverified-playback';
+   finish(claims,true);
+   return;
+  }
   const relevant=transcripts.filter(t=>t.time>=questionEnd);
   const final=relevant.findLast(t=>t.final);
   const turn=intake?labTurn(edges,relevant,answer,questionEnd):null;
@@ -336,6 +341,7 @@ function create(c,host,claims,bind){
   const m=event.message,{call}=m,now=Date.now();
   bind(call);
   if(m.type!=='tool-calls'){
+   if(intake)spoken.record(m,now);
    if(intake&&m.type==='conversation-update'){
     const rows=m.messages??m.artifact?.messages;
     const since=clarification?.history.at(-2).endTime??pending?.mapped?.at(-2).endTime;
@@ -402,7 +408,7 @@ function create(c,host,claims,bind){
    ensure(row.toolCalls?.length===1&&row.toolCalls[0].id===t.id&&row.toolCalls[0].function.name===stage&&
     row.time<=now&&row.time>msgs.at(-1).time&&now-msgs.at(-1).endTime<5000,'stage');
    const q=msgs.at(-1);
-   const early=['bot','assistant'].includes(q.role)&&norm(q.message??q.content)===norm(followup?clarifyAsk:expected)&&
+   const early=['bot','assistant'].includes(q.role)&&same(q.message??q.content,followup?clarifyAsk:expected)&&
      Number.isFinite(q.endTime)&&q.endTime<=row.time&&q.time<q.endTime;
    const mapped=early?null:verify(msgs);
    const evidence={id:call.id,type:call.type,assistantId:call.assistantId,phoneNumberId:call.phoneNumberId,
@@ -421,4 +427,4 @@ function create(c,host,claims,bind){
  return {plan:(a,tools)=>plan(c,a,tools,host,key),event,current,finish,reason:()=>reason,
   ...(c.simulationOnly===true?{simulationPlan:()=>voicePlan([],host,key)}:{})};
 }
-module.exports={create,proof,previewProof,ask,previewAsk,clarifyAsk,stage,label,bodies};
+module.exports={create,proof,previewProof,ask,previewAsk:ask,clarifyAsk,stage,label,bodies};

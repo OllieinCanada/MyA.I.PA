@@ -3,7 +3,7 @@
 const recap = require('./firstryRecap');
 const {observe} = require('./firstryGuide');
 const {norm} = require('./copyPolicy');
-const {ask,previewAsk,stage} = require('./firstryLive');
+const {ask,stage} = require('./firstryLive');
 const {clarifyAsk} = require('./firstry');
 
 // Avoid safety directions whose meaning reverses if a short negation is
@@ -44,9 +44,11 @@ function configure(plan,{phone=false}={}) {
       'An explicit request to repeat the original question uses the same one clarification. Repeat the full question once, then require a clear yes. Do not repeat the recap.',
       'Normal result: The tool speaks the actual status and the full farewell. Wait for one final reply. Never repeat a farewell, retry a failed check or guess the outcome.'
     ].join(' '))
-    .replace('D. Recap once:', 'D. '+recap.instruction+' Keep the caller’s exact equipment and job type (installation, repair or diagnostic visit). Recap once:');
+    .replace('D. Recap once:', 'D. '+recap.instruction+' Keep the caller’s exact equipment and job type (installation, repair or diagnostic visit). Recap once:')
+    .replace('Wait for the caller. Answer a last question without restarting or repeating the farewell. For "you too" or goodbye, invoke endCall silently. Its built-in voice message says "Thank you" before it disconnects. Do not say it yourself.',
+      'Wait for the entire reply, also when the tool spoke the farewell. Only immediately after that farewell, interpret a short courtesy in context, even a standalone sound-alike such as “YouTube” for “you too”. For a courtesy or goodbye alone, silently invoke endCall once. Its blocking message says “Thank you” before disconnecting. Never say that message yourself. A courtesy followed by a question, correction, hesitation or safety concern is not a goodbye. Stay on the line, handle danger first, answer a question briefly, then wait for the caller. Never restart intake, repeat the farewell, promise a callback, or use the text tool again. If unsure whether they are finished, ask “Was there something else?” once.');
   if(!phone){
-    system.content=system.content.replace(ask,previewAsk)
+    system.content=system.content
       .replace('two real test texts go only to the person on this line.', 'two mock receipts can be simulated. No real texts will be sent.')
       .replace('Verified outbound test recipient. Both texts go to this same phone.', 'Simulated verified caller ID. Both texts are previews only.')
       .replace('The tool speaks the actual status','The tool speaks the simulation status');
@@ -54,7 +56,7 @@ function configure(plan,{phone=false}={}) {
   plan.model.tools[0].function.description=(phone?'Isolated test. ':'Simulation only. ')+
     'Check a finished reply to the two-text question. One unclear reply may trigger a spoken clarification. Only a fresh explicit yes permits both texts. Never on refusal, withdrawal or silence. Never retry the same reply.';
   if(system.content.split(emergency).length!==3||!system.content.includes(recap.instruction)||
-     !system.content.includes(clarifyAsk)||!system.content.includes(phone?ask:previewAsk)||system.content.includes(phone?previewAsk:ask)||
+     !system.content.includes(clarifyAsk)||system.content.split(ask).length!==2||!system.content.includes('Wait for the entire reply')||
      (phone?!system.content.includes('two real test texts'):/two real test texts|Verified outbound/.test(system.content)))throw Error('prompt-drift');
   plan.model.tools.push(recap.tool(plan.server));
   if(!phone)plan.firstMessage='Thank you for calling First Try Electrical. This test call is recorded. How can I help you?';
