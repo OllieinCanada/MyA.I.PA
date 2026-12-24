@@ -60,7 +60,7 @@ const check=(ok,safe)=>{if(!ok)throw Object.assign(Error('Invalid turn'),{safe})
 function valid(t){
   return t?.function?.name===name&&typeof t.id==='string'&&!!t.id&&t.id.length<=200;
 }
-function create(spoken,sameAnswer=null,conversation=false){
+function create(spoken,sameAnswer=null,conversation=false,combined=false){
   const dialogue=require('./firstryConversation');
   let short=false,revisionField;
   const priorSummaries=[];
@@ -131,7 +131,7 @@ function create(spoken,sameAnswer=null,conversation=false){
     // interruption reached us before hang-up, give the full warning again.
     if(state==='danger')return alert();
     if(state==='closing'||state==='followup'){
-      if(conversation?dialogue.closing(replies,turn,interpretation?.closing):!question&&courtesy.test(value)&&courtesy.test(final)&&versions(last).every(s=>courtesy.test(norm(s))))return tell('done');
+      if((conversation||combined)?dialogue.closing(replies,turn,interpretation?.closing):!question&&courtesy.test(value)&&courtesy.test(final)&&versions(last).every(s=>courtesy.test(norm(s))))return tell('done');
       if(state==='followup')return tell('followup','Please check with the business directly.');
       return tell('followup',/\b(?:towns|cities|areas|serve|service area)\b/.test(value)?
         'We serve Port Colborne and Fort Erie. Was there something else?':'Was there something else?');
@@ -231,14 +231,14 @@ function create(spoken,sameAnswer=null,conversation=false){
       if(priceDecision(match)!=='approved')return hold('RATES_DECLINED');
       paid=true;
     }else if(state==='recap'&&interpretation.intent!=='correction'&&interpretation.intent!=='unclear'){
-      const allow=(conversation?dialogue.confirmed:details.confirmed)(interpretation,replies,turn,q.endTime);
+      const allow=((conversation||combined)?dialogue.confirmed:details.confirmed)(interpretation,replies,turn,q.endTime);
       if(!allow){
         // Only a new, independent reply can confirm a disputed recap.
         diagnostic={stage:'recap',reason:replies.length!==1?'multiple-rows':
           turn.filter(x=>x.final).length!==1?'final-count':
           !versions(last).every(require('./firstry').recapApproval)?'answer-version':'confirmation-evidence',
           rows:replies.length,interims:turn.filter(x=>!x.final).length};
-        if(!conversation&&!retrySummary&&interpretation.intent==='confirmed'&&require('./firstry').recapApproval(final)&&
+        if(!conversation&&!combined&&!retrySummary&&interpretation.intent==='confirmed'&&require('./firstry').recapApproval(final)&&
            !turn.some(x=>x.text.includes('?')||/\b(no|not|wait|maybe|stop|wrong|actually|instead)\b/.test(norm(x.text)))&&
            replies.every(r=>versions(r).every(require('./firstry').recapApproval))){
           retrySummary={time:q.time,text:expected,facts:recapFacts};

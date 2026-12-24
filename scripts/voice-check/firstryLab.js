@@ -47,6 +47,14 @@ function create(c,host,vapi){
   const v4=matrix&&c.vapiLed===true&&c.advisory===true;
   if(v4&&c.resilience===true)for(const n of ['slow','offline','offlineDanger'])allowed.add(n);
   if((conversation||v4)&&c.farewellTests===true)for(const n of [1,2,3])allowed.add('farewell'+n);
+  // A pinned comparison has exactly 3 versions x 3 fixed voices x 15 cases.
+  // Select the profile before opening the socket. Never give labels to the model.
+  const compare=matrix&&c.compare21===true&&!c.balanced&&!c.vapiLed&&!c.conversation;
+  if(compare){
+    const cases=[...allowed];allowed.clear();
+    for(const profile of ['20','31','21'])for(const voice of 'ABC')
+      for(const label of cases)allowed.add(profile+voice+label);
+  }
   const attempts=new Set();
   let opening=0,closed=false;
   async function simulate(scenario) {
@@ -54,7 +62,9 @@ function create(c,host,vapi){
       opening+[...sessions.values()].filter(s=>!s.done).length<3,'scenario');
     check(clips.size===Object.keys(c.clips).length && clips.size>0,'missing-samples');
     attempts.add(scenario);
-    const s={scenario:scenario.replace(/[123]$/,''),start:Date.now(),events:[],timeoutMs:190000,
+    const profile=compare?scenario.slice(0,2):null;
+    const balanced=compare?profile!=='20':c.balanced===true;
+    const s={voice:compare?scenario[2]:'',scenario:(compare?scenario.slice(3):scenario).replace(/[123]$/,''),start:Date.now(),events:[],timeoutMs:190000,
       audio:Buffer.alloc(195000*32),end:0,voiced:0};
     function bind(call){
       check(!closed && !s.done && s.id && s.id===call?.id && call.type==='vapi.websocketCall' &&
@@ -63,10 +73,14 @@ function create(c,host,vapi){
       // Keep the separate WebSocket audio recorder alive for verification.
       if(v4&&scenario.startsWith('offline'))throw Object.assign(Error('lab outage'),{safe:'lab-offline'});
     }
-    s.validator=guard.create({simulationOnly:true,advisory:v4,conversation,balanced:c.balanced===true,vapiLed:c.vapiLed===true,ordered:c.ordered===true},host,[],bind);
+    s.validator=guard.create({simulationOnly:true,advisory:v4,conversation,balanced,combined:profile==='21',vapiLed:c.vapiLed===true,ordered:c.ordered===true},host,[],bind);
     let r;
     opening++;
-    try{r=await vapi('call','POST',plan(s.validator,c.ordered===true,c.vapiLed===true,c.balanced===true,conversation,v4));}
+    try{
+      const request=plan(s.validator,c.ordered===true,c.vapiLed===true,balanced,conversation,v4);
+      if(profile==='21')request.assistant.name='Firstry V2.1 isolated voice QA';
+      r=await vapi('call','POST',request);
+    }
     finally{opening--;}
     check(r.id&&r.transport?.provider==='vapi.websocket'&&!sessions.has(r.id),'transport');
     s.id=r.id;
@@ -208,6 +222,12 @@ function create(c,host,vapi){
   async function run(p){
     check(!closed);
     if(p.action==='preflight')return {hybrid:true,...(v4?{advisory:true}:{}),...(conversation?{conversation:true}:{}),...(c.balanced?{balanced:true}:{}),...(c.vapiLed?{vapiLed:true}:{}),phone:false,sms:false,...(c.ordered===true?{ordered:true}:{})};
+    if(compare&&p.action==='releaseAudio'){
+      const s=sessions.get(p.id);
+      check(s?.done&&s.end>0&&p.size===s.end);
+      sessions.delete(p.id);
+      return {released:true};
+    }
     if(p.action==='priorAudio'){
       check(Array.isArray(c.reviewCalls)&&c.reviewCalls.length<=3&&c.reviewCalls.includes(p.id),'review-binding');
       return require('./recording').labRecording(p.id,vapi);
@@ -228,9 +248,9 @@ function create(c,host,vapi){
     }
     if(p.action==='observe')return {events:s.events.slice(p.offset||0),done:s.done,ms:Date.now()-s.start,voiced:s.voiced,playing:!!s.play?.length};
     if(p.action==='play'){
-      check(!s.done&&!s.play?.length&&clips.has(p.name));
+      check(!s.done&&!s.play?.length&&clips.has(s.voice+p.name));
       check(!['approve','natural'].includes(p.name)||isApproval(s,p.name));
-      s.play=clips.get(p.name);trace(s,'caller',{name:p.name});return {played:true};
+      s.play=clips.get(s.voice+p.name);trace(s,'caller',{name:p.name});return {played:true};
     }
     if(p.action==='stop'){finished(s,'stopped');return {stopped:true};}
     check(false);

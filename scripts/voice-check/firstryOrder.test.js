@@ -8,8 +8,8 @@ const {ask}=require('./firstryPlayback');
 const {clarifyAsk}=require('./firstry');
 const host='https://test.onrender.com';
 
-function build(balanced=false,conversation=false){
-  const guard=live.create({simulationOnly:true,ordered:true,balanced,conversation},host,[],c=>assert.equal(c.id,'lab'));
+function build(balanced=false,conversation=false,combined=false){
+  const guard=live.create({simulationOnly:true,ordered:true,balanced,conversation,combined},host,[],c=>assert.equal(c.id,'lab'));
   const {assistant,transport}=plan(guard,true,false,balanced,conversation);
   const call={id:'lab',type:'vapi.websocketCall'};
   const send=message=>guard.event({message:{timestamp:Date.now(),call,...message}},assistant.server.headers['x-private-call']);
@@ -51,11 +51,11 @@ function build(balanced=false,conversation=false){
   }
   return {turn,rows,steps,assistant,transport,guard,send};
 }
-function clocked(t,balanced=false,conversation=false){
+function clocked(t,balanced=false,conversation=false,combined=false){
   // Keep live freshness checks enabled for each synthetic reply.
   let now=Date.now();
   t.mock.method(Date,'now',()=>now);
-  const f=build(balanced,conversation);
+  const f=build(balanced,conversation,combined);
   const original=f.turn;
   f.turn=(...args)=>{now+=4000;return original(...args);};
   f.advance=ms=>{now+=ms;};
@@ -571,4 +571,41 @@ test('V3.2 closing interpretation has no power outside a polite farewell',async 
     await settle(f,f.turn('No'));
     assert.equal(f.turn(words,{args:{closing}}).result,expected);
   }
+});
+
+test('combined simulation keeps ordered intake, single recap and independent opt-in',async t=>{
+  const f=clocked(t,true,false,true);toRecap(f);
+  assert.equal(f.turn('Yep.',{partial:'Yeh',args:{intent:'confirmed'}}).message.content,ask);
+  assert.equal((await settle(f,f.turn('No'))).result,'NO_TEXTS');
+  assert.equal(f.turn('YouTube',{overlap:'YouTube'}).result,'DONE');
+  const g=clocked(t,true,false,true);toRecap(g);
+  assert.equal(g.turn('Yep',{partial:'Wrong',args:{intent:'confirmed'}}).result,'RECAP_UNCONFIRMED');
+  const h=clocked(t,true,false,true);intake(h);
+  assert.notEqual((await settle(h,h.turn('YouTube'))).result,'PREVIEWS');
+  assert.equal(h.turn('I see sparks').result,'DANGER');
+});
+
+test('comparison accepts only 135 distinct WebSocket fixtures with fixed arms',async()=>{
+  const seen=[];
+  const digest=require('node:crypto').createHash('sha256').update('demo').digest('hex');
+  const run=require('./firstryLab').create({host,firstryHybrid:true,ordered:true,variants:3,
+    compare21:true,clips:{Ademo:digest}},host,async(path,method,request)=>{
+    assert.equal(path,'call');
+    assert.equal(method,'POST');
+    assert.equal(request.transport.provider,'vapi.websocket');
+    assert.equal(request.customer,undefined);
+    seen.push(request.assistant.name);
+    throw Error('provider stub');
+  });
+  await run({action:'sample',name:'Ademo',pcm:Buffer.from('demo').toString('base64')});
+  const start=scenario=>run({action:'simulate',scenario});
+  for(const arm of ['20','21','31'])for(const voice of 'ABC')
+    for(const group of ['install','repair','service','clarify','danger'])for(const k of [1,2,3]){
+      const n=arm+voice+group+k;
+      await assert.rejects(start(n),/provider stub/);
+      assert.equal(seen.at(-1),'Firstry V'+({'20':'2','21':'2.1','31':'3.1'})[arm]+' isolated voice QA');
+      await assert.rejects(start(n),/scenario/);
+    }
+  for(const bad of ['21Drepair1','40Aservice1','install2','21Cinstall4'])await assert.rejects(start(bad),/scenario/);
+  assert.equal(seen.length,135);
 });
