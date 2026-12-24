@@ -384,9 +384,13 @@ function create(c,host,claims,bind){
       start.time<stop.time&&Math.abs(start.time-answer.time)<=2000&&
       Math.abs(stop.time-answer.endTime)<=1500&&final.time>=stop.time&&final.time-stop.time<=1500&&
       relevant.every(t=>t.final||t.time>=start.time-300&&t.time<=stop.time);
-    if(missing||late&&(turn==='complete'||shifted)){
+    // The recognizer can emit an affirmative hypothesis shortly before
+    // speech-start. Keep labTurn's 300 ms approval boundary unchanged.
+    const early=turn==='before-speech-window'&&played&&marks.length===2&&
+      relevant.every(t=>t.final||t.time>=start.time-500&&t.time<=stop.time&&permission(t.text));
+    if(missing||early||late&&(turn==='complete'||shifted)){
       if(now<Math.max(final.received,answer.endTime,call.liveStage.time)+500)return;
-      clarify(now,missing?'missing-speech-edges':'late-approval');
+      clarify(now,missing?'missing-speech-edges':early?'early-affirmative':'late-approval');
       return;
     }
   }
@@ -403,11 +407,18 @@ function create(c,host,claims,bind){
     final&&!final.disputed&&unclear(final.text)&&norm(final.text)===norm(words(answer))&&
     relevant.at(-1)===final&&stop?.status==='stopped'&&stop.time>final.time&&stop.time-final.time<=100&&
     relevant.every(x=>x.time>=questionEnd&&x.time<=final.time);
+  // Missing both user edges can also accompany an unambiguous "Maybe".
+  // Only its literal prefix may precede the matching final. This permits
+  // the same one clarification and cannot create a permission decision.
+  const unmarkedMaybe=firstOffer&&turn==='waiting'&&age>=0&&!edges.some(e=>e.time>=questionEnd)&&
+    final&&final===relevant.at(-1)&&norm(final.text)==='maybe'&&norm(words(answer))==='maybe'&&
+    (heard==null||norm(heard)==='maybe')&&relevant.every(t=>!t.disputed&&t.time<=final.time&&
+      !t.text.includes('?')&&/^(may|maybe)$/.test(norm(t.text)));
   if(intake&&!clarification&&!claims.length&&!call.liveStage.confirmation&&lastInterrupt<questionEnd&&
      final?.time>=answer.time&&final.time<=now&&now-answer.endTime<=5000&&
-     (uncertain||turn!=='complete')&&canClarify(earlyUnclear?'complete':turn,mapped,relevant)){
+     (uncertain||turn!=='complete')&&canClarify(earlyUnclear||unmarkedMaybe?'complete':turn,mapped,relevant)){
     if(now<Math.max(final.received,answer.endTime,pending.observed||0)+500)return;
-    clarify(now,turn==='complete'?'unclear-reply':turn);
+    clarify(now,unmarkedMaybe?'missing-speech-edges':turn==='complete'?'unclear-reply':turn);
     return;
   }
   let hold;

@@ -15,7 +15,7 @@ function build(balanced=false,conversation=false,combined=false,advance){
   const send=message=>guard.event({message:{timestamp:Date.now(),call,...message}},assistant.server.headers['x-private-call']);
   let prompt=assistant.firstMessage,seq=0;
   const rows=[],steps=[];
-  function turn(value,{override,skipPlayback=false,noEdges=false,toolDelay=0,partial,echoDelay,heard,args={},extraArgs,finalDelay=50,reverse=false,originalTranscript,eventOriginal,overlap,skipFinal=false,final=value}={}){
+  function turn(value,{override,skipPlayback=false,noEdges=false,toolDelay=0,partial,partialDelay=20,echoDelay,heard,args={},extraArgs,finalDelay=50,reverse=false,originalTranscript,eventOriginal,overlap,skipFinal=false,final=value}={}){
     const clock=Date.now()-3000;
     const q={role:'bot',message:override||prompt,time:clock,endTime:clock+1200};
     const a={role:'user',message:value,time:clock+2100,endTime:clock+2700,metadata:{llmConsumedTranscript:heard},originalTranscript};
@@ -31,8 +31,9 @@ function build(balanced=false,conversation=false,combined=false,advance){
       text('assistant',q.message,q.endTime-10);
       edge('assistant','stopped',q.endTime);
     }
+    if(partial&&partialDelay<0)text('user',partial,a.time+partialDelay,'partial');
     if(!noEdges)edge('user','started',a.time);
-    if(partial)text('user',partial,a.time+20,'partial');
+    if(partial&&partialDelay>=0)text('user',partial,a.time+partialDelay,'partial');
     if(!noEdges)edge('user','stopped',a.endTime);
     if(echoDelay)text('user',value,a.endTime+echoDelay,'partial');
     if(!skipFinal)text('user',final,a.endTime+finalDelay);
@@ -678,4 +679,37 @@ test('V2.1 skewed assistant and caller clocks can only produce a new question',a
   assert.equal(result.message.content,clarifyAsk);
   assert.equal(f.guard.reason(),'late-approval');
   assert.notEqual((await settle(f,f.turn('No',{override:clarifyAsk}))).result,'PREVIEWS');
+});
+
+test('V2.1 early affirmative interim can request fresh proof once and can never authorize previews',async t=>{
+  for(const delay of [-383,-500]){
+    for(const [answer,opt,expected] of [['Yes',{},'PREVIEWS'],['No',{},'NO_TEXTS'],
+      ['Sure. Go ahead.',{partial:'Sure.',partialDelay:delay},'NO_TEXTS']]){
+      const f=clocked(t,true,false,true);intake(f);
+      const first=await settle(f,f.turn('Sure. Go ahead.',{partial:'Sure.',partialDelay:delay}));
+      assert.equal(first.result,'CLARIFY_SMS');
+      assert.equal(f.guard.reason(),'early-affirmative');
+      const next=await settle(f,f.turn(answer,opt));
+      assert.equal(next.result,expected);
+    }
+  }
+  for(const opt of [{partialDelay:-501},{partial:'No.'},{partial:'Sure?'},{partial:'Stop'},
+    {partial:'Do not text me.'},{skipPlayback:true},{final:'No.'},{skipFinal:true},{heard:'Wait.'}]){
+    const f=clocked(t,true,false,true);intake(f);
+    const result=await settle(f,f.turn('Sure. Go ahead.',{partial:'Sure.',partialDelay:-383,...opt}));
+    assert.ok(!['CLARIFY_SMS','PREVIEWS'].includes(result.result),JSON.stringify(opt));
+  }
+});
+test('V2.1 missing speech events on a stable Maybe permit one question but no previews',async t=>{
+  for(const opt of [{},{partial:'No.'},{partial:'Maybe?'},{skipFinal:true},{final:'No.'},
+                    {heard:'Stop.'},{skipPlayback:true},{eventOriginal:'Do not text me'}]){
+    const f=clocked(t,true,false,true);intake(f);
+    const first=await settle(f,f.turn('Maybe.',{partial:'May',noEdges:true,...opt}));
+    assert.notEqual(first.result,'PREVIEWS');
+    if(Object.keys(opt).length)assert.notEqual(first.result,'CLARIFY_SMS');
+    else {
+      assert.equal(first.result,'CLARIFY_SMS');
+      assert.equal((await settle(f,f.turn('No. Please do not text me.'))).result,'VETO');
+    }
+  }
 });
