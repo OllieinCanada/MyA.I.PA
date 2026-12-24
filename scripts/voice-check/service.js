@@ -345,6 +345,7 @@ function makeServer(keys=pins,create=cfg=>operator(cfg.config,cfg.host,providers
       res.writeHead(code,{'content-type':'application/json','cache-control':'private,no-store','x-content-type-options':'nosniff'});
       res.end(JSON.stringify(record));
     };
+    if(run?.unavailable?.(req.url)){req.resume();return finish(503,{error:'unavailable'});}
     if(keys.firstryHybrid===true && !closed && Date.now()<keys.until && run?.thanks &&
        (req.method==='GET'||req.method==='HEAD') && req.url===run.thanks.path)
       return run.thanks.serve(res,req.method==='HEAD');
@@ -391,6 +392,7 @@ module.exports={makeServer,operator};
 if(require.main===module)makeServer(pins,({config,host,directoryBytes})=>{
   if(pins.firstryHybrid===true){
     check(config.firstryHybrid===true && host==='https://'+process.env.RENDER_EXTERNAL_HOSTNAME,'lab-host');
+    if(config.independentPilot===true)return require('./firstryIndependent').create(config,host,voiceProvider(process.env));
     return require('./firstryLab').create(config,host,voiceProvider(process.env));
   }
   if(pins.firstry===true){
