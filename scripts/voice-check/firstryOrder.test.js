@@ -743,6 +743,11 @@ function offer22(f){
 test('V2.2 is isolated and has one tool with ordinary fields only',async t=>{
   const f=memoryCall(t);
   assert.equal(f.assistant.name,'Firstry V2.2 isolated voice QA');
+  assert.doesNotMatch(f.assistant.model.messages[0].content,/Capture all volunteered details/);
+  assert.match(f.assistant.model.messages[0].content,/early names and addresses as hints/);
+  const older=build(true,false,true);
+  assert.match(older.assistant.model.messages[0].content,/Capture all volunteered details/);
+  assert.doesNotMatch(older.assistant.model.messages[0].content,/early names and addresses as hints/);
   assert.equal(f.transport.provider,'vapi.websocket');
   const tools=f.assistant.model.tools;
   assert.deepEqual(tools.map(t=>t.function.name),[router.name]);
@@ -754,6 +759,121 @@ test('V2.2 is isolated and has one tool with ordinary fields only',async t=>{
   assert.ok(flags.memory22&&flags.ordered&&!flags.sms&&!flags.phone);
   assert.match((await run({action:'closingAsset'})).digest,/^2ddb5ae4/);
   run.close();
+});
+test('V2.2 a kitchen is not a street even if the opening labels it that way',t=>{
+  const f=memoryCall(t);
+  f.turn('I need new lights installed in my kitchen.',{args:{
+    additional:[{field:'streetName',value:'kitchen'}]
+  }});
+  f.turn('No');field22(f,'town','Fort Erie');
+  assert.equal(field22(f,'name','Alex').result,'STREETADDRESS');
+  assert.equal(field22(f,'streetName','Maple Street').result,'HOUSENUMBER');
+  assert.equal(field22(f,'houseNumber','12').result,'WORKTIME');
+  field22(f,'workTime','Next Tuesday');
+  const r=field22(f,'callbackTime','After 6 PM');
+  assert.match(r.message.content,/12 Maple Street, fort erie/i);
+  assert.doesNotMatch(r.message.content,/kitchen/i);
+  assert.deepEqual(f.steps,['SAFETY','TOWN','NAME','STREETADDRESS','HOUSENUMBER','WORKTIME','CALLBACKTIME','RECAP']);
+});
+test('V2.2 a mislabeled breaker cannot skip the name after price agreement',async t=>{
+  const f=memoryCall(t);
+  f.turn('I need a service visit to check a tripping circuit breaker in Fort Erie.',{args:{
+    intent:'answer',field:'town',value:'Fort Erie',additional:[{field:'name',value:'tripping circuit breaker'}]
+  }});
+  assert.equal(f.turn('No').result,'RATES');
+  const name=f.turn('Yes, please.');
+  assert.equal(name.result,'NAME');
+  assert.doesNotMatch(name.message.content,/breaker/i);
+  // Synthetic continuation after the point where the recording diverges.
+  assert.equal(field22(f,'name','Avery').result,'STREETADDRESS');
+  field22(f,'streetAddress','12 Maple Street');
+  field22(f,'workTime','Next Tuesday');
+  assert.equal(field22(f,'callbackTime','After 6 PM').result,'RECAP');
+  assert.equal(f.turn('Yep',{args:{intent:'confirmed'}}).result,'OFFER');
+  assert.equal((await settle(f,f.turn('Maybe'))).result,'CLARIFY_SMS');
+  assert.equal((await settle(f,f.turn('Yes, you may.'))).result,'PREVIEWS');
+  assert.deepEqual(f.steps,['SAFETY','RATES','NAME','STREETADDRESS','WORKTIME','CALLBACKTIME',
+    'RECAP','OFFER','CLARIFY_SMS','PREVIEWS']);
+});
+for(const corrected of [false,true])test('V2.2 genuine volunteered contact details wait for direct answers, changed='+corrected,t=>{
+  const f=memoryCall(t);
+  f.turn('I am Alex at 4 Oak Lane. I need a ceiling fan installed. Call me after six PM.',{args:{
+    intent:'answer',field:'name',value:'Alex',
+    additional:[{field:'streetAddress',value:'4 Oak Lane'},{field:'callbackTime',value:'After 6 PM'}]
+  }});
+  f.turn('No');
+  const name=field22(f,'town','Fort Erie');
+  assert.equal(name.result,'NAME');
+  assert.match(name.message.content,/free quote/i);
+  assert.doesNotMatch(name.message.content,/Alex|Oak Lane/i);
+  const who=corrected?'Sam':'Alex',where=corrected?'19 Main Road':'4 Oak Lane';
+  const answer=(field,value)=>f.turn(value,{args:{intent:corrected?'correction':'answer',field,value}});
+  const address=answer('name',who);
+  assert.equal(address.result,'STREETADDRESS');
+  assert.doesNotMatch(address.message.content,/Oak Lane/);
+  assert.equal(answer('streetAddress',where).result,'WORKTIME');
+  const recap=field22(f,'workTime','Next Tuesday');
+  assert.ok(recap.message.content.includes(where));
+  if(corrected)assert.doesNotMatch(recap.message.content,/Oak Lane/);
+  assert.match(recap.message.content,/After 6 PM/);
+  assert.deepEqual(f.steps,['SAFETY','TOWN','NAME','STREETADDRESS','WORKTIME','RECAP']);
+  assert.equal(f.turn('Yep',{args:{intent:'confirmed'}}).result,'OFFER');
+});
+test('V2.2 town and name turns cannot fill a future address, even in parts',t=>{
+  const f=memoryCall(t);
+  f.turn('Repair my ceiling fan');f.turn('No');
+  field22(f,'town','Fort Erie',{args:{intent:'answer',field:'town',value:'Fort Erie',
+    additional:[{field:'name',value:'Jordan'},{field:'houseNumber',value:'14'}]}});
+  assert.equal(f.turn('Yes please').result,'NAME');
+  assert.equal(f.turn('Alex on King Street',{args:{intent:'answer',field:'name',value:'Alex',
+    additional:[{field:'streetName',value:'King Street'}]}}).result,'STREETADDRESS');
+  assert.equal(field22(f,'houseNumber','12').result,'STREETNAME');
+  assert.equal(field22(f,'streetName','Maple Street').result,'WORKTIME');
+  field22(f,'workTime','Next Tuesday');
+  assert.match(field22(f,'callbackTime','After 6 PM').message.content,/12 Maple Street/);
+});
+test('V2.2 an invalid early address cannot derail a valid name or time',t=>{
+  const f=memoryCall(t);start22(f);
+  const step=f.turn('Alex, next Tuesday',{args:{intent:'answer',field:'name',value:'Alex',
+    additional:[{field:'streetAddress',value:'basement'},{field:'workTime',value:'Next Tuesday'}]}});
+  assert.equal(step.result,'STREETADDRESS');
+  assert.equal(field22(f,'streetAddress','12 Maple Street').result,'CALLBACKTIME');
+  const corrected=f.turn('Actually number 14',{args:{intent:'correction',field:'houseNumber',value:'14'}});
+  assert.match(corrected.message.content,/call you back/i);
+  assert.match(field22(f,'callbackTime','After 6 PM').message.content,/14 Maple Street.*Next Tuesday/);
+});
+test('V2.2 an uncertain future street in the primary slot cannot hide a direct name',t=>{
+  const f=memoryCall(t);start22(f);
+  const next=f.turn('Alex, I am not sure which street',{args:{intent:'unclear',field:'streetName',
+    additional:[{field:'name',value:'Alex'}]}});
+  assert.equal(next.result,'STREETADDRESS');
+  assert.equal(field22(f,'streetName','Maple Street').result,'HOUSENUMBER');
+});
+test('V2.2 bare confirmation cannot promote an unsolicited address',t=>{
+  const f=memoryCall(t);
+  f.turn('Fix my fan at 3 Oak Lane',{args:{intent:'answer',field:'streetAddress',value:'3 Oak Lane'}});
+  f.turn('No');field22(f,'town','Fort Erie');f.turn('Yes please');field22(f,'name','Sam');
+  assert.equal(f.steps.at(-1),'STREETADDRESS');
+  const next=f.turn('Yes',{args:{intent:'confirmed'}});
+  assert.equal(next.result,'CLARIFY_FIELD');
+  assert.doesNotMatch(next.message.content,/Oak Lane/);
+  assert.equal(field22(f,'streetAddress','12 Maple Street').result,'WORKTIME');
+});
+test('V2.2 correcting a town during intake preserves the direct answer only',t=>{
+  const f=memoryCall(t);start22(f);
+  const address=f.turn('Actually Port Colborne. My name is Sam.',{args:{
+    intent:'correction',field:'town',value:'Port Colborne',
+    additional:[{field:'name',value:'Sam'},{field:'houseNumber',value:'34'}]}});
+  assert.equal(address.result,'STREETADDRESS');
+  field22(f,'streetAddress','12 Maple Street');field22(f,'workTime','Tuesday');
+  assert.match(field22(f,'callbackTime','After 7 PM').message.content,/12 Maple Street, port colborne/i);
+});
+test('V2.2 early fields still undergo hazard and withdrawal checks before deferral',t=>{
+  for(const [value,expected] of [['sparks and smoke','DANGER'],['Do not text me','VETO']]){
+    const f=memoryCall(t);
+    const r=f.turn('Repair my ceiling fan',{args:{additional:[{field:'streetName',value}]}});
+    assert.equal(r.result,expected);
+  }
 });
 test('V2.2 remembers a partial street while the house number is uncertain',t=>{
   const f=memoryCall(t);start22(f,'New lights installed in my kitchen');

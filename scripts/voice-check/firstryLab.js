@@ -24,7 +24,7 @@ function plan(validator,ordered=false,vapiLed=false,balanced=false,conversation=
       fn.parameters.properties.closing={type:'string',enum:['courtesy','question'],description:'Only after farewell. Identify a polite response or a real follow-up.'};
       assistant.model.messages[0].content+=' At recap, treat natural agreement such as sounds good as confirmed. For a disputed detail identify the field. Exception to empty closing arguments: after the farewell only, set closing to courtesy for a polite response (including YouTube meaning you too), or question for a real follow-up even after polite words.';
     }
-    assistant.model.messages[0].content+=' Capture all volunteered details in additional, even mid-intake. Use the caller’s words. A new answer may also supply a later field. Resolve only genuine alternatives, including two dates. Never infer agreement or consent.';
+    if(!memory22)assistant.model.messages[0].content+=' Capture all volunteered details in additional, even mid-intake. Use the caller’s words. A new answer may also supply a later field. Resolve only genuine alternatives, including two dates. Never infer agreement or consent.';
   }
   if(memory22){
     check(ordered&&balanced&&!conversation&&!vapiLed&&!v4,'memory-profile');

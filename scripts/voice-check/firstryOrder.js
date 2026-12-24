@@ -297,7 +297,7 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
         const [primary,...additional]=interpretation.additional;
         const result=memory.apply(fields,{intent:'correction',...primary,additional},current,true);
         if(result.ask)return hold('UNRESOLVED_FIELD');
-      }else memory.volunteered(fields,interpretation);
+      }else memory.volunteered(fields,interpretation,current);
       city=place;
       if(edit)asked.delete('recap');
       if(slot&&!fields[current]){

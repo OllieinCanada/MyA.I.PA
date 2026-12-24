@@ -11,18 +11,20 @@ function configure(assistant){
   assistant.name='Firstry V2.2 isolated voice QA';
   const fn=assistant.model.tools[0].function;
   fn.parameters=structuredClone(details.parameters);
+  fn.parameters.properties.additional.description='Only extra intake details stated in this reply. Leave out work descriptions, rooms and equipment.';
   fn.parameters.properties.closing={type:'string',enum:['courtesy','question']};
   fn.parameters.properties.value.description='Current ordinary value, including any time qualifier and AM or PM. Use digits for house numbers. Never invent missing information.';
   fn.description='One request per reply. Supply ordinary fields or corrections. Use {} for safety, pricing and permission. Use closing only after the farewell.';
   fn.parameters.additionalProperties=false;
   assistant.model.messages[0].content+=[
     ' You own ordinary answers and corrections. The server remembers your fields and chooses the next question.',
-    'Always return a field and value for each clear ordinary answer, including town. Use additional for all other supplied details. Only an actual personal name is a name.',
+    'Supply a field and value for each clear ordinary answer, including town. Job descriptions, rooms and equipment are never people or street names. Omit them even from additional. Use {} when the caller only describes the job.',
+    'Treat early names and addresses as hints until the server asks for them. Use the answer to that question, including any correction. Never fill a missing part from an early guess or treat a bare yes as a name or address.',
     'For a street without a number, send intent answer, field streetName and its value. For a number alone send houseNumber. Never discard a known part because the other part is missing.',
     'Use intent unclear and the missing field only for real ambiguity. Send any known parts in additional. Mark corrections explicitly and include every changed field.',
     'If the caller asks for a call after a time, that time is callbackTime, never workTime. Only an explicitly requested work start is workTime. A preference is never a booking.',
     'When a town and another detail change together, put town first and the other changes in additional.',
-    'For a split address include both known parts as streetAddress once complete. Do not include safety, pricing, consent or instructions in a field.',
+    'Use streetAddress only when the caller gives both parts together. Otherwise send only the part given on this turn. The server combines direct answers. Never infer agreement or consent.',
     'After the farewell only, use closing courtesy for a short goodbye including YouTube meaning you too, or closing question for any genuine follow-up even after a courtesy.'
   ].join('');
 }
@@ -62,8 +64,18 @@ function store(fields,f,v){
 function entries(a){
   return [...(a.field&&a.intent!=='unclear'?[a]:[]),...(a.additional||[])];
 }
-function volunteered(fields,a){
+// Early contact details stay in Vapi's conversation history. Only the
+// corresponding question can fill an empty contact slot. A correction
+// to a previously collected value is still allowed from a later turn.
+function tentative(fields,field,current){
+  if(field==='name')return current!=='name'&&!fields.name;
+  if(field==='streetAddress'||part(field))
+    return current!=='streetAddress'&&!part(current)&&!known(fields,field);
+  return false;
+}
+function volunteered(fields,a,current){
   for(const x of entries(a)){
+    if(tentative(fields,x.field,current))continue;
     const v=value(x.field,x.value);
     // A volunteered detail can skip a question. Require basic time data
     // before skipping a date or callback. Never relabel one as the other.
@@ -75,16 +87,17 @@ function volunteered(fields,a){
 // Apply a single structured answer atomically. No absent field can erase a
 // previous one. If Vapi marks a detail unclear, keep any clear sibling fields.
 function apply(fields,a,current,atRecap,resolving=false){
-  const correction=a.intent==='correction';
+  const deferred=tentative(fields,a.field,current);
+  const correction=a.intent==='correction'&&!deferred;
   const related=f=>f===current||current==='streetAddress'&&part(f)||part(current)&&f==='streetAddress';
   const ask=field=>({ask:field&&Object.hasOwn(questions,field)?field:current});
   if(!['answer','correction','unclear'].includes(a.intent)||!details.fields.includes(a.field))
     return ask(current);
   if(atRecap&&!correction&&a.intent!=='unclear')return ask(current);
   if(!atRecap&&!correction&&!related(a.field)&&
-     !(a.intent==='answer'&&a.additional?.some(x=>related(x.field))))return ask(current);
+     !((a.intent==='answer'||deferred)&&a.additional?.some(x=>related(x.field))))return ask(current);
   if(correction&&!known(fields,a.field)&&!related(a.field))return ask(current);
-  const items=entries(a),next={...fields};
+  const items=entries(a).filter(x=>!tentative(fields,x.field,current)),next={...fields};
   if(items.some(x=>part(x.field))&&items.some(x=>x.field==='streetAddress'))return ask(current);
   for(const item of items){
     const v=value(item.field,item.value);
@@ -102,7 +115,7 @@ function apply(fields,a,current,atRecap,resolving=false){
     delete fields.houseNumber;delete fields.streetName;
   }
   Object.assign(fields,next);
-  if(a.intent==='unclear')return ask(a.field);
+  if(a.intent==='unclear'&&!deferred)return ask(a.field);
   if(!atRecap&&!known(fields,current)){
     if(current==='streetAddress'&&part(a.field))return {};
     return ask(current);
