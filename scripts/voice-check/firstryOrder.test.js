@@ -8,14 +8,14 @@ const {ask}=require('./firstryPlayback');
 const {clarifyAsk}=require('./firstry');
 const host='https://test.onrender.com';
 
-function build(balanced=false,conversation=false,combined=false){
+function build(balanced=false,conversation=false,combined=false,advance){
   const guard=live.create({simulationOnly:true,ordered:true,balanced,conversation,combined},host,[],c=>assert.equal(c.id,'lab'));
   const {assistant,transport}=plan(guard,true,false,balanced,conversation);
   const call={id:'lab',type:'vapi.websocketCall'};
   const send=message=>guard.event({message:{timestamp:Date.now(),call,...message}},assistant.server.headers['x-private-call']);
   let prompt=assistant.firstMessage,seq=0;
   const rows=[],steps=[];
-  function turn(value,{override,skipPlayback=false,partial,echoDelay,heard,args={},extraArgs,finalDelay=50,reverse=false,originalTranscript,eventOriginal,overlap,skipFinal=false,final=value}={}){
+  function turn(value,{override,skipPlayback=false,noEdges=false,toolDelay=0,partial,echoDelay,heard,args={},extraArgs,finalDelay=50,reverse=false,originalTranscript,eventOriginal,overlap,skipFinal=false,final=value}={}){
     const clock=Date.now()-3000;
     const q={role:'bot',message:override||prompt,time:clock,endTime:clock+1200};
     const a={role:'user',message:value,time:clock+2100,endTime:clock+2700,metadata:{llmConsumedTranscript:heard},originalTranscript};
@@ -31,14 +31,15 @@ function build(balanced=false,conversation=false,combined=false){
       text('assistant',q.message,q.endTime-10);
       edge('assistant','stopped',q.endTime);
     }
-    edge('user','started',a.time);
+    if(!noEdges)edge('user','started',a.time);
     if(partial)text('user',partial,a.time+20,'partial');
-    edge('user','stopped',a.endTime);
+    if(!noEdges)edge('user','stopped',a.endTime);
     if(echoDelay)text('user',value,a.endTime+echoDelay,'partial');
     if(!skipFinal)text('user',final,a.endTime+finalDelay);
     const t={id:'t'+(++seq),function:{name:router.name,arguments:JSON.stringify(args)}};
     const toolCallList=[t];
     if(extraArgs)toolCallList.push({id:'extra'+seq,function:{name:router.name,arguments:extraArgs}});
+    if(toolDelay)advance(toolDelay);
     const result=send({type:'tool-calls',artifact:{messages:rows.slice()},toolCallList});
     function receive(r){
       const out=r.results[0];steps.push(out.result);
@@ -55,7 +56,7 @@ function clocked(t,balanced=false,conversation=false,combined=false){
   // Keep live freshness checks enabled for each synthetic reply.
   let now=Date.now();
   t.mock.method(Date,'now',()=>now);
-  const f=build(balanced,conversation,combined);
+  const f=build(balanced,conversation,combined,ms=>{now+=ms;});
   const original=f.turn;
   f.turn=(...args)=>{now+=4000;return original(...args);};
   f.advance=ms=>{now+=ms;};
@@ -608,4 +609,73 @@ test('comparison accepts only 135 distinct WebSocket fixtures with fixed arms',a
     }
   for(const bad of ['21Drepair1','40Aservice1','install2','21Cinstall4'])await assert.rejects(start(bad),/scenario/);
   assert.equal(seen.length,135);
+});
+
+test('V2.1 accepts singular cost in a complete price disclosure only',t=>{
+  const rate='The minimum service visit cost 500 dollars. Labor cost 50 dollars per hour. We assess the work and confirm the final price before starting. Would you like to continue?';
+  for(const override of [rate,rate.replace('final price','price'),rate.replace('50 dollars','60 dollars'),
+    rate.replace('500','50'),rate.replace('hour','minute'),rate.replace('before','after'),rate+' Plus tax.']){
+    const f=clocked(t,true,false,true);
+    f.turn('Repair my ceiling fan in Fort Erie');f.turn('No');
+    assert.equal(f.turn('Yes please',{override}).result,
+      [rate,rate.replace('final price','price')].includes(override)?'NAME':'UNVERIFIED_RATES');
+  }
+});
+test('V2.1 binds reviewed assistant omissions to the issued question and uninterrupted playback',t=>{
+  const safety="I can't help with your ceiling fan, there an electrical safety concern right now?";
+  const free='We offer a free quote for new May I have your name?';
+  for(const skipPlayback of [false,true]){
+    const f=clocked(t,true,false,true);
+    f.turn('Repair my ceiling fan');
+    assert.equal(f.turn('No',{override:safety,skipPlayback}).result,skipPlayback?'UNEXPECTED_PROMPT':'TOWN');
+    if(!skipPlayback)assert.equal(f.turn('Fort Erie').result,'RATES');
+    const g=clocked(t,true,false,true);
+    g.turn('Install a ceiling fan in Fort Erie');g.turn('No');
+    assert.equal(g.turn('Alex',{override:free,skipPlayback}).result,skipPlayback?'UNEXPECTED_PROMPT':'STREETADDRESS');
+  }
+  const h=clocked(t,true,false,true);h.turn('Repair my ceiling fan');
+  assert.equal(h.turn('Yes',{override:safety}).result,'DANGER');
+  const j=clocked(t,true,false,true);j.turn('Repair my ceiling fan');
+  assert.equal(j.turn('No',{override:safety.replace('there an','there no')}).result,'UNEXPECTED_PROMPT');
+  const k=clocked(t,true,false,true);k.turn('Repair my lights');
+  assert.equal(k.turn('No',{override:safety}).result,'UNEXPECTED_PROMPT');
+});
+test('V2.1 asks once for fresh proof on a delayed or unmarked first approval',async t=>{
+  for(const opt of [{toolDelay:4896,partial:'Yep.',heard:'Yep.'},{noEdges:true,partial:'Yes. You'}]){
+    for(const [value,options,allowed] of [['Yes',{},true],['No',{},false],['Maybe',{},false],
+      ['Yes',{noEdges:true},false],['Yes',{skipFinal:true},false],['Stop',{},false]]){
+      const f=clocked(t,true,false,true);intake(f);
+      assert.equal((await settle(f,f.turn('Yes. You may.',opt))).result,'CLARIFY_SMS');
+      const out=await settle(f,f.turn(value,options));
+      assert.equal(out.result==='PREVIEWS',allowed);
+      assert.notEqual(out.result,'CLARIFY_SMS');
+    }
+  }
+});
+test('V2.1 never recovers a refusal, withdrawal, missing final, disputed or expired reply',async t=>{
+  for(const opt of [{partial:'No'},{final:'No'},{heard:'No'},{originalTranscript:'Stop'},{skipFinal:true},
+    {skipPlayback:true},{partial:'Wait'},{eventOriginal:'Stop'},{toolDelay:8000}]){
+    const f=clocked(t,true,false,true);intake(f);
+    const out=await settle(f,f.turn('Yes',{noEdges:true,...opt}));
+    assert.ok(!['PREVIEWS','CLARIFY_SMS'].includes(out.result),JSON.stringify(opt));
+  }
+});
+test('V2.1 skewed assistant and caller clocks can only produce a new question',async t=>{
+  const f=clocked(t,true,false,true);intake(f);
+  const origin=Date.now()+1000;f.advance(1000+10306);
+  const q={role:'bot',message:'Can I send you 2 text messages?',time:origin,endTime:origin+1840};
+  const a={role:'user',message:'Yes. You may.',time:origin+3910,endTime:origin+5110,metadata:{llmConsumedTranscript:'Yep.'}};
+  const edge=(role,status,at)=>f.send({type:'speech-update',role,status,timestamp:origin+at});
+  const text=(role,transcript,at,transcriptType='final')=>f.send({type:'transcript',role,transcript,transcriptType,timestamp:origin+at});
+  edge('assistant','started',1026);edge('assistant','stopped',3185);text('assistant',q.message,3867);
+  edge('user','started',5666);text('user','Yep.',5689,'partial');
+  edge('user','stopped',6349);text('user',a.message,7141);
+  f.rows.push(q,a);
+  const pending=f.send({type:'tool-calls',artifact:{messages:f.rows.slice()},
+    toolCallList:[{id:'delayed',function:{name:router.name,arguments:'{}'}}]});
+  const result=(await settle(f,pending)).results[0];
+  assert.equal(result.result,'CLARIFY_SMS');
+  assert.equal(result.message.content,clarifyAsk);
+  assert.equal(f.guard.reason(),'late-approval');
+  assert.notEqual((await settle(f,f.turn('No',{override:clarifyAsk}))).result,'PREVIEWS');
 });

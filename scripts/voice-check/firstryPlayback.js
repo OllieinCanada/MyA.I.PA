@@ -31,20 +31,28 @@ function playback(){
         (m.originalTranscript!=null&&!same(m.originalTranscript,text))});
     }
   }
-  function complete(q,reply,expected,interrupt,matches=same){
+  function checkTurn(q,reply,expected,interrupt,matches,skew){
     if(invalid||!Number.isFinite(q.time)||!Number.isFinite(q.endTime)||!Number.isFinite(reply.time)||
        !(q.time<q.endTime&&q.endTime<=reply.time)||!matches(q.message??q.content,expected))return false;
     // Speech detection can start slightly ahead of the first timed word.
-    const starts=events.filter(e=>e.kind==='started'&&Math.abs(e.at-q.time)<=1000&&e.at<q.endTime);
+    const starts=events.filter(e=>e.kind==='started'&&Math.abs(e.at-q.time)<=skew&&e.at<q.endTime);
     if(starts.length!==1)return false;
     const start=starts[0].at;
     if(interrupt>=Math.min(start,q.time))return false;
     const turn=events.filter(e=>e.at>=start&&e.at<=reply.time).sort((a,b)=>a.at-b.at);
     const edges=turn.filter(e=>e.kind!=='words');
     return !turn.some(e=>e.bad)&&edges.length===2&&edges[0].kind==='started'&&edges[1].kind==='stopped'&&
-      edges[1].at>start&&Math.abs(edges[1].at-q.endTime)<=1000&&
+      edges[1].at>start&&Math.abs(edges[1].at-q.endTime)<=skew&&
       matches(turn.filter(e=>e.kind==='words').map(e=>e.raw).join(' '),expected);
   }
-  return {record,complete};
+  function complete(q,reply,expected,interrupt,matches=same){
+    return checkTurn(q,reply,expected,interrupt,matches,1000);
+  }
+  // An older tool snapshot can lag the speech clock. This proof is
+  // restricted to repeating the exact two-text offer, never approval.
+  function repeatOnly(q,reply,interrupt){
+    return checkTurn(q,reply,ask,interrupt,same,1500);
+  }
+  return {record,complete,repeatOnly};
 }
 module.exports={ask,same,playback};

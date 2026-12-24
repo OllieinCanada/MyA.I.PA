@@ -275,6 +275,7 @@ function create(c,host,claims,bind){
  const consumed=new Set();
  const v3=simulation&&c.ordered===true&&c.vapiLed===true;
  const ordered=v3?require('./firstryV3').create(advisory?sameAnswer:null):simulation&&c.ordered===true?require('./firstryOrder').create(spoken,balanced?sameAnswer:null,balanced&&c.conversation===true,balanced&&c.combined===true):null;
+ const combined=balanced&&!v3&&c.combined===true;
  const verify=intake?rows=>consent.verify(rows,!!clarification):proof;
  const key=crypto.randomBytes(32).toString('hex');
  let ended=false,used=false,pending,lastSpeech=0,lastInterrupt=0,reason='waiting',transcripts=[];
@@ -339,7 +340,12 @@ function create(c,host,claims,bind){
   }
   if(!answer)return;
   const questionEnd=mapped.at(-2).endTime;
-  if(intake&&!spoken.complete(call.artifact.messages.at(-3),answer,clarification?clarifyAsk:ask,lastInterrupt)){
+  const firstOffer=combined&&ordered&&!clarification&&!claims.length&&!call.liveStage.confirmation;
+  const age=now-answer.endTime;
+  const late=firstOffer&&age>=5000&&age<7000;
+  const question=call.artifact.messages.at(-3);
+  const played=!intake||spoken.complete(question,answer,clarification?clarifyAsk:ask,lastInterrupt);
+  if(!played&&!(late&&spoken.repeatOnly(question,answer,lastInterrupt))){
    reason=lastInterrupt>=questionEnd?'interrupted':'unverified-playback';
    finish(claims,true);
    return;
@@ -361,7 +367,31 @@ function create(c,host,claims,bind){
       lastInterrupt>=clarification.history.at(-2).endTime)){
     reason='interrupted';finish(claims,true);return;
   }
-  // No safety, timing, history or missing-final failure may prompt a retry.
+  // V2.1 WebSocket only. A matching affirmative with missing edge
+  // events or a delayed tool can justify a new question, never previews.
+  // The second exchange must pass the original, unmodified proof.
+  if(firstOffer&&age>=0&&age<7000&&lastInterrupt<questionEnd&&
+     final&&final.time>=answer.time&&final.time<=now&&final===relevant.at(-1)&&
+     relevant.filter(t=>t.final).length===1&&permission(final.text)&&
+     norm(final.text)===norm(words(answer))&&permission(words(answer))&&
+     (answer.metadata?.llmConsumedTranscript==null||permission(answer.metadata.llmConsumedTranscript))&&
+     relevant.every(t=>!t.disputed&&t.time<=final.time&&consistentPartial(t.text,final.text))){
+    const marks=edges.filter(e=>e.time>=questionEnd);
+    const missing=turn==='waiting'&&!marks.length;
+    const [start,stop]=marks;
+    const shifted=late&&turn==='speech-start'&&marks.length===2&&
+      !start.disputed&&!stop.disputed&&start.status==='started'&&stop.status==='stopped'&&
+      start.time<stop.time&&Math.abs(start.time-answer.time)<=2000&&
+      Math.abs(stop.time-answer.endTime)<=1500&&final.time>=stop.time&&final.time-stop.time<=1500&&
+      relevant.every(t=>t.final||t.time>=start.time-300&&t.time<=stop.time);
+    if(missing||late&&(turn==='complete'||shifted)){
+      if(now<Math.max(final.received,answer.endTime,call.liveStage.time)+500)return;
+      clarify(now,missing?'missing-speech-edges':'late-approval');
+      return;
+    }
+  }
+  if(!played){reason='unverified-playback';finish(claims,true);return;}
+  // All other timing, safety, history or missing-final failures stay held.
   // Wait for the same settlement window as an approval, with zero claims.
   const heard=answer.metadata?.llmConsumedTranscript;
   const uncertain=!permission(words(answer))||(heard!=null&&!permission(heard))||(final&&!permission(final.text));

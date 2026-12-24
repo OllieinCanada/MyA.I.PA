@@ -20,8 +20,10 @@ const timing=/^before (?:starting(?: (?:the )?work)?|(?:we|they) (?:start|begin)
 const agree=/^(?:do you agree to (?:these|those|the) rates|do you accept (?:these|those|the) rates)$/;
 const proceed=/^(?:would you like to|do you want to|shall we|can we) (?:continue|proceed|go ahead|move forward)$/;
 
-function matchesPrice(actual){
+function matchesPrice(actual,combined=false){
   let rest=words(actual);
+  // V2.1 assistant transcription can drop the final s on "costs".
+  if(combined===true)rest=rest.replace(/\blabour cost 50 /,'labour costs 50 ');
   const [first,second]=visit.test(rest)?[visit,labour]:[labour,visit];
   if(!first.test(rest))return 'missing';
   rest=rest.replace(first,'').replace(/^and /,'');
@@ -39,10 +41,10 @@ function matchesPrice(actual){
   return verified?'complete':'timing';
 }
 
-function pricePlayback(q,last,spoken,interrupt){
+function pricePlayback(q,last,spoken,interrupt,combined=false){
   let result='complete';
   function verify(text){
-    const term=matchesPrice(text);
+    const term=matchesPrice(text,combined);
     if(term==='timing')result='timing';
     return term!=='missing';
   }

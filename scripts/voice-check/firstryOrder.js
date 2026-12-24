@@ -120,7 +120,7 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false){
       return alert();
     }
     check(q&&last&&q.time>=priorEnd&&last.time>=q.time&&last.endTime>last.time&&last.endTime<=now+500&&
-      now-last.endTime<5000&&replies.every(r=>typeof said(r)==='string'&&r.time>=priorEnd),'missing-reply');
+      (now-last.endTime<5000||combined&&['offer','clarification'].includes(state))&&replies.every(r=>typeof said(r)==='string'&&r.time>=priorEnd),'missing-reply');
     priorEnd=last.endTime;
     const turn=transcripts.filter(x=>x.time>=q.endTime);
     const final=norm(turn.filter(x=>x.final).map(x=>x.text).join(' '));
@@ -145,6 +145,9 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false){
        transcripts.some(x=>x.originalBlocked||consent.blocked(x.text)))return hold('VETO');
     if(alters(rows,true))return hold('CHANGED_DECISION');
     if(state==='offer'||state==='clarification'){
+      // Only a first, slightly delayed answer may reach the non-sending
+      // clarification path. Expired replies never fail the entire voice tool.
+      if(combined&&now-last.endTime>=(state==='offer'?7000:5000))return hold('NO_TEXTS');
       if(!same(said(q),expected)||(replies.length!==1&&!sameAnswer?.([q,...replies],expected,now)))return hold('OFFER_MISMATCH');
       const pair=[q,last],clarified=state==='clarification';
       if(clarified){
@@ -161,13 +164,23 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false){
       state='pending';
       return {mapped,clarified};
     }
+    // Two observed omissions in the assistant transcript only. Bind the
+    // exact issued script to both the snapshot and authenticated playback.
+    const omission=combined&&(
+      state==='safety'&&expected==='I can help with your ceiling fan. '+safety?
+        "I can't help with your ceiling fan, there an electrical safety concern right now?":
+      state==='name'&&expected===free+' '+prompts.name?
+        'We offer a free quote for new May I have your name?':null);
+    const recovered=omission&&same(said(q),omission)&&
+      !q.interrupted&&!q.isFiltered&&!q.detectedThreats?.length&&
+      versions(q).every(line=>same(line,omission))&&spoken.complete(q,last,omission,interrupt);
     if(conversation&&state==='recap'&&short){
       if(!dialogue.matches(said(q),expected))return hold('CHANGED_DECISION');
     }else if(state==='recap'&&expected===prompts.recapCheck){
       if(!same(said(q),expected)||!rows.some(r=>bot(r)&&r.time===retrySummary.time&&
          validQuestion('recap',said(r),retrySummary.text,null,recapFacts)))return hold('CHANGED_DECISION');
     }else if(!['rates','priceTiming','priceAgreement'].includes(state)&&
-       !validQuestion(state,said(q),expected,clarifying,recapFacts))return hold('UNEXPECTED_PROMPT');
+       !recovered&&!validQuestion(state,said(q),expected,clarifying,recapFacts))return hold('UNEXPECTED_PROMPT');
     // No authority delegated for a safety or rate answer. A stale model
     // interpretation is ignored at both gates and throughout the SMS exchange.
     const ordinary=details.fields.includes(state)||state==='resolve';
@@ -210,12 +223,12 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false){
     }
     if(state==='safety'){
       const safetyText=expected;
-      if(!decision(s=>(clear.test(norm(s))||/^(no everything is safe|there is no danger)$/.test(norm(s)))&&!s.includes('?'),line=>validQuestion('safety',line,safetyText)))return alert();
+      if(!decision(s=>(clear.test(norm(s))||/^(no everything is safe|there is no danger)$/.test(norm(s)))&&!s.includes('?'),line=>recovered?same(line,omission):validQuestion('safety',line,safetyText)))return alert();
       safe=true;
     }else if(state==='rates'){
-      const verified=pricePlayback(q,last,spoken,interrupt);
+      const verified=pricePlayback(q,last,spoken,interrupt,combined);
       if(verified==='missing')return hold('UNVERIFIED_RATES');
-      const answer=priceDecision(line=>matchesPrice(line)===verified||matchesPrice(line)==='complete');
+      const answer=priceDecision(line=>matchesPrice(line,combined)===verified||matchesPrice(line,combined)==='complete');
       if(answer==='decline'){
         const refused=/^(?:no|nope|not now|stop|decline)\b/.test(final);
         diagnostic={...diagnostic,outcome:refused?'declined':'unconfirmed'};
