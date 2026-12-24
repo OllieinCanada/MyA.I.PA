@@ -43,3 +43,12 @@ test('signed history-only review cannot start simulations',async()=>{
  const {events}=summarize(JSON.stringify({attributes:{event:'pipeline.sayQueuePush',message:{content:'Thank you.'},secret:'hidden'}}));
  assert.equal(events[0].line,'Thank you.');assert(!JSON.stringify(events).includes('hidden'));
 });
+test('speech receipt records only allowlisted tool messages and metadata',()=>{
+ const results=[{result:'DONE',message:{type:'request-complete',content:'Thank you.',endCallAfterSpokenEnabled:true},header:'not exported',other:'private value'}];
+ const attributes={event:'assistant.tool.completed',results};
+ const summary=summarize(JSON.stringify({attributes}));
+ const {receipt}=summary.events[0];
+ assert(receipt.done&&receipt.endAfter&&receipt.requestComplete);
+ assert.equal(receipt.line,'Thank you.');
+ assert.doesNotMatch(JSON.stringify(summary),/private value|not exported/);
+});

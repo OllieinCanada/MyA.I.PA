@@ -71,12 +71,38 @@ async function evidence(id,vapi){
     return {...result,...summarize(b.toString('utf8'))};
   }catch{return {...result,log:'unavailable'};}
 }
+// Some call log versions store a tool response in a nested array or
+// serialized JSON. Return only the expected literal, never other text.
+function receiptFacts(input,depth=0,out={}){
+  if(depth>7||input==null)return out;
+  if(typeof input==='string'){
+    const s=input.trim();
+    if(lines.includes(s))out.line=s;
+    if(s==='DONE')out.done=true;
+    if(/STIHL|divide that|play size|USA and then/i.test(s))out.extraWords=true;
+    if(s==='request-complete')out.requestComplete=true;
+    if(/^[{[]/.test(s)&&s.length<64000)try{receiptFacts(JSON.parse(s),depth+1,out);}catch{}
+  }else if(Array.isArray(input)){
+    for(const value of input.slice(0,4))receiptFacts(value,depth+1,out);
+  }else if(typeof input==='object'){
+    const fields=Object.keys(input).filter(k=>/^[a-zA-Z0-9_.-]{1,64}$/.test(k)&&!/credential|header|secret|token|auth/i.test(k));
+    out.fields=[...new Set([...(out.fields||[]),...fields])].slice(0,30);
+    for(const k of ['results','result','output','toolCallResult','toolCallResults','toolResult','toolResults','response','responseBody','body','data','message','messages','content','text','type','value'])
+      receiptFacts(input[k],depth+1,out);
+    if(input.endCallAfterSpokenEnabled===true)out.endAfter=true;
+  }
+  return out;
+}
 function summarize(text){
-  const events=[],counts={};
+  const events=[],counts={},delivery=[];
   for(const line of text.split(/\r?\n/)){
     let e,row;try{row=JSON.parse(line);e=row.attributes;}catch{continue;}
     if(!/^[a-zA-Z][a-zA-Z0-9_.-]{1,85}$/.test(e?.event||''))continue;
     counts[e.event]=(counts[e.event]||0)+1;
+    if(e.event==='serverMessage.requestSucceeded'){
+      const facts=receiptFacts(e.responseBody||e.response||e.results);
+      if(facts.line||facts.done||facts.requestComplete)delivery.push(facts);
+    }
     if(!/voice|speech|tts|synth|cache|sayQueue|tool\.completed|model\.responseSucceeded|transcriber\.finalTranscript|tool.*(result|succe)/i.test(e.event))continue;
     if(e.event.includes('finalTranscript')&&e.channel!=='assistant')continue;
     const detail={event:e.event,keys:Object.keys(e).filter(k=>/^[a-zA-Z0-9_.-]{1,64}$/.test(k)).slice(0,40)};
@@ -90,6 +116,7 @@ function summarize(text){
         if(/STIHL|divide that|play size|USA and then/i.test(e[k]))detail.extraWords=true;
       }
     }
+    if(e.event==='assistant.tool.completed')detail.receipt=receiptFacts(e.results);
     if(e.event==='pipeline.sayQueuePush'||e.event==='assistant.tool.completed'){
       // Only compare to the approved lines. Do not export raw event data.
       for(const [key,v] of Object.entries(e)){
@@ -120,6 +147,6 @@ function summarize(text){
     }
     events.push(detail);
   }
-  return {counts,events:events.slice(-30)};
+  return {counts,delivery:delivery.slice(-2),events:events.slice(-30)};
 }
 module.exports={select,apply,finalMessage,evidence,summarize};
