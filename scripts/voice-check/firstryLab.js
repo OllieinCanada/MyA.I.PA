@@ -59,6 +59,10 @@ function create(c,host,vapi){
   if(study){allowed.clear();for(const n of study.keys())allowed.add(n);}
   // Historical text/voice study arms keep their original synthesis settings.
   const thanks=compare&&!study?require('./firstryThanks').recording(host):null;
+  // A signed full comparison can share the verified courtesy clip.
+  // Keep the historical arms and the separate voice study reproducible.
+  const sharedClosing=c.sharedClosing===true;
+  if(sharedClosing)check(thanks&&!c.closingChecks,'shared-closing');
   if(c.closingChecks){
     check(thanks&&Array.isArray(c.closingChecks)&&c.closingChecks.length>0&&
       c.closingChecks.every(n=>allowed.has(n)&&n.startsWith('21')),'closing-fixtures');
@@ -75,7 +79,7 @@ function create(c,host,vapi){
     const balanced=compare?profile!=='20':c.balanced===true;
     const s={voice:compare?scenario[2]:'',scenario:(compare?scenario.slice(3):scenario).replace(/[123]$/,''),start:Date.now(),events:[],timeoutMs:190000,
       audio:Buffer.alloc(195000*32),end:0,voiced:0};
-    if(profile==='21')s.thanks=thanks;
+    if(profile==='21'||sharedClosing)s.thanks=thanks;
     if(study){
       s.sample=study.get(scenario);
       s.scenario=s.sample.path.replace(/[123]$/,'');

@@ -60,3 +60,37 @@ test('HTTP delivers only the verified recording during the signed run',async t=>
  const until=keys.until;keys.until=0;assert.equal((await fetch(url)).status,404);keys.until=until;
  await post('close');assert.equal((await fetch(url)).status,404);
 });
+
+test('signed shared comparison uses one recording across profiles and preserves emergency priority',async t=>{
+ const guard=require('./firstryLive');
+ const real=guard.create;
+ t.mock.method(guard,'create',(...args)=>{
+   const g=real(...args);
+   g.event=({message:m})=>({results:[m.receipt]});
+   return g;
+ });
+ const old=global.WebSocket;
+ t.after(()=>{global.WebSocket=old;});
+ global.WebSocket=class {close(){}};
+ const matrix={...config,sharedClosing:true,closingChecks:undefined,clips:{Awork:hash('demo')}};
+ const provider=async(path,method,request)=>{
+   assert.equal(request.transport.provider,'vapi.websocket');
+   assert.equal(request.customer,undefined);
+   return {id:crypto.randomUUID(),type:'vapi.websocketCall',
+     transport:{provider:'vapi.websocket',websocketCallUrl:'wss://api.vapi.ai/unused'}};
+ };
+ assert.throws(()=>lab.create({...matrix,compare21:false},host,provider));
+ assert.throws(()=>lab.create({...matrix,closingChecks:['21Ainstall1']},host,provider));
+ const run=lab.create(matrix,host,provider);
+ t.after(()=>run.close());
+ await run({action:'sample',name:'Awork',pcm:Buffer.from('demo').toString('base64')});
+ for(const version of ['20','31','21']){
+   const {id}=await run({action:'simulate',scenario:version+'Ainstall1'});
+   const send=async receipt=>(await run.live({message:{type:'tool-calls',call:{id},receipt,
+     toolCallList:[{function:{name:'next_firstry_turn',arguments:'{}'}}]}})).results[0].message.content;
+   const hazard=reply('DANGER');
+   hazard.message.content='Move away. Call 911.';
+   assert.equal(await send(hazard),'Move away. Call 911.');
+   assert.equal(await send(reply()),host+run.thanks.path);
+ }
+});
