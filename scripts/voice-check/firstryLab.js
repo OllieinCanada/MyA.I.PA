@@ -57,6 +57,13 @@ function create(c,host,vapi){
   }
   const study=compare&&c.closingStudy===true?require('./firstryClosingStudy').select(c):null;
   if(study){allowed.clear();for(const n of study.keys())allowed.add(n);}
+  // Historical text/voice study arms keep their original synthesis settings.
+  const thanks=compare&&!study?require('./firstryThanks').recording(host):null;
+  if(c.closingChecks){
+    check(thanks&&Array.isArray(c.closingChecks)&&c.closingChecks.length>0&&
+      c.closingChecks.every(n=>allowed.has(n)&&n.startsWith('21')),'closing-fixtures');
+    allowed.clear();for(const n of c.closingChecks)allowed.add(n);
+  }
   const attempts=new Set();
   let opening=0,closed=false;
   async function simulate(scenario) {
@@ -68,6 +75,7 @@ function create(c,host,vapi){
     const balanced=compare?profile!=='20':c.balanced===true;
     const s={voice:compare?scenario[2]:'',scenario:(compare?scenario.slice(3):scenario).replace(/[123]$/,''),start:Date.now(),events:[],timeoutMs:190000,
       audio:Buffer.alloc(195000*32),end:0,voiced:0};
+    if(profile==='21')s.thanks=thanks;
     if(study){
       s.sample=study.get(scenario);
       s.scenario=s.sample.path.replace(/[123]$/,'');
@@ -170,6 +178,7 @@ function create(c,host,vapi){
       }
       const result=await response,receipt=result.results[0];
       if(study)require('./firstryClosingStudy').finalMessage(s,receipt);
+      if(s.thanks?.replace(receipt))trace(s,'recorded-closing',{digest:s.thanks.digest});
       const interpretation=require('./firstryDetails').read((m.toolCallList||m.toolCalls)[0],conversation);
       const diagnostic=s.validator.diagnostic();
       if(diagnostic)trace(s,'decision-detail',diagnostic);
@@ -232,6 +241,7 @@ function create(c,host,vapi){
   async function run(p){
     check(!closed);
     if(p.action==='preflight')return {hybrid:true,...(v4?{advisory:true}:{}),...(conversation?{conversation:true}:{}),...(c.balanced?{balanced:true}:{}),...(c.vapiLed?{vapiLed:true}:{}),phone:false,sms:false,...(c.ordered===true?{ordered:true}:{})};
+    if(thanks&&p.action==='closingAsset')return {path:thanks.path,digest:thanks.digest,downloads:thanks.downloads()};
     if(study&&p.action==='evidence'){
       check((sessions.get(p.id)?.done||c.history?.includes(p.id))&&/^[a-f0-9-]{36}$/.test(p.id));
       return require('./firstryClosingStudy').evidence(p.id,vapi);
@@ -276,7 +286,7 @@ function create(c,host,vapi){
     if(p.action==='stop'){finished(s,'stopped');return {stopped:true};}
     check(false);
   }
-  return Object.assign(run,{intake:()=>check(false),live,close(){
+  return Object.assign(run,{thanks,intake:()=>check(false),live,close(){
     closed=true;for(const s of sessions.values())finished(s,'closed');
   }});
 }

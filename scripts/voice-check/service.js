@@ -345,6 +345,9 @@ function makeServer(keys=pins,create=cfg=>operator(cfg.config,cfg.host,providers
       res.writeHead(code,{'content-type':'application/json','cache-control':'private,no-store','x-content-type-options':'nosniff'});
       res.end(JSON.stringify(record));
     };
+    if(keys.firstryHybrid===true && !closed && Date.now()<keys.until && run?.thanks &&
+       (req.method==='GET'||req.method==='HEAD') && req.url===run.thanks.path)
+      return run.thanks.serve(res,req.method==='HEAD');
     if(req.method==='GET' && req.url==='/health')return finish(200,{boot,now:Date.now()});
     if(req.method==='POST' && req.url==='/events'){req.resume();return finish(200,{});}
     if(req.method==='POST' && ['/intake','/private-live'].includes(req.url) && !closed && run?.intake && Date.now()<keys.until){
