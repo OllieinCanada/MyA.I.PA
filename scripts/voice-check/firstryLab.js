@@ -55,6 +55,8 @@ function create(c,host,vapi){
     for(const profile of ['20','31','21'])for(const voice of 'ABC')
       for(const label of cases)allowed.add(profile+voice+label);
   }
+  const study=compare&&c.closingStudy===true?require('./firstryClosingStudy').select(c):null;
+  if(study){allowed.clear();for(const n of study.keys())allowed.add(n);}
   const attempts=new Set();
   let opening=0,closed=false;
   async function simulate(scenario) {
@@ -66,6 +68,11 @@ function create(c,host,vapi){
     const balanced=compare?profile!=='20':c.balanced===true;
     const s={voice:compare?scenario[2]:'',scenario:(compare?scenario.slice(3):scenario).replace(/[123]$/,''),start:Date.now(),events:[],timeoutMs:190000,
       audio:Buffer.alloc(195000*32),end:0,voiced:0};
+    if(study){
+      s.sample=study.get(scenario);
+      s.scenario=s.sample.path.replace(/[123]$/,'');
+      if(s.sample.direct)s.timeoutMs=24000;
+    }
     function bind(call){
       check(!closed && !s.done && s.id && s.id===call?.id && call.type==='vapi.websocketCall' &&
         !call.customer?.number && !call.phoneNumberId && !call.assistantId,'binding');
@@ -79,6 +86,7 @@ function create(c,host,vapi){
     try{
       const request=plan(s.validator,c.ordered===true,c.vapiLed===true,balanced,conversation,v4);
       if(profile==='21')request.assistant.name='Firstry V2.1 isolated voice QA';
+      if(study)require('./firstryClosingStudy').apply(request.assistant,s.sample);
       r=await vapi('call','POST',request);
     }
     finally{opening--;}
@@ -104,6 +112,7 @@ function create(c,host,vapi){
       c.ordered===true?null:guide(r.id,sendHint,log);
     s.window={finish(){s.guide?.stop();s.validator.finish();}};
     sessions.set(r.id,s);stream(s,r.transport.websocketCallUrl);
+    if(s.sample?.direct)trace(s,'closing',{path:s.sample.path,content:s.sample.content});
     return {id:s.id,start:s.start,scenario};
   }
   async function live(event,key) {
@@ -160,6 +169,7 @@ function create(c,host,vapi){
         s.validator.finish();
       }
       const result=await response,receipt=result.results[0];
+      if(study)require('./firstryClosingStudy').finalMessage(s,receipt);
       const interpretation=require('./firstryDetails').read((m.toolCallList||m.toolCalls)[0],conversation);
       const diagnostic=s.validator.diagnostic();
       if(diagnostic)trace(s,'decision-detail',diagnostic);
@@ -222,6 +232,10 @@ function create(c,host,vapi){
   async function run(p){
     check(!closed);
     if(p.action==='preflight')return {hybrid:true,...(v4?{advisory:true}:{}),...(conversation?{conversation:true}:{}),...(c.balanced?{balanced:true}:{}),...(c.vapiLed?{vapiLed:true}:{}),phone:false,sms:false,...(c.ordered===true?{ordered:true}:{})};
+    if(study&&p.action==='evidence'){
+      check((sessions.get(p.id)?.done||c.history?.includes(p.id))&&/^[a-f0-9-]{36}$/.test(p.id));
+      return require('./firstryClosingStudy').evidence(p.id,vapi);
+    }
     if(compare&&p.action==='releaseAudio'){
       const s=sessions.get(p.id);
       check(s?.done&&s.end>0&&p.size===s.end);
@@ -247,7 +261,14 @@ function create(c,host,vapi){
       return {pcm:s.audio.subarray(0,s.end).toString('base64')};
     }
     if(p.action==='observe')return {events:s.events.slice(p.offset||0),done:s.done,ms:Date.now()-s.start,voiced:s.voiced,playing:!!s.play?.length};
+    if(p.action==='say'&&s.sample?.path==='say'){
+      check(!s.done&&!s.requested&&s.socket?.readyState===1);
+      s.requested=true;
+      s.socket.send(JSON.stringify({type:'say',content:s.sample.content,endCallAfterSpoken:true}));
+      trace(s,'say',{content:s.sample.content});return {submitted:true};
+    }
     if(p.action==='play'){
+      check(!s.sample?.direct);
       check(!s.done&&!s.play?.length&&clips.has(s.voice+p.name));
       check(!['approve','natural'].includes(p.name)||isApproval(s,p.name));
       s.play=clips.get(s.voice+p.name);trace(s,'caller',{name:p.name});return {played:true};
