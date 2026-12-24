@@ -32,3 +32,14 @@ test('diagnostic evidence excludes logs, headers, and caller words',()=>{
  const {events}=summarize(['assistant.voice.test','assistant.transcriber.finalTranscript'].map(event=>JSON.stringify({attributes:{event,text:'Thank you.',headers:{},channel:'user',transcript:'private phrase'}})).join('\n'));
  assert.equal(events.length,1);assert.equal(events[0].text,'Thank you.');assert(!events[0].headers&&!events[0].transcript);
 });
+test('signed history-only review cannot start simulations',async()=>{
+ const history=['01234567-89ab-4def-babc-0123456789ab'];
+ const host='https://qa.onrender.com',cfg={host,firstryHybrid:true,ordered:true,compare21:true,variants:3,closingStudy:true,evidenceOnly:true,history,clips:{},samples:[id]};
+ let calls=0;
+ const run=lab.create(cfg,host,()=>calls++);
+ for(const scenario of [id,'21Ainstall1','install','21Afirst-jess-0-1'])await assert.rejects(run({action:'simulate',scenario}));
+ await assert.rejects(run({action:'evidence',id:'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'}));
+ assert.equal(calls,0);
+ const {events}=summarize(JSON.stringify({attributes:{event:'pipeline.sayQueuePush',message:{content:'Thank you.'},secret:'hidden'}}));
+ assert.equal(events[0].line,'Thank you.');assert(!JSON.stringify(events).includes('hidden'));
+});

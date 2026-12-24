@@ -17,6 +17,11 @@ for(const [key,[voiceId,version]] of Object.entries(profiles)){
   }
 }
 function select(c){
+  if(c.evidenceOnly===true){
+    if(!Array.isArray(c.history)||!c.history.length||c.history.length>32||
+      c.history.some(id=>!/^[a-f0-9-]{36}$/.test(id)))throw Error('invalid history');
+    return new Map();
+  }
   if(!Array.isArray(c.samples)||!c.samples.length||c.samples.length>45||
     c.samples.some(n=>!options.has(n)))throw Error('invalid study');
   return new Map(c.samples.map(n=>[n,options.get(n)]));
@@ -69,10 +74,10 @@ async function evidence(id,vapi){
 function summarize(text){
   const events=[],counts={};
   for(const line of text.split(/\r?\n/)){
-    let e;try{e=JSON.parse(line).attributes;}catch{continue;}
+    let e,row;try{row=JSON.parse(line);e=row.attributes;}catch{continue;}
     if(!/^[a-zA-Z][a-zA-Z0-9_.-]{1,85}$/.test(e?.event||''))continue;
     counts[e.event]=(counts[e.event]||0)+1;
-    if(!/voice|speech|tts|synth|cache|model\.responseSucceeded|transcriber\.finalTranscript|tool.*(result|succe)/i.test(e.event))continue;
+    if(!/voice|speech|tts|synth|cache|sayQueue|tool\.completed|model\.responseSucceeded|transcriber\.finalTranscript|tool.*(result|succe)/i.test(e.event))continue;
     if(e.event.includes('finalTranscript')&&e.channel!=='assistant')continue;
     const detail={event:e.event,keys:Object.keys(e).filter(k=>/^[a-zA-Z0-9_.-]{1,64}$/.test(k)).slice(0,40)};
     for(const k of ['provider','voiceProvider','voiceId','model','channel','cacheHit','cached','duration','textLength','characterCount','audioDuration','latency','timeToFirstByte','audioDurationMs']){
@@ -83,6 +88,34 @@ function summarize(text){
         detail[k+'Chars']=e[k].length;
         if(lines.includes(e[k].trim()))detail[k]=e[k].trim();
         if(/STIHL|divide that|play size|USA and then/i.test(e[k]))detail.extraWords=true;
+      }
+    }
+    if(e.event==='pipeline.sayQueuePush'||e.event==='assistant.tool.completed'){
+      // Only compare to the approved lines. Do not export raw event data.
+      for(const [key,v] of Object.entries(e)){
+        if(!/^[a-zA-Z0-9_.-]{1,64}$/.test(key)||/header|url|token|secret|auth|request|credential/i.test(key))continue;
+        if(typeof v==='boolean'||typeof v==='number')detail[key]=v;
+        if(typeof v==='object'&&v!==null&&!Array.isArray(v))detail[key+'Keys']=Object.keys(v).filter(k=>/^[a-zA-Z0-9_.-]{1,64}$/.test(k)).slice(0,15);
+        if(typeof v==='string'){
+          if(lines.includes(v.trim()))detail[key]=v.trim();
+          else if(/thank you|thanks again/i.test(v))detail[key+'HasClosing']=true;
+          if(/content|speech|message|input|words|payload|text|utterance/i.test(key))detail[key+'Chars']=v.length;
+          if(['text','content','message','say','utterance','textToSpeak','textToSay','result','response','speech'].includes(key))detail[key+'Length']=v.length;
+          if(/STIHL|divide that|play size|USA and then/i.test(v))detail.extraWords=true;
+        }
+        if(['say','message','result','speech','response'].includes(key)){
+          let body=v;
+          if(typeof v==='string'&&v.startsWith('{'))try{body=JSON.parse(v);}catch{}
+          const t=body?.results?.[0]?.message?.content??body?.message?.content??body?.content??body?.text;
+          if(typeof t==='string'&&lines.includes(t.trim()))detail.line=t.trim();
+        }
+      }
+      if(typeof row.body==='string'){
+        detail.bodyChars=row.body.length;
+        detail.hasThanks=/thank you|thanks again/i.test(row.body);
+        detail.hasExtra=/STIHL|divide that|play size|USA and then/i.test(row.body);
+        const end=lines.find(x=>row.body.trim().endsWith(x));
+        if(end)detail.logEndsIn=end;
       }
     }
     events.push(detail);
