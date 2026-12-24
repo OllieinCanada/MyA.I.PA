@@ -2,6 +2,7 @@
 // Signed WebSocket simulations only. No telephone, recipients or delivery.
 // Vapi interprets ordinary details. Only this call's server selects a transition.
 const details=require('./firstryDetails');
+const memory=require('./firstryMemory');
 const {norm}=require('./copyPolicy');
 const {identify,policy}=require('./firstryScope');
 const {clear,town,danger,permission,unclear,priceApproval,priceFollowup,clarifyAsk}=require('./firstry');
@@ -60,7 +61,7 @@ const check=(ok,safe)=>{if(!ok)throw Object.assign(Error('Invalid turn'),{safe})
 function valid(t){
   return t?.function?.name===name&&typeof t.id==='string'&&!!t.id&&t.id.length<=200;
 }
-function create(spoken,sameAnswer=null,conversation=false,combined=false){
+function create(spoken,sameAnswer=null,conversation=false,combined=false,memory22=false){
   const dialogue=require('./firstryConversation');
   let short=false,revisionField;
   const priorSummaries=[];
@@ -101,7 +102,7 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false){
     if(clarifying)return speak(id,'clarification',clarifyAsk,'CLARIFY_SMS');
     return speak(id,'closing',success?confirmed:noTexts,success?'PREVIEWS':'NO_TEXTS');
   }
-  function step(t,raw,now,interrupt,transcripts,veto,snapshotHazard=false){
+  function step(t,raw,now,interrupt,transcripts,veto,snapshotHazard=false,edges=[]){
     diagnostic=undefined;
     check(valid(t)&&!ids.has(t.id)&&ids.size<24&&state!=='done'&&state!=='pending','unexpected-turn');
     const id=t.id;
@@ -114,24 +115,43 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false){
     const rows=speechTurns(raw);
     let changes;
     const i=rows.findLastIndex(bot),q=rows[i],replies=rows.slice(i+1),last=replies.at(-1);
+    const interpretation=details.read(t,conversation||memory22,memory22);
+    const slot=details.fields.includes(state)||state==='resolve';
+    const edit=state==='recap'&&['correction','unclear'].includes(interpretation?.intent);
+    const ordinary=memory22&&(slot||edit||state==='town');
+    const proposed=memory22&&interpretation?
+      [interpretation.value,...(interpretation.additional||[]).map(x=>x.value)].filter(Boolean):[];
     const fresh=transcripts.filter(x=>x.time>=(q?.endTime??priorEnd));
-    if(snapshotHazard||fresh.some(x=>x.originalRisk||risk(x.text))||replies.some(r=>versions(r).some(risk))){
+    const lateHazard=memory22&&(state==='closing'||state==='followup')&&
+      (transcripts.some(x=>x.originalRisk||risk(x.text))||rows.some(r=>r.role==='user'&&versions(r).some(risk)));
+    if(snapshotHazard||lateHazard||proposed.some(risk)||fresh.some(x=>x.originalRisk||risk(x.text))||replies.some(r=>versions(r).some(risk))){
       if(last?.endTime>priorEnd)priorEnd=last.endTime;
       return alert();
     }
-    check(q&&last&&q.time>=priorEnd&&last.time>=q.time&&last.endTime>last.time&&last.endTime<=now+500&&
-      (now-last.endTime<5000||combined&&['offer','clarification'].includes(state))&&replies.every(r=>typeof said(r)==='string'&&r.time>=priorEnd),'missing-reply');
-    priorEnd=last.endTime;
+    // Vapi may send an ordinary tool call before its user row or final.
+    // Bind a missing row to one completed, current speech interval. Never
+    // manufacture a transcript or use this path at a protected question.
+    const interval=memory22&&q?edges.filter(e=>e.time>=q.endTime):[];
+    const completed=interval.length===2&&interval[0].status==='started'&&
+      interval[1].status==='stopped'&&interval[1].time>interval[0].time&&
+      interval.every(e=>!e.disputed&&e.time<=now);
+    const closed=completed&&slot&&!last&&!expected.startsWith(free)&&
+      fresh.some(x=>x.time>=interval[0].time-500&&x.time<=now&&x.text);
+    const end=closed?interval[1].time:last?.endTime;
+    check(q&&q.time>=priorEnd&&(closed||last&&last.time>=q.time&&last.endTime>last.time)&&end<=now+500&&
+      (now-end<5000||combined&&['offer','clarification'].includes(state))&&replies.every(r=>typeof said(r)==='string'&&r.time>=priorEnd),'missing-reply');
+    priorEnd=end;
     const turn=transcripts.filter(x=>x.time>=q.endTime);
     const final=norm(turn.filter(x=>x.final).map(x=>x.text).join(' '));
     const value=norm(replies.map(said).join(' '));
-    const interpretation=details.read(t,conversation);
-    const question=versions(last).some(s=>s.includes('?'));
+    const question=last&&versions(last).some(s=>s.includes('?'));
     // The spoken safety instruction itself ends the call. If an
     // interruption reached us before hang-up, give the full warning again.
     if(state==='danger')return alert();
     if(state==='closing'||state==='followup'){
-      if((conversation||combined)?dialogue.closing(replies,turn,interpretation?.closing):!question&&courtesy.test(value)&&courtesy.test(final)&&versions(last).every(s=>courtesy.test(norm(s))))return tell('done');
+      const completeSpeech=completed&&last.time>=q.endTime&&last.time<interval[1].time&&
+        last.endTime>interval[0].time&&interrupt<q.time;
+      if((conversation||combined)?dialogue.closing(replies,turn,interpretation?.closing,completeSpeech):!question&&courtesy.test(value)&&courtesy.test(final)&&versions(last).every(s=>courtesy.test(norm(s))))return tell('done');
       if(state==='followup')return tell('followup','Please check with the business directly.');
       return tell('followup',/\b(?:towns|cities|areas|serve|service area)\b/.test(value)?
         'We serve Port Colborne and Fort Erie. Was there something else?':'Was there something else?');
@@ -141,7 +161,7 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false){
     check(interpretation,'invalid-arguments');
     botCount++;
     if(rows.filter(bot).length!==botCount)return hold('EXTRA_SPEECH');
-    if(veto||consent.disputed(rows,{allowRecapRevision:true})||rows.some(r=>r.role==='user'&&versions(r).some(consent.blocked))||
+    if(veto||proposed.some(consent.blocked)||consent.disputed(rows,{allowRecapRevision:true})||rows.some(r=>r.role==='user'&&versions(r).some(consent.blocked))||
        transcripts.some(x=>x.originalBlocked||consent.blocked(x.text)))return hold('VETO');
     if(alters(rows,true))return hold('CHANGED_DECISION');
     if(state==='offer'||state==='clarification'){
@@ -180,12 +200,11 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false){
       if(!same(said(q),expected)||!rows.some(r=>bot(r)&&r.time===retrySummary.time&&
          validQuestion('recap',said(r),retrySummary.text,null,recapFacts)))return hold('CHANGED_DECISION');
     }else if(!['rates','priceTiming','priceAgreement'].includes(state)&&
-       !recovered&&!validQuestion(state,said(q),expected,clarifying,recapFacts))return hold('UNEXPECTED_PROMPT');
+       !(ordinary&&!expected.startsWith(free))&&!recovered&&!validQuestion(state,said(q),expected,clarifying,recapFacts))return hold('UNEXPECTED_PROMPT');
     // No authority delegated for a safety or rate answer. A stale model
     // interpretation is ignored at both gates and throughout the SMS exchange.
-    const ordinary=details.fields.includes(state)||state==='resolve';
-    if(!final||turn.some(x=>x.disputed&&!(ordinary&&x.revisionOnly))||
-       interrupt>=q.time||!value)return hold('INCOMPLETE');
+    if((!ordinary&&(!final||!value))||turn.some(x=>x.disputed&&!(slot&&x.revisionOnly))||
+       interrupt>=q.time)return hold('INCOMPLETE');
     const prefix=text=>!text.includes('?')&&(final+' ').startsWith(norm(text)+' ');
     function decision(allow,match,interim=prefix){
       const finals=turn.filter(x=>x.final),partials=turn.filter(x=>!x.final);
@@ -263,6 +282,30 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false){
       protectedTurns.push({q:said(q),at:q.time,a:norm(said(last)),allow,recap:true,
         match:line=>short?dialogue.matches(line,summary):summary===prompts.recapCheck?same(line,summary):validQuestion('recap',line,summary,null,facts)});
       return tell('offer');
+    }else if(ordinary&&(state==='town'||interpretation.field==='town'&&(edit||interpretation.intent==='correction'))){
+      // Vapi supplies the municipality. The service boundary is server policy.
+      const place=interpretation.field==='town'?norm(interpretation.value):'';
+      if(outside.test(place)||outside.test(value)||outside.test(final)||policy.excluded(value))return hold('AREA');
+      if(!choices.town(place)||!['answer','correction'].includes(interpretation.intent)){
+        if(slot||clarifiedFields.has('town'))return hold('AREA');
+        if(edit)asked.delete('recap');
+        clarifiedFields.add('town');return tell('town',questions.town,'CLARIFY_FIELD');
+      }
+      if(state!=='town'&&corrections++>=2)return hold('RECAP_UNCONFIRMED');
+      const current=clarifying||state;
+      if(edit&&interpretation.additional?.length){
+        const [primary,...additional]=interpretation.additional;
+        const result=memory.apply(fields,{intent:'correction',...primary,additional},current,true);
+        if(result.ask)return hold('UNRESOLVED_FIELD');
+      }else memory.volunteered(fields,interpretation);
+      city=place;
+      if(edit)asked.delete('recap');
+      if(slot&&!fields[current]){
+        if(clarifiedFields.has(current))return hold('UNRESOLVED_FIELD');
+        clarifiedFields.add(current);clarifying=current;
+        return tell('resolve',questions[current],'CLARIFY_FIELD');
+      }
+      clarifying=undefined;
     }else if(state==='recap'&&interpretation.field==='town'&&interpretation.intent==='correction'){
       const places=final.match(new RegExp(town,'g'))||[];
       if(places.length!==1||outside.test(final)||/\b(?:not|or|except|outside)\b/.test(final)||
@@ -272,7 +315,8 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false){
       if(conversation)changes={town:city};
       asked.delete('recap');
     }else if(['opening','task','town'].includes(state)){
-      for(const [field,v] of Object.entries(details.volunteered(interpretation,final,replies))){
+      if(memory22)memory.volunteered(fields,interpretation);
+      else for(const [field,v] of Object.entries(details.volunteered(interpretation,final,replies))){
         if(!fields[field])fields[field]=v;
       }
       const place=final.match(town)?.[0];
@@ -295,6 +339,18 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false){
         job=found;
         if(state==='opening')return tell('safety','I can help with '+(fixture?'your '+fixture:'that')+'. '+safety);
       }
+    }else if(ordinary){
+      if((edit||interpretation.intent==='correction')&&corrections++>=2)return hold('UNRESOLVED_FIELD');
+      const current=clarifying||state;
+      const update=memory.apply(fields,interpretation,current,edit,state==='resolve');
+      if(update.ask){
+        if(!details.fields.includes(update.ask)||clarifiedFields.has(update.ask))return hold('UNRESOLVED_FIELD');
+        clarifiedFields.add(update.ask);
+        clarifying=update.ask;
+        return tell('resolve',questions[clarifying],'CLARIFY_FIELD');
+      }
+      if(edit||state==='resolve')asked.delete('recap');
+      clarifying=undefined;
     }else{
       const a=interpretation;
       const atRecap=state==='recap';

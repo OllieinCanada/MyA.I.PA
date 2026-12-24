@@ -17,13 +17,18 @@ function confirmed(a,replies,turn,end){
   if(turn.some(t=>!t.final&&(t.text.includes('?')||/\b(no|nope|not|wait|maybe|stop|wrong|actually|instead|except|but|change|dont|cancel)\b/.test(norm(t.text)))))return false;
   return yes;
 }
-function closing(replies,turn,intent){
+function closing(replies,turn,intent,completeSpeech=false){
   // Match whole courtesy turns only. Never truncate a follow-up question.
   const polite=s=>typeof s==='string'&&!s.includes('?')&&(
     intent==='courtesy'&&/^(?:have a good one|have a great day|same here|much appreciated|cheers|take care)$/.test(norm(s))||
     /^(?:(?:thanks|thank you) )?(?:you too|you two|you do|you tube|youtube|youtube youtube|you too you too|likewise|same to you|thanks|thank you|no|no thanks|bye|goodbye|thats all)(?: thanks| thank you| bye)?$/.test(norm(s)));
   const finals=turn.filter(t=>t.final);
-  return intent!=='question'&&finals.length>0&&finals.every(t=>polite(t.text))&&replies.length>0&&
+  // A separate final transcript can arrive after the closing tool. A
+  // complete courtesy in one finished caller turn can close the call.
+  // Never truncate a question or accept a competing partial.
+  const finished=completeSpeech&&replies.length===1&&turn.every(t=>!t.disputed&&!t.text.includes('?')&&
+    (t.final||polite(t.text)||norm(replies[0].message??replies[0].content).startsWith(norm(t.text))));
+  return intent!=='question'&&(finished||finals.length>0)&&finals.every(t=>polite(t.text))&&replies.length>0&&
     replies.every(r=>versions(r).every(polite));
 }
 const labels={name:'Name',streetAddress:'Address',houseNumber:'House number',streetName:'Street',town:'Town',workTime:'Preferred start',callbackTime:'Requested callback'};

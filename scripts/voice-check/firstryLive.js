@@ -273,8 +273,10 @@ function create(c,host,claims,bind){
  const spoken=playback();
  const pricing=intake?rates.create(spoken):null;
  const consumed=new Set();
+ const memory22=c.memory22===true;
+ if(memory22)ensure(simulation&&balanced&&c.combined===true&&!c.conversation&&!c.advisory&&!c.firstry,'memory-profile');
  const v3=simulation&&c.ordered===true&&c.vapiLed===true;
- const ordered=v3?require('./firstryV3').create(advisory?sameAnswer:null):simulation&&c.ordered===true?require('./firstryOrder').create(spoken,balanced?sameAnswer:null,balanced&&c.conversation===true,balanced&&c.combined===true):null;
+ const ordered=v3?require('./firstryV3').create(advisory?sameAnswer:null):simulation&&c.ordered===true?require('./firstryOrder').create(spoken,balanced?sameAnswer:null,balanced&&c.conversation===true,balanced&&c.combined===true,memory22):null;
  const combined=balanced&&!v3&&c.combined===true;
  const verify=intake?rows=>consent.verify(rows,!!clarification):proof;
  const key=crypto.randomBytes(32).toString('hex');
@@ -537,7 +539,7 @@ function create(c,host,claims,bind){
    if(batch)ensure(tools.every(item=>require('./firstryDetails').read(item)),'invalid-arguments');
    for(const item of tools)consumed.add(item.id);
    const turn=batch?{...t,function:{name:t.function.name,arguments:{}}}:t;
-   const choice=ordered.step(turn,m.artifact.messages,now,lastInterrupt,transcripts,veto,snapshotHazard);
+   const choice=ordered.step(turn,m.artifact.messages,now,lastInterrupt,transcripts,veto,snapshotHazard,edges);
    if(!choice.mapped)return {results:batch?[choice,{toolCallId:tools[1].id,result:'SAME_TURN'}]:[choice]};
    // Reuse the original single-window proof and 500 ms settlement. The
    // router cannot approve its own result or authorize a transport.

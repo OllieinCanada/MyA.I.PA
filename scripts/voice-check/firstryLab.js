@@ -12,7 +12,7 @@ const cfg=require('./firstry.json');
 const {norm}=require('./copyPolicy');
 const {permission,priceApproval,recapApproval,unclear}=require('./firstry');
 const check=(ok,code='denied')=>{if(!ok)throw Object.assign(Error(code),{safe:code});};
-function plan(validator,ordered=false,vapiLed=false,balanced=false,conversation=false,v4=false){
+function plan(validator,ordered=false,vapiLed=false,balanced=false,conversation=false,v4=false,memory22=false){
   const assistant=configure(validator.simulationPlan());
   assistant.name='Firstry V2 isolated voice QA';
   if(ordered)require('./firstryOrder').configure(assistant);
@@ -25,6 +25,10 @@ function plan(validator,ordered=false,vapiLed=false,balanced=false,conversation=
       assistant.model.messages[0].content+=' At recap, treat natural agreement such as sounds good as confirmed. For a disputed detail identify the field. Exception to empty closing arguments: after the farewell only, set closing to courtesy for a polite response (including YouTube meaning you too), or question for a real follow-up even after polite words.';
     }
     assistant.model.messages[0].content+=' Capture all volunteered details in additional, even mid-intake. Use the caller’s words. A new answer may also supply a later field. Resolve only genuine alternatives, including two dates. Never infer agreement or consent.';
+  }
+  if(memory22){
+    check(ordered&&balanced&&!conversation&&!vapiLed&&!v4,'memory-profile');
+    require('./firstryMemory').configure(assistant);
   }
   if(ordered&&vapiLed)require(v4?'./firstryV4':'./firstryV3').configure(assistant);
   if(!ordered){
@@ -40,9 +44,21 @@ function create(c,host,vapi){
   const clips=new Map(), sessions=new Map();
   // Only the signed ordered matrix opts in to three variants. Legacy
   // runs retain the single five-case limit. Reserve before provider I/O.
+  const memory22=c.memory22===true;
+  if(memory22)check(c.ordered===true&&!c.compare21&&!c.conversation&&!c.vapiLed&&!c.advisory&&
+    !c.independentPilot&&!c.closingStudy&&!c.closingChecks&&!c.sharedClosing,'memory-profile');
   const matrix=c.ordered===true&&c.variants===3;
   const labels=['install','repair','service','clarify','danger'];
   const allowed=new Set(matrix?labels.flatMap(k=>[1,2,3].map(i=>k+i)):labels);
+  // Narrow this signed run to five unique voice/scenario pairs. Case
+  // labels select the caller audio only, never the assistant's instructions.
+  const targeted=c.memoryCases!==undefined;
+  if(targeted){
+    const cases=c.memoryCases;
+    check(memory22&&matrix&&Array.isArray(cases)&&cases.length===5&&new Set(cases).size===5&&
+      cases.every(n=>typeof n==='string'&&/^22[ABC]/.test(n)&&allowed.has(n.slice(3))),'memory-cases');
+    allowed.clear();for(const n of cases)allowed.add(n);
+  }
   const conversation=matrix&&c.balanced===true&&!c.vapiLed&&c.conversation===true;
   const v4=matrix&&c.vapiLed===true&&c.advisory===true;
   if(v4&&c.resilience===true)for(const n of ['slow','offline','offlineDanger'])allowed.add(n);
@@ -58,7 +74,7 @@ function create(c,host,vapi){
   const study=compare&&c.closingStudy===true?require('./firstryClosingStudy').select(c):null;
   if(study){allowed.clear();for(const n of study.keys())allowed.add(n);}
   // Historical text/voice study arms keep their original synthesis settings.
-  const thanks=compare&&!study?require('./firstryThanks').recording(host):null;
+  const thanks=(memory22||compare&&!study)?require('./firstryThanks').recording(host):null;
   // A signed full comparison can share the verified courtesy clip.
   // Keep the historical arms and the separate voice study reproducible.
   const sharedClosing=c.sharedClosing===true;
@@ -76,10 +92,11 @@ function create(c,host,vapi){
     check(clips.size===Object.keys(c.clips).length && clips.size>0,'missing-samples');
     attempts.add(scenario);
     const profile=compare?scenario.slice(0,2):null;
-    const balanced=compare?profile!=='20':c.balanced===true;
-    const s={voice:compare?scenario[2]:'',scenario:(compare?scenario.slice(3):scenario).replace(/[123]$/,''),start:Date.now(),events:[],timeoutMs:190000,
+    const balanced=memory22||(compare?profile!=='20':c.balanced===true);
+    const labeled=compare||targeted;
+    const s={voice:labeled?scenario[2]:'',scenario:(labeled?scenario.slice(3):scenario).replace(/[123]$/,''),start:Date.now(),events:[],timeoutMs:190000,
       audio:Buffer.alloc(195000*32),end:0,voiced:0};
-    if(profile==='21'||sharedClosing)s.thanks=thanks;
+    if(memory22||profile==='21'||sharedClosing)s.thanks=thanks;
     if(study){
       s.sample=study.get(scenario);
       s.scenario=s.sample.path.replace(/[123]$/,'');
@@ -92,11 +109,11 @@ function create(c,host,vapi){
       // Keep the separate WebSocket audio recorder alive for verification.
       if(v4&&scenario.startsWith('offline'))throw Object.assign(Error('lab outage'),{safe:'lab-offline'});
     }
-    s.validator=guard.create({simulationOnly:true,advisory:v4,conversation,balanced,combined:profile==='21',vapiLed:c.vapiLed===true,ordered:c.ordered===true},host,[],bind);
+    s.validator=guard.create({simulationOnly:true,advisory:v4,conversation,balanced,memory22,combined:memory22||profile==='21',vapiLed:c.vapiLed===true,ordered:c.ordered===true},host,[],bind);
     let r;
     opening++;
     try{
-      const request=plan(s.validator,c.ordered===true,c.vapiLed===true,balanced,conversation,v4);
+      const request=plan(s.validator,c.ordered===true,c.vapiLed===true,balanced,conversation,v4,memory22);
       if(profile==='21')request.assistant.name='Firstry V2.1 isolated voice QA';
       if(study)require('./firstryClosingStudy').apply(request.assistant,s.sample);
       r=await vapi('call','POST',request);
@@ -183,7 +200,7 @@ function create(c,host,vapi){
       const result=await response,receipt=result.results[0];
       if(study)require('./firstryClosingStudy').finalMessage(s,receipt);
       if(s.thanks?.replace(receipt))trace(s,'recorded-closing',{digest:s.thanks.digest});
-      const interpretation=require('./firstryDetails').read((m.toolCallList||m.toolCalls)[0],conversation);
+      const interpretation=require('./firstryDetails').read((m.toolCallList||m.toolCalls)[0],conversation||memory22,memory22);
       const diagnostic=s.validator.diagnostic();
       if(diagnostic)trace(s,'decision-detail',diagnostic);
       trace(s,'order',{step:receipt.result,intent:interpretation?.intent,field:interpretation?.field});
@@ -244,7 +261,7 @@ function create(c,host,vapi){
   }
   async function run(p){
     check(!closed);
-    if(p.action==='preflight')return {hybrid:true,...(v4?{advisory:true}:{}),...(conversation?{conversation:true}:{}),...(c.balanced?{balanced:true}:{}),...(c.vapiLed?{vapiLed:true}:{}),phone:false,sms:false,...(c.ordered===true?{ordered:true}:{})};
+    if(p.action==='preflight')return {hybrid:true,...(targeted?{limit:allowed.size}:{}),...(memory22?{memory22:true,balanced:true}:{}),...(v4?{advisory:true}:{}),...(conversation?{conversation:true}:{}),...(c.balanced?{balanced:true}:{}),...(c.vapiLed?{vapiLed:true}:{}),phone:false,sms:false,...(c.ordered===true?{ordered:true}:{})};
     if(thanks&&p.action==='closingAsset')return {path:thanks.path,digest:thanks.digest,downloads:thanks.downloads()};
     if(study&&p.action==='evidence'){
       check((sessions.get(p.id)?.done||c.history?.includes(p.id))&&/^[a-f0-9-]{36}$/.test(p.id));
@@ -274,6 +291,12 @@ function create(c,host,vapi){
       check(s.done&&s.end>0,'unfinished');
       return {pcm:s.audio.subarray(0,s.end).toString('base64')};
     }
+    // A signed test caller can independently transcribe a clipped prompt.
+    // The buffer is assistant-only and is never fed back to the validator.
+    if(targeted&&p.action==='recentAudio'){
+      check(!s.done&&!s.play?.length&&Number.isSafeInteger(p.from)&&p.from>=0);
+      return {pcm:s.audio.subarray(Math.max(32*p.from,s.end-20000*32),s.end).toString('base64')};
+    }
     if(p.action==='observe')return {events:s.events.slice(p.offset||0),done:s.done,ms:Date.now()-s.start,voiced:s.voiced,playing:!!s.play?.length};
     if(p.action==='say'&&s.sample?.path==='say'){
       check(!s.done&&!s.requested&&s.socket?.readyState===1);
@@ -284,7 +307,12 @@ function create(c,host,vapi){
     if(p.action==='play'){
       check(!s.sample?.direct);
       check(!s.done&&!s.play?.length&&clips.has(s.voice+p.name));
-      check(!['approve','natural'].includes(p.name)||isApproval(s,p.name));
+      if(targeted&&['approve','natural'].includes(p.name)){
+        const phase=s.events.findLast(e=>e.kind==='order')?.step;
+        const last=s.events.findLast(e=>e.kind==='caller')?.name;
+        check((phase==='OFFER'&&last==='confirm'||phase==='CLARIFY_SMS'&&
+          ['unclear','approve','natural'].includes(last))&&isApproval(s,p.name),'unverified-offer');
+      }else check(!['approve','natural'].includes(p.name)||isApproval(s,p.name));
       s.play=clips.get(s.voice+p.name);trace(s,'caller',{name:p.name});return {played:true};
     }
     if(p.action==='stop'){finished(s,'stopped');return {stopped:true};}
