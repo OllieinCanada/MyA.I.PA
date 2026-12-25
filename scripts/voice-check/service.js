@@ -16,6 +16,11 @@ function check(ok, code) {
 async function api(url, options, kind) {
   const r=await fetch(url,{...options,redirect:'error',signal:AbortSignal.timeout(9500)});
   const value=await r.json().catch(()=>null);
+  // A transient V2.2 WebSocket payload can be rejected by older hook
+  // validators. Classify only a specific pre-creation validation response.
+  if(kind==='voice-call-POST'&&r.status===400&&!value?.id&&value?.statusCode===400&&
+     /(?:assistant\.)?hooks(?:\.1|\[1\]|.*model\.response\.timeout)/i.test(JSON.stringify(value.message)))
+    check(false,'unsupported-response-hook');
   const code=Number.isInteger(value?.code)?'-'+value.code:'';
   check(r.ok && value,kind+'-'+r.status+code);
   return value;

@@ -185,7 +185,9 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
       // Only a first, slightly delayed answer may reach the non-sending
       // clarification path. Expired replies never fail the entire voice tool.
       if(combined&&now-last.endTime>=(state==='offer'?7000:5000))return hold('NO_TEXTS');
-      if(!same(said(q),expected)||(replies.length!==1&&!sameAnswer?.([q,...replies],expected,now)))return hold('OFFER_MISMATCH');
+      const verifiedPlural=memory22&&state==='clarification'&&replies.length===1&&
+        same(said(q),'May I send both text to this number?')&&spoken.clarifiedPlayback(q,last,interrupt);
+      if((!same(said(q),expected)&&!verifiedPlural)||(replies.length!==1&&!sameAnswer?.([q,...replies],expected,now)))return hold('OFFER_MISMATCH');
       const pair=[q,last],clarified=state==='clarification';
       if(clarified){
         const original=rows[i-2],reply=rows[i-1];
@@ -195,7 +197,11 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
           return hold('NO_TEXTS');
       }
       let mapped;
-      try{mapped=consent.verify(clarified?[...firstPair,...pair]:pair,clarified);}
+      try{
+        const proof=verifiedPlural?[{...q,message:expected,content:expected},last]:pair;
+        mapped=consent.verify(clarified?[...firstPair,...proof]:proof,clarified);
+        if(verifiedPlural)mapped=[...firstPair,...pair]; // recheck original playback at settlement
+      }
       catch{return hold('NO_TEXTS');}
       if(!clarified)firstPair=pair;
       state='pending';
@@ -483,6 +489,6 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
     short=!!changes;
     return once('recap',short?dialogue.changes(changes):recap);
   }
-  return {step,settle,alters,openingEcho,diagnostic:()=>diagnostic,isOpening:()=>state==='opening'};
+  return {step,settle,alters,openingEcho,phase:()=>clarifying||state,diagnostic:()=>diagnostic,isOpening:()=>state==='opening'};
 }
 module.exports={name,configure,create,risk};

@@ -211,3 +211,85 @@ test('danger on the continuation ends the call without a routine question',async
   const r=await f.tool('smoke',{});
   assert.equal(r.result,'DANGER');assert(r.message.endCallAfterSpokenEnabled);
 });
+
+test('a late interim in a split opening allows one reminder on the new final and stop',async t=>{
+  const f=await lab(t,false);
+  await f.edge('user','started');f.tick(900);
+  await f.send({type:'transcript',role:'user',transcriptType:'final',transcript:'I need a fan installed in'});
+  const first=Date.now();
+  f.tick(79);await interim(f,'I need a fan',{timestamp:first-107});
+  f.tick(1127);await f.edge('user','stopped');
+  f.tick(456);await f.edge('user','started');
+  f.tick(2451);await f.edge('user','stopped');
+  f.tick(16);await f.send({type:'transcript',role:'user',transcriptType:'final',transcript:'Fort Erie. Call after six.'});
+  f.tick(2999);assert.equal(f.sent.length,0);
+  f.tick(1);assert.equal(f.sent.length,1);
+  f.tick(6000);assert.equal(f.sent.length,1);
+  const log=(await f.run({action:'observe',id:f.call.id})).events;
+  assert(!log.some(e=>e.kind==='order'||e.kind==='verdict'));
+});
+
+for(const next of ['neither','final','stop','old final','old stop'])test('late interim cannot reuse quiet evidence with '+next,async t=>{
+  const f=await lab(t);
+  const stop=Date.now();
+  f.tick(500);await interim(f,'Fort Erie',{timestamp:stop-107});
+  f.tick(150);
+  if(next.includes('final')||next==='old stop')
+    await f.send({type:'transcript',role:'user',transcriptType:'final',transcript:answer,timestamp:next==='old final'?stop:Date.now()});
+  if(next.includes('stop')||next==='old final')
+    await f.send({type:'speech-update',role:'user',status:'stopped',timestamp:next==='old stop'?stop:Date.now()});
+  f.tick(5000);assert.equal(f.sent.length,0);
+});
+for(const [name,event] of Object.entries({
+  'late final':{transcriptType:'final'},'filtered interim':{isFiltered:true},
+  'revised interim':{originalTranscript:'No.'},'interrupted interim':{interrupted:true},
+  'expired interim':{timestamp:1},'threat':{detectedThreats:['flagged']}
+}))test('opening remains disarmed after '+name,async t=>{
+  const f=await lab(t);
+  await interim(f,'Yes',{timestamp:Date.now()-100,...event});
+  await f.say('user','And after six.');
+  f.tick(5000);assert.equal(f.sent.length,0);
+});
+test('out-of-order hazard still overrides opening recovery',async t=>{
+  const f=await lab(t);
+  await interim(f,'I see smoke',{timestamp:Date.now()-100});
+  assert.equal((await f.tool()).result,'DANGER');
+  f.tick(5000);assert.equal(f.sent.length,0);
+});
+
+test('native timeout never races the local reminder or replays a protected answer',async t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:1700000000000});
+  const log=[];
+  const monitor=watch(()=>assert.fail('duplicate recovery'),()=>true,(kind,event)=>log.push(event),()=>true);
+  const event=data=>monitor.accept({call:{},timestamp:Date.now(),role:'user',...data},Date.now());
+  event({type:'speech-update',status:'started'});
+  t.mock.timers.tick(1000);const end=Date.now();
+  event({type:'speech-update',status:'stopped'});
+  event({type:'transcript',transcriptType:'final',transcript:answer});
+  t.mock.timers.tick(3000);t.mock.timers.tick(3200);
+  assert.deepEqual(log,[{status:'awaiting-native'}]);
+  assert(monitor.matches(end,Date.now()));
+  t.mock.timers.tick(3100);
+  assert(!monitor.matches(end,Date.now()));
+});
+for(const failure of ['unsupported-response-hook','provider-unconfirmed',null]){
+  test('native hook submission and safe fallback '+failure,async t=>{
+    const requests=[];
+    t.mock.method(globalThis,'WebSocket',function(){return {readyState:1,close(){}};});
+    const run=create({host,firstryHybrid:true,variants:3,memoryCases:cases,ordered:true,memory22:true,nativeRecovery:true,
+      clips:{Cearly:crypto.createHash('sha256').digest('hex')}},host,async(path,method,request)=>{
+      requests.push(request.assistant.hooks.map(h=>h.on));
+      if(failure&&requests.length===1)throw Object.assign(Error('test'),{safe:failure});
+      return {id:'one',type:'vapi.websocketCall',transport:{provider:'vapi.websocket',websocketCallUrl:'wss://example.vapi.ai/mock'}};
+    });
+    t.after(()=>run.close());
+    await run({action:'sample',name:'Cearly',pcm:''});
+    const attempt=()=>run({action:'simulate',scenario:cases[0]});
+    if(failure==='provider-unconfirmed')await assert.rejects(attempt());
+    else await attempt();
+    await assert.rejects(attempt(),e=>e.safe==='scenario');
+    assert.deepEqual(requests[0],['customer.speech.timeout','model.response.timeout']);
+    assert.equal(requests.length,failure==='unsupported-response-hook'?2:1);
+    if(requests[1])assert.deepEqual(requests[1],['customer.speech.timeout']);
+  });
+}

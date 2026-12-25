@@ -126,7 +126,7 @@ function singleApproval(rows,question,now){
 }
 // Private lab and isolated phone operator only. Return fixed codes, never
 // the partial words. Only "complete" can qualify a turn for further checks.
-function labTurn(edges,transcripts,answer,questionEnd,balanced=false){
+function labTurn(edges,transcripts,answer,questionEnd,balanced=false,affirmed=false){
  const turn=edges.filter(e=>e.time>=questionEnd);
  const [start,stop]=turn;
  const finals=transcripts.filter(t=>t.final);
@@ -142,7 +142,12 @@ function labTurn(edges,transcripts,answer,questionEnd,balanced=false){
  let conflict;
  for(const t of transcripts){
    if(t.time<questionEnd)return 'before-question-end';
-   if(t.time<start.time-300)return 'before-speech-window';
+   // Independent ASR and speech detectors can disagree about onset.
+   // Only a positive interim inside the same timed user row can cross
+   // this boundary. The separate final, stop, playback and vetoes stand.
+   if(t.time<start.time-300&&!(affirmed&&!t.final&&!t.disputed&&
+      t.time>=start.time-1000&&t.time>=answer.time&&t.time<=answer.endTime&&
+      permission(t.text)&&consistentPartial(t.text,final.text)))return 'before-speech-window';
    if(t.final)continue;
    // A completed affirmative may be echoed by the recognizer just after
    // stop, before the final. A fragment, change or later turn cannot qualify.
@@ -355,7 +360,7 @@ function create(c,host,claims,bind){
   }
   const relevant=transcripts.filter(t=>t.time>=questionEnd);
   const final=relevant.findLast(t=>t.final);
-  const turn=intake?labTurn(edges,relevant,answer,questionEnd,balanced):null;
+  const turn=intake?labTurn(edges,relevant,answer,questionEnd,balanced,pending.affirmed):null;
   // A refusal can overlap the offer, or predate a request to repeat it.
   // An ordinary "No" to the earlier safety question is unrelated.
   if(intake){
@@ -453,6 +458,7 @@ function create(c,host,claims,bind){
     // turn and independent matching final above are authoritative. Never
     // re-run field extraction against a mutable conversation snapshot.
     if(intake){
+      if(memory22&&!pending.affirmed){reason='missing-sms-signal';finish(claims,true);return;}
       if(turn!=='complete'||now-answer.endTime>5000||final.time>now||final.disputed||
          !permission(final.text)||!permission(words(answer))){
         reason='unsettled';finish();return;
@@ -474,7 +480,7 @@ function create(c,host,claims,bind){
   bind(call);
   if(m.type!=='tool-calls'){
    opening?.accept(m,now);
-   if(intake)spoken.record(m,now);
+   if(intake&&(memory22||m.type!=='voice-input'))spoken.record(m,now);
    if(intake&&m.type==='conversation-update'){
     const rows=m.messages??m.artifact?.messages;
     if(ordered&&Array.isArray(rows)){
@@ -530,10 +536,6 @@ function create(c,host,claims,bind){
    const tools=m.toolCallList||m.toolCalls,t=tools?.[0];
    ensure(!pending&&!ended&&!call.endedAt&&!call.endedReason&&Number.isFinite(m.timestamp)&&
      now-m.timestamp<5000&&m.timestamp<=now+2000&&Array.isArray(tools)&&Array.isArray(m.artifact?.messages),'inactive');
-   // A compound opening request can produce one tool for the job and
-   // another for a volunteered time. Both describe the SAME caller turn.
-   // Reply to both IDs, but allow only a single server transition. A batch
-   // is never accepted for pricing, safety clearance or SMS permission.
    // A delayed original and the recovery can both reach the same
    // opening. Acknowledge the loser without replaying the safety question.
    if(opening?.issued()&&!ordered.isOpening()&&!snapshotHazard&&!veto&&
@@ -542,31 +544,29 @@ function create(c,host,claims,bind){
       ordered.openingEcho(m.artifact.messages,transcripts,tools)){
      return {results:tools.map(x=>({toolCallId:x.id,result:'SAME_TURN'}))};
    }
-   const batch=tools.length===2&&ordered.isOpening();
-   ensure((tools.length===1||batch)&&tools.every(item=>(v3?require(advisory?'./firstryV4':'./firstryV3').actions.includes(item?.function?.name):item?.function?.name===require('./firstryOrder').name)&&
+   const batch=tools.length>1;
+   ensure(tools.length>=1&&tools.length<=(memory22?8:ordered.isOpening?.()?2:1)&&
+     tools.every(item=>(v3?require(advisory?'./firstryV4':'./firstryV3').actions.includes(item?.function?.name):item?.function?.name===require('./firstryOrder').name)&&
      typeof item.id==='string'&&item.id&&item.id.length<=200&&!consumed.has(item.id))&&
      new Set(tools.map(item=>item.id)).size===tools.length,'invalid-tools');
-   let turn=t,batchRisk=false,batchVeto=false;
-   if(batch){
-     // A pair never qualifies for silent deferral. Preserve the existing
-     // recovery window if a reminder has already gone out.
-     opening?.close();
-     const pair=tools.map(item=>require('./firstryDetails').read(item,false,memory22));
-     ensure(pair.every(Boolean),'invalid-arguments');
-     // Screen both requests even if they disagree and neither can be stored.
-     if(memory22){
-       const values=pair.flatMap(a=>[a.value,...(a.additional||[]).map(x=>x.value)]).filter(Boolean);
-       batchRisk=values.some(require('./firstryOrder').risk);
-       batchVeto=values.some(consent.blocked);
-     }
-     const args=memory22?require('./firstryMemory').openingPair(pair):{};
-     turn={...t,function:{name:t.function.name,arguments:args}};
+   // One transition, one spoken response, one result per authenticated ID.
+   const respond=choice=>({results:[choice,...tools.slice(1).map(item=>({toolCallId:item.id,result:'SAME_TURN'}))]});
+   let turn=t,batchRisk=false,batchVeto=false,smsConsent;
+   if(memory22){
+     const combined=require('./firstryTurn22').combine(tools,ordered.phase(),require('./firstryOrder').risk);
+     ensure(combined,'invalid-arguments');
+     batchRisk=combined.hazard;batchVeto=combined.veto;smsConsent=combined.smsConsent;
+     turn={id:t.id,function:{name:t.function.name,arguments:combined.values}};
+   }else if(batch){
+     ensure(tools.every(item=>require('./firstryDetails').read(item)),'invalid-arguments');
+     turn={id:t.id,function:{name:t.function.name,arguments:{}}};
    }
+   if(batch)opening?.close();
    for(const item of tools)consumed.add(item.id);
    const choice=ordered.step(turn,m.artifact.messages,now,lastInterrupt,transcripts,veto||batchVeto,
      snapshotHazard||batchRisk,edges,opening);
    if(choice.result!=='WAIT_FOR_OPENING')opening?.close();
-   if(!choice.mapped)return {results:batch?[choice,{toolCallId:tools[1].id,result:'SAME_TURN'}]:[choice]};
+   if(!choice.mapped)return respond(choice);
    // Reuse the original single-window proof and 500 ms settlement. The
    // router cannot approve its own result or authorize a transport.
    const {mapped,clarified}=choice;
@@ -577,7 +577,7 @@ function create(c,host,claims,bind){
    const row={role:'tool_calls',time:m.timestamp,toolCalls:[t]};
    const evidence={id:call.id,type:call.type,artifact:{messages:[...mapped,row]},liveStage:{time:now,toolCallId:t.id}};
    return new Promise(resolve=>{
-    pending={call:evidence,mapped,stageTime:m.timestamp,answer:mapped.at(-1),row,resolve,timer:setTimeout(()=>finish(),6000)};
+    pending={call:evidence,mapped,affirmed:memory22&&smsConsent==='yes',stageTime:m.timestamp,answer:mapped.at(-1),row,resolve,timer:setTimeout(()=>finish(),6000)};
     reason='settling';
     if(ordered&&conflicts(mapped)){veto=true;reason='changed-answer';finish(claims,true);}
     else current();
@@ -585,7 +585,7 @@ function create(c,host,claims,bind){
     const clarify=response.results[0].result===clarifyCode;
     const verified=!!evidence.liveStage.confirmation&&!ended&&!veto&&reason==='verified';
     const hazard=snapshotHazard||transcripts.some(x=>x.originalRisk||require('./firstryOrder').risk(x.text));
-    return {results:[ordered.settle(t.id,clarify,verified,hazard)]};
+    return respond(ordered.settle(t.id,clarify,verified,hazard));
    });
   }
   const followup=clarification&&!clarification.attempted&&!claims.length&&clarification.callId===call.id;

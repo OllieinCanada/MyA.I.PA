@@ -1,0 +1,68 @@
+'use strict';
+// Isolated V2.2 test driver only. Select a recorded caller clip from two
+// readings of the same completed assistant turn. Never rewrite the events,
+// read the tool result, award a pass or supply evidence to the SMS validator.
+const {same}=require('./firstryPlayback');
+const {clarifyAsk}=require('./firstry');
+const {norm}=require('./copyPolicy');
+
+function reviewKind(words,played,scenario){
+  if(played.some(c=>['approve','natural','refuse','courtesy','newHazard'].includes(c)))return;
+  if(scenario==='repair2'&&played.at(-1)==='callback'&&!played.includes('change')&&
+     /\b(?:12|twelve) may street\b/.test(norm(words)))return 'address';
+  if(['clarify1','clarify2'].includes(scenario)&&played.at(-2)==='confirm'&&played.at(-1)==='unclear'&&
+     played.filter(c=>c==='unclear').length===1&&same(words,'May I send both text to this number?'))return 'clarification';
+}
+
+function completeTurn(events,words,played){
+  const i=events.findLastIndex(e=>e.kind==='caller');
+  if(i<0||events[i].name!==played.at(-1))return false;
+  const turn=events.slice(i+1);
+  if(turn.some(e=>['interrupt','closed'].includes(e.kind)||e.disputed))return false;
+  const socket=turn.filter(e=>e.src==='socket');
+  const speech=socket.filter(e=>e.kind==='speech'&&e.role==='assistant');
+  if(speech.length!==2||speech[0].status!=='started'||speech[1].status!=='stopped'||
+     !(speech[0].ms<speech[1].ms))return false;
+  if(turn.some(e=>e.role==='user'&&e.ms>=speech[0].ms))return false;
+  if(played.at(-1)==='unclear'){
+    const replies=turn.filter(e=>e.kind==='transcript'&&e.role==='user');
+    if(!replies.some(e=>e.src==='socket')||replies.some(e=>!e.final||!same(e.words,'Maybe')))return false;
+  }
+  const text=socket.filter(e=>e.kind==='transcript'&&e.role==='assistant');
+  return text.every(e=>e.final&&e.ms>=speech[0].ms)&&text.map(e=>e.words).join(' ')===words;
+}
+
+// Match the voice request in this turn only. Never use it alone to
+// generate a caller reply. A disagreement vetoes an automated correction.
+function generationMatches(events,expected){
+  const i=events.findLastIndex(e=>e.kind==='caller');
+  const records=events.slice(i+1).filter(e=>e.kind==='voice-input');
+  if(!records.length)return !events.some(e=>e.kind==='recovery-mode');
+  return records.every(e=>!e.disputed)&&['server','socket'].every(src=>{
+    const items=records.filter(e=>e.src===src);
+    return !items.length||same(items.map(e=>e.words).join(' '),expected);
+  });
+}
+function reviewClip(choose,words,played,scenario,events,heard){
+  const kind=reviewKind(words,played,scenario);
+  if(!kind||!completeTurn(events,words,played)||typeof heard!=='string'||!heard.trim())return;
+  if(kind==='clarification'){
+    if(!same(heard,clarifyAsk)||!generationMatches(events,clarifyAsk))return;
+    // Only the existing scenario can choose what to say after "Maybe".
+    const reply=choose(heard,played,scenario);
+    if(reply===(scenario==='clarify1'?'approve':'refuse'))return reply;
+    return;
+  }
+  // Both readings must agree on the whole repair recap apart from the
+  // independently heard street and known phonetic/formatting differences.
+  // This path can play a correction only. It cannot confirm any details.
+  const format=s=>norm(s).replace(/\btwelve\b/g,'12').replace(/\bsix\b/g,'6')
+    .replace(/\bp m\b/g,'pm').replace(/\bcall back\b/g,'callback');
+  const socket=format(words);
+  if(!/\b12 may street\b/.test(socket)||/\b(no|not|instead|wrong|except|or)\b/.test(socket))return;
+  const audio=format(heard).replace(/^sealing fan /,'ceiling fan ').replace(/\bfort arie\b/,'fort erie');
+  if(!/\b12 maple street\b/.test(audio)||audio.replace(/\b12 maple street\b/,'12 may street')!==socket)return;
+  const requested=words.replace(/(?:12|twelve) may street/i,'12 Maple Street');
+  if(generationMatches(events,requested)&&choose(audio,played,scenario)==='change')return 'change';
+}
+module.exports={reviewKind,reviewClip,generationMatches};

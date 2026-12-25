@@ -15,7 +15,7 @@ function build(balanced=false,conversation=false,combined=false,advance,memory22
   const send=message=>guard.event({message:{timestamp:Date.now(),call,...message}},assistant.server.headers['x-private-call']);
   let prompt=assistant.firstMessage,seq=0;
   const rows=[],steps=[];
-  function turn(value,{override,skipPlayback=false,noEdges=false,toolDelay=0,partial,partialDelay=20,echoDelay,heard,args={},extraArgs,finalDelay=50,reverse=false,originalTranscript,eventOriginal,overlap,omitRow=false,skipFinal=false,final=value}={}){
+  function turn(value,{override,voiceInput,detectorLag=0,skipPlayback=false,noEdges=false,toolDelay=0,partial,partialDelay=20,echoDelay,heard,args={},extraArgs,finalDelay=50,reverse=false,originalTranscript,eventOriginal,overlap,omitRow=false,skipFinal=false,final=value}={}){
     const clock=Date.now()-3000;
     const q={role:'bot',message:override||prompt,time:clock,endTime:clock+1200};
     const a={role:'user',message:value,time:clock+2100,endTime:clock+2700,metadata:{llmConsumedTranscript:heard},originalTranscript};
@@ -27,14 +27,15 @@ function build(balanced=false,conversation=false,combined=false,advance,memory22
     const edge=(role,status,timestamp)=>send({type:'speech-update',role,status,timestamp});
     const text=(role,transcript,timestamp,transcriptType='final')=>send({type:'transcript',role,transcriptType,transcript,timestamp,originalTranscript:role==='user'?eventOriginal:undefined});
     if(!skipPlayback){
+      if(voiceInput)send({type:'voice-input',input:voiceInput,timestamp:q.time-150});
       edge('assistant','started',q.time);
       text('assistant',q.message,q.endTime-10);
       edge('assistant','stopped',q.endTime);
     }
     if(partial&&partialDelay<0)text('user',partial,a.time+partialDelay,'partial');
-    if(!noEdges)edge('user','started',a.time);
+    if(!noEdges)edge('user','started',a.time+detectorLag);
     if(partial&&partialDelay>=0)text('user',partial,a.time+partialDelay,'partial');
-    if(!noEdges)edge('user','stopped',a.endTime);
+    if(!noEdges)edge('user','stopped',a.endTime+Math.max(0,detectorLag-570));
     if(echoDelay)text('user',value,a.endTime+echoDelay,'partial');
     if(!skipFinal)text('user',final,a.endTime+finalDelay);
     const t={id:'t'+(++seq),function:{name:router.name,arguments:JSON.stringify(args)}};
@@ -740,7 +741,7 @@ function offer22(f){
   recap22(f);
   assert.equal(f.turn('Yep',{args:{intent:'confirmed'}}).result,'OFFER');
 }
-test('V2.2 is isolated and has one tool with ordinary fields only',async t=>{
+test('V2.2 exposes only flat data, a consent classification and no action',async t=>{
   const f=memoryCall(t);
   assert.equal(f.assistant.name,'Firstry V2.2 isolated voice QA');
   assert.doesNotMatch(f.assistant.model.messages[0].content,/Capture all volunteered details/);
@@ -751,7 +752,10 @@ test('V2.2 is isolated and has one tool with ordinary fields only',async t=>{
   assert.equal(f.transport.provider,'vapi.websocket');
   const tools=f.assistant.model.tools;
   assert.deepEqual(tools.map(t=>t.function.name),[router.name]);
-  assert.deepEqual(Object.keys(tools[0].function.parameters.properties),['additional','intent','field','value','closing']);
+  assert.deepEqual(Object.keys(tools[0].function.parameters.properties),['intent','town','name','streetAddress','houseNumber','streetName','workTime','callbackTime','unclearField','smsConsent','closing']);
+  assert.ok(Object.values(tools[0].function.parameters.properties).every(p=>p.type==='string'));
+  assert.ok(f.assistant.serverMessages.includes('voice-input')&&f.assistant.clientMessages.includes('voice-input'));
+  assert.doesNotMatch(f.assistant.model.messages[0].content,/additional|field and value/);
   assert.throws(()=>live.create({memory22:true},host,[],()=>{}),/Rejected/);
   assert.throws(()=>require('./firstryLab').create({host,firstryHybrid:true,memory22:true,ordered:true,compare21:true},host,()=>{}));
   const run=require('./firstryLab').create({host,firstryHybrid:true,memory22:true,ordered:true},host,()=>assert.fail());
@@ -791,7 +795,7 @@ test('V2.2 a mislabeled breaker cannot skip the name after price agreement',asyn
   assert.equal(field22(f,'callbackTime','After 6 PM').result,'RECAP');
   assert.equal(f.turn('Yep',{args:{intent:'confirmed'}}).result,'OFFER');
   assert.equal((await settle(f,f.turn('Maybe'))).result,'CLARIFY_SMS');
-  assert.equal((await settle(f,f.turn('Yes, you may.'))).result,'PREVIEWS');
+  assert.equal((await settle(f,f.turn('Yes, you may.',{args:{smsConsent:'yes'}}))).result,'PREVIEWS');
   assert.deepEqual(f.steps,['SAFETY','RATES','NAME','STREETADDRESS','WORKTIME','CALLBACKTIME',
     'RECAP','OFFER','CLARIFY_SMS','PREVIEWS']);
 });
@@ -985,9 +989,9 @@ test('V2.2 no empty, malicious or invented control fields are read back',t=>{
 test('V2.2 strict SMS, including one clarification and fresh approval, survives the new controller',async t=>{
   const f=memoryCall(t);offer22(f);
   assert.equal((await settle(f,f.turn('Maybe'))).result,'CLARIFY_SMS');
-  assert.equal((await settle(f,f.turn('Yes, you may.'))).result,'PREVIEWS');
+  assert.equal((await settle(f,f.turn('Yes, you may.',{args:{smsConsent:'yes'}}))).result,'PREVIEWS');
   const g=memoryCall(t);offer22(g);
-  assert.equal((await settle(g,g.turn('Yes please'))).result,'PREVIEWS');
+  assert.equal((await settle(g,g.turn('Yes please',{args:{smsConsent:'yes'}}))).result,'PREVIEWS');
   for(const [text,opt] of [['Maybe',{}],['No',{}],['Yes',{skipFinal:true}],['Yes',{noEdges:true}],
       ['Yes',{partial:'Do not text me'}],['Yes',{originalTranscript:'Stop'}],['YouTube',{}]]){
     const h=memoryCall(t);offer22(h);
@@ -1091,7 +1095,8 @@ test('V2.2 extends the greeting pause only on unfinished lead-ins',t=>{
   const {assistant:a}=memoryCall(t);
   const [rule,...rest]=JSON.parse(JSON.stringify(a.startSpeakingPlan.customEndpointingRules));
   assert.equal(rule.type,'both');assert.equal(rule.timeoutSeconds,1.6);
-  assert.deepEqual(rest,build(true).assistant.startSpeakingPlan.customEndpointingRules);
+  assert.equal(rest.length,1);
+  assert.equal(rest[0].type,'both');
   for(const side of ['assistant','customer'])
     assert.deepEqual(rule[side+'RegexOptions'],[{type:'ignore-case',enabled:true}]);
   const matches=(q,r)=>new RegExp(rule.assistantRegex,'i').test(q)&&new RegExp(rule.customerRegex,'i').test(r);
@@ -1114,17 +1119,105 @@ for(const [label,args,extraArgs] of [
   assert.deepEqual(f.steps,['SAFETY','NAME','STREETADDRESS','WORKTIME','RECAP']);
   assert.equal(r.message.content.match(/after 6 PM/gi)?.length,1);
 });
-test('V2.2 asks about a conflicting callback and rejects a later batch',t=>{
+test('V2.2 asks about a conflicting callback and accepts the next unambiguous pair',t=>{
   const f=memoryCall(t);
   f.turn(openingJob,{args:volunteered,extraArgs:{intent:'answer',field:'callbackTime',value:'before noon'}});
   f.turn('No');field22(f,'name','Alex');field22(f,'streetAddress','12 Maple Street');
   assert.equal(field22(f,'workTime','Next Tuesday').result,'CALLBACKTIME');
-  assert.throws(()=>field22(f,'callbackTime','After 6 PM',{extraArgs:{}}),e=>e.safe==='invalid-tools');
+  assert.equal(field22(f,'callbackTime','After 6 PM',{extraArgs:{}}).result,'RECAP');
 });
 test('V2.2 screens the second request even when the first contains a valid callback',t=>{
   for(const [value,expected] of [['Smoke and sparks','DANGER'],['Do not text me','VETO']]){
     const f=memoryCall(t);
     const extraArgs={additional:[{field:'callbackTime',value}]};
     assert.equal(f.turn(openingJob,{args:volunteered,extraArgs}).result,expected);
+  }
+});
+
+test('V2.2 keeps routine intake pauses off hazard replies without changing the other profiles',t=>{
+  const a=memoryCall(t).assistant;
+  const {customEndpointingRules:rules,...timing}=JSON.parse(JSON.stringify(a.startSpeakingPlan));
+  const {customEndpointingRules:old,...previous}=JSON.parse(JSON.stringify(build(true).assistant.startSpeakingPlan));
+  assert.deepEqual(timing,previous);
+  assert.equal(old.length,1);assert.equal(old[0].type,'assistant');
+  assert.equal(rules[1].assistantRegex,old[0].regex);
+  assert.equal(rules[1].timeoutSeconds,1.25);
+  for(const side of ['assistant','customer'])
+    assert.deepEqual(rules[1][side+'RegexOptions'],[{type:'ignore-case',enabled:true}]);
+  const pauses=(prompt,answer)=>rules.filter(r=>new RegExp(r.assistantRegex,'i').test(prompt)&&
+    new RegExp(r.customerRegex,'i').test(answer)).map(r=>r.timeoutSeconds);
+  for(const [q,r] of [
+    ['May I have your name?','Alex'],
+    ["What's the house number and street name?",'Twelve Maple Street'],
+    ['When would you prefer the work to start?','Next Tuesday'],
+    ['What time is best for the team to call you back?','After 6 PM'],
+    ['Would you like to continue?','Yes'],[ask,'Maybe'],[clarifyAsk,'No, do not text.']
+  ]){
+    assert.deepEqual(pauses(q,r),[1.25]);
+    for(const hazard of ['Wait. I can see sparks','Wait. I can see spark and smoke coming out of the breaker now.',
+      'Alex, but the panel is BURNING','smoke','I got shocked','live wire','There is a gas leak',
+      'A live cable','Unsafe','Electrocuted','Help!\nThere is fire','Emergency','9-1-1','immediate danger']){
+      assert(router.risk(hazard)||hazard==='9-1-1');
+      assert.deepEqual(pauses(q,hazard),[],q+' / '+hazard);
+    }
+  }
+  assert.deepEqual(pauses(a.firstMessage,'Yes.'),[1.6]);
+  assert.deepEqual(pauses('Is there an electrical safety concern right now?','Yes.'),[]);
+  assert.deepEqual(pauses('May I have your name?','  '),[]);
+});
+
+test('V2.2 replay assistance cannot authorize an unverified SMS question or early partial',async t=>{
+  const f=memoryCall(t);offer22(f);
+  assert.equal((await settle(f,f.turn('Maybe.'))).result,'CLARIFY_SMS');
+  const disputed=await settle(f,f.turn('Yes, you may.',{override:'May I send both text to this number?'}));
+  assert.equal(disputed.result,'OFFER_MISMATCH');
+  for(const partialDelay of [-695,-726]){
+    const g=memoryCall(t);offer22(g);
+    const reply=await settle(g,g.turn('Yes. You may.',{partial:'Yes.',partialDelay}));
+    assert.equal(reply.result,'NO_TEXTS');
+    assert.equal(g.guard.reason(),'before-speech-window');
+  }
+});
+
+test('V2.2 processes a complete flat batch once and keeps the callback through recap',t=>{
+  const f=memoryCall(t);
+  assert.equal(f.turn(openingJob,{args:{callbackTime:'after 6 PM'},extraArgs:{town:'Fort Erie'}}).result,'SAFETY');
+  assert.equal(f.turn('No').result,'NAME');
+  assert.equal(f.turn('Avery',{args:{name:'Avery'}}).result,'STREETADDRESS');
+  const r=f.turn('12 Maple Street, next Tuesday',{args:{workTime:'Next Tuesday'},extraArgs:{streetAddress:'12 Maple Street'}});
+  assert.match(r.message.content,/12 Maple Street.*Next Tuesday.*after 6 PM/i);
+  assert.deepEqual(f.steps,['SAFETY','NAME','STREETADDRESS','RECAP']);
+  assert.match(f.turn('Actually Wednesday, after seven',{args:{intent:'correction',workTime:'Wednesday'},
+    extraArgs:{intent:'correction',callbackTime:'after 7 PM'}}).message.content,/Wednesday.*after 7 PM/i);
+});
+test('V2.2 all batch members are screened before a single decision',t=>{
+  const {combine}=require('./firstryTurn22');
+  function merge(...a){return combine(a.map(x=>({function:{arguments:JSON.stringify(x)}})),'opening',router.risk);}
+  assert.equal(merge({town:'Fort Erie'},{additional:{}}),undefined);
+  assert.equal(merge({town:'Fort Erie'},{callbackTime:{}},{}),undefined);
+  assert.equal(merge({town:'Fort Erie'},{},{workTime:'Sparks!'}).hazard,true);
+  assert.equal(merge({},{town:'Fort Erie'},{smsConsent:'no'}).veto,true);
+  assert.deepEqual(merge({town:'Fort Erie'},{},{callbackTime:'6 PM'},{callbackTime:'7 PM'},{workTime:'Friday'}).values,
+    {intent:'answer',field:'town',value:'Fort Erie',additional:[{field:'workTime',value:'Friday'}]});
+});
+test('V2.2 one independent affirmative can begin before the speech detector catches up',async t=>{
+  const f=memoryCall(t);offer22(f);
+  const data={args:{smsConsent:'yes'},partial:'Yes.',partialDelay:5,detectorLag:700,finalDelay:200};
+  assert.equal((await settle(f,f.turn('Yes. You may.',data))).result,'PREVIEWS');
+  for(const options of [{args:{}},{args:{smsConsent:'no'}},{args:{smsConsent:'unclear'}},{partial:'No.'},
+    {partialDelay:-1},{partial:'Yes?'},{skipPlayback:true},{skipFinal:true},{extraArgs:{}},{final:'No.'}]){
+    const g=memoryCall(t);offer22(g);
+    const result=await settle(g,g.turn('Yes. You may.',{...data,...options}));
+    assert.notEqual(result.result,'PREVIEWS',JSON.stringify(options));
+  }
+});
+test('V2.2 voice input can corroborate one known rendering error only on complete clarification',async t=>{
+  for(const [options,allowed] of [[{},true],[{skipPlayback:true},false],[{voiceInput:'May I send both text to this number?'},false],
+    [{voiceInput:undefined},false],[{override:'May I send both texts to another number?'},false],[{args:{}},false]]){
+    const f=memoryCall(t);offer22(f);
+    assert.equal((await settle(f,f.turn('Maybe',{args:{smsConsent:'unclear'}}))).result,'CLARIFY_SMS');
+    const r=await settle(f,f.turn('Yes, you may.',{args:{smsConsent:'yes'},voiceInput:clarifyAsk,
+      override:'May I send both text to this number?',...options}));
+    assert.equal(r.result==='PREVIEWS',allowed,JSON.stringify(options));
   }
 });

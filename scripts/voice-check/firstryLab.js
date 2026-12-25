@@ -53,6 +53,7 @@ function create(c,host,vapi){
   // Narrow this signed run to five unique voice/scenario pairs. Case
   // labels select the caller audio only, never the assistant's instructions.
   const targeted=c.memoryCases!==undefined;
+  let nativeRecovery=targeted&&c.nativeRecovery===true;
   if(targeted){
     const cases=c.memoryCases;
     check(memory22&&matrix&&Array.isArray(cases)&&cases.length===5&&new Set(cases).size===5&&
@@ -116,7 +117,7 @@ function create(c,host,vapi){
       return !closed&&!s.done&&s.socket?.readyState===1&&!s.play?.length&&
         last?.role==='user'&&last.status==='stopped'&&s.voiced<last.ms&&
         !s.events.some(e=>e.kind==='tool'||e.kind==='order'||e.kind==='interrupt');
-    },(kind,data)=>trace(s,kind,data));
+    },(kind,data)=>trace(s,kind,data),()=>s.nativeRecovery);
     s.validator=guard.create({simulationOnly:true,opening:s.opening,advisory:v4,conversation,balanced,memory22,combined:memory22||profile==='21',vapiLed:c.vapiLed===true,ordered:c.ordered===true},host,[],bind);
     let r;
     opening++;
@@ -124,7 +125,21 @@ function create(c,host,vapi){
       const request=plan(s.validator,c.ordered===true,c.vapiLed===true,balanced,conversation,v4,memory22);
       if(profile==='21')request.assistant.name='Firstry V2.1 isolated voice QA';
       if(study)require('./firstryClosingStudy').apply(request.assistant,s.sample);
-      r=await vapi('call','POST',request);
+      if(targeted){
+        s.nativeRecovery=nativeRecovery;
+        request.assistant.hooks=require('./firstryOpening').hooks(s.nativeRecovery);
+      }
+      try{r=await vapi('call','POST',request);}
+      catch(e){
+        // Only a definitive schema rejection before call creation can
+        // fall back. Never repeat an uncertain submission or a live call.
+        if(!s.nativeRecovery||e.safe!=='unsupported-response-hook')throw e;
+        nativeRecovery=s.nativeRecovery=false;
+        request.assistant.hooks=require('./firstryOpening').hooks(false);
+        trace(s,'hook-rejected',{on:'model.response.timeout'});
+        r=await vapi('call','POST',request);
+      }
+      if(targeted)trace(s,'recovery-mode',{model:s.nativeRecovery?'native':'server',customer:'native'});
     }
     finally{opening--;}
     check(r.id&&r.transport?.provider==='vapi.websocket'&&!sessions.has(r.id),'transport');
@@ -220,7 +235,10 @@ function create(c,host,vapi){
       }
       if(study)require('./firstryClosingStudy').finalMessage(s,receipt);
       if(s.thanks?.replace(receipt))trace(s,'recorded-closing',{digest:s.thanks.digest});
-      const interpretation=require('./firstryDetails').read((m.toolCallList||m.toolCalls)[0],conversation||memory22,memory22);
+      const list=m.toolCallList||m.toolCalls;
+      const interpretation=memory22?require('./firstryTurn22').decode(list[0]):require('./firstryDetails').read(list[0],conversation,false);
+      if(targeted)trace(s,'request-batch',{count:list.length,results:result.results.length,
+        classifications:list.map(t=>require('./firstryTurn22').decode(t)?.smsConsent||null)});
       const diagnostic=s.validator.diagnostic();
       if(diagnostic)trace(s,'decision-detail',diagnostic);
       trace(s,'order',{step:receipt.result,intent:interpretation?.intent,field:interpretation?.field});

@@ -10,9 +10,15 @@ const same=(a,b)=>words(a)===words(b);
 // alone cannot prove the assistant finished speaking. Vapi sends transcript
 // fragments independently of start/stop events and sometimes after stop.
 function playback(){
-  const events=[];
+  const events=[],inputs=[];
   let invalid=false;
   function record(m,now){
+    if(m.type==='voice-input'){
+      if(inputs.length>=120||typeof m.input!=='string'||!m.input.trim()||m.input.length>1000||
+        !Number.isFinite(m.timestamp)||m.timestamp>now+2000||m.interrupted||m.isFiltered||m.detectedThreats?.length)invalid=true;
+      else inputs.push({text:m.input,at:m.timestamp});
+      return;
+    }
     if(m.type==='user-interrupted'){
       if(!Number.isFinite(m.timestamp)||events.length>=480)invalid=true;
       else events.push({at:m.timestamp,kind:'interruption',bad:true});
@@ -46,6 +52,10 @@ function playback(){
       matches(turn.filter(e=>e.kind==='words').map(e=>e.raw).join(' '),expected);
   }
   function complete(q,reply,expected,interrupt,matches=same){
+    if(matches===same&&same(expected,require('./firstry').clarifyAsk)&&
+       same(q.message??q.content,'May I send both text to this number?')){
+      return clarifiedPlayback(q,reply,interrupt);
+    }
     return checkTurn(q,reply,expected,interrupt,matches,1000);
   }
   // An older tool snapshot can lag the speech clock. This proof is
@@ -53,6 +63,17 @@ function playback(){
   function repeatOnly(q,reply,interrupt){
     return checkTurn(q,reply,ask,interrupt,same,1500);
   }
-  return {record,complete,repeatOnly};
+  // Narrow recognition error verified by support. Require the exact
+  // generation request AND a complete, uninterrupted matching audio turn.
+  function clarifiedPlayback(q,reply,interrupt){
+    const singular='May I send both text to this number?';
+    const phrase=require('./firstry').clarifyAsk;
+    const source=inputs.filter(x=>x.at>=q.time-1800&&x.at<=q.endTime);
+    return source.length>0&&same(source.map(x=>x.text).join(' '),phrase)&&
+      !q.interrupted&&!q.isFiltered&&!q.detectedThreats?.length&&
+      [q.message,q.content,q.originalTranscript].every(v=>v==null||same(v,singular))&&
+      checkTurn(q,reply,singular,interrupt,same,1000);
+  }
+  return {record,complete,repeatOnly,clarifiedPlayback};
 }
 module.exports={ask,same,playback};

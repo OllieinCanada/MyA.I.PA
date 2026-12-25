@@ -6,37 +6,33 @@ const details=require('./firstryDetails');
 const {norm}=require('./copyPolicy');
 const {blocked}=require('./firstryConsent');
 const {questions}=require('./firstryDisputes');
+const {danger}=require('./firstry');
+
+// This only selects a pause. Leave routing and emergency decisions to
+// firstryOrder. A possible hazard anywhere in the reply uses normal
+// endpointing, even when the previous question asked for a name.
+const urgent=String.raw`\b(?:unsafe|electrocut\w*|danger\w*|emergenc\w*|smoking|live[\s-]+(?:cables?|wires?)|gas[\s-]+leak|9[\s-]*1[\s-]*1)\b`;
+const routineReply=String.raw`^(?![\s\S]*(?:${danger.source}|${urgent}))[\s\S]*\S`;
 
 function configure(assistant){
   assistant.name='Firstry V2.2 isolated voice QA';
-  // Allow a pause after a short lead-in only at the greeting. A complete
-  // job, a hazard, or any subsequent question uses the existing timing.
-  assistant.startSpeakingPlan.customEndpointingRules.unshift({
+  const rules=assistant.startSpeakingPlan.customEndpointingRules;
+  const [intake]=rules;
+  rules[0]={
+    type:'both',timeoutSeconds:intake.timeoutSeconds,
+    assistantRegex:intake.regex,assistantRegexOptions:intake.regexOptions,
+    customerRegex:routineReply,customerRegexOptions:[{type:'ignore-case',enabled:true}]
+  };
+  // Allow a pause after a short lead-in only at the greeting.
+  rules.unshift({
     type:'both',timeoutSeconds:1.6,
     assistantRegex:/\bhow can i help you[.?!\s]*$/.source,
     assistantRegexOptions:[{type:'ignore-case',enabled:true}],
     customerRegex:/^\s*(?:yes|yeah|yep)(?:[\s,!.…-]+(?:i|i['’]m|i am)(?:\s+looking(?:\s+to(?:\s+get)?)?)?)?[\s,.!…-]*$/.source,
     customerRegexOptions:[{type:'ignore-case',enabled:true}]
   });
-  const fn=assistant.model.tools[0].function;
-  fn.parameters=structuredClone(details.parameters);
-  fn.parameters.properties.additional.description='Only extra intake details stated in this reply. Leave out work descriptions, rooms and equipment.';
-  fn.parameters.properties.closing={type:'string',enum:['courtesy','question']};
-  fn.parameters.properties.value.description='Current ordinary value, including any time qualifier and AM or PM. Use digits for house numbers. Never invent missing information.';
-  fn.description='One request per reply. Supply ordinary fields or corrections. Use {} for safety, pricing and permission. Use closing only after the farewell.';
-  fn.parameters.additionalProperties=false;
-  assistant.model.messages[0].content+=[
-    ' You own ordinary answers and corrections. The server remembers your fields and chooses the next question.',
-    'If the result is WAIT_FOR_OPENING, wait silently for the caller to finish. On their continuation make one request with the full opening details. Report danger immediately.',
-    'Supply a field and value for each clear ordinary answer, including town. Job descriptions, rooms and equipment are never people or street names. Omit them even from additional. Use {} when the caller only describes the job.',
-    'Treat early names and addresses as hints until the server asks for them. Use the answer to that question, including any correction. Never fill a missing part from an early guess or treat a bare yes as a name or address.',
-    'For a street without a number, send intent answer, field streetName and its value. For a number alone send houseNumber. Never discard a known part because the other part is missing.',
-    'Use intent unclear and the missing field only for real ambiguity. Send any known parts in additional. Mark corrections explicitly and include every changed field.',
-    'If the caller asks for a call after a time, that time is callbackTime, never workTime. Only an explicitly requested work start is workTime. A preference is never a booking.',
-    'When a town and another detail change together, put town first and the other changes in additional.',
-    'Use streetAddress only when the caller gives both parts together. Otherwise send only the part given on this turn. The server combines direct answers. Never infer agreement or consent.',
-    'After the farewell only, use closing courtesy for a short goodbye including YouTube meaning you too, or closing question for any genuine follow-up even after a courtesy.'
-  ].join('');
+  require('./firstryTurn22').configure(assistant);
+
 }
 
 // Keep markup, protected decisions, and instructions out of spoken readbacks.
@@ -135,13 +131,4 @@ function apply(fields,a,current,atRecap,resolving=false){
 function empty(a){
   return !!a&&Object.keys(a).every(k=>k==='additional'&&a.additional.length===0);
 }
-// A job-only call may accompany a structured answer in either order.
-// Never combine competing interpretations or turn a decision into data.
-function openingPair(pair){
-  const answers=pair.filter(a=>!empty(a));
-  const a=answers[0];
-  if(!a||(a.intent&&a.intent!=='answer')||!!a.field!==!!a.value)return {};
-  if(answers.length===2&&!require('node:util').isDeepStrictEqual(a,answers[1]))return {};
-  return a;
-}
-module.exports={configure,apply,volunteered,empty,openingPair};
+module.exports={configure,apply,volunteered,empty};
