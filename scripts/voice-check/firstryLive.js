@@ -535,6 +535,7 @@ function create(c,host,claims,bind,sound){
      transcripts.push({time:Number.isFinite(m.timestamp)?m.timestamp:now,received:now,
        text:m.transcript,final:m.transcriptType==='final',disputed:invalid||revised,
        ...(ordered&&revised?{revisionOnly:!invalid,
+         sameDetail:memory22&&!invalid&&require('./firstryMemory').sameDetail(m.originalTranscript,m.transcript),
          originalNegative:/\b(no|nope|nah|never|dont|do not|wait|hold on|stop)\b/.test(norm(m.originalTranscript)),
          originalBlocked:consent.blocked(m.originalTranscript),
          originalRisk:require('./firstryOrder').risk(m.originalTranscript)}:{})});

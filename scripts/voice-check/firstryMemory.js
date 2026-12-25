@@ -1,5 +1,5 @@
 'use strict';
-// V2.2, isolated WebSocket QA only. This module never receives a transcript.
+// V2.2, isolated WebSocket QA only. Only compare transcript variants for a recap edit.
 // Vapi selects values. The server owns the slots, the sequence and the
 // protected questions. A patch cannot change safety, price or permission.
 const details=require('./firstryDetails');
@@ -139,7 +139,23 @@ function apply(fields,a,current,atRecap,resolving=false){
   }
   return {};
 }
+// Vapi owns the new value. Allow spelling/format revisions of the same
+// detail on an edit only. A different value or decision remains disputed.
+function sameDetail(a,b){
+  const digits='zero one two three four five six seven eight nine ten eleven twelve'.split(' ');
+  const format=s=>norm(s).replace(/\bcall back\b/g,'callback').replace(/\b([ap]) m\b/g,'$1m')
+    .replace(/\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b/g,x=>String(digits.indexOf(x)))
+    .replace(/\b(\d+)(am|pm)\b/g,'$1 $2');
+  const clean=s=>{
+    if(typeof s!=='string'||s.length>240||/[?？$]/.test(s)||blocked(s))return false;
+    // Only an explicit correction may start with an acknowledgement.
+    // Compare the full text, including that acknowledgement, below.
+    const text=norm(s).replace(/^(?:yes|yep) but (?=(?:change|actually|make that|correct my)\b)/,'');
+    return !/\b(yes|yep|no|not|never|stop|wait|maybe|text\w*|messages?|sms|permission|price|rates?|safety|danger|dollars?)\b/.test(text);
+  };
+  return clean(a)&&clean(b)&&!!format(a)&&format(a)===format(b);
+}
 function empty(a){
   return !!a&&Object.keys(a).every(k=>k==='additional'&&a.additional.length===0);
 }
-module.exports={configure,apply,volunteered,empty};
+module.exports={configure,apply,volunteered,empty,sameDetail};

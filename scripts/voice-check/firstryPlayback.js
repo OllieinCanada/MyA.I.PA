@@ -6,6 +6,11 @@ const words=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim()
   .replace(/\b2 text messages\b/g,'two text messages');
 const same=(a,b)=>words(a)===words(b);
 
+function clarificationVariant(words){
+  if(same(words,'May I send both text to this number?'))return 'singular';
+  if(same(words,'May I send both texts to this member?'))return 'member';
+}
+
 // Feed only authenticated events bound to this call. The conversation snapshot
 // alone cannot prove the assistant finished speaking. Vapi sends transcript
 // fragments independently of start/stop events and sometimes after stop.
@@ -53,7 +58,7 @@ function playback(sound){
   }
   function complete(q,reply,expected,interrupt,matches=same){
     if(matches===same&&same(expected,require('./firstry').clarifyAsk)&&
-       same(q.message??q.content,'May I send both text to this number?')){
+       clarificationVariant(q.message??q.content)){
       return clarifiedPlayback(q,reply,interrupt);
     }
     return checkTurn(q,reply,expected,interrupt,matches,1000);
@@ -63,19 +68,21 @@ function playback(sound){
   function repeatOnly(q,reply,interrupt){
     return checkTurn(q,reply,ask,interrupt,same,1500);
   }
-  // For the narrow singular/plural error, a signed V2.2 lab can
-  // corroborate the question against the earlier, support-verified audio.
+  // The 'member' transcription always requires the complete, previously
+  // verified audio, even if generation data is present.
   // Missing generation data alone is never evidence. A conflict vetoes.
   function clarifiedPlayback(q,reply,interrupt){
-    const singular='May I send both text to this number?';
+    const raw=q.message??q.content,variant=clarificationVariant(raw);
+    if(!variant)return false;
     const phrase=require('./firstry').clarifyAsk;
     const source=inputs.filter(x=>x.at>=q.time-1800&&x.at<=q.endTime);
     const generated=source.length>0&&same(source.map(x=>x.text).join(' '),phrase);
-    return (generated||(!source.length&&sound?.('CLARIFY_SMS',q)===true))&&
+    if(source.length&&!generated)return false;
+    return ((variant==='singular'&&generated)||sound?.('CLARIFY_SMS',q)===true)&&
       !q.interrupted&&!q.isFiltered&&!q.detectedThreats?.length&&
-      [q.message,q.content,q.originalTranscript,q.metadata?.llmConsumedTranscript].every(v=>v==null||same(v,singular))&&
-      checkTurn(q,reply,singular,interrupt,same,1000);
+      [q.message,q.content,q.originalTranscript,q.metadata?.llmConsumedTranscript].every(v=>v==null||same(v,raw))&&
+      checkTurn(q,reply,raw,interrupt,same,1000);
   }
   return {record,complete,repeatOnly,clarifiedPlayback,sound};
 }
-module.exports={ask,same,playback};
+module.exports={ask,same,playback,clarificationVariant};

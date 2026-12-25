@@ -1411,3 +1411,128 @@ test('V2.2 never supplies a missing street ending or loops, even with split answ
   const g=memoryCall(t);start22(g);field22(g,'name','Alex');field22(g,'streetAddress','37 Birch');
   assert.equal(g.turn('There is smoke coming out of the panel').result,'DANGER');
 });
+
+test('V2.2 audio can verify a disputed recap only for the exact saved details and a fresh response',t=>{
+  const ref={transcript:'Ceiling fan repair at 12 Maple Fort Erie. Preferred start next Tuesday. Requested callback after 6 PM. Is that correct?'};
+  const options={override:ref.transcript,args:{intent:'confirmed'}};
+  for(const [proof,reply,extra,expected] of [
+    [true,'Yep',{},'OFFER'],[false,'Yep',{},'UNEXPECTED_PROMPT'],
+    [true,'Yep',{skipPlayback:true},'UNEXPECTED_PROMPT'],
+    [true,'Yep',{override:ref.transcript.replace('12','21')},'UNEXPECTED_PROMPT'],
+    [true,'Yep',{override:ref.transcript.replace('6 PM','7 PM')},'UNEXPECTED_PROMPT'],
+    [true,'Maybe',{},'RECAP_UNCONFIRMED'],[true,'I see sparks',{},'DANGER']
+  ]){
+    const f=clocked(t,true,false,true,true,step=>proof&&step==='RECAP');
+    recap22(f);
+    const result=f.turn(reply,{...options,...extra});
+    assert.equal(result.result,expected,JSON.stringify(extra));
+    if(expected==='OFFER'){
+      assert.equal(f.rows.at(-2).message,ref.transcript);
+      f.rows.at(-2).message=ref.transcript.replace('Maple','Oak');
+      assert.equal(f.turn('Yes',{args:{smsConsent:'yes'}}).result,'CHANGED_DECISION');
+    }
+  }
+  const g=clocked(t,true,false,true,true,()=>true);
+  start22(g);
+  field22(g,'name','Alex');field22(g,'streetAddress','21 Maple Street');
+  field22(g,'workTime','Next Tuesday');field22(g,'callbackTime','After 6 PM');
+  assert.equal(g.turn('Yep',options).result,'UNEXPECTED_PROMPT');
+});
+
+test('V2.2 verified SMS question still requires an explicit independent answer through settlement',async t=>{
+  const override='May I send both texts to this member?';
+  for(const [proof,text,extra,approved] of [
+    [true,'Yes, you may.',{},true],[false,'Yes, you may.',{voiceInput:clarifyAsk},false],
+    [true,'Yes, you may.',{voiceInput:'May I send one text?'},false],
+    [true,'Yes, you may.',{skipPlayback:true},false],
+    [true,'Yes, you may.',{heard:'No.'},false],[true,'Yes, you may.',{partial:'No.'},false],
+    [true,'Yes, you may.',{final:'Maybe.'},false],[true,'No.',{},false],
+    [true,'Maybe.',{},false],[true,'I see smoke.',{},false],['expired','Yes, you may.',{},false]
+  ]){
+    let active=true;
+    const f=clocked(t,true,false,true,true,step=>step==='CLARIFY_SMS'&&!!proof&&active);
+    offer22(f);
+    const first=await settle(f,f.turn('Maybe',{args:{smsConsent:'unclear'}}));
+    assert.equal(first.result,'CLARIFY_SMS');
+    const result=f.turn(text,{override,args:{smsConsent:'yes'},...extra});
+    if(proof==='expired')active=false;
+    const out=await settle(f,result);
+    assert.equal(out.result==='PREVIEWS',approved,JSON.stringify({proof,text,extra,result:out.result}));
+    assert.equal(f.steps.filter(step=>step==='CLARIFY_SMS').length,1);
+    if(text.includes('smoke'))assert.equal(out.result,'DANGER');
+  }
+});
+
+test('V2.2 a formatted Vapi callback edit needs a fresh recap and separate text decision',async t=>{
+  const f=memoryCall(t);recap22(f);
+  const answer='Actually call me back after 7 PM.';
+  const original='Actually call me back after seven p.m.';
+  const args={intent:'correction',callbackTime:'After 7 PM'};
+  const reply=f.turn(answer,{args,originalTranscript:original,eventOriginal:original});
+  assert.equal(reply.result,'RECAP');
+  assert.match(reply.message.content,/12 Maple Street.*Next Tuesday.*After 7 PM/i);
+  assert.deepEqual(f.steps.slice(-2),['RECAP','RECAP']);
+  assert.equal(f.turn('Yes',{args:{intent:'confirmed'}}).result,'OFFER');
+  assert.notEqual((await settle(f,f.turn('Maybe',{args:{smsConsent:'yes'}}))).result,'PREVIEWS');
+});
+
+test('V2.2 ambiguous, hazardous or withdrawn revisions never authorize ordinary edits',t=>{
+  const args={intent:'correction',callbackTime:'After 7 PM'};
+  for(const original of ['Actually after 8 PM','Please do not text me','Wait, there is smoke','Yes','After seven pm?']){
+    for(const source of ['eventOriginal','originalTranscript']){
+      const f=memoryCall(t);recap22(f);
+      const r=f.turn('After 7 PM',{args,[source]:original});
+      if(original.includes('smoke'))assert.equal(r.result,'DANGER');
+      else assert.ok(['INCOMPLETE','VETO'].includes(r.result),r.result);
+    }
+  }
+});
+
+test('V2.2 ordinary Vapi correction on a mismatched recap can never skip the updated confirmation',t=>{
+  const f=memoryCall(t);recap22(f);
+  const first=f.turn('Actually, after seven.',{args:{intent:'correction',callbackTime:'after 7 PM'},
+    override:'Ceiling fan repair at 12 May Street, Fort Erie. Preferred start next Tuesday. Requested callback after 6 PM. Is that correct?'});
+  assert.equal(first.result,'RECAP');
+  assert.match(first.message.content,/12 Maple Street.*after 7 PM/);
+  assert.equal(f.turn('Sounds right',{args:{intent:'confirmed'}}).result,'OFFER');
+});
+
+test('V2.2 edits cannot change value, speaker or time in later snapshots',t=>{
+  const args={intent:'correction',callbackTime:'After 7 PM'};
+  for(const mutate of [
+    r=>{r.message='Actually after 8 PM';delete r.originalTranscript;},
+    r=>{r.message=r.originalTranscript='Actually after 8 PM';},
+    r=>{r.metadata.llmConsumedTranscript='Actually after 8 PM';},
+    r=>{r.time++;},r=>{r.endTime++;},r=>{r.role='system';},
+    r=>{delete r.originalTranscript;return true;},
+    r=>{r.originalTranscript='Actually after 7 PM';return true;}
+  ]){
+    const f=memoryCall(t);recap22(f);
+    const reply=f.turn('Actually after 7 PM',{args,originalTranscript:'Actually after seven p.m.'});
+    assert.equal(reply.result,'RECAP');
+    const stable=mutate(f.rows.at(-1));
+    const result=f.turn('Yes',{args:{intent:'confirmed'}});
+    if(stable)assert.equal(result.result,'OFFER');
+    else assert.ok(['CHANGED_DECISION','VETO'].includes(result.result),String(mutate));
+  }
+});
+
+test('V2.2 a changed callback in a second transcript cannot borrow a formatting exception',t=>{
+  for(const extra of [{final:'Actually after 8 PM',eventOriginal:'Actually after eight p.m.'},
+    {final:'Actually after 8 PM'}, {heard:'Actually after 8 PM'}]){
+    const f=memoryCall(t);recap22(f);
+    const reply=f.turn('Actually after 7 PM',{args:{intent:'correction',callbackTime:'After 7 PM'},
+      originalTranscript:'Actually after seven p.m.',...extra});
+    assert.ok(['INCOMPLETE','VETO'].includes(reply.result),reply.result);
+  }
+});
+
+test('V2.2 yes followed by an explicit correction always requires another recap',t=>{
+  const f=memoryCall(t);recap22(f);
+  const original='Yes, but change my callback to seven p.m.';
+  const reply=f.turn('Yes, but change my callback to 7 PM.',{
+    args:{intent:'correction',callbackTime:'After 7 PM'},originalTranscript:original,eventOriginal:original});
+  assert.equal(reply.result,'RECAP');
+  assert.match(reply.message.content,/Next Tuesday.*After 7 PM/i);
+  assert.equal(f.turn('Yes',{args:{intent:'confirmed'}}).result,'OFFER');
+});

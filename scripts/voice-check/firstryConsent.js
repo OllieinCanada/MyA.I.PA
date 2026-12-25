@@ -22,7 +22,7 @@ const decision=q=>safety.test(q)?'safety':/would you like to continue|agree to t
 
 // Inspect original speech before the public transcript projection removes
 // provider metadata. An ordinary ASR spelling correction isn't a veto.
-function disputed(rows,{allowRecapRevision=false}={}){
+function disputed(rows,{allowRecapRevision=false,recapEdit}={}){
   let protectedTurn=false;
   for(const r of rows){
     if(bot(r)){
@@ -32,7 +32,7 @@ function disputed(rows,{allowRecapRevision=false}={}){
     if(r.role!=='user')continue;
     if(r.interrupted||r.isFiltered||r.detectedThreats?.length||blocked(r.originalTranscript))return true;
     if(allowRecapRevision&&protectedTurn==='recap'&&r.originalTranscript!=null&&
-       recapApproval(r.originalTranscript)&&recapApproval(said(r)))continue;
+       ((recapApproval(r.originalTranscript)&&recapApproval(said(r)))||recapEdit?.(r)))continue;
     if(protectedTurn&&r.originalTranscript!=null&&
       (norm(r.originalTranscript)!==norm(said(r))||r.originalTranscript.includes('?')))return true;
   }

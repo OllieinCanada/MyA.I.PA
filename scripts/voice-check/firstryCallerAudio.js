@@ -2,8 +2,10 @@
 // Isolated V2.2 test driver only. Select a recorded caller clip from two
 // readings of the same completed assistant turn. Never rewrite the events,
 // read the tool result, award a pass or supply evidence to the SMS validator.
-const {same,ask}=require('./firstryPlayback');
+const {same,ask,clarificationVariant}=require('./firstryPlayback');
+const {recapReference,callerPlayback,matchesAudio}=require('./firstryPromptProof');
 const {clarifyAsk}=require('./firstry');
+const {independentText}=require('./firstryRecapAudio');
 const {norm}=require('./copyPolicy');
 
 function reviewKind(words,played,scenario){
@@ -11,9 +13,12 @@ function reviewKind(words,played,scenario){
   if(played.at(-1)==='confirm'&&!played.includes('unclear')&&same(words,ask))return 'offer';
   if(scenario==='repair2'&&played.at(-1)==='callback'&&!played.includes('change')&&
      /\b(?:12|twelve) may street\b/.test(norm(words)))return 'address';
+  // Never let a disputed address fall through to an unguarded second
+  // reading in the driver. New or unreviewed audio stays unresolved.
+  if(/\bpreferred start\b/.test(norm(words))&&!completeAddress(words))return 'recap';
   if(['clarify1','clarify2'].includes(scenario)&&played.at(-2)==='confirm'&&played.at(-1)==='unclear'&&
      played.filter(c=>c==='unclear').length===1&&
-     (same(words,'May I send both text to this number?')||same(words,clarifyAsk)))return 'clarification';
+     (clarificationVariant(words)||same(words,clarifyAsk)))return 'clarification';
 }
 
 function completeTurn(events,words,played){
@@ -53,19 +58,34 @@ function completeAddress(words){
 function reviewClip(choose,words,played,scenario,events,heard,pcm){
   const kind=reviewKind(words,played,scenario);
   if(!kind||!completeTurn(events,words,played)||typeof heard!=='string'||!heard.trim())return;
+  // Only older fixtures without dual-stream metadata may use the
+  // correction-only compatibility path below.
+  if(kind==='recap'||kind==='address'&&events.some(e=>e.kind==='recovery-mode')){
+    const text=independentText(heard,words);
+    const ref=recapReference(words,text);
+    if(!ref||!completeAddress(text)||!['callback','start','change'].includes(played.at(-1))||
+       played.some(c=>['confirm','unclear'].includes(c))||
+       !callerPlayback(events,words,pcm,ref))return;
+    const action=choose(text,played,scenario);
+    if(scenario==='repair2'&&!played.includes('change'))return action==='change'?action:undefined;
+    if(action==='confirm')return action;
+    return;
+  }
   if(kind==='clarification'||kind==='offer'){
     const expected=kind==='offer'?ask:clarifyAsk;
     if(!same(heard,expected))return;
+    const member=clarificationVariant(words)==='member';
+    if(member&&!callerPlayback(events,words,pcm))return;
     const turn=events.slice(events.findLastIndex(e=>e.kind==='caller')+1);
     const hasInput=turn.some(e=>e.kind==='voice-input');
     if(hasInput&&!generationMatches(events,expected))return;
-    if(!hasInput&&(kind==='offer'||events.some(e=>e.kind==='recovery-mode'))){
+    if(!member&&!hasInput&&(kind==='offer'||events.some(e=>e.kind==='recovery-mode'))){
       // Only absent generation data can fall back to a pinned recording.
       // Check the actual PCM that was transcribed, with both live readings.
       const server=turn.filter(e=>e.src==='server'&&e.role==='assistant'&&e.kind==='transcript');
       if(!server.length||server.some(e=>!e.final)||
          !same(server.map(e=>e.words).join(' '),words)||
-         !require('./firstryPromptProof').matchesAudio(kind==='offer'?'OFFER':'CLARIFY_SMS',pcm))return;
+         !matchesAudio(kind==='offer'?'OFFER':'CLARIFY_SMS',pcm))return;
     }
     if(kind==='offer'){
       const clip=choose(heard,played,scenario);

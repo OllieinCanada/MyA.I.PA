@@ -24,6 +24,7 @@ function configure(a){
     'Example for a job in Fort Erie with a requested callback after six PM: {"town":"Fort Erie","callbackTime":"after 6 PM"}. A callback is never a workTime. Preserve time qualifiers. No bookings.',
     'Treat early names and addresses as hints until the server asks for them. A job, room or equipment is never a name or address. Use streetAddress for both parts, streetName or houseNumber for a single part. Keep the full street name including any spoken street type. Never invent a missing ending. Use digits for numbers.',
     'For job only, danger, safety or pricing send {}. Report danger immediately. For WAIT_FOR_OPENING wait silently for the caller to finish, then report the full opening.',
+    'At recap, a changed detail takes priority over yes. Report intent correction with only the changed details, then wait for the updated readback. A callback correction never changes the work date.',
     'Use intent confirmed only for a clear recap confirmation. Never turn recap confirmation or rate agreement into text permission.',
     'Only in direct response to the standalone two-text question or its clarification, send only smsConsent. Explicit permission such as Yes, you may means yes. Refusal or withdrawal means no. Maybe, questions or uncertainty mean unclear. Never infer consent from silence or earlier answers.',
     'After the farewell only, use closing courtesy for a short goodbye including YouTube meaning you too, or closing question for a genuine follow-up.'

@@ -67,11 +67,18 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
   const {permission,unclear,priceApproval}=decisions;
   let short=false,revisionField;
   const priorSummaries=[];
+  const recapEdits=new Map();
   let areaConflict=false,state='opening',expected=greeting,priorEnd=0,botCount=0,firstPair,clarifying,job,fixture,city,paid=false,safe=false;
   const ids=new Set(),fields={},protectedTurns=[],asked=new Set(),clarifiedFields=new Set();
   let retrySummary,diagnostic,corrections=0,recapFacts=[],freeIssued=false;
+  const sameEdit=(r,saved)=>r.role==='user'&&r.endTime===saved.end&&
+    versions(r).every(v=>memory.sameDetail(v,saved.value));
   const alters=(rows,full=false)=>{
     const speech=speechTurns(rows);
+    for(const [time,saved] of recapEdits){
+      const matches=speech.filter(r=>r.time===time);
+      if(matches.length?matches.length!==1||!sameEdit(matches[0],saved):full)return true;
+    }
     for(const saved of priorSummaries){
       const r=speech.find(x=>bot(x)&&x.time===saved.at);
       if(r?!saved.matches(said(r)):full)return true;
@@ -180,16 +187,28 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
     check(interpretation,'invalid-arguments');
     botCount++;
     if(rows.filter(bot).length!==botCount)return hold('EXTRA_SPEECH');
-    if(veto||proposed.some(consent.blocked)||consent.disputed(rows,{allowRecapRevision:true})||rows.some(r=>r.role==='user'&&versions(r).some(consent.blocked))||
+    // A Vapi correction reopens the recap. A formatting revision can never
+    // confirm it. Recognize only that same recorded edit in later snapshots.
+    const correcting=memory22&&edit&&interpretation.intent==='correction'&&replies.length===1;
+    const revisedEdit=correcting&&((last.originalTranscript!=null&&norm(last.originalTranscript)!==norm(said(last)))||
+      turn.some(x=>x.revisionOnly));
+    const recapEdit=r=>{
+      const saved=recapEdits.get(r.time);
+      if(saved)return sameEdit(r,saved);
+      return revisedEdit&&r===last&&versions(r).every(v=>memory.sameDetail(v,said(r)));
+    };
+    if(veto||proposed.some(consent.blocked)||consent.disputed(rows,{allowRecapRevision:true,recapEdit})||rows.some(r=>r.role==='user'&&versions(r).some(consent.blocked))||
        transcripts.some(x=>x.originalBlocked||consent.blocked(x.text)))return hold('VETO');
     if(alters(rows,true))return hold('CHANGED_DECISION');
+    if(revisedEdit&&(!recapEdit(last)||turn.some(x=>x.final&&!memory.sameDetail(x.text,said(last)))))
+      return hold('INCOMPLETE');
     if(state==='offer'||state==='clarification'){
       // Only a first, slightly delayed answer may reach the non-sending
       // clarification path. Expired replies never fail the entire voice tool.
       if(combined&&now-last.endTime>=(state==='offer'?7000:5000))return hold('NO_TEXTS');
-      const verifiedPlural=memory22&&state==='clarification'&&replies.length===1&&
-        same(said(q),'May I send both text to this number?')&&spoken.clarifiedPlayback(q,last,interrupt);
-      if((!same(said(q),expected)&&!verifiedPlural)||(replies.length!==1&&!sameAnswer?.([q,...replies],expected,now)))return hold('OFFER_MISMATCH');
+      const verifiedQuestion=memory22&&state==='clarification'&&replies.length===1&&
+        spoken.clarifiedPlayback(q,last,interrupt);
+      if((!same(said(q),expected)&&!verifiedQuestion)||(replies.length!==1&&!sameAnswer?.([q,...replies],expected,now)))return hold('OFFER_MISMATCH');
       const pair=[q,last],clarified=state==='clarification';
       if(clarified){
         const original=rows[i-2],reply=rows[i-1];
@@ -200,9 +219,9 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
       }
       let mapped;
       try{
-        const proof=verifiedPlural?[{...q,message:expected,content:expected},last]:pair;
+        const proof=verifiedQuestion?[{...q,message:expected,content:expected},last]:pair;
         mapped=consent.verify(clarified?[...firstPair,...proof]:proof,clarified,decisions);
-        if(verifiedPlural)mapped=[...firstPair,...pair]; // recheck original playback at settlement
+        if(verifiedQuestion)mapped=[...firstPair,...pair]; // recheck original playback at settlement
       }
       catch{return hold('NO_TEXTS');}
       if(!clarified)firstPair=pair;
@@ -223,16 +242,25 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
       !q.interrupted&&!q.isFiltered&&!q.detectedThreats?.length&&
       versions(q).every(line=>same(line,omission))&&spoken.complete(q,last,omission,interrupt)&&
       (!electric||!spoken.sound||spoken.sound('SAFETY',q));
+    // A disputed assistant recap needs its own complete playback proof.
+    // It cannot supply a caller reply, correct a field, or approve a text.
+    const disputedRecap=memory22&&state==='recap'&&require('./firstryRecapAudio').disputedStreet(said(q),expected);
+    const verifiedRecap=disputedRecap&&
+      !q.interrupted&&!q.isFiltered&&!q.detectedThreats?.length&&
+      versions(q).every(v=>same(v,said(q)))&&spoken.complete(q,last,said(q),interrupt)&&
+      spoken.sound?.('RECAP',q)===true;
     if(conversation&&state==='recap'&&short){
       if(!dialogue.matches(said(q),expected))return hold('CHANGED_DECISION');
     }else if(state==='recap'&&expected===prompts.recapCheck){
       if(!same(said(q),expected)||!rows.some(r=>bot(r)&&r.time===retrySummary.time&&
          validQuestion('recap',said(r),retrySummary.text,null,recapFacts)))return hold('CHANGED_DECISION');
     }else if(!['rates','priceTiming','priceAgreement'].includes(state)&&
-       !(ordinary&&!expected.startsWith(free))&&!recovered&&!validQuestion(state,said(q),expected,clarifying,recapFacts))return hold('UNEXPECTED_PROMPT');
+       !(ordinary&&!expected.startsWith(free))&&!recovered&&!verifiedRecap&&
+       !validQuestion(state,said(q),expected,clarifying,recapFacts))return hold('UNEXPECTED_PROMPT');
     // No authority delegated for a safety or rate answer. A stale model
     // interpretation is ignored at both gates and throughout the SMS exchange.
-    if((!ordinary&&(!final||!value))||turn.some(x=>x.disputed&&!(slot&&x.revisionOnly))||
+    if((!ordinary&&(!final||!value))||turn.some(x=>x.disputed&&
+       !(x.revisionOnly&&(slot||correcting&&x.sameDetail)))||
        interrupt>=q.time)return hold('INCOMPLETE');
     const prefix=text=>!text.includes('?')&&(final+' ').startsWith(norm(text)+' ');
     function decision(allow,match,interim=prefix){
@@ -265,6 +293,13 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
         return true;
       });
       return !ok?'decline':reconfirm?'clarify':'approved';
+    }
+    // Preserve the original reading by turn. A changed history must
+    // never inherit this turn's exception, including after a correction.
+    const verifiedReading=verifiedRecap?said(q):null;
+    if(revisedEdit)recapEdits.set(last.time,{end:last.endTime,value:said(last)});
+    if(verifiedRecap&&edit){
+      priorSummaries.push({at:q.time,matches:line=>same(line,verifiedReading)});
     }
     if(conversation&&state==='recap'&&['correction','unclear'].includes(interpretation.intent)){
       const summary=expected,facts=recapFacts,isShort=short;
@@ -316,8 +351,11 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
         return hold('RECAP_UNCONFIRMED');
       }
       const summary=expected,facts=recapFacts;
-      protectedTurns.push({q:said(q),at:q.time,a:norm(said(last)),allow,recap:true,
-        match:line=>short?dialogue.matches(line,summary):summary===prompts.recapCheck?same(line,summary):validQuestion('recap',line,summary,null,facts)});
+      const match=verifiedReading?line=>same(line,verifiedReading):
+        short?line=>dialogue.matches(line,summary):
+        summary===prompts.recapCheck?line=>same(line,summary):
+        line=>validQuestion('recap',line,summary,null,facts);
+      protectedTurns.push({q:said(q),at:q.time,a:norm(said(last)),allow,recap:true,match});
       return tell('offer');
     }else if(ordinary&&(state==='town'||interpretation.field==='town'&&(edit||interpretation.intent==='correction'))){
       // Vapi supplies the municipality. The service boundary is server policy.
