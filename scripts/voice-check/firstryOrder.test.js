@@ -1223,3 +1223,16 @@ test('V2.2 voice input can corroborate one known rendering error only on complet
     assert.equal(r.result==='PREVIEWS',allowed,JSON.stringify(options));
   }
 });
+
+test('V2.2 redundant uncertainty on Maybe allows one clarification and zero initial previews',async t=>{
+  const f=memoryCall(t);offer22(f);
+  const args={intent:'unclear',smsConsent:'unclear'};
+  assert.equal((await settle(f,f.turn('Maybe.',{args,partial:'May'}))).result,'CLARIFY_SMS');
+  assert.equal((await settle(f,f.turn('Maybe.',{args}))).result,'NO_TEXTS');
+  assert.equal(f.steps.filter(step=>step==='CLARIFY_SMS').length,1);
+  assert(!f.steps.includes('PREVIEWS'));
+  const g=memoryCall(t);offer22(g);
+  assert.throws(()=>g.turn('Yes.',{args:{...args,smsConsent:'yes'}}),e=>e.safe==='invalid-arguments');
+  const h=memoryCall(t);offer22(h);
+  assert.notEqual((await settle(h,h.turn('Yes.',{args}))).result,'PREVIEWS');
+});

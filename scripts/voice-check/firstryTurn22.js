@@ -43,6 +43,10 @@ function decode(t){
     if(allowed&&!allowed.includes(v))return;
   }
   const items=fields.filter(k=>Object.hasOwn(a,k)).map(field=>({field,value:a[field]}));
+  // GPT-4o can mark the same uncertainty twice. Accept this redundant
+  // label only on the non-authorizing path. Never promote a mixed yes.
+  if(a.intent==='unclear'&&a.smsConsent==='unclear'&&Object.keys(a).length===2)
+    return {smsConsent:'unclear'};
   if(a.smsConsent||a.closing||a.intent==='confirmed')
     return Object.keys(a).length===1?a:undefined;
   if(a.unclearField){
