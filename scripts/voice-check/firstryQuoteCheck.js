@@ -20,7 +20,7 @@ const timing=/^before (?:starting(?: (?:the )?work)?|(?:we|they) (?:start|begin)
 const agree=/^(?:do you agree to (?:these|those|the) rates|do you accept (?:these|those|the) rates)$/;
 const proceed=/^(?:would you like to|do you want to|shall we|can we) (?:continue|proceed|go ahead|move forward)$/;
 
-function matchesPrice(actual,combined=false){
+function matchesPrice(actual,combined=false,memory22=false){
   let rest=words(actual);
   // V2.1 assistant transcription can drop the final s on "costs".
   if(combined===true)rest=rest.replace(/\blabour cost 50 /,'labour costs 50 ');
@@ -31,6 +31,10 @@ function matchesPrice(actual,combined=false){
   rest=rest.replace(second,'');
   if(!assessment.test(rest))return 'missing';
   rest=rest.replace(assessment,'');
+  // The lab heard “confirm the final [price] before starting”. If the
+  // transcript dropped that noun, repeat the complete condition and
+  // require fresh agreement. Never accept an incomplete quote directly.
+  if(memory22&&combined&&rest==='confirm the final before starting would you like to continue')return 'timing';
   if(!confirmation.test(rest))return 'missing';
   rest=rest.replace(confirmation,'');
   const verified=timing.test(rest);
@@ -41,10 +45,10 @@ function matchesPrice(actual,combined=false){
   return verified?'complete':'timing';
 }
 
-function pricePlayback(q,last,spoken,interrupt,combined=false){
+function pricePlayback(q,last,spoken,interrupt,combined=false,memory22=false){
   let result='complete';
   function verify(text){
-    const term=matchesPrice(text,combined);
+    const term=matchesPrice(text,combined,memory22);
     if(term==='timing')result='timing';
     return term!=='missing';
   }

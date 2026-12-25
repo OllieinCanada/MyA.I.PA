@@ -1318,3 +1318,40 @@ test('V2.2 can receive a delayed final while holding the original, still fresh S
     assert.equal(result.result==='PREVIEWS',expected);
   }
 });
+
+test('V2.2 accepts electric for electrical only in the same fully played safety question',t=>{
+  const prompt='I can help with your lights, Is there an electric safety concern right now?';
+  for(const [override,skipPlayback] of [[prompt,false],[prompt,true],[prompt.replace('an electric','no electric'),false],
+     [prompt.replace('right now','last week'),false],[prompt+' Can we start?',false]]){
+    const f=memoryCall(t);
+    assert.equal(f.turn('I need new lights installed in my kitchen.').result,'SAFETY');
+    assert.equal(f.turn('No.',{override,skipPlayback}).result,override===prompt&&!skipPlayback?'TOWN':'UNEXPECTED_PROMPT');
+  }
+  const g=memoryCall(t);g.turn('I need new lights installed in my kitchen.');
+  assert.equal(g.turn('Yes, sparks.',{override:prompt}).result,'DANGER');
+});
+
+test('V2.2 an omitted price noun requires the full condition and a separate explicit agreement',t=>{
+  const prompt='The minimum service visit cost 500 dollars. Labor costs 50 dollars per hour. We assess the work and confirm the final before starting. Would you like to continue?';
+  function issued(){
+    const f=memoryCall(t);
+    f.turn('Repair my ceiling fan in Fort Erie');
+    assert.equal(f.turn('No').result,'RATES');return f;
+  }
+  for(const [reply,opts,result] of [['Yes',{},'NAME'],['No',{},'RATES_DECLINED'],['Maybe',{},'RATES_DECLINED'],
+    ['Yes',{skipPlayback:true},'UNVERIFIED_RATES'],['Yes',{partial:'No'},'RATES_DECLINED'],['There is smoke',{},'DANGER']]){
+    const f=issued();
+    const r=f.turn('Yes, please.',{override:prompt});
+    assert.equal(r.result,'PRICETIMING');
+    assert.equal(r.message.content,'We confirm the final price before starting. Do you agree to those rates?');
+    assert.equal(f.turn(reply,opts).result,result);
+  }
+  for(const override of [prompt.replace('500','600'),prompt.replace('50 dollars','40 dollars'),prompt.replace('hour','minute'),
+    prompt.replace('before','after'),prompt.replace('the final','a deposit'),prompt+' Plus travel.']){
+    assert.equal(issued().turn('Yes',{override}).result,'UNVERIFIED_RATES');
+  }
+  assert.equal(issued().turn('No',{override:prompt}).result,'RATES_DECLINED');
+  assert.equal(issued().turn('Yes',{override:prompt,skipPlayback:true}).result,'UNVERIFIED_RATES');
+  const old=clocked(t,true,false,true);old.turn('Repair my ceiling fan in Fort Erie');old.turn('No');
+  assert.equal(old.turn('Yes',{override:prompt}).result,'UNVERIFIED_RATES');
+});

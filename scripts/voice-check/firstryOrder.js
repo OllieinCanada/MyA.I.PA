@@ -209,9 +209,12 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
       state='pending';
       return {mapped,clarified};
     }
-    // Two observed omissions in the assistant transcript only. Bind the
+    // Narrow acoustic variants in the assistant transcript only. Bind the
     // exact issued script to both the snapshot and authenticated playback.
+    const electric=memory22&&state==='safety'&&expected.endsWith(safety)&&
+      same(said(q),expected.replace('electrical safety','electric safety'));
     const omission=combined&&(
+      electric?expected.replace('electrical safety','electric safety'):
       state==='safety'&&expected==='I can help with your ceiling fan. '+safety?
         "I can't help with your ceiling fan, there an electrical safety concern right now?":
       state==='name'&&expected===free+' '+prompts.name?
@@ -271,9 +274,9 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
       if(!decision(s=>(clear.test(norm(s))||/^(no everything is safe|there is no danger)$/.test(norm(s)))&&!s.includes('?'),line=>recovered?same(line,omission):validQuestion('safety',line,safetyText)))return alert();
       safe=true;
     }else if(state==='rates'){
-      const verified=pricePlayback(q,last,spoken,interrupt,combined);
+      const verified=pricePlayback(q,last,spoken,interrupt,combined,memory22);
       if(verified==='missing')return hold('UNVERIFIED_RATES');
-      const answer=priceDecision(line=>matchesPrice(line,combined)===verified||matchesPrice(line,combined)==='complete');
+      const answer=priceDecision(line=>matchesPrice(line,combined,memory22)===verified||matchesPrice(line,combined)==='complete');
       if(answer==='decline'){
         const refused=/^(?:no|nope|not now|stop|decline)\b/.test(final);
         diagnostic={...diagnostic,outcome:refused?'declined':'unconfirmed'};
