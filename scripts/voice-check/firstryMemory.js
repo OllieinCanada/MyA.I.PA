@@ -123,6 +123,15 @@ function apply(fields,a,current,atRecap,resolving=false){
     delete fields.houseNumber;delete fields.streetName;
   }
   Object.assign(fields,next);
+  // A single street token can be the beginning of a longer name. The
+  // recognizer has returned a house number and just that first token.
+  // Keep the number and any sibling details. Never append a guessed type.
+  if(fields.streetAddress&&/^\d+[a-z]?\s+\S+$/i.test(fields.streetAddress)){
+    fields.houseNumber=fields.streetAddress.split(' ')[0];
+    delete fields.streetAddress;
+    delete fields.streetName;
+    return {ask:'streetName',shortStreet:true};
+  }
   if(a.intent==='unclear'&&!deferred)return ask(a.field);
   if(!atRecap&&!known(fields,current)){
     if(current==='streetAddress'&&part(a.field))return {};

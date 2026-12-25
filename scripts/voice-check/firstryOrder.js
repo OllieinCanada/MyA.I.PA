@@ -384,7 +384,8 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
         if(!details.fields.includes(update.ask)||clarifiedFields.has(update.ask))return hold('UNRESOLVED_FIELD');
         clarifiedFields.add(update.ask);
         clarifying=update.ask;
-        return tell('resolve',questions[clarifying],'CLARIFY_FIELD');
+        const question=update.shortStreet?'Could you repeat the full street name, including the street type?':questions[clarifying];
+        return tell('resolve',question,'CLARIFY_FIELD');
       }
       if(edit||state==='resolve')asked.delete('recap');
       clarifying=undefined;

@@ -1381,3 +1381,33 @@ test('targeted V2.2 recording can corroborate a prompt but never an answer',asyn
     assert.equal(result.result==='PREVIEWS',allowed,JSON.stringify(opts));
   }
 });
+
+test('V2.2 asks once for a clipped street and preserves the number and early callback',t=>{
+  for(const [key,reply] of [['streetName','Maple Street'],['streetAddress','12 Maple Road']]){
+    const f=memoryCall(t);
+    f.turn('I need a ceiling fan installed in Fort Erie, and please call me back after 6 PM.',
+      {args:{town:'Fort Erie',callbackTime:'after 6 PM'}});
+    f.turn('No');field22(f,'name','Alex');
+    const result=f.turn('12 maple',{args:{streetAddress:'12 maple'},partial:'12 Maple',skipFinal:true});
+    assert.equal(result.result,'CLARIFY_FIELD');
+    assert.match(result.message.content,/full street name.*street type/);
+    assert.doesNotMatch(result.message.content,/Maple|house number|12/i);
+    assert.equal(f.turn(reply,{args:{[key]:reply}}).result,'WORKTIME');
+    const recap=field22(f,'workTime','next Tuesday');
+    assert.match(recap.message.content,key==='streetName'?/12 Maple Street, fort erie/i:/12 Maple Road, fort erie/i);
+    assert.match(recap.message.content,/after 6 PM/);
+    assert.deepEqual(f.steps,['SAFETY','NAME','STREETADDRESS','CLARIFY_FIELD','WORKTIME','RECAP']);
+  }
+});
+test('V2.2 never supplies a missing street ending or loops, even with split answers',t=>{
+  for(const split of [true,false]){
+    const f=memoryCall(t);start22(f);field22(f,'name','Alex');
+    if(split)assert.equal(field22(f,'streetName','Birch').result,'HOUSENUMBER');
+    const r=split?field22(f,'houseNumber','37'):field22(f,'streetAddress','37 Birch');
+    assert.equal(r.result,'CLARIFY_FIELD');
+    assert.equal(field22(f,'streetAddress','37 Birch').result,'UNRESOLVED_FIELD');
+    assert.equal(f.steps.filter(x=>x==='CLARIFY_FIELD').length,1);
+  }
+  const g=memoryCall(t);start22(g);field22(g,'name','Alex');field22(g,'streetAddress','37 Birch');
+  assert.equal(g.turn('There is smoke coming out of the panel').result,'DANGER');
+});
