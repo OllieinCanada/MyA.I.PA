@@ -5,7 +5,7 @@ const details=require('./firstryDetails');
 const memory=require('./firstryMemory');
 const {norm}=require('./copyPolicy');
 const {identify,policy}=require('./firstryScope');
-const {clear,town,danger,permission,unclear,priceApproval,priceFollowup,clarifyAsk}=require('./firstry');
+const {clear,town,danger,priceFollowup,clarifyAsk}=require('./firstry');
 const {same,ask}=require('./firstryPlayback');
 const consent=require('./firstryConsent');
 const rates=require('./firstryRates');
@@ -63,6 +63,8 @@ function valid(t){
 }
 function create(spoken,sameAnswer=null,conversation=false,combined=false,memory22=false){
   const dialogue=require('./firstryConversation');
+  const decisions=memory22?require('./firstryDecision22'):require('./firstry');
+  const {permission,unclear,priceApproval}=decisions;
   let short=false,revisionField;
   const priorSummaries=[];
   let areaConflict=false,state='opening',expected=greeting,priorEnd=0,botCount=0,firstPair,clarifying,job,fixture,city,paid=false,safe=false;
@@ -199,7 +201,7 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
       let mapped;
       try{
         const proof=verifiedPlural?[{...q,message:expected,content:expected},last]:pair;
-        mapped=consent.verify(clarified?[...firstPair,...proof]:proof,clarified);
+        mapped=consent.verify(clarified?[...firstPair,...proof]:proof,clarified,decisions);
         if(verifiedPlural)mapped=[...firstPair,...pair]; // recheck original playback at settlement
       }
       catch{return hold('NO_TEXTS');}
@@ -248,7 +250,8 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
       }
       let reconfirm=false;
       const ok=decision(priceApproval,match,text=>{
-        if(prefix(text))return true;
+        if(memory22&&decisions.priceFragment(text,final))return true;
+        if(prefix(text)&&(!memory22||norm(text)&&!text.includes('？')))return true;
         // Only the first answer can trigger a second question. Recognize
         // affirmative revisions, a clipped word or a hesitation, never arbitrary
         // speech. Both completed answers still have to give the same yes.

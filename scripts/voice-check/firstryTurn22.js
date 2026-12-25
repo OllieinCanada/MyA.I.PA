@@ -37,11 +37,17 @@ function decode(t){
   // Archived WebSocket fixtures use the previous schema. Never coerce an
   // invalid object into a list, or mix the two contracts in one request.
   if(['field','value','additional'].some(k=>Object.hasOwn(a,k)))return details.read(t,true,true);
+  // Normalize flat values without dropping unknown keys or mixing
+  // consent with other actions. A refusal still vetoes the whole batch.
+  const clean=Object.create(null);
   for(const [k,v] of Object.entries(a)){
     if(!Object.hasOwn(parameters.properties,k)||typeof v!=='string'||!v.trim()||v.length>160)return;
     const allowed=parameters.properties[k].enum;
-    if(allowed&&!allowed.includes(v))return;
+    const value=v.trim().replace(/\s+/g,' ');
+    clean[k]=allowed?allowed.find(item=>item.toLowerCase()===value.toLowerCase()):value;
+    if(!clean[k])return;
   }
+  a={...clean};
   const items=fields.filter(k=>Object.hasOwn(a,k)).map(field=>({field,value:a[field]}));
   // GPT-4o can mark the same uncertainty twice. Accept this redundant
   // label only on the non-authorizing path. Never promote a mixed yes.

@@ -4,7 +4,7 @@ const crypto=require('node:crypto');
 const {isDeepStrictEqual}=require('node:util');
 const cfg=require('./firstry.json');
 const {policy}=require('./firstryScope');
-const {preview,review,sms,permission,unclear,clarifyAsk,repeat}=require('./firstry');
+const {preview,review,sms,permission,clarifyAsk,repeat}=require('./firstry');
 const {norm}=require('./copyPolicy');
 const recap=require('./firstryRecap');
 const rates=require('./firstryRates');
@@ -78,7 +78,7 @@ function voicePlan(toolIds,host,key){
 const proof=rows=>checkProof(rows,false);
 const previewProof=rows=>checkProof(rows,true);
 const words=r=>r.message??r.content;
-const possibleReply=s=>permission(s)||unclear(s);
+
 function checkProof(rows,hybrid){
  ensure(rows.length>=2&&rows.length<150,'history');
  const last=rows.at(-1),q=rows.at(-2);
@@ -164,7 +164,7 @@ function labTurn(edges,transcripts,answer,questionEnd,balanced=false,affirmed=fa
 // A single, intact turn can be unclear even when its final sounds positive.
 // Inspect every hypothesis, including the one Vapi used, before asking again.
 // Unknown words are held, never dismissed as harmless ASR noise.
-function canClarify(turn,rows,relevant){
+function canClarify(turn,rows,relevant,possibleReply){
  if(!['complete','conflicting-partial','questioning-partial','conflicting-final'].includes(turn))return false;
  const answer=rows.at(-1),q=rows.at(-2),heard=answer.metadata?.llmConsumedTranscript;
  if(rows.filter(r=>r.role!=='user'&&same(words(r),ask)).length!==1||
@@ -179,7 +179,7 @@ function canClarify(turn,rows,relevant){
 }
 // Conversation updates can arrive before the tool, between questions or
 // even after approval. They may revoke a decision but never grant it.
-function vetoInUpdate(rows,offer,since){
+function vetoInUpdate(rows,offer,since,possibleReply){
  let asked=false;
  for(const r of rows){
   if(['bot','assistant'].includes(r.role)&&[offer,clarifyAsk].some(q=>same(words(r),q)))asked=true;
@@ -218,6 +218,9 @@ function afterClarification(rows,record){
 }
 function create(c,host,claims,bind){
  const edges=[];
+ const decisions=c.memory22===true?require('./firstryDecision22'):require('./firstry');
+ const {permission,unclear}=decisions;
+ const possibleReply=s=>permission(s)||unclear(s);
  const simulation=c.simulationOnly===true;
  const phone=c.firstry===true&&c.hybridPhone===true&&c.inCallSms===true;
  ensure(!(simulation&&phone),'ambiguous-transport');
@@ -286,7 +289,7 @@ function create(c,host,claims,bind){
  const combined=balanced&&!v3&&c.combined===true;
  const verify=intake?rows=>consent.verify(rows,!!clarification):proof;
  const key=crypto.randomBytes(32).toString('hex');
- let ended=false,used=false,pending,lastSpeech=0,lastInterrupt=0,reason='waiting',transcripts=[];
+ let timedApproval=false,ended=false,used=false,pending,lastSpeech=0,lastInterrupt=0,reason='waiting',transcripts=[];
  function clarify(now,why){
   const {call,resolve,timer,prefix}=pending;
   const id=call.liveStage.toolCallId;
@@ -343,7 +346,7 @@ function create(c,host,claims,bind){
   if(!pending||ended)return;
   const {answer,call,mapped,stageTime}=pending;
   const now=Date.now();
-  if(!call.liveStage.confirmation&&now-call.liveStage.time>(pending.prefix?5000:2600)){
+  if(!call.liveStage.confirmation&&now-call.liveStage.time>(pending.prefix?5000:memory22?3600:2600)){
    reason='missing-final';finish();return;
   }
   if(!answer)return;
@@ -360,7 +363,7 @@ function create(c,host,claims,bind){
   }
   const relevant=transcripts.filter(t=>t.time>=questionEnd);
   const final=relevant.findLast(t=>t.final);
-  const turn=intake?labTurn(edges,relevant,answer,questionEnd,balanced,pending.affirmed):null;
+  let turn=intake?labTurn(edges,relevant,answer,questionEnd,balanced,pending.affirmed):null;
   // A refusal can overlap the offer, or predate a request to repeat it.
   // An ordinary "No" to the earlier safety question is unrelated.
   if(intake){
@@ -375,9 +378,9 @@ function create(c,host,claims,bind){
       lastInterrupt>=clarification.history.at(-2).endTime)){
     reason='interrupted';finish(claims,true);return;
   }
-  // V2.1 WebSocket only. A matching affirmative with missing edge
-  // events or a delayed tool can justify a new question, never previews.
-  // The second exchange must pass the original, unmodified proof.
+  // A delayed tool can justify a fresh question only. Missing speech
+  // events also require a new question unless the V2.2 timed check
+  // corroborates one explicit answer. Follow-ups require both edges.
   if(firstOffer&&age>=0&&age<7000&&lastInterrupt<questionEnd&&
      final&&final.time>=answer.time&&final.time<=now&&final===relevant.at(-1)&&
      relevant.filter(t=>t.final).length===1&&permission(final.text)&&
@@ -396,7 +399,15 @@ function create(c,host,claims,bind){
     // speech-start. Keep labTurn's 300 ms approval boundary unchanged.
     const early=turn==='before-speech-window'&&played&&marks.length===2&&
       relevant.every(t=>t.final||t.time>=start.time-500&&t.time<=stop.time&&permission(t.text));
-    if(missing||early||late&&(turn==='complete'||shifted)){
+    // Wait longer only for absent detector events. Never infer an
+    // edge or override a single, disputed or out-of-order marker.
+    const missing22=memory22&&missing&&!late&&played;
+    if(missing22&&now<Math.max(final.received,answer.endTime,call.liveStage.time)+1500)return;
+    if(missing22&&pending.affirmed&&age<=5000&&!echo&&
+       decisions.timedAffirmative(answer,relevant,stageTime)){
+      turn='complete';
+      pending.timed=true;
+    }else if(missing||early||late&&(turn==='complete'||shifted)){
       if(now<Math.max(final.received,answer.endTime,call.liveStage.time)+500)return;
       clarify(now,missing?'missing-speech-edges':early?'early-affirmative':'late-approval');
       return;
@@ -424,7 +435,7 @@ function create(c,host,claims,bind){
       !t.text.includes('?')&&/^(may|maybe)$/.test(norm(t.text)));
   if(intake&&!clarification&&!claims.length&&!call.liveStage.confirmation&&lastInterrupt<questionEnd&&
      final?.time>=answer.time&&final.time<=now&&now-answer.endTime<=5000&&
-     (uncertain||turn!=='complete')&&canClarify(earlyUnclear||unmarkedMaybe?'complete':turn,mapped,relevant)){
+     (uncertain||turn!=='complete')&&canClarify(earlyUnclear||unmarkedMaybe?'complete':turn,mapped,relevant,possibleReply)){
     if(now<Math.max(final.received,answer.endTime,pending.observed||0)+500)return;
     clarify(now,unmarkedMaybe?'missing-speech-edges':turn==='complete'?'unclear-reply':turn);
     return;
@@ -469,7 +480,7 @@ function create(c,host,claims,bind){
        {session:call.id,verified:true,now,testCopies:true});
       if(verdict.copies!==2){reason='unsettled';finish();return;}
     }
-    call.liveStage.confirmation={settledAt:now};
+    call.liveStage.confirmation={settledAt:now,...(pending.timed?{timed:true}:{})};
     reason='verified';
   }
   return call;
@@ -489,7 +500,7 @@ function create(c,host,claims,bind){
       if(snapshotHazard||pending&&conflicts(pending.mapped))veto=true;
     }
     const since=clarification?.history.at(-2).endTime??pending?.mapped?.at(-2).endTime;
-    if(Array.isArray(rows)&&(vetoInUpdate(rows,expected,since)||(ordered?ordered.alters(rows):intake.changedDecisions(rows,pricing.changed))))veto=true;
+    if(Array.isArray(rows)&&(vetoInUpdate(rows,expected,since,possibleReply)||(ordered?ordered.alters(rows):intake.changedDecisions(rows,pricing.changed))))veto=true;
     if(Array.isArray(rows)&&pending?.call.liveStage.confirmation&&rows.some(r=>
        r.role==='user'&&r.time>=pending.answer.time&&
        (r.time!==pending.answer.time||!permission(words(r))||
@@ -585,7 +596,9 @@ function create(c,host,claims,bind){
     const clarify=response.results[0].result===clarifyCode;
     const verified=!!evidence.liveStage.confirmation&&!ended&&!veto&&reason==='verified';
     const hazard=snapshotHazard||transcripts.some(x=>x.originalRisk||require('./firstryOrder').risk(x.text));
-    return respond(ordered.settle(t.id,clarify,verified,hazard));
+    const receipt=ordered.settle(t.id,clarify,verified,hazard);
+    if(verified&&evidence.liveStage.confirmation.timed)timedApproval=true;
+    return respond(receipt);
    });
   }
   const followup=clarification&&!clarification.attempted&&!claims.length&&clarification.callId===call.id;
@@ -649,7 +662,7 @@ function create(c,host,claims,bind){
     content:"I didn't send any texts. "+farewell,endCallAfterSpokenEnabled:false}}]};
   }
  }
- return {plan:(a,tools)=>plan(c,a,tools,host,key),event,current,finish,diagnostic:()=>ordered?.diagnostic(),reason:()=>reason,
+ return {plan:(a,tools)=>plan(c,a,tools,host,key),event,current,finish,diagnostic:()=>ordered?.diagnostic(),timedApproval:()=>timedApproval,reason:()=>reason,
   ...(c.simulationOnly===true?{simulationPlan:()=>voicePlan([],host,key)}:{})};
 }
 module.exports={create,proof,previewProof,ask,previewAsk:ask,clarifyAsk,stage,label,bodies};

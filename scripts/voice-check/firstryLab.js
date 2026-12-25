@@ -10,7 +10,7 @@ const rates=require('./firstryRates');
 const {guide,configure,controlUrl}=require('./firstryHybrid');
 const cfg=require('./firstry.json');
 const {norm}=require('./copyPolicy');
-const {permission,priceApproval,recapApproval,unclear}=require('./firstry');
+const {recapApproval}=require('./firstry');
 const check=(ok,code='denied')=>{if(!ok)throw Object.assign(Error(code),{safe:code});};
 function plan(validator,ordered=false,vapiLed=false,balanced=false,conversation=false,v4=false,memory22=false){
   const assistant=configure(validator.simulationPlan());
@@ -45,6 +45,7 @@ function create(c,host,vapi){
   // Only the signed ordered matrix opts in to three variants. Legacy
   // runs retain the single five-case limit. Reserve before provider I/O.
   const memory22=c.memory22===true;
+  const {permission,priceApproval,unclear}=memory22?require('./firstryDecision22'):require('./firstry');
   if(memory22)check(c.ordered===true&&!c.compare21&&!c.conversation&&!c.vapiLed&&!c.advisory&&
     !c.independentPilot&&!c.closingStudy&&!c.closingChecks&&!c.sharedClosing,'memory-profile');
   const matrix=c.ordered===true&&c.variants===3;
@@ -202,7 +203,9 @@ function create(c,host,vapi){
         const category=/\b(?:no|never|not|dont|stop|cancel|wait)\b/.test(answer)?'negative':
           m.transcript.includes('?')?'question':
           (previous==='RECAP'?recapApproval(m.transcript):priceApproval(m.transcript))?'positive':
-          unclear(m.transcript)?'unclear':'other';
+          unclear(m.transcript)?'unclear':
+          memory22&&/^(?:ye|yea|yu|su|sur|ab|abs)$/.test(answer)?'clipped-affirmative':
+          memory22&&/^(?:um|uh|hmm|well)$/.test(answer)?'hesitation':'other';
         trace(s,'decision-interim',{step:previous,category});
       }
     }
@@ -248,6 +251,7 @@ function create(c,host,vapi){
         const copies=receipt.result==='PREVIEWS'?2:0;
         if(copies)check(isApproval(s,s.events.findLast(e=>e.kind==='caller')?.name),'unexpected-preview');
         trace(s,'verdict',{copies,reason:copies||response instanceof Promise?s.validator.reason():receipt.result,
+          ...(memory22&&copies?{timing:s.validator.timedApproval()?'timed-transcripts':'speech-events'}:{}),
           clarification:receipt.result==='CLARIFY_SMS'});
       }
       return result;

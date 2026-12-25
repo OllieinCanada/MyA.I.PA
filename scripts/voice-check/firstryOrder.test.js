@@ -1236,3 +1236,85 @@ test('V2.2 redundant uncertainty on Maybe allows one clarification and zero init
   const h=memoryCall(t);offer22(h);
   assert.notEqual((await settle(h,h.turn('Yes.',{args}))).result,'PREVIEWS');
 });
+
+test('V2.2 uses clear final pricing agreement over affirmative revisions only after verified rates',t=>{
+  function rates22(f){
+    assert.equal(f.turn('My circuit breaker needs repair in Fort Erie',{args:{town:'Fort Erie'}}).result,'SAFETY');
+    assert.equal(f.turn('No').result,'RATES');
+  }
+  for(const partial of ['Yeah.','Ye.','Yep','Yes, p','Um']){
+    const f=memoryCall(t);rates22(f);
+    assert.equal(f.turn('Yes, please.',{partial}).result,'NAME',partial);
+    assert.equal(f.turn('Now there are sparks and smoke').result,'DANGER');
+  }
+  const f=memoryCall(t);rates22(f);
+  assert.equal(f.turn('Yes, please.',{partial:'Yes?'}).result,'PRICEAGREEMENT');
+  assert.equal(f.turn('Yes.',{partial:'Ye.'}).result,'NAME');
+  for(const opts of [{partial:'No'}, {partial:'Nah'}, {partial:'Not yet'}, {partial:'Yes but wait'},
+    {partial:'No, don’t'}, {partial:'I guess so'}, {partial:'Maybe'}, {partial:'Wait'}, {heard:'No.'},
+    {skipFinal:true},{final:'Yes?'},{skipPlayback:true},{final:'Yep.'},{eventOriginal:'No!'}]){
+    const g=memoryCall(t);rates22(g);
+    assert(!['PRICEAGREEMENT','NAME'].includes(g.turn('Yes, please.',opts).result),JSON.stringify(opts));
+  }
+});
+
+test('V2.2 normalizes benign formatting without turning extra fields into authority',async t=>{
+  const {decode}=require('./firstryTurn22');
+  const parse=args=>decode({function:{arguments:args}});
+  assert.deepEqual(parse({intent:'  AnSWER ',streetAddress:' 12   Maple   Street '}),{intent:'answer',field:'streetAddress',value:'12 Maple Street',additional:[]});
+  assert.equal(parse({smsConsent:'yes',intent:'confirmed'}),undefined);
+  assert.equal(parse({smsConsent:' YES ',unknown:true}),undefined);
+  assert.equal(parse({smsConsent:'no?'}),undefined);
+  for(const [reply,result] of [['Yeah, that’s fine.','PREVIEWS'],['Yes, YES.','PREVIEWS'],
+     ['Absolutely!','PREVIEWS'],['I guess so.','CLARIFY_SMS'],['Maybe.','CLARIFY_SMS']]){
+    const f=memoryCall(t);offer22(f);
+    assert.equal((await settle(f,f.turn(reply,{args:{smsConsent:'  YES '}}))).result,result,reply);
+  }
+  for(const reply of ['No, actually don’t.','Yeah?','Yes, no','Yeah that’s fine?','Not now','Sure, but wait','Yes, to another number']){
+    const f=memoryCall(t);offer22(f);
+    assert.notEqual((await settle(f,f.turn(reply,{args:{smsConsent:'yes'}}))).result,'PREVIEWS',reply);
+  }
+});
+
+test('V2.2 waits for missing speech markers and requires matching timed transcripts for the alternate path',async t=>{
+  const opts={noEdges:true,partial:'Yes.',echoDelay:120,finalDelay:200,args:{smsConsent:'yes'}};
+  for(const changes of [{},{partial:undefined},{echoDelay:0},{partialDelay:-1},{skipFinal:true},
+    {partial:'No'},{partial:'Yes?'},{partial:'Maybe'},{partial:'Stop'},{final:'Yes.'},{heard:'No.'},
+    {args:{}},{args:{smsConsent:'unclear'}},{extraArgs:{}},{skipPlayback:true},{toolDelay:4000}]){
+    const f=memoryCall(t);offer22(f);
+    const pending=f.turn('Yes. You may.',{...opts,...changes});
+    f.advance(600);assert(!f.guard.current());
+    f.advance(1000);f.guard.current();f.guard.finish();
+    const r=await pending;
+    assert.equal(r.result==='PREVIEWS',!Object.keys(changes).length,JSON.stringify(changes));
+    assert.equal(f.guard.timedApproval(),r.result==='PREVIEWS');
+  }
+});
+test('V2.2 accepts late complete speech evidence but a single marker, hazard or withdrawal cannot authorize',async t=>{
+  for(const mode of ['complete','partial','withdraw','danger','unmarked']){
+    const f=memoryCall(t);offer22(f);
+    const pending=f.turn('Yes, you may.',{noEdges:true,args:{smsConsent:'yes'},partial:'Yes.'});
+    const a=f.rows.at(-1);
+    f.advance(700);assert(!f.guard.current());assert.equal(f.guard.reason(),'settling');
+    if(mode==='complete'||mode==='partial')f.send({type:'speech-update',status:'started',role:'user',timestamp:a.time});
+    if(mode==='complete')f.send({type:'speech-update',status:'stopped',role:'user',timestamp:a.endTime});
+    if(mode==='withdraw'||mode==='danger')f.send({type:'transcript',transcriptType:'partial',role:'user',
+      transcript:mode==='withdraw'?'Wait, do not text me.':'Sparks and smoke!'});
+    f.advance(1000);f.guard.current();f.guard.finish();
+    const result=(await pending).result;
+    assert.equal(result==='PREVIEWS',mode==='complete',mode);
+    if(mode==='danger')assert.equal(result,'DANGER');
+    if(mode==='unmarked')assert.equal(result,'CLARIFY_SMS');
+  }
+});
+test('V2.2 can receive a delayed final while holding the original, still fresh SMS answer',async t=>{
+  for(const [ms,expected] of [[2750,true],[3750,false]]){
+    const f=memoryCall(t);offer22(f);
+    const pending=f.turn('Yes, please.',{args:{smsConsent:'yes'},skipFinal:true});
+    const timestamp=f.rows.at(-1).endTime+100;
+    f.advance(ms);assert(!f.guard.current());
+    f.send({type:'transcript',role:'user',transcriptType:'final',transcript:'Yes, please.',timestamp});
+    const result=await settle(f,pending);
+    assert.equal(result.result==='PREVIEWS',expected);
+  }
+});

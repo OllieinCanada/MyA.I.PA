@@ -4,7 +4,7 @@
 const {isDeepStrictEqual}=require('node:util');
 const {norm}=require('./copyPolicy');
 const {ask,same}=require('./firstryPlayback');
-const {permission,unclear,clarifyAsk,denied,danger,safety,recapApproval}=require('./firstry');
+const {permission,clarifyAsk,denied,danger,safety,recapApproval}=require('./firstry');
 const bot=r=>r?.role==='bot'||r?.role==='assistant';
 const said=r=>r.message??r.content;
 const heard=r=>r.metadata?.llmConsumedTranscript;
@@ -147,7 +147,8 @@ function exchange(rows,ledger){
 
 // Return only the standalone offer and response (and, at most, one
 // server-issued clarification). Speech events are verified separately.
-function verify(rows,clarified){
+function verify(rows,clarified,policy=require('./firstry')){
+  const {permission,unclear}=policy;
   check(rows.length===(clarified?4:2),'unexpected-consent-turn');
   for(let i=0;i<rows.length;i+=2){
     const q=rows[i],a=rows[i+1];
