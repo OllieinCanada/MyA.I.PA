@@ -109,7 +109,15 @@ function create(c,host,vapi){
       // Keep the separate WebSocket audio recorder alive for verification.
       if(v4&&scenario.startsWith('offline'))throw Object.assign(Error('lab outage'),{safe:'lab-offline'});
     }
-    s.validator=guard.create({simulationOnly:true,advisory:v4,conversation,balanced,memory22,combined:memory22||profile==='21',vapiLed:c.vapiLed===true,ordered:c.ordered===true},host,[],bind);
+    // The socket and audio stream may see speech before the webhook.
+    // They can veto the reminder but never start it.
+    if(targeted)s.opening=require('./firstryOpening').watch(sendHint,()=>{
+      const last=s.events.findLast(e=>e.kind==='speech'&&e.src==='socket');
+      return !closed&&!s.done&&s.socket?.readyState===1&&!s.play?.length&&
+        last?.role==='user'&&last.status==='stopped'&&s.voiced<last.ms&&
+        !s.events.some(e=>e.kind==='tool'||e.kind==='order'||e.kind==='interrupt');
+    },(kind,data)=>trace(s,kind,data));
+    s.validator=guard.create({simulationOnly:true,opening:s.opening,advisory:v4,conversation,balanced,memory22,combined:memory22||profile==='21',vapiLed:c.vapiLed===true,ordered:c.ordered===true},host,[],bind);
     let r;
     opening++;
     try{
@@ -125,7 +133,7 @@ function create(c,host,vapi){
       check(r.type==='vapi.websocketCall'&&!r.customer?.number&&!r.phoneNumberId&&!r.assistantId,'binding');
     }else bind(r);
     s.url=controlUrl(r.monitor?.controlUrl,s.id);
-    const sendHint=async draft=>{
+    async function sendHint(draft){
       if(s.done||closed)return 'cancelled';
       if(!s.url) {
         check(s.socket?.readyState===1);
@@ -135,11 +143,11 @@ function create(c,host,vapi){
       const res=await fetch(s.url,{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify(draft),redirect:'error',signal:AbortSignal.timeout(1700)});
       return res.ok&&(await res.json()).status==='ok'?'accepted':'rejected-'+res.status;
-    };
+    }
     const log=(k,x)=>trace(s,k,x);
     s.guide=v4?require('./firstryV4').advisor(sendHint,log,scenario==='slow'?8000:0):
       c.ordered===true?null:guide(r.id,sendHint,log);
-    s.window={finish(){s.guide?.stop();s.validator.finish();}};
+    s.window={finish(){s.opening?.close();s.guide?.stop();s.validator.finish();}};
     sessions.set(r.id,s);stream(s,r.transport.websocketCallUrl);
     if(s.sample?.direct)trace(s,'closing',{path:s.sample.path,content:s.sample.content});
     return {id:s.id,start:s.start,scenario};
@@ -198,6 +206,10 @@ function create(c,host,vapi){
         s.validator.finish();
       }
       const result=await response,receipt=result.results[0];
+      if(receipt.result==='SAME_TURN'){
+        trace(s,'opening-recovery',{status:'duplicate-suppressed'});
+        return result;
+      }
       if(study)require('./firstryClosingStudy').finalMessage(s,receipt);
       if(s.thanks?.replace(receipt))trace(s,'recorded-closing',{digest:s.thanks.digest});
       const interpretation=require('./firstryDetails').read((m.toolCallList||m.toolCalls)[0],conversation||memory22,memory22);
@@ -261,7 +273,7 @@ function create(c,host,vapi){
   }
   async function run(p){
     check(!closed);
-    if(p.action==='preflight')return {hybrid:true,...(targeted?{limit:allowed.size}:{}),...(memory22?{memory22:true,balanced:true}:{}),...(v4?{advisory:true}:{}),...(conversation?{conversation:true}:{}),...(c.balanced?{balanced:true}:{}),...(c.vapiLed?{vapiLed:true}:{}),phone:false,sms:false,...(c.ordered===true?{ordered:true}:{})};
+    if(p.action==='preflight')return {hybrid:true,...(targeted?{limit:allowed.size,openingRecoveryMs:require('./firstryOpening').delayMs}:{}),...(memory22?{memory22:true,balanced:true}:{}),...(v4?{advisory:true}:{}),...(conversation?{conversation:true}:{}),...(c.balanced?{balanced:true}:{}),...(c.vapiLed?{vapiLed:true}:{}),phone:false,sms:false,...(c.ordered===true?{ordered:true}:{})};
     if(thanks&&p.action==='closingAsset')return {path:thanks.path,digest:thanks.digest,downloads:thanks.downloads()};
     if(study&&p.action==='evidence'){
       check((sessions.get(p.id)?.done||c.history?.includes(p.id))&&/^[a-f0-9-]{36}$/.test(p.id));

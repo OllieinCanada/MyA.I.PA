@@ -102,7 +102,14 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
     if(clarifying)return speak(id,'clarification',clarifyAsk,'CLARIFY_SMS');
     return speak(id,'closing',success?confirmed:noTexts,success?'PREVIEWS':'NO_TEXTS');
   }
-  function step(t,raw,now,interrupt,transcripts,veto,snapshotHazard=false,edges=[]){
+  function openingEcho(raw,transcripts,tools){
+    if(state!=='safety'||transcripts.some(x=>x.originalRisk||risk(x.text)||consent.blocked(x.text)))return false;
+    const callers=raw.filter(r=>r.role==='user');
+    return callers.length>0&&callers.at(-1).endTime===priorEnd&&
+      callers.every(r=>r.endTime<=priorEnd&&versions(r).every(v=>!risk(v)&&!consent.blocked(v)))&&
+      tools.every(t=>!risk(JSON.stringify(t.function.arguments)));
+  }
+  function step(t,raw,now,interrupt,transcripts,veto,snapshotHazard=false,edges=[],opening=null){
     diagnostic=undefined;
     check(valid(t)&&!ids.has(t.id)&&ids.size<24&&state!=='done'&&state!=='pending','unexpected-turn');
     const id=t.id;
@@ -138,8 +145,9 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
     const closed=completed&&slot&&!last&&!expected.startsWith(free)&&
       fresh.some(x=>x.time>=interval[0].time-500&&x.time<=now&&x.text);
     const end=closed?interval[1].time:last?.endTime;
+    const openingResponse=memory22&&state==='opening'&&opening?.matches(end,now);
     check(q&&q.time>=priorEnd&&(closed||last&&last.time>=q.time&&last.endTime>last.time)&&end<=now+500&&
-      (now-end<5000||combined&&['offer','clarification'].includes(state))&&replies.every(r=>typeof said(r)==='string'&&r.time>=priorEnd),'missing-reply');
+      (now-end<5000||openingResponse||combined&&['offer','clarification'].includes(state))&&replies.every(r=>typeof said(r)==='string'&&r.time>=priorEnd),'missing-reply');
     priorEnd=end;
     const turn=transcripts.filter(x=>x.time>=q.endTime);
     const final=norm(turn.filter(x=>x.final).map(x=>x.text).join(' '));
@@ -466,6 +474,6 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
     short=!!changes;
     return once('recap',short?dialogue.changes(changes):recap);
   }
-  return {step,settle,alters,diagnostic:()=>diagnostic,isOpening:()=>state==='opening'};
+  return {step,settle,alters,openingEcho,diagnostic:()=>diagnostic,isOpening:()=>state==='opening'};
 }
 module.exports={name,configure,create,risk};
