@@ -12,17 +12,19 @@ const {danger}=require('./firstry');
 // firstryOrder. A possible hazard anywhere in the reply uses normal
 // endpointing, even when the previous question asked for a name.
 const urgent=String.raw`\b(?:unsafe|electrocut\w*|danger\w*|emergenc\w*|smoking|live[\s-]+(?:cables?|wires?)|gas[\s-]+leak|9[\s-]*1[\s-]*1)\b`;
-const routineReply=String.raw`^(?![\s\S]*(?:${danger.source}|${urgent}))[\s\S]*\S`;
+const hazardReply=String.raw`(?:${danger.source}|${urgent})`;
 
 function configure(assistant){
   assistant.name='Firstry V2.2 isolated voice QA';
   const rules=assistant.startSpeakingPlan.customEndpointingRules;
   const [intake]=rules;
-  rules[0]={
-    type:'both',timeoutSeconds:intake.timeoutSeconds,
+  // Vapi rejects lookahead on live calls. First-match ordering gives
+  // hazard replies the 500 ms speech boundary before the intake pause.
+  rules.unshift({
+    type:'both',timeoutSeconds:0.5,
     assistantRegex:intake.regex,assistantRegexOptions:intake.regexOptions,
-    customerRegex:routineReply,customerRegexOptions:[{type:'ignore-case',enabled:true}]
-  };
+    customerRegex:hazardReply,customerRegexOptions:[{type:'ignore-case',enabled:true}]
+  });
   // Allow a pause after a short lead-in only at the greeting.
   rules.unshift({
     type:'both',timeoutSeconds:1.6,

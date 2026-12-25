@@ -1095,8 +1095,8 @@ test('V2.2 extends the greeting pause only on unfinished lead-ins',t=>{
   const {assistant:a}=memoryCall(t);
   const [rule,...rest]=JSON.parse(JSON.stringify(a.startSpeakingPlan.customEndpointingRules));
   assert.equal(rule.type,'both');assert.equal(rule.timeoutSeconds,1.6);
-  assert.equal(rest.length,1);
-  assert.equal(rest[0].type,'both');
+  assert.equal(rest.length,2);
+  assert.equal(rest[0].type,'both');assert.equal(rest[1].type,'assistant');
   for(const side of ['assistant','customer'])
     assert.deepEqual(rule[side+'RegexOptions'],[{type:'ignore-case',enabled:true}]);
   const matches=(q,r)=>new RegExp(rule.assistantRegex,'i').test(q)&&new RegExp(rule.customerRegex,'i').test(r);
@@ -1141,11 +1141,13 @@ test('V2.2 keeps routine intake pauses off hazard replies without changing the o
   assert.deepEqual(timing,previous);
   assert.equal(old.length,1);assert.equal(old[0].type,'assistant');
   assert.equal(rules[1].assistantRegex,old[0].regex);
-  assert.equal(rules[1].timeoutSeconds,1.25);
+  assert.equal(rules[1].timeoutSeconds,0.5);
+  assert.deepEqual(rules[2],old[0]);
+  for(const rule of rules)assert.doesNotMatch(rule.customerRegex||'',/\(\?[!=<]/);
   for(const side of ['assistant','customer'])
     assert.deepEqual(rules[1][side+'RegexOptions'],[{type:'ignore-case',enabled:true}]);
-  const pauses=(prompt,answer)=>rules.filter(r=>new RegExp(r.assistantRegex,'i').test(prompt)&&
-    new RegExp(r.customerRegex,'i').test(answer)).map(r=>r.timeoutSeconds);
+  const pauses=(prompt,answer)=>rules.filter(r=>new RegExp(r.assistantRegex||r.regex,'i').test(prompt)&&
+    (!r.customerRegex||new RegExp(r.customerRegex,'i').test(answer))).slice(0,1).map(r=>r.timeoutSeconds);
   for(const [q,r] of [
     ['May I have your name?','Alex'],
     ["What's the house number and street name?",'Twelve Maple Street'],
@@ -1158,12 +1160,12 @@ test('V2.2 keeps routine intake pauses off hazard replies without changing the o
       'Alex, but the panel is BURNING','smoke','I got shocked','live wire','There is a gas leak',
       'A live cable','Unsafe','Electrocuted','Help!\nThere is fire','Emergency','9-1-1','immediate danger']){
       assert(router.risk(hazard)||hazard==='9-1-1');
-      assert.deepEqual(pauses(q,hazard),[],q+' / '+hazard);
+      assert.deepEqual(pauses(q,hazard),[0.5],q+' / '+hazard);
     }
   }
   assert.deepEqual(pauses(a.firstMessage,'Yes.'),[1.6]);
   assert.deepEqual(pauses('Is there an electrical safety concern right now?','Yes.'),[]);
-  assert.deepEqual(pauses('May I have your name?','  '),[]);
+  assert.deepEqual(pauses('May I have your name?','  '),[1.25]);
 });
 
 test('V2.2 replay assistance cannot authorize an unverified SMS question or early partial',async t=>{
