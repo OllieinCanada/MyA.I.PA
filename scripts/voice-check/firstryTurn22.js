@@ -94,4 +94,13 @@ function combine(tools,phase,risk){
     {intent:edits.size?'correction':'answer',field,value:slots.get(field),additional};
   return out;
 }
-module.exports={configure,combine,decode};
+function validationError(value){
+  const message=JSON.stringify(value?.message??value?.error??'');
+  if(/model\.response\.timeout|\bhooks?\b/i.test(message))return 'unsupported-response-hook';
+  const tags=['endpointing','timeoutSeconds','startSpeakingPlan','regex','clientMessages',
+    'serverMessages','voice-input','voice','tool','name','function','parameters','length',
+    'property','must','assistant','transcriber','messages','limit','credit','balance',
+    'transport','concurrency','subscription','model','provider','support','schema','invalid'];
+  return 'voice-400-'+(tags.filter(t=>message.toLowerCase().includes(t.toLowerCase())).join('-')||'unknown');
+}
+module.exports={configure,combine,decode,validationError};

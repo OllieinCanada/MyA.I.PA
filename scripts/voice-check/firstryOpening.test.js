@@ -293,3 +293,11 @@ for(const failure of ['unsupported-response-hook','provider-unconfirmed',null]){
     if(requests[1])assert.deepEqual(requests[1],['customer.speech.timeout']);
   });
 }
+
+test('hook validation errors can be nested and never echo untrusted content',()=>{
+  const {validationError}=require('./firstryTurn22');
+  for(const message of [['assistant.hooks.1.on invalid'],{hooks:['unknown hook']},'invalid model.response.timeout'])
+    assert.equal(validationError({message}),'unsupported-response-hook');
+  assert.equal(validationError({message:'assistant.clientMessages.3 invalid, sample-data'}),'voice-400-clientMessages-assistant-messages-invalid');
+  assert.equal(validationError(null),'voice-400-unknown');
+});
