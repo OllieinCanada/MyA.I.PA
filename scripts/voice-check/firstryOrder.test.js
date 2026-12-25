@@ -1086,3 +1086,45 @@ test('V2.2 limits the signed pilot to five voice cases and reserves each before 
   }
   assert.equal(requests,5);lab.close();
 });
+
+test('V2.2 extends the greeting pause only on unfinished lead-ins',t=>{
+  const {assistant:a}=memoryCall(t);
+  const [rule,...rest]=JSON.parse(JSON.stringify(a.startSpeakingPlan.customEndpointingRules));
+  assert.equal(rule.type,'both');assert.equal(rule.timeoutSeconds,1.6);
+  assert.deepEqual(rest,build(true).assistant.startSpeakingPlan.customEndpointingRules);
+  for(const side of ['assistant','customer'])
+    assert.deepEqual(rule[side+'RegexOptions'],[{type:'ignore-case',enabled:true}]);
+  const matches=(q,r)=>new RegExp(rule.assistantRegex,'i').test(q)&&new RegExp(rule.customerRegex,'i').test(r);
+  for(const r of ['Yes.','YEP','Yeah, I am','Yes. I am looking to get','Yes, I’m looking'])
+    assert(matches(a.firstMessage,r));
+  for(const r of ['Yes, smoke','Yes. I am looking to get a ceiling fan repair.','No','Do not text me','It is sparking'])
+    assert(!matches(a.firstMessage,r));
+  for(const q of ['Is there an electrical safety concern right now?','Would you like to continue?',ask])
+    assert(!matches(q,'Yes.'));
+});
+const openingJob='I need new lighting installed in Fort Erie, call me after six PM';
+const volunteered={intent:'answer',field:'town',value:'Fort Erie',additional:[{field:'callbackTime',value:'after 6 PM'}]};
+for(const [label,args,extraArgs] of [
+  ['empty last',volunteered,{additional:[]}],['empty first',{},volunteered],['identical',volunteered,volunteered]
+])test('V2.2 keeps one callback from paired opening requests, '+label,t=>{
+  const f=memoryCall(t);
+  f.turn(openingJob,{args,extraArgs});f.turn('No');
+  field22(f,'name','Alex');field22(f,'streetAddress','12 Maple Street');
+  const r=field22(f,'workTime','Next Tuesday');
+  assert.deepEqual(f.steps,['SAFETY','NAME','STREETADDRESS','WORKTIME','RECAP']);
+  assert.equal(r.message.content.match(/after 6 PM/gi)?.length,1);
+});
+test('V2.2 asks about a conflicting callback and rejects a later batch',t=>{
+  const f=memoryCall(t);
+  f.turn(openingJob,{args:volunteered,extraArgs:{intent:'answer',field:'callbackTime',value:'before noon'}});
+  f.turn('No');field22(f,'name','Alex');field22(f,'streetAddress','12 Maple Street');
+  assert.equal(field22(f,'workTime','Next Tuesday').result,'CALLBACKTIME');
+  assert.throws(()=>field22(f,'callbackTime','After 6 PM',{extraArgs:{}}),e=>e.safe==='invalid-tools');
+});
+test('V2.2 screens the second request even when the first contains a valid callback',t=>{
+  for(const [value,expected] of [['Smoke and sparks','DANGER'],['Do not text me','VETO']]){
+    const f=memoryCall(t);
+    const extraArgs={additional:[{field:'callbackTime',value}]};
+    assert.equal(f.turn(openingJob,{args:volunteered,extraArgs}).result,expected);
+  }
+});

@@ -135,6 +135,15 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
       if(last?.endTime>priorEnd)priorEnd=last.endTime;
       return alert();
     }
+    // Consume the ID, but do not speak, fill a field or advance on an
+    // empty opening request while only fresh interim speech is available.
+    if(memory22&&state==='opening'&&opening?.active()&&!interrupt&&!veto&&
+       q&&i===0&&same(said(q),greeting)&&memory.empty(interpretation)&&
+       fresh.length&&fresh.length===transcripts.length&&now-fresh.at(-1).time<2000&&
+       fresh.every(x=>!x.final&&!x.disputed&&norm(x.text)&&!consent.blocked(x.text))&&
+       !edges.some(e=>e.disputed||e.status==='stopped')&&
+       !consent.disputed(rows)&&replies.every(r=>versions(r).every(v=>!consent.blocked(v))))
+      return {toolCallId:id,result:'WAIT_FOR_OPENING'};
     // Vapi may send an ordinary tool call before its user row or final.
     // Bind a missing row to one completed, current speech interval. Never
     // manufacture a transcript or use this path at a protected question.

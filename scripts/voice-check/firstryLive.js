@@ -472,8 +472,8 @@ function create(c,host,claims,bind){
   ensure(typeof value==='string'&&/^[0-9a-f]{64}$/.test(value)&&crypto.timingSafeEqual(Buffer.from(value),Buffer.from(key)),'private');
   const m=event.message,{call}=m,now=Date.now();
   bind(call);
-  opening?.accept(m,now);
   if(m.type!=='tool-calls'){
+   opening?.accept(m,now);
    if(intake)spoken.record(m,now);
    if(intake&&m.type==='conversation-update'){
     const rows=m.messages??m.artifact?.messages;
@@ -546,10 +546,26 @@ function create(c,host,claims,bind){
    ensure((tools.length===1||batch)&&tools.every(item=>(v3?require(advisory?'./firstryV4':'./firstryV3').actions.includes(item?.function?.name):item?.function?.name===require('./firstryOrder').name)&&
      typeof item.id==='string'&&item.id&&item.id.length<=200&&!consumed.has(item.id))&&
      new Set(tools.map(item=>item.id)).size===tools.length,'invalid-tools');
-   if(batch)ensure(tools.every(item=>require('./firstryDetails').read(item)),'invalid-arguments');
+   let turn=t,batchRisk=false,batchVeto=false;
+   if(batch){
+     // A pair never qualifies for silent deferral. Preserve the existing
+     // recovery window if a reminder has already gone out.
+     opening?.close();
+     const pair=tools.map(item=>require('./firstryDetails').read(item,false,memory22));
+     ensure(pair.every(Boolean),'invalid-arguments');
+     // Screen both requests even if they disagree and neither can be stored.
+     if(memory22){
+       const values=pair.flatMap(a=>[a.value,...(a.additional||[]).map(x=>x.value)]).filter(Boolean);
+       batchRisk=values.some(require('./firstryOrder').risk);
+       batchVeto=values.some(consent.blocked);
+     }
+     const args=memory22?require('./firstryMemory').openingPair(pair):{};
+     turn={...t,function:{name:t.function.name,arguments:args}};
+   }
    for(const item of tools)consumed.add(item.id);
-   const turn=batch?{...t,function:{name:t.function.name,arguments:{}}}:t;
-   const choice=ordered.step(turn,m.artifact.messages,now,lastInterrupt,transcripts,veto,snapshotHazard,edges,opening);
+   const choice=ordered.step(turn,m.artifact.messages,now,lastInterrupt,transcripts,veto||batchVeto,
+     snapshotHazard||batchRisk,edges,opening);
+   if(choice.result!=='WAIT_FOR_OPENING')opening?.close();
    if(!choice.mapped)return {results:batch?[choice,{toolCallId:tools[1].id,result:'SAME_TURN'}]:[choice]};
    // Reuse the original single-window proof and 500 ms settlement. The
    // router cannot approve its own result or authorize a transport.

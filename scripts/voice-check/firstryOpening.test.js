@@ -7,7 +7,7 @@ const host='https://example.onrender.com';
 const cases=['22Cinstall2','22Binstall3','22Brepair2','22Cclarify1','22Adanger3'];
 const answer='I need a ceiling fan installed in Fort Erie, and please call me back after 6 PM.';
 const data={intent:'answer',field:'town',value:'Fort Erie',additional:[{field:'callbackTime',value:'after 6 PM'}]};
-async function lab(t){
+async function lab(t,withAnswer=true){
   t.mock.timers.enable({apis:['setTimeout','Date'],now:1700000000000});
   const tick=ms=>t.mock.timers.tick(ms),sent=[],rows=[];
   let socket,assistant;
@@ -38,10 +38,11 @@ async function lab(t){
     tick(80);await edge(role,'stopped');
     rows.push({role:role==='assistant'?'bot':role,message,time,endTime:Date.now()});
   };
-  const tool=async(id='first',args=data)=> (await send({type:'tool-calls',artifact:{messages:structuredClone(rows)},
-    toolCallList:[{id,function:{name:'next_firstry_turn',arguments:JSON.stringify(args)}}]})).results[0];
+  const tool=async(id='first',args=data,extra)=> (await send({type:'tool-calls',artifact:{messages:structuredClone(rows)},
+    toolCallList:(extra?[args,extra]:[args]).map((item,i)=>({id:i?id+'-other':id,
+      function:{name:'next_firstry_turn',arguments:JSON.stringify(item)}}))})).results[0];
   await say('assistant',assistant.firstMessage);
-  await say('user',answer);
+  if(withAnswer)await say('user',answer);
   return {tick,sent,send,say,rows,tool,socket,run,call,edge};
 }
 
@@ -135,4 +136,78 @@ test('an opening with a hazard still ends with emergency directions',async t=>{
   const r=await f.tool();
   assert.equal(r.result,'DANGER');assert.match(r.message.content,/emergency services/i);
   assert(r.message.endCallAfterSpokenEnabled);
+});
+
+const interim=(f,transcript='Yes.',other={})=>f.send({type:'transcript',role:'user',transcriptType:'partial',transcript,...other});
+test('an early empty opening stays silent, then the completed job gets safety once',async t=>{
+  const f=await lab(t,false);f.tick(200);
+  await interim(f);f.tick(280);await interim(f);f.tick(990);
+  assert.deepEqual(await f.tool('early',{}),{toolCallId:'early',result:'WAIT_FOR_OPENING'});
+  const log=(await f.run({action:'observe',id:f.call.id})).events;
+  assert.equal(log.filter(e=>e.kind==='opening-wait').length,1);
+  assert(!log.some(e=>['tool','order','verdict'].includes(e.kind)));
+  await f.say('user','Yes. I am looking to get a ceiling fan repair.');
+  const r=await f.tool('complete',{});
+  assert.equal(r.result,'SAFETY');
+  await f.say('assistant',r.message.content);await f.say('user','No.');
+  assert.equal((await f.tool('clear',{})).result,'TOWN');
+  f.tick(5000);assert.deepEqual(f.sent,[]);
+});
+test('a deferred turn leaves one reminder eligible only after final speech and stop',async t=>{
+  const f=await lab(t,false);f.tick(200);await interim(f);
+  assert.equal((await f.tool('early',{additional:[]})).result,'WAIT_FOR_OPENING');
+  f.tick(4000);assert.equal(f.sent.length,0);
+  await f.say('user',answer);
+  f.tick(2999);assert.equal(f.sent.length,0);
+  f.tick(1);assert.equal(f.sent.length,1);
+  assert.equal((await f.tool()).result,'SAFETY');
+  f.tick(5000);assert.equal(f.sent.length,1);
+});
+test('empty opening never defers danger on an interim',async t=>{
+  const f=await lab(t,false);f.tick(200);await interim(f,'Smoke and sparks');
+  const r=await f.tool('urgent',{});
+  assert.equal(r.result,'DANGER');assert(r.message.endCallAfterSpokenEnabled);
+});
+test('a deferred ID cannot be reused',async t=>{
+  const f=await lab(t,false);f.tick(200);await interim(f);
+  await f.tool('early',{});await f.say('user',answer);
+  await assert.rejects(f.tool('early'),e=>e.safe==='invalid-tools');
+});
+for(const [name,prepare] of Object.entries({
+  absent:async()=>{},
+  stopped:async f=>{await interim(f);await f.edge('user','stopped');},
+  final:f=>f.send({type:'transcript',role:'user',transcriptType:'final',transcript:answer}),
+  stale:async f=>{await interim(f);f.tick(2100);},
+  refused:f=>interim(f,'Do not text me'),
+  filtered:f=>interim(f,'Yes.',{isFiltered:true}),
+  interrupted:async f=>{await interim(f);await f.send({type:'user-interrupted'});}
+}))test('no silent deferral on '+name+' opening evidence',async t=>{
+  const f=await lab(t,false);f.tick(200);await prepare(f);
+  await assert.rejects(f.tool('early',{}),e=>e.safe==='missing-reply');
+});
+test('a late pair after the reminder still receives exactly one safety question',async t=>{
+  const f=await lab(t);f.tick(3000);f.tick(2400);
+  assert.equal(f.sent.length,1);
+  const r=await f.tool('pair',{},data);
+  assert.equal(r.result,'SAFETY');
+  assert.deepEqual(await f.tool('late'),{toolCallId:'late',result:'SAME_TURN'});
+});
+test('when the caller finishes without naming a job, ask for it after safety',async t=>{
+  const f=await lab(t,false);f.tick(200);await interim(f);
+  assert.equal((await f.tool('early',{})).result,'WAIT_FOR_OPENING');
+  await f.say('user','Yes. I am looking to get');
+  const r=await f.tool('fragment',{});
+  assert.equal(r.result,'SAFETY');
+  await f.say('assistant',r.message.content);await f.say('user','No.');
+  const missing=await f.tool('clear',{});
+  assert.equal(missing.result,'TASK');
+  await f.say('assistant',missing.message.content);await f.say('user','Repair my ceiling fan in Fort Erie.');
+  assert.equal((await f.tool('job',{})).result,'RATES');
+});
+test('danger on the continuation ends the call without a routine question',async t=>{
+  const f=await lab(t,false);f.tick(200);await interim(f);
+  await f.tool('early',{});
+  await interim(f,'There is smoke coming from the panel.');
+  const r=await f.tool('smoke',{});
+  assert.equal(r.result,'DANGER');assert(r.message.endCallAfterSpokenEnabled);
 });

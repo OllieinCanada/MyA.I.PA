@@ -164,9 +164,17 @@ function create(c,host,vapi){
         s.failed=true;
         throw error;
       }
-      if(c.ordered===true&&m.type==='tool-calls'&&error.safe!=='private'&&error.safe!=='binding')
+      if(c.ordered===true&&m.type==='tool-calls'&&error.safe!=='private'&&error.safe!=='binding'){
+        s.opening?.close();
         trace(s,'order',{step:'REJECTED',reason:error.safe||'invalid'});
+      }
       throw error;
+    }
+    // A silent deferral is not a completed turn. Leave the one-shot
+    // reminder eligible after the actual final transcript and speech stop.
+    if(response?.results?.[0]?.result==='WAIT_FOR_OPENING'){
+      trace(s,'opening-wait',{});
+      return response;
     }
     observe(s,m,'server');
     if(v4)try{s.guide.accept(m);}catch{s.guide.stop();trace(s,'guide-disabled');}

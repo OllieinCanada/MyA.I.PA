@@ -9,6 +9,15 @@ const {questions}=require('./firstryDisputes');
 
 function configure(assistant){
   assistant.name='Firstry V2.2 isolated voice QA';
+  // Allow a pause after a short lead-in only at the greeting. A complete
+  // job, a hazard, or any subsequent question uses the existing timing.
+  assistant.startSpeakingPlan.customEndpointingRules.unshift({
+    type:'both',timeoutSeconds:1.6,
+    assistantRegex:/\bhow can i help you[.?!\s]*$/.source,
+    assistantRegexOptions:[{type:'ignore-case',enabled:true}],
+    customerRegex:/^\s*(?:yes|yeah|yep)(?:[\s,!.…-]+(?:i|i['’]m|i am)(?:\s+looking(?:\s+to(?:\s+get)?)?)?)?[\s,.!…-]*$/.source,
+    customerRegexOptions:[{type:'ignore-case',enabled:true}]
+  });
   const fn=assistant.model.tools[0].function;
   fn.parameters=structuredClone(details.parameters);
   fn.parameters.properties.additional.description='Only extra intake details stated in this reply. Leave out work descriptions, rooms and equipment.';
@@ -18,6 +27,7 @@ function configure(assistant){
   fn.parameters.additionalProperties=false;
   assistant.model.messages[0].content+=[
     ' You own ordinary answers and corrections. The server remembers your fields and chooses the next question.',
+    'If the result is WAIT_FOR_OPENING, wait silently for the caller to finish. On their continuation make one request with the full opening details. Report danger immediately.',
     'Supply a field and value for each clear ordinary answer, including town. Job descriptions, rooms and equipment are never people or street names. Omit them even from additional. Use {} when the caller only describes the job.',
     'Treat early names and addresses as hints until the server asks for them. Use the answer to that question, including any correction. Never fill a missing part from an early guess or treat a bare yes as a name or address.',
     'For a street without a number, send intent answer, field streetName and its value. For a number alone send houseNumber. Never discard a known part because the other part is missing.',
@@ -122,4 +132,16 @@ function apply(fields,a,current,atRecap,resolving=false){
   }
   return {};
 }
-module.exports={configure,apply,volunteered};
+function empty(a){
+  return !!a&&Object.keys(a).every(k=>k==='additional'&&a.additional.length===0);
+}
+// A job-only call may accompany a structured answer in either order.
+// Never combine competing interpretations or turn a decision into data.
+function openingPair(pair){
+  const answers=pair.filter(a=>!empty(a));
+  const a=answers[0];
+  if(!a||(a.intent&&a.intent!=='answer')||!!a.field!==!!a.value)return {};
+  if(answers.length===2&&!require('node:util').isDeepStrictEqual(a,answers[1]))return {};
+  return a;
+}
+module.exports={configure,apply,volunteered,empty,openingPair};

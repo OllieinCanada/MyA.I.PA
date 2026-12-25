@@ -3,7 +3,7 @@
 // command contains no caller data, tool arguments, speech or decision.
 const {norm}=require('./copyPolicy');
 const delayMs=3000;
-const reminder='Opening turn recovery only. If no request or response has started for the first caller turn, silently call next_firstry_turn once now for that same turn. Preserve the caller’s ordinary details. If danger is mentioned use {} immediately. Do not speak, ask again, confirm anything or infer safety, pricing or SMS permission. If already handled, wait silently.';
+const reminder='Opening turn recovery only. WAIT_FOR_OPENING leaves the turn unhandled. If no other request or response has started for the first caller turn, silently call next_firstry_turn once now for that same turn. Preserve the caller’s ordinary details. If danger is mentioned use {} immediately. Do not speak, ask again, confirm anything or infer safety, pricing or SMS permission. If already handled, wait silently.';
 
 function watch(send,quiet,log){
   let timer,superseded=false,closed=false,started=false,speaking=false,finalAt,stopAt,lastAt=0,issuedAt;
@@ -66,6 +66,6 @@ function watch(send,quiet,log){
     return !superseded&&issuedAt!=null&&now>=issuedAt&&now-issuedAt<3000&&
       Math.abs(end-stopAt)<2000&&end<=issuedAt;
   }
-  return {accept,close,matches,issued:()=>issuedAt!=null};
+  return {accept,close,matches,active:()=>!closed,issued:()=>issuedAt!=null};
 }
 module.exports={watch,delayMs};
