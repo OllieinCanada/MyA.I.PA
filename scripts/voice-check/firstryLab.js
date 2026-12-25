@@ -119,7 +119,15 @@ function create(c,host,vapi){
         last?.role==='user'&&last.status==='stopped'&&s.voiced<last.ms&&
         !s.events.some(e=>e.kind==='tool'||e.kind==='order'||e.kind==='interrupt');
     },(kind,data)=>trace(s,kind,data),()=>s.nativeRecovery);
-    s.validator=guard.create({simulationOnly:true,opening:s.opening,advisory:v4,conversation,balanced,memory22,combined:memory22||profile==='21',vapiLed:c.vapiLed===true,ordered:c.ordered===true},host,[],bind);
+    const sound=targeted?(step,q)=>{
+      const matched=require('./firstryPromptProof').corroborates(s,step,q);
+      if(s.prompt&&s.prompt.matched!==matched){
+        s.prompt.matched=matched;
+        trace(s,'prompt-audio',{step,matched});
+      }
+      return matched;
+    }:undefined;
+    s.validator=guard.create({simulationOnly:true,opening:s.opening,advisory:v4,conversation,balanced,memory22,combined:memory22||profile==='21',vapiLed:c.vapiLed===true,ordered:c.ordered===true},host,[],bind,sound);
     let r;
     opening++;
     try{
@@ -244,6 +252,10 @@ function create(c,host,vapi){
         classifications:list.map(t=>require('./firstryTurn22').decode(t)?.smsConsent||null)});
       const diagnostic=s.validator.diagnostic();
       if(diagnostic)trace(s,'decision-detail',diagnostic);
+      // Capture only the next turn of this socket. A subsequent receipt
+      // replaces both cursors, even when it repeats the same question.
+      if(targeted)s.prompt=['SAFETY','RATES','CLARIFY_SMS'].includes(receipt.result)?
+        {step:receipt.result,content:receipt.message?.content,offset:Math.max(s.end,32*(Date.now()-s.start)),index:s.events.length}:null;
       trace(s,'order',{step:receipt.result,intent:interpretation?.intent,field:interpretation?.field});
       if(receipt.result==='RATES')trace(s,'rates',{result:'RATES_ISSUED'});
       if(receipt.result==='RECAP')trace(s,'intake-check',{result:'READY'});
@@ -349,6 +361,16 @@ function create(c,host,vapi){
     if(p.action==='play'){
       check(!s.sample?.direct);
       check(!s.done&&!s.play?.length&&clips.has(s.voice+p.name));
+      if(targeted&&p.name==='confirm'&&s.scenario==='install'&&s.events.some(e=>e.kind==='caller'&&e.name==='address')){
+        // Signed test caller only. Do not let its scripted yes hide a
+        // real loss of address information in a spoken installation recap.
+        const turn=s.events.slice(s.events.findLastIndex(e=>e.kind==='caller')+1);
+        for(const src of ['server','socket']){
+          const rows=turn.filter(e=>e.kind==='transcript'&&e.src===src&&e.role==='assistant');
+          check(rows.every(e=>e.final&&!e.disputed)&&
+            require('./firstryCallerAudio').completeAddress(rows.map(e=>e.words).join(' ')),'incomplete-address');
+        }
+      }
       if(targeted&&['approve','natural'].includes(p.name)){
         const phase=s.events.findLast(e=>e.kind==='order')?.step;
         const last=s.events.findLast(e=>e.kind==='caller')?.name;

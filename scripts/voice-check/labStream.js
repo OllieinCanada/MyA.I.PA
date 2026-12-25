@@ -11,8 +11,10 @@ function finished(s,why){
 }
 function observe(s,m,src){
   if(!m)return;
-  if(s.opening&&m.type==='voice-input'&&typeof m.input==='string')
-    trace(s,'voice-input',{src,words:m.input.slice(0,1000),at:m.timestamp,disputed:!!(m.input.length>1000||m.interrupted||m.isFiltered||m.detectedThreats?.length)});
+  if(s.opening&&m.type==='voice-input'){
+    const input=typeof m.input==='string'?m.input:'';
+    trace(s,'voice-input',{src,words:input.slice(0,1000),at:m.timestamp,disputed:!!(!input.trim()||input.length>1000||m.interrupted||m.isFiltered||m.detectedThreats?.length)});
+  }
   else if(m.type==='transcript' && m.transcriptType!=='partial')
     trace(s,'transcript',{src,role:m.role,words:String(m.transcript||'').slice(0,500),at:m.timestamp,final:m.transcriptType==='final',disputed:!!(m.isFiltered||m.detectedThreats?.length||m.interrupted||m.transcript?.length>500)});
   else if(src==='server' && m.type==='transcript' && m.role==='user')

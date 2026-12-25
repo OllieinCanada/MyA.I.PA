@@ -216,7 +216,7 @@ function afterClarification(rows,record){
    question.time>=issued&&question.endTime>question.time,'invalid-clarification');
  return speech;
 }
-function create(c,host,claims,bind){
+function create(c,host,claims,bind,sound){
  const edges=[];
  const decisions=c.memory22===true?require('./firstryDecision22'):require('./firstry');
  const {permission,unclear}=decisions;
@@ -278,7 +278,7 @@ function create(c,host,claims,bind){
   return clarification?afterClarification(rows,clarification):rows;
  }
  const expected=ask;
- const spoken=playback();
+ const spoken=playback(simulation&&c.memory22===true?sound:undefined);
  const pricing=intake?rates.create(spoken):null;
  const consumed=new Set();
  const memory22=c.memory22===true;

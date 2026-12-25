@@ -8,8 +8,8 @@ const {ask}=require('./firstryPlayback');
 const {clarifyAsk}=require('./firstry');
 const host='https://test.onrender.com';
 
-function build(balanced=false,conversation=false,combined=false,advance,memory22=false){
-  const guard=live.create({simulationOnly:true,ordered:true,balanced,conversation,combined,memory22},host,[],c=>assert.equal(c.id,'lab'));
+function build(balanced=false,conversation=false,combined=false,advance,memory22=false,sound){
+  const guard=live.create({simulationOnly:true,ordered:true,balanced,conversation,combined,memory22},host,[],c=>assert.equal(c.id,'lab'),sound);
   const {assistant,transport}=plan(guard,true,false,balanced,conversation,false,memory22);
   const call={id:'lab',type:'vapi.websocketCall'};
   const send=message=>guard.event({message:{timestamp:Date.now(),call,...message}},assistant.server.headers['x-private-call']);
@@ -54,11 +54,11 @@ function build(balanced=false,conversation=false,combined=false,advance,memory22
   }
   return {turn,rows,steps,assistant,transport,guard,send};
 }
-function clocked(t,balanced=false,conversation=false,combined=false,memory22=false){
+function clocked(t,balanced=false,conversation=false,combined=false,memory22=false,sound){
   // Keep live freshness checks enabled for each synthetic reply.
   let now=Date.now();
   t.mock.method(Date,'now',()=>now);
-  const f=build(balanced,conversation,combined,ms=>{now+=ms;},memory22);
+  const f=build(balanced,conversation,combined,ms=>{now+=ms;},memory22,sound);
   const original=f.turn;
   f.turn=(...args)=>{now+=4000;return original(...args);};
   f.advance=ms=>{now+=ms;};
@@ -1354,4 +1354,30 @@ test('V2.2 an omitted price noun requires the full condition and a separate expl
   assert.equal(issued().turn('Yes',{override:prompt,skipPlayback:true}).result,'UNVERIFIED_RATES');
   const old=clocked(t,true,false,true);old.turn('Repair my ceiling fan in Fort Erie');old.turn('No');
   assert.equal(old.turn('Yes',{override:prompt}).result,'UNVERIFIED_RATES');
+});
+
+test('targeted V2.2 recording can corroborate a prompt but never an answer',async t=>{
+  const call=step=>clocked(t,true,false,true,true,kind=>kind===step);
+  const rate='The minimum service visit cost 500 dollars. Labor costs 50 dollars per hour. We assess the work and confirm the final before starting. Would you like to continue?';
+  for(const [step,answer,override,want] of [
+    ['RATES','Yes',rate,'NAME'],['SAFETY','Yes',rate,'PRICETIMING'],
+    ['RATES','No',rate,'RATES_DECLINED'],['RATES','Maybe',rate,'RATES_DECLINED'],
+    ['RATES','Yes',rate.replace('500','600'),'UNVERIFIED_RATES'],
+    ['RATES','Yes',rate.replace('before','after'),'UNVERIFIED_RATES'],
+    ['RATES','There is smoke',rate,'DANGER']
+  ]){
+    const f=call(step);f.turn('Repair my ceiling fan in Fort Erie');f.turn('No');
+    assert.equal(f.turn(answer,{override}).result,want);
+  }
+  for(const [step,answer,want] of [['SAFETY','No','TOWN'],['RATES','No','UNEXPECTED_PROMPT'],['SAFETY','Yes','DANGER']]){
+    const f=call(step);f.turn('I need new lights installed in my kitchen.');
+    assert.equal(f.turn(answer,{override:'I can help with your lights. Is there an electric safety concern right now?'}).result,want);
+  }
+  for(const [opts,allowed] of [[{},true],[{args:{}},false],[{voiceInput:'May I send one text?'},false],
+    [{partial:'No.'},false],[{skipPlayback:true},false],[{skipFinal:true},false],[{final:'Maybe.'},false]]){
+    const f=call('CLARIFY_SMS');offer22(f);
+    assert.equal((await settle(f,f.turn('Maybe',{args:{smsConsent:'unclear'}}))).result,'CLARIFY_SMS');
+    const result=await settle(f,f.turn('Yes, you may.',{override:'May I send both text to this number?',args:{smsConsent:'yes'},...opts}));
+    assert.equal(result.result==='PREVIEWS',allowed,JSON.stringify(opts));
+  }
 });

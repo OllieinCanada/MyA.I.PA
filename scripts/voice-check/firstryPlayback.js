@@ -9,7 +9,7 @@ const same=(a,b)=>words(a)===words(b);
 // Feed only authenticated events bound to this call. The conversation snapshot
 // alone cannot prove the assistant finished speaking. Vapi sends transcript
 // fragments independently of start/stop events and sometimes after stop.
-function playback(){
+function playback(sound){
   const events=[],inputs=[];
   let invalid=false;
   function record(m,now){
@@ -63,17 +63,19 @@ function playback(){
   function repeatOnly(q,reply,interrupt){
     return checkTurn(q,reply,ask,interrupt,same,1500);
   }
-  // Narrow recognition error verified by support. Require the exact
-  // generation request AND a complete, uninterrupted matching audio turn.
+  // For the narrow singular/plural error, a signed V2.2 lab can
+  // corroborate the question against the earlier, support-verified audio.
+  // Missing generation data alone is never evidence. A conflict vetoes.
   function clarifiedPlayback(q,reply,interrupt){
     const singular='May I send both text to this number?';
     const phrase=require('./firstry').clarifyAsk;
     const source=inputs.filter(x=>x.at>=q.time-1800&&x.at<=q.endTime);
-    return source.length>0&&same(source.map(x=>x.text).join(' '),phrase)&&
+    const generated=source.length>0&&same(source.map(x=>x.text).join(' '),phrase);
+    return (generated||(!source.length&&sound?.('CLARIFY_SMS',q)===true))&&
       !q.interrupted&&!q.isFiltered&&!q.detectedThreats?.length&&
-      [q.message,q.content,q.originalTranscript].every(v=>v==null||same(v,singular))&&
+      [q.message,q.content,q.originalTranscript,q.metadata?.llmConsumedTranscript].every(v=>v==null||same(v,singular))&&
       checkTurn(q,reply,singular,interrupt,same,1000);
   }
-  return {record,complete,repeatOnly,clarifiedPlayback};
+  return {record,complete,repeatOnly,clarifiedPlayback,sound};
 }
 module.exports={ask,same,playback};

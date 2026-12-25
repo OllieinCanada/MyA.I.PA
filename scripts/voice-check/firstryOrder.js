@@ -221,7 +221,8 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
         'We offer a free quote for new May I have your name?':null);
     const recovered=omission&&same(said(q),omission)&&
       !q.interrupted&&!q.isFiltered&&!q.detectedThreats?.length&&
-      versions(q).every(line=>same(line,omission))&&spoken.complete(q,last,omission,interrupt);
+      versions(q).every(line=>same(line,omission))&&spoken.complete(q,last,omission,interrupt)&&
+      (!electric||!spoken.sound||spoken.sound('SAFETY',q));
     if(conversation&&state==='recap'&&short){
       if(!dialogue.matches(said(q),expected))return hold('CHANGED_DECISION');
     }else if(state==='recap'&&expected===prompts.recapCheck){
@@ -282,7 +283,14 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
         diagnostic={...diagnostic,outcome:refused?'declined':'unconfirmed'};
         return hold('RATES_DECLINED');
       }
-      if(verified==='timing')return tell('priceTiming');
+      // Only this missing noun can be reconciled by an exact recording.
+      // Any other timing uncertainty still requires a new disclosure.
+      if(verified==='timing'){
+        const omitted='The minimum service visit cost 500 dollars. Labor costs 50 dollars per hour. '+
+          'We assess the work and confirm the final before starting. Would you like to continue?';
+        if(!memory22||!versions(q).every(line=>same(line,omitted))||
+           !spoken.sound?.('RATES',q))return tell('priceTiming');
+      }
       if(answer==='clarify')return tell('priceAgreement');
       paid=true;
     }else if(state==='priceTiming'||state==='priceAgreement'){

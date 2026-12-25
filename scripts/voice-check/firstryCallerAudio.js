@@ -2,16 +2,18 @@
 // Isolated V2.2 test driver only. Select a recorded caller clip from two
 // readings of the same completed assistant turn. Never rewrite the events,
 // read the tool result, award a pass or supply evidence to the SMS validator.
-const {same}=require('./firstryPlayback');
+const {same,ask}=require('./firstryPlayback');
 const {clarifyAsk}=require('./firstry');
 const {norm}=require('./copyPolicy');
 
 function reviewKind(words,played,scenario){
   if(played.some(c=>['approve','natural','refuse','courtesy','newHazard'].includes(c)))return;
+  if(played.at(-1)==='confirm'&&!played.includes('unclear')&&same(words,ask))return 'offer';
   if(scenario==='repair2'&&played.at(-1)==='callback'&&!played.includes('change')&&
      /\b(?:12|twelve) may street\b/.test(norm(words)))return 'address';
   if(['clarify1','clarify2'].includes(scenario)&&played.at(-2)==='confirm'&&played.at(-1)==='unclear'&&
-     played.filter(c=>c==='unclear').length===1&&same(words,'May I send both text to this number?'))return 'clarification';
+     played.filter(c=>c==='unclear').length===1&&
+     (same(words,'May I send both text to this number?')||same(words,clarifyAsk)))return 'clarification';
 }
 
 function completeTurn(events,words,played){
@@ -43,11 +45,34 @@ function generationMatches(events,expected){
     return !items.length||same(items.map(e=>e.words).join(' '),expected);
   });
 }
-function reviewClip(choose,words,played,scenario,events,heard){
+// Do not infer an address suffix from the expected scenario. In this
+// fixture the recorded caller supplied it. An incomplete recap must stop.
+function completeAddress(words){
+  return /\b(?:12|twelve) maple (?:street|st) fort erie\b/.test(norm(words));
+}
+function reviewClip(choose,words,played,scenario,events,heard,pcm){
   const kind=reviewKind(words,played,scenario);
   if(!kind||!completeTurn(events,words,played)||typeof heard!=='string'||!heard.trim())return;
-  if(kind==='clarification'){
-    if(!same(heard,clarifyAsk)||!generationMatches(events,clarifyAsk))return;
+  if(kind==='clarification'||kind==='offer'){
+    const expected=kind==='offer'?ask:clarifyAsk;
+    if(!same(heard,expected))return;
+    const turn=events.slice(events.findLastIndex(e=>e.kind==='caller')+1);
+    const hasInput=turn.some(e=>e.kind==='voice-input');
+    if(hasInput&&!generationMatches(events,expected))return;
+    if(!hasInput&&(kind==='offer'||events.some(e=>e.kind==='recovery-mode'))){
+      // Only absent generation data can fall back to a pinned recording.
+      // Check the actual PCM that was transcribed, with both live readings.
+      const server=turn.filter(e=>e.src==='server'&&e.role==='assistant'&&e.kind==='transcript');
+      if(!server.length||server.some(e=>!e.final)||
+         !same(server.map(e=>e.words).join(' '),words)||
+         !require('./firstryPromptProof').matchesAudio(kind==='offer'?'OFFER':'CLARIFY_SMS',pcm))return;
+    }
+    if(kind==='offer'){
+      const clip=choose(heard,played,scenario);
+      if(['clarify1','clarify2'].includes(scenario))return clip==='unclear'?clip:undefined;
+      if(['approve','natural','refuse'].includes(clip))return clip;
+      return;
+    }
     // Only the existing scenario can choose what to say after "Maybe".
     const reply=choose(heard,played,scenario);
     if(reply===(scenario==='clarify1'?'approve':'refuse'))return reply;
@@ -65,4 +90,4 @@ function reviewClip(choose,words,played,scenario,events,heard){
   const requested=words.replace(/(?:12|twelve) may street/i,'12 Maple Street');
   if(generationMatches(events,requested)&&choose(audio,played,scenario)==='change')return 'change';
 }
-module.exports={reviewKind,reviewClip,generationMatches};
+module.exports={reviewKind,reviewClip,generationMatches,completeAddress};
