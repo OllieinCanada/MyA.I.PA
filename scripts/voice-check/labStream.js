@@ -70,8 +70,10 @@ function stream(s,url){
     }
     const data=Buffer.from(e.data);
     if(!data.length || data.length%2)return;
-    const at=Math.max(32*(Date.now()-s.start),s.end);
+    const elapsed=Date.now()-s.start;
+    const at=Math.max(32*elapsed,s.end);
     if(at+data.length>s.audio.length)return finished(s,'time-bound');
+    if(s.prompt?.frames)require('./firstryPackets22').capture(s.prompt,at,elapsed,data.length);
     data.copy(s.audio,at);s.end=at+data.length;
     for(let i=0;i<data.length;i+=12)if(Math.abs(data.readInt16LE(i))>300){
       s.voiced=Math.ceil(s.end/32);break;

@@ -94,7 +94,7 @@ function corroborates(s,step,q){
   if(!p||p.step!==step||s.done||s.events.length>=480)return false;
   const turn=s.events.slice(p.index);
   if(p.digest){
-    if(!Number.isSafeInteger(p.index)||p.index<0||!Number.isSafeInteger(p.offset)||
+    if((s.telemetry&&!Array.isArray(p.frames))||!Number.isSafeInteger(p.index)||p.index<0||!Number.isSafeInteger(p.offset)||
        p.offset<0||p.offset%2||p.offset>=s.end||s.end>s.audio.length||s.telemetry?.parseErrors)return false;
     const raw=q?(q.message??q.content):turn.filter(e=>e.src==='socket'&&
       e.kind==='transcript'&&e.role==='assistant').map(e=>e.words).join(' ');
@@ -123,7 +123,10 @@ function corroborates(s,step,q){
 function recordedTurn(turn,words,expected,pcm,origin,ref,q){
   if(!Number.isFinite(origin)||turn.some(e=>e.kind==='interrupt'||e.disputed||e.kind==='closed'))return false;
   const fixed=ref.digest&&require('./firstryFixed22');
-  const intact=fixed?fixed.matches(ref.step,expected,pcm,ref.digest):matchesReference(ref,pcm);
+  const packets=fixed&&ref.frames!==undefined;
+  const track=packets&&require('./firstryPackets22').playback(pcm,origin,ref.frames);
+  if(packets&&!track)return false;
+  const intact=fixed?fixed.matches(ref.step,expected,track?track.pcm:pcm,ref.digest,!!track):matchesReference(ref,pcm);
   if(!intact)return false;
   let serverEdges;
   for(const src of ['server','socket']){
@@ -149,13 +152,16 @@ function recordedTurn(turn,words,expected,pcm,origin,ref,q){
       let start=0,stop=pcm.length;
       while(start<stop&&Math.abs(pcm.readInt16LE(start))<=300)start+=2;
       while(stop>start&&Math.abs(pcm.readInt16LE(stop-2))<=300)stop-=2;
-      if(start===stop||!(Math.abs(origin+start/32-edges[0].ms)<=500&&
-         Math.abs(origin+stop/32-edges[1].ms)<=500))return false;
+      const onset=track?track.first:origin+start/32;
+      const finish=track?track.last:origin+stop/32;
+      if(start===stop||!(Math.abs(onset-edges[0].ms)<=500&&
+         Math.abs(finish-edges[1].ms)<=500))return false;
     }
     const texts=assistant.filter(e=>e.kind==='transcript');
     const raw=texts.map(e=>e.words).join(' ');
     if(!texts.length||texts.some(e=>!e.final||!Number.isFinite(e.ms)||e.ms<edges[0].ms)||
-       !same(raw,words)||fixed&&!fixed.reading(ref.step,raw,expected))return false;
+       !same(raw,words)||fixed&&(!fixed.reading(ref.step,raw,expected)||
+         !fixed.fragments(ref.step,texts,expected)))return false;
     if(rows.some(e=>e.role==='user'&&e.ms<=edges[1].ms))return false;
   }
   return true;
@@ -172,7 +178,7 @@ function callerPlayback(events,words,pcm,recap){
 }
 // The synthetic caller never receives the server's selection or verdict.
 // An independent reading selects a candidate from spoken words alone.
-function fixedCaller(events,step,words,heard,pcm){
+function fixedCaller(events,step,words,heard,pcm,frames){
   const fixed=require('./firstryFixed22');
   const expected=fixed.independent(step,heard);
   const ref=fixed.reference(step,expected);
@@ -184,6 +190,6 @@ function fixedCaller(events,step,words,heard,pcm){
   const first=rows.find(e=>e.kind==='speech'&&e.role==='assistant');
   if(!first||rows.some(e=>e.role==='user'&&(e.disputed||e.ms>=first.ms)))return;
   const turn=rows.filter(e=>e.role!=='user');
-  if(recordedTurn(turn,words,expected,pcm,events[i].ms,ref))return expected;
+  if(recordedTurn(turn,words,expected,pcm,events[i].ms,{...ref,frames}))return expected;
 }
 module.exports={matchesAudio,recapReference,corroborates,callerPlayback,fixedCaller};

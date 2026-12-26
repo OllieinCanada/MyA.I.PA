@@ -63,13 +63,13 @@ function generationMatches(events,expected){
 function completeAddress(words){
   return /\b(?:12|twelve) maple (?:street|st) fort erie\b/.test(norm(words));
 }
-function reviewClip(choose,words,played,scenario,events,heard,pcm,recorded=false){
+function reviewClip(choose,words,played,scenario,events,heard,pcm,recorded=false,frames){
   const kind=reviewKind(words,played,scenario,recorded);
   if(!kind||!completeTurn(events,words,played)||typeof heard!=='string'||!heard.trim())return;
   if(kind==='repeatConsent'){
     // Only replay the same approved fixture after a fresh, verified
     // clarification. A real user reply must still pass server settlement.
-    if(!recorded||!require('./firstryPromptProof').fixedCaller(events,'CLARIFY_SMS',words,heard,pcm))return;
+    if(!recorded||!require('./firstryPromptProof').fixedCaller(events,'CLARIFY_SMS',words,heard,pcm,frames))return;
     const prior=events.slice(events.findLastIndex(e=>e.kind==='caller')+1)
       .filter(e=>e.kind==='transcript'&&e.role==='user');
     if(!['socket','server'].every(src=>prior.filter(e=>e.src===src).length===1)||
@@ -79,7 +79,7 @@ function reviewClip(choose,words,played,scenario,events,heard,pcm,recorded=false
   }
   if(kind==='safety'||kind==='rates'||kind==='freeQuote'){
     const step={safety:'SAFETY',rates:'RATES',freeQuote:'NAME'}[kind];
-    const verified=require('./firstryPromptProof').fixedCaller(events,step,words,heard,pcm);
+    const verified=require('./firstryPromptProof').fixedCaller(events,step,words,heard,pcm,frames);
     if(!verified)return;
     const action=choose(verified,played,scenario);
     if(kind==='safety')return action===(scenario==='danger1'?'hazard':'clear')?action:undefined;
@@ -101,7 +101,7 @@ function reviewClip(choose,words,played,scenario,events,heard,pcm,recorded=false
   if(kind==='clarification'||kind==='offer'){
     const expected=kind==='offer'?ask:clarifyAsk;
     if(!same(heard,expected))return;
-    const verified=recorded&&require('./firstryPromptProof').fixedCaller(events,kind==='offer'?'OFFER':'CLARIFY_SMS',words,heard,pcm);
+    const verified=recorded&&require('./firstryPromptProof').fixedCaller(events,kind==='offer'?'OFFER':'CLARIFY_SMS',words,heard,pcm,frames);
     if(recorded&&!verified)return;
     const member=clarificationVariant(words)==='member';
     if(!verified&&member&&!callerPlayback(events,words,pcm))return;

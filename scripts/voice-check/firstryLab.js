@@ -132,6 +132,7 @@ function create(c,host,vapi){
     }:undefined;
     if(prompts){
       s.telemetry={server:{},socket:{},parseErrors:0};
+      s.recordings=[];
       sound.fixed=(step,q,text)=>{
         const p=s.prompt;
         if(!p?.digest||p.step!==step||p.content!==text)return false;
@@ -276,6 +277,10 @@ function create(c,host,vapi){
         const script=issued||(['SAFETY','RATES','RECAP','CLARIFY_SMS'].includes(receipt.result)?
           {step:receipt.result,content:receipt.message?.content}:null);
         s.prompt=script?{...script,issuedAt:Date.now(),offset:Math.max(s.end,32*(Date.now()-s.start)),index:s.events.length}:null;
+        if(issued){
+          s.prompt.frames=[];
+          s.recordings.push({index:s.prompt.index,offset:s.prompt.offset,frames:s.prompt.frames});
+        }
       }
       trace(s,'order',{step:receipt.result,intent:interpretation?.intent,field:interpretation?.field});
       if(receipt.result==='RATES')trace(s,'rates',{result:'RATES_ISSUED'});
@@ -361,7 +366,7 @@ function create(c,host,vapi){
     const s=sessions.get(p.id);
     check(s);
     if(prompts&&p.action==='promptDiagnostics'){
-      return {inputs:structuredClone(s.telemetry),runAssets:prompts.stats(),traceFull:s.events.length>=480};
+      return {inputs:structuredClone(s.telemetry),recordings:structuredClone(s.recordings),runAssets:prompts.stats(),traceFull:s.events.length>=480};
     }
     // Assistant-only audio from the completed synthetic session.
     if(p.action==='assistantAudio'){
@@ -376,7 +381,8 @@ function create(c,host,vapi){
       // from the last caller clip. A rolling window can shift them apart.
       if(prompts)check(s.end-p.from*32<=30000*32,'audio-window');
       const from=prompts?32*p.from:Math.max(32*p.from,s.end-20000*32);
-      return {pcm:s.audio.subarray(from,s.end).toString('base64')};
+      return {pcm:s.audio.subarray(from,s.end).toString('base64'),
+        ...(prompts&&s.prompt?.digest?{frames:s.prompt.frames}:{})};
     }
     if(p.action==='observe')return {events:s.events.slice(p.offset||0),done:s.done,ms:Date.now()-s.start,voiced:s.voiced,playing:!!s.play?.length};
     if(p.action==='say'&&s.sample?.path==='say'){

@@ -58,13 +58,29 @@ function formatted(line,step){
     .replace(/\blabor\b/g,'labour').replace(/\bcost\b/g,'costs')
     .replace(/\b(500|50) dollars\b/g,'$1').replace(/\b2 text messages\b/g,'two text messages');
 }
+// Two observed transcription faults occurred at a final-fragment boundary.
+// Do not repair a caller answer, a voice input, or a standalone omission.
+// recordedTurn also requires both channels to show the specific split.
+function splitFault(step,line,full){
+  if(step==='NAME'&&full.startsWith('we offer a free quote ')&&
+     line===full.replace('we offer ','we offer offer '))return ['we offer','offer a free quote'];
+  if(step==='RATES'&&full.includes(' we assess the work ')&&
+     line===full.replace(' we assess the work ',' we the work '))return ['hour we','the work and confirm'];
+}
+function fragments(step,texts,expected){
+  const parts=texts.map(x=>formatted(x.words,step));
+  const fault=splitFault(step,formatted(texts.map(x=>x.words).join(' '),step),formatted(expected,step));
+  if(!fault)return true;
+  return parts.every(Boolean)&&parts.some((s,i)=>i>0&&(' '+parts[i-1]).endsWith(' '+fault[0])&&
+    (s+' ').startsWith(fault[1]+' '));
+}
 // Only the secondary transcription of Jess may have a deletion. An explicit
 // replacement number, added condition, different fixture or scope vetoes.
 // The issued text and any independent generation input must be complete.
 function reading(step,raw,expected){
   const line=formatted(raw,step),full=formatted(expected,step);
   if(!line||!full)return false;
-  if(line===full)return true;
+  if(line===full||splitFault(step,line,full))return true;
   if(step==='CLARIFY_SMS')return !!clarificationVariant(raw);
   if(step==='SAFETY'&&line===full.replace('electrical safety','electric safety'))return true;
   if(step==='RATES'&&line===full.replace(' 50 per hour ',' dollars per hour '))return true;
@@ -74,9 +90,9 @@ function reading(step,raw,expected){
 function lookup(step,text){
   return catalog.find(a=>a.step===step&&a.text===text);
 }
-function matches(step,text,pcm,digest){
+function matches(step,text,pcm,digest,packetProof=false){
   const asset=lookup(step,text);
-  return !!asset&&asset.sha256===digest&&matchesWave(asset.wav.subarray(44),pcm);
+  return !!asset&&asset.sha256===digest&&matchesWave(asset.wav.subarray(44),pcm,packetProof);
 }
 function independent(step,heard){
   const line=formatted(heard,step);
@@ -87,4 +103,4 @@ function reference(step,text){
   const asset=lookup(step,text);
   if(asset)return {step,content:text,digest:asset.sha256};
 }
-module.exports={fixedLibrary,reading,matches,independent,reference};
+module.exports={fixedLibrary,reading,fragments,matches,independent,reference};
