@@ -176,13 +176,14 @@ test('a flagged snapshot fragment and socket correction stay disputed',()=>{
 
 // In-memory transport. The provider never receives a request. Exercise the
 // actual router, bytes served by the asset handler, speech and SMS settlement.
-async function pilot(t,{muteSafety=false,omitSafetyWord=true}={}){
+async function pilot(t,{muteSafety=false,omitSafetyWord=true,handset=false}={}){
   const {create}=require('./firstryLab');
   t.mock.timers.enable({apis:['Date','setTimeout'],now:1700000000000});
   const advance=ms=>t.mock.timers.tick(ms);
-  let socket,assistant,seq=0;
+  let socket,assistant,seq=0,start;
+  const reminders=[];
   t.mock.method(global,'WebSocket',function(){
-    socket={readyState:1,close(){this.readyState=3;}};
+    socket={readyState:1,send(data){reminders.push(JSON.parse(data));},close(){this.readyState=3;}};
     return socket;
   });
   const cases=['22Cinstall2','22Binstall3','22Brepair2','22Cclarify1','22Adanger3'];
@@ -190,14 +191,20 @@ async function pilot(t,{muteSafety=false,omitSafetyWord=true}={}){
     websocketCallUrl:'wss://example.vapi.ai/unused'}};
   const config={host,firstryHybrid:true,ordered:true,memory22:true,variants:3,recordedPrompts:true,
     memoryCases:cases,clips:{Cunclear:digest(''),Capprove:digest('')}};
-  const run=create(config,host,async(resource,method,request)=>{
+  const phone={host,firstryHybrid:true,ordered:true,memory22:true,recordedPrompts:true,nativeRecovery:true,handset:{}};
+  const run=create(handset?phone:config,host,async(resource,method,request)=>{
     assert.equal(resource,'call');assert.equal(method,'POST');
     assistant=request.assistant;return call;
-  });
+  },launch=>{start=launch;return {close(){}};});
   t.after(()=>run.close());
   const act=(action,o)=>run({action,id:call.id,...o});
-  for(const name of Object.keys(config.clips))await act('sample',{name,pcm:''});
-  await act('simulate',{scenario:'22Cclarify1'});
+  if(handset){
+    await start({attach(){},send(){},end(){}});
+    assert(!assistant.hooks.some(h=>h.on==='customer.speech.timeout'));
+  }else{
+    for(const name of Object.keys(config.clips))await act('sample',{name,pcm:''});
+    await act('simulate',{scenario:'22Cclarify1'});
+  }
   const send=m=>run.live({message:{call,timestamp:Date.now(),...m}},assistant.server.headers['x-private-call']);
   const socketSend=m=>socket.onmessage({data:JSON.stringify(m)});
   const both=async m=>{socketSend(m);await send(m);};
@@ -215,7 +222,7 @@ async function pilot(t,{muteSafety=false,omitSafetyWord=true}={}){
     await both({type:'transcript',role,transcriptType:'final',transcript:text});
     rows.push({role:role==='assistant'?'bot':'user',message:text,time,endTime});
   }
-  async function turn(value,args={},clip,late){
+  async function turn(value,args={},clip,late,miss){
     let data,text=next;
     if(next.startsWith('https://')){
       assert(run.prompts.serve(new URL(next).pathname,{writeHead(){},end(w){data=w;}},false));
@@ -229,7 +236,16 @@ async function pilot(t,{muteSafety=false,omitSafetyWord=true}={}){
     }
     await say('assistant',text,data);
     if(clip)await act('play',{name:clip});
-    await say('user',value);
+    if(miss==='silence')advance(14000);
+    if(miss==='handset'){
+      advance(7200);
+      assert.equal(reminders.length,1);
+      assert.deepEqual(reminders[0],{type:'say',content:'Sorry, I missed that. Which town is the work in?',endCallAfterSpoken:false});
+      await say('assistant',reminders[0].content);
+    }
+    if(value!=null)await say('user',value);
+    if(miss==='idle')await say('assistant','And still here.');
+    if(miss==='late')advance(6100);
     advance(100);
     const result=send({type:'tool-calls',artifact:{messages:structuredClone(rows)},
       toolCallList:[{id:'tool'+(++seq),function:{name:'next_firstry_turn',arguments:args}}]});
@@ -237,12 +253,12 @@ async function pilot(t,{muteSafety=false,omitSafetyWord=true}={}){
       advance(360);
       await late({send,socketSend});
     }
-    for(let i=0;i<15;i++){advance(60);await new Promise(r=>setImmediate(r));}
+    for(let i=0;value!=null&&i<15;i++){advance(60);await new Promise(r=>setImmediate(r));}
     const out=(await result).results[0];
     next=out.message?.content;
     return out.result;
   }
-  return {turn,act,rows};
+  return {turn,act,rows,reminders};
 }
 for(const [label,answer,signal,late,want] of [
   ['explicit yes','Yes, you may.','yes',null,'PREVIEWS'],
@@ -334,4 +350,74 @@ test('general safety audio is exactly the reviewed question without the fixture 
   assert.equal(general.text,'Is there an electrical safety concern right now?');
   assert.deepEqual(pcm(general),source.subarray(29440*2));
   assert.throws(()=>fixedLibrary(host).issue({result:'SAFETY',message:message('Is it safe?')}),/unreviewed fixed prompt/);
+});
+
+for(const [miss,word] of [['idle','Hello?'],['silence',null],['late','Fort Erie'],['repeat','Could you repeat that?']]){
+  test('ordinary town retry after '+miss+' keeps the repair and requires a new town before rates',async t=>{
+    const {turn,rows}=await pilot(t);
+    assert.equal(await turn('I need a ceiling fan repair.'),'SAFETY');
+    assert.equal(await turn('No.'),'TOWN');
+    const args=miss==='late'?{town:'Fort Erie'}:{intent:'unclear',unclearField:'town'};
+    assert.equal(await turn(word,args,null,null,miss),'REPEAT_FIELD');
+    assert.equal(await turn('Fort Erie',{town:'Fort Erie'}),'RATES');
+    assert.match(rows.at(-2).message,/Which town is the work in/);
+    assert.equal(await turn('No.'),'RATES_DECLINED');
+  });
+}
+
+test('handset repeats a silent town question once, then preserves pricing, recap and SMS gates',async t=>{
+  const {turn,reminders}=await pilot(t,{handset:true,omitSafetyWord:false});
+  assert.equal(await turn('My ceiling fan needs repair.'),'SAFETY');
+  assert.equal(await turn('No.'),'TOWN');
+  assert.equal(await turn('Fort Erie',{town:'Fort Erie'},null,null,'handset'),'RATES');
+  assert.equal(await turn('Yes please.'),'NAME');
+  for(const [field,value,step] of [['name','Alex','STREETADDRESS'],['streetAddress','12 Maple Street','WORKTIME'],
+    ['workTime','Next Tuesday','CALLBACKTIME'],['callbackTime','After 6 PM','RECAP']]){
+    assert.equal(await turn('Hello?',{[field]:'Hello'}),'REPEAT_FIELD');
+    assert.equal(await turn(value,{intent:'answer',[field]:value}),step);
+  }
+  assert.equal(await turn('Yes.',{intent:'confirmed'}),'OFFER');
+  assert.equal(await turn('No.',{smsConsent:'no'}),'VETO');
+  assert.equal(reminders.length,1);
+});
+test('no automatic question or permission on silence at the safety gate',async t=>{
+  const {turn,reminders}=await pilot(t,{handset:true});
+  assert.equal(await turn('I need a ceiling fan repair.'),'SAFETY');
+  await assert.rejects(turn(null,{},null,null,'silence'),e=>e.safe==='missing-reply');
+  assert.equal(reminders.length,0);
+});
+test('a hazard takes priority over a missed reply',async t=>{
+  const {turn}=await pilot(t);
+  await turn('Repair my ceiling fan.');await turn('No.');
+  assert.equal(await turn('Hello?',{name:'Sparks'}),'DANGER');
+});
+test('a withdrawn request is never repeated',async t=>{
+  const {turn}=await pilot(t);
+  await turn('Repair my ceiling fan.');await turn('No.');
+  assert.equal(await turn('Stop.',{},null,null,'idle'),'VETO');
+});
+test('a missed name after the free quote must replay the approved recording',async t=>{
+  const {turn}=await pilot(t);
+  await turn('Install my ceiling fan in Fort Erie.',{town:'Fort Erie'});
+  assert.equal(await turn('No.'),'NAME');
+  assert.equal(await turn('Hello?',{name:'Hello'}),'NAME');
+  assert.equal(await turn('Alex',{name:'Alex'}),'STREETADDRESS');
+});
+test('quiet reminder waits for speech to finish, fires once, and cancels on a tool turn or close',t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sent=[];
+  const timer=require('./firstryRetry22').watch(()=>'Which town is the work in?',d=>sent.push(d.content),()=>true);
+  const speech=status=>timer.accept({type:'speech-update',role:'user',status});
+  timer.arm();speech('started');t.mock.timers.tick(10000);
+  speech('stopped');t.mock.timers.tick(6999);assert.deepEqual(sent,[]);
+  t.mock.timers.tick(1);speech('stopped');t.mock.timers.tick(7000);
+  timer.arm();speech('stopped');timer.accept({type:'tool-calls'});t.mock.timers.tick(7000);
+  timer.arm();speech('stopped');timer.cancel();t.mock.timers.tick(7000);
+  assert.deepEqual(sent,['Which town is the work in?']);
+});
+test('an unfamiliar extra statement is never treated as an ordinary reminder',async t=>{
+  const {turn,rows}=await pilot(t);
+  await turn('Repair my ceiling fan.');await turn('No.');
+  rows.push({role:'bot',message:'Can I send you two texts?',time:Date.now(),endTime:Date.now()+100});
+  assert.equal(await turn('Fort Erie',{town:'Fort Erie'}),'EXTRA_SPEECH');
 });

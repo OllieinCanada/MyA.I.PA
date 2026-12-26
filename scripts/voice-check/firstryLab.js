@@ -148,6 +148,16 @@ function create(c,host,vapi,handsetFactory){
       };
     }
     s.validator=guard.create({simulationOnly:true,opening:s.opening,advisory:v4,conversation,balanced,memory22,combined:memory22||profile==='21',vapiLed:c.vapiLed===true,ordered:c.ordered===true},host,[],bind,sound);
+    if(human)s.retry=require('./firstryRetry22').watch(s.validator.reserveReminder,draft=>{
+      try{
+        s.socket.send(JSON.stringify(draft));
+        trace(s,'ordinary-reminder');
+      }catch{trace(s,'reminder-failed');}
+    },()=>!closed&&!s.done&&s.socket?.readyState===1&&Date.now()-s.start-s.voiced>1500);
+    // The static customer timeout previously spoke over a caller and
+    // changed the turn count. Handset sessions use the state-aware timer.
+    const hooks=native=>require('./firstryOpening').hooks(native)
+      .filter(h=>!human||h.on!=='customer.speech.timeout');
     let r;
     opening++;
     try{
@@ -156,7 +166,7 @@ function create(c,host,vapi,handsetFactory){
       if(study)require('./firstryClosingStudy').apply(request.assistant,s.sample);
       if(targeted){
         s.nativeRecovery=nativeRecovery;
-        request.assistant.hooks=require('./firstryOpening').hooks(s.nativeRecovery);
+        request.assistant.hooks=hooks(s.nativeRecovery);
       }
       if(prompts){
         for(const [src,key] of [['server','serverMessages'],['socket','clientMessages']]){
@@ -170,7 +180,7 @@ function create(c,host,vapi,handsetFactory){
         // fall back. Never repeat an uncertain submission or a live call.
         if(!s.nativeRecovery||e.safe!=='unsupported-response-hook')throw e;
         nativeRecovery=s.nativeRecovery=false;
-        request.assistant.hooks=require('./firstryOpening').hooks(false);
+        request.assistant.hooks=hooks(false);
         trace(s,'hook-rejected',{on:'model.response.timeout'});
         r=await vapi('call','POST',request);
       }
@@ -197,7 +207,7 @@ function create(c,host,vapi,handsetFactory){
     const log=(k,x)=>trace(s,k,x);
     s.guide=v4?require('./firstryV4').advisor(sendHint,log,scenario==='slow'?8000:0):
       c.ordered===true?null:guide(r.id,sendHint,log);
-    s.window={finish(){s.opening?.close();s.guide?.stop();s.validator.finish();}};
+    s.window={finish(){s.retry?.cancel();s.opening?.close();s.guide?.stop();s.validator.finish();}};
     sessions.set(r.id,s);
     if(media)s.handset=media;
     stream(s,r.transport.websocketCallUrl);
@@ -229,6 +239,7 @@ function create(c,host,vapi,handsetFactory){
       trace(s,'opening-wait',{});
       return response;
     }
+    if(m.type==='tool-calls')s.retry?.cancel();
     observe(s,m,'server');
     if(v4)try{s.guide.accept(m);}catch{s.guide.stop();trace(s,'guide-disabled');}
     // Synthetic WebSocket fixtures only. Record a category for partial
@@ -293,6 +304,8 @@ function create(c,host,vapi,handsetFactory){
           s.recordings.push({index:s.prompt.index,offset:s.prompt.offset,frames:s.prompt.frames});
         }
       }
+      if(['TOWN','TASK','NAME','STREETADDRESS','STREETNAME','HOUSENUMBER','WORKTIME','CALLBACKTIME','CLARIFY_FIELD'].includes(receipt.result))
+        s.retry?.arm();
       trace(s,'order',{step:receipt.result,intent:interpretation?.intent,field:interpretation?.field});
       if(receipt.result==='RATES')trace(s,'rates',{result:'RATES_ISSUED'});
       if(receipt.result==='RECAP')trace(s,'intake-check',{result:'READY'});

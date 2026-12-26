@@ -12,6 +12,7 @@ function finished(s,why){
 }
 function observe(s,m,src){
   if(!m)return;
+  if(src==='socket')s.retry?.accept(m);
   if(s.opening&&m.type==='voice-input'){
     const input=typeof m.input==='string'?m.input:'';
     const stale=s.telemetry&&m.timestamp!==undefined&&(!Number.isFinite(m.timestamp)||

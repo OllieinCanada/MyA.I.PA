@@ -3,6 +3,7 @@
 // Vapi interprets ordinary details. Only this call's server selects a transition.
 const details=require('./firstryDetails');
 const memory=require('./firstryMemory');
+const retry=require('./firstryRetry22');
 const {norm}=require('./copyPolicy');
 const {identify,policy}=require('./firstryScope');
 const {clear,town,danger,priceFollowup,clarifyAsk}=require('./firstry');
@@ -104,7 +105,25 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
         speech[i+2]?.role==='user'||speech.filter(r=>bot(r)&&match(said(r))).length!==1;
     });
   };
+  // Recovery can only repeat a server-selected intake question. Never
+  // advance, fill a slot or treat the missed turn as a decision.
+  const repeated=new Set(),reminded=new Set();
+  let reminder;
+  function retryField(){
+    if(!memory22||!spoken.fixed||!safe)return;
+    const key=state==='resolve'?clarifying:state;
+    if(key==='task'||key==='town'||details.fields.includes(key))return key;
+  }
+  const repeatText=key=>"Sorry, I missed that. "+(questions[key]||prompts[key]);
+  function reserveReminder(){
+    const key=retryField();
+    if(!key||expected.startsWith(free)||repeated.has(key)||reminded.has(key))return;
+    reminded.add(key);
+    reminder=repeatText(key);
+    return reminder;
+  }
   function speak(id,to,content=prompts[to],result=to.toUpperCase()){
+    reminder=undefined;
     state=to;expected=content;
     return {toolCallId:id,result,message:{type:'request-complete',role:'assistant',content,endCallAfterSpokenEnabled:to==='done'||to==='danger'}};
   }
@@ -167,8 +186,40 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
       fresh.some(x=>x.time>=interval[0].time-500&&x.time<=now&&x.text);
     const end=closed?interval[1].time:last?.endTime;
     const openingResponse=memory22&&state==='opening'&&opening?.matches(end,now);
-    check(q&&q.time>=priorEnd&&(closed||last&&last.time>=q.time&&last.endTime>last.time)&&end<=now+500&&
-      (now-end<5000||openingResponse||combined&&['offer','clarification'].includes(state))&&replies.every(r=>typeof said(r)==='string'&&r.time>=priorEnd),'missing-reply');
+    const timely=q&&q.time>=priorEnd&&(closed||last&&last.time>=q.time&&last.endTime>last.time)&&end<=now+500&&
+      (now-end<5000||openingResponse||combined&&['offer','clarification'].includes(state))&&replies.every(r=>typeof said(r)==='string'&&r.time>=priorEnd);
+    const key=retryField();
+    if(key&&q){
+      const bots=rows.filter(bot),count=bots.length;
+      const original=bots[botCount];
+      const extra=count===botCount+2&&original.time>=priorEnd&&
+        validQuestion(state,said(original),expected,clarifying)&&q.time>=original.endTime;
+      // A provider idle notice can follow the caller's "Hello?" in the
+      // tool snapshot. Account for it only here and never take an answer
+      // from the preceding question. Silence reminders may also be absent
+      // from the provider history, in which case the count is unchanged.
+      const idle=extra&&retry.idle(said(q));
+      const echo=extra&&reminder&&versions(q).every(v=>same(v,reminder));
+      const missed=idle||!timely||interrupt>=q.time||
+        retry.missed(last?said(last):fresh.findLast(x=>x.final)?.text);
+      const accounted=count===botCount+1||idle||echo;
+      if(missed&&accounted&&q.time>=priorEnd){
+        if(veto||proposed.some(consent.blocked)||consent.disputed(rows)||
+           rows.some(r=>r.role==='user'&&versions(r).some(consent.blocked))||
+           transcripts.some(x=>x.originalBlocked||consent.blocked(x.text)))return hold('VETO');
+        if(alters(rows,true))return hold('CHANGED_DECISION');
+        if(repeated.has(key))return hold('UNRESOLVED_FIELD');
+        repeated.add(key);
+        botCount=count;
+        if(timely)priorEnd=end;
+        // A name prompt with a free quote must replay the full recording
+        // and pass the original playback check on the next answer.
+        if(expected.startsWith(free))return tell(state,expected,'NAME');
+        return tell(state,repeatText(key),'REPEAT_FIELD');
+      }
+      if(echo&&timely)botCount++;
+    }
+    check(timely,'missing-reply');
     priorEnd=end;
     const turn=transcripts.filter(x=>x.time>=q.endTime);
     const final=norm(turn.filter(x=>x.final).map(x=>x.text).join(' '));
@@ -578,6 +629,6 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
     short=!!changes;
     return once('recap',short?dialogue.changes(changes):recap);
   }
-  return {step,settle,alters,openingEcho,phase:()=>clarifying||state,diagnostic:()=>diagnostic,isOpening:()=>state==='opening'};
+  return {step,settle,alters,openingEcho,reserveReminder,phase:()=>clarifying||state,diagnostic:()=>diagnostic,isOpening:()=>state==='opening'};
 }
 module.exports={name,configure,create,risk};

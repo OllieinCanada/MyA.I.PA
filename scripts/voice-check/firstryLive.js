@@ -675,7 +675,8 @@ function create(c,host,claims,bind,sound){
     content:"I didn't send any texts. "+farewell,endCallAfterSpokenEnabled:false}}]};
   }
  }
- return {plan:(a,tools)=>plan(c,a,tools,host,key),event,current,finish,diagnostic:()=>ordered?.diagnostic(),timedApproval:()=>timedApproval,reason:()=>reason,
+ return {reserveReminder:()=>!ended&&!veto&&!snapshotHazard&&!pending&&ordered?.reserveReminder?.(),
+  plan:(a,tools)=>plan(c,a,tools,host,key),event,current,finish,diagnostic:()=>ordered?.diagnostic(),timedApproval:()=>timedApproval,reason:()=>reason,
   ...(c.simulationOnly===true?{simulationPlan:()=>voicePlan([],host,key)}:{})};
 }
 module.exports={create,proof,previewProof,ask,previewAsk:ask,clarifyAsk,stage,label,bodies};

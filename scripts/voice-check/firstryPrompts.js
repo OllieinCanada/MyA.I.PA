@@ -17,7 +17,10 @@ function speechTurns(raw,protect=false){
     const fragment=x=>(!protect||!x.interrupted&&!x.isFiltered&&!x.detectedThreats?.length)&&
       x.originalTranscript==null&&x.metadata?.llmConsumedTranscript==null&&
       !(x.message!=null&&x.content!=null&&x.message!==x.content)&&typeof said(x)==='string';
+    // The old idle hook was a complete utterance, even when it ended
+    // just before the re-asked question. Keep both turns countable.
     if(p&&bot(p)&&bot(r)&&fragment(p)&&fragment(r)&&!said(p).includes('?')&&
+       !(protect&&require('./firstryRetry22').idle(said(p)))&&
        r.time>=p.endTime-100&&r.time-p.endTime<1800&&r.endTime>p.endTime){
       out[out.length-1]={role:'bot',message:said(p)+' '+said(r),time:p.time,endTime:r.endTime};
     }else out.push(r);

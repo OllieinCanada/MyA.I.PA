@@ -143,7 +143,7 @@ function create(c,host,{sid,twilio,vapi},token,until,start){
     const row=await twilio('Calls/'+id);
     ensure(row.sid===id&&row.account_sid===sid&&row.to===route.To&&row.from===route.From);
     return {status:row.status,duration:row.duration,connected,received,sent,acks,problem,closed,
-      id:call?.s.id,done:call?.s.done,events:call?.s.events.filter(e=>['order','verdict','closed','recorded-closing'].includes(e.kind))};
+      id:call?.s.id,done:call?.s.done,events:call?.s.events.filter(e=>['order','verdict','closed','recorded-closing','ordinary-reminder','reminder-failed'].includes(e.kind))};
   }
   return {preflight,dial,upgrade,status,close};
 }
