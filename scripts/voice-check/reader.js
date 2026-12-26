@@ -17,7 +17,7 @@ function events(data){
     const a=x?.attributes,e=a?.event;
     if(!/^[A-Za-z][._a-zA-Z0-9-]{1,76}$/.test(e||''))continue;
     counts[e]=(counts[e]||0)+1;
-    if(!/transcrib|speech|endpoint|vad|silence|audio|interrupt|noise|pipeline|transport|websocket|latency/i.test(e))continue;
+    if(!/drift|requestFailed|call.started|transportDisconnected|recording|requestSucceeded|transcrib|speech|endpoint|vad|silence|audio|interrupt|noise|pipeline|transport|websocket|latency/i.test(e))continue;
     keys[e]??=Object.keys(a).filter(k=>/^[A-Za-z][a-zA-Z0-9_.-]{1,44}$/.test(k)&&!/credential|secret|token|header|key|url/i.test(k)).slice(0,32);
     const detail={e,t:typeof x.time==='number'?x.time:Date.parse(x.time||x.timestamp)};
     for(const k of ['channel','role','status','type','speaker','provider']){
@@ -25,8 +25,15 @@ function events(data){
     }
     for(const [k,v] of Object.entries(a)){
       if(/^(text|transcript|input|message|originalTranscript|output)$/i.test(k)&&typeof v==='string')detail[k+'Chars']=v.length;
-      if(/(tim|delay|volum|audio|duration|start|end|confiden|final|latency|noise|packet|vad|byte|frame|sample|interim|rate|level|probab|silence)/i.test(k)&&
+      if(/(tim|delay|volum|audio|duration|start|end|confiden|final|latency|noise|packet|vad|byte|frame|sample|interim|rate|level|probab|silence|drift|statusCode|errorCode|jitter|lag|offset|delta|clock|elapsed|gap|delay|expected|actual)/i.test(k)&&
         /^(?!.*(?:key|token|secret))[a-zA-Z0-9_.-]{1,40}$/i.test(k)&&['boolean','number'].includes(typeof v))detail[k]=v;
+    }
+    for(const k of ['statusCode','responseStatusCode','status','code']){
+      if(typeof a[k]==='number')detail[k]=a[k];
+    }
+    if(e==='serverMessage.requestFailed'){
+      const why=String(a.error?.message||a.error||'');
+      detail.reason=/timeout|timed out/i.test(why)?'timeout':/403|forbidden/i.test(why)?'forbidden':/404/i.test(why)?'not-found':'other';
     }
     if(rows.length<3800)rows.push(detail);
   }
