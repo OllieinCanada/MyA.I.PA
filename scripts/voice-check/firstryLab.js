@@ -100,6 +100,20 @@ function create(c,host,vapi,handsetFactory){
   const attempts=new Set();
   let opening=0,closed=false;
   const phone=human?handsetFactory(media=>simulate('human',media)):null;
+  function issuePrompt(s,receipt){
+    // Capture only the next turn of this socket. A subsequent receipt
+    // replaces both cursors, even when it repeats the same question.
+    const issued=prompts?.issue(receipt);
+    if(targeted){
+      const script=issued||(['SAFETY','RATES','RECAP','CLARIFY_SMS'].includes(receipt.result)?
+        {step:receipt.result,content:receipt.message?.content}:null);
+      s.prompt=script?{...script,issuedAt:Date.now(),offset:Math.max(s.end,32*(Date.now()-s.start)),index:s.events.length}:null;
+      if(issued){
+        s.prompt.frames=[];
+        s.recordings.push({index:s.prompt.index,offset:s.prompt.offset,frames:s.prompt.frames});
+      }
+    }
+  }
   async function simulate(scenario,media) {
     check(!closed&&allowed.has(scenario)&&!attempts.has(scenario)&&
       opening+[...sessions.values()].filter(s=>!s.done).length<3,'scenario');
@@ -151,10 +165,18 @@ function create(c,host,vapi,handsetFactory){
       };
     }
     s.validator=guard.create({simulationOnly:true,grimsbyTest:human&&c.grimsbyTest===true,opening:s.opening,advisory:v4,conversation,balanced,memory22,combined:memory22||profile==='21',vapiLed:c.vapiLed===true,ordered:c.ordered===true},host,[],bind,sound);
-    if(human)s.retry=require('./firstryRetry22').watch(s.validator.reserveReminder,draft=>{
+    if(human)s.retry=require('./firstryRetry22').handset(s.validator.reserveReminder,(draft,gap)=>{
       try{
+        if(gap)s.opening?.close();
+        if(draft.content?.step==='SAFETY'){
+          const receipt={result:'SAFETY',message:{role:'assistant',type:'request-complete',
+            content:draft.content.text,endCallAfterSpokenEnabled:false}};
+          issuePrompt(s,receipt);
+          check(s.prompt?.digest,'missing-safety-asset');
+          draft.content=receipt.message.content;
+        }
         s.socket.send(JSON.stringify(draft));
-        trace(s,'ordinary-reminder');
+        trace(s,gap?'speech-without-transcript':'ordinary-reminder');
       }catch{trace(s,'reminder-failed');}
     },()=>!closed&&!s.done&&s.socket?.readyState===1&&Date.now()-s.start-s.voiced>1500);
     // The static customer timeout previously spoke over a caller and
@@ -211,6 +233,7 @@ function create(c,host,vapi,handsetFactory){
     s.guide=v4?require('./firstryV4').advisor(sendHint,log,scenario==='slow'?8000:0):
       c.ordered===true?null:guide(r.id,sendHint,log);
     s.window={finish(){s.retry?.cancel();s.opening?.close();s.guide?.stop();s.validator.finish();}};
+    s.retry?.arm();
     sessions.set(r.id,s);
     if(media)s.handset=media;
     stream(s,r.transport.websocketCallUrl);
@@ -232,6 +255,7 @@ function create(c,host,vapi,handsetFactory){
       }
       if(c.ordered===true&&m.type==='tool-calls'&&error.safe!=='private'&&error.safe!=='binding'){
         s.opening?.close();
+        s.retry?.cancel();
         trace(s,'order',{step:'REJECTED',reason:error.safe||'invalid'});
       }
       throw error;
@@ -295,20 +319,10 @@ function create(c,host,vapi,handsetFactory){
         classifications:list.map(t=>require('./firstryTurn22').decode(t)?.smsConsent||null)});
       const diagnostic=s.validator.diagnostic();
       if(diagnostic)trace(s,'decision-detail',diagnostic);
-      // Capture only the next turn of this socket. A subsequent receipt
-      // replaces both cursors, even when it repeats the same question.
-      const issued=prompts?.issue(receipt);
-      if(targeted){
-        const script=issued||(['SAFETY','RATES','RECAP','CLARIFY_SMS'].includes(receipt.result)?
-          {step:receipt.result,content:receipt.message?.content}:null);
-        s.prompt=script?{...script,issuedAt:Date.now(),offset:Math.max(s.end,32*(Date.now()-s.start)),index:s.events.length}:null;
-        if(issued){
-          s.prompt.frames=[];
-          s.recordings.push({index:s.prompt.index,offset:s.prompt.offset,frames:s.prompt.frames});
-        }
-      }
+      issuePrompt(s,receipt);
+      if(receipt.result==='SAFETY')s.retry?.arm();
       if(['TOWN','TASK','NAME','STREETADDRESS','STREETNAME','HOUSENUMBER','WORKTIME','CALLBACKTIME','CLARIFY_FIELD'].includes(receipt.result))
-        s.retry?.arm();
+        s.retry?.arm(true);
       if(receipt.result==='RATES')trace(s,'rates',{result:'RATES_ISSUED'});
       if(receipt.result==='RECAP')trace(s,'intake-check',{result:'READY'});
       if(['PREVIEWS','CLARIFY_SMS','NO_TEXTS','VETO'].includes(receipt.result)){

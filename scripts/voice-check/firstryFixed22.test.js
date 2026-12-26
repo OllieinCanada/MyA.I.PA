@@ -222,7 +222,7 @@ async function pilot(t,{muteSafety=false,omitSafetyWord=true,handset=false,grims
     await both({type:'transcript',role,transcriptType:'final',transcript:text});
     rows.push({role:role==='assistant'?'bot':'user',message:text,time,endTime});
   }
-  async function turn(value,args={},clip,late,miss){
+  async function prompt(miss){
     let data,text=next;
     if(next.startsWith('https://')){
       assert(run.prompts.serve(new URL(next).pathname,{writeHead(){},end(w){data=w;}},false));
@@ -237,6 +237,22 @@ async function pilot(t,{muteSafety=false,omitSafetyWord=true,handset=false,grims
     if(miss==='wrong')text=text.replace(/at 12 /i,'at 19 ');
     if(miss==='number')text=text.replace(/at 12 /i,'at ');
     await say('assistant',text,data);
+  }
+  async function unheard(duration){
+    await prompt();
+    advance(300);
+    await both({type:'speech-update',role:'user',status:'started'});
+    advance(duration);
+    await both({type:'speech-update',role:'user',status:'stopped'});
+    const count=reminders.length;
+    advance(2999);
+    assert.equal(reminders.length,count);
+    advance(1);
+    if(reminders.length>count)next=reminders.at(-1).content;
+    return reminders.length-count;
+  }
+  async function turn(value,args={},clip,late,miss){
+    await prompt(miss);
     if(clip)await act('play',{name:clip});
     if(miss==='silence')advance(14000);
     if(miss==='handset'){
@@ -260,7 +276,7 @@ async function pilot(t,{muteSafety=false,omitSafetyWord=true,handset=false,grims
     next=out.message?.content;
     return out.result;
   }
-  return {turn,act,rows,reminders,assistant,session,socketSend};
+  return {turn,act,rows,reminders,assistant,session,socketSend,unheard};
 }
 for(const [label,answer,signal,late,want] of [
   ['explicit yes','Yes, you may.','yes',null,'PREVIEWS'],
@@ -585,3 +601,92 @@ for(const [answer,signal,want] of [['Yes, you may.','yes','SMS_PENDING'],['Yes.'
     assert.equal(eligible(session),false);
   });
 }
+
+test('handset re-asks both unheard turns and still requires fresh safety and price answers',async t=>{
+  const {turn,unheard,reminders}=await pilot(t,{handset:true,grimsbyTest:true,omitSafetyWord:false});
+  assert.equal(await unheard(2130),1);
+  assert.equal(reminders[0].content,'Sorry, I missed that. How can I help you?');
+  assert.equal(await turn('Yes, I need a ceiling fan repaired.'),'SAFETY');
+  assert.equal(await unheard(524),1);
+  assert.match(reminders[1].content,/^https:/);
+  assert.equal(await turn('No.'),'TOWN');
+  assert.equal(await turn('Grimsby.',{town:'Grimsby'}),'CONFIRM_TOWN');
+  assert.equal(await turn('Yep.'),'RATES');
+  assert.equal(await turn('No.'),'RATES_DECLINED');
+});
+for(const [reply,muteSafety,want] of [['Yes.',false,'DANGER'],['No.',true,'UNVERIFIED_PROMPT']]){
+  test('unheard safety reply cannot clear '+want,async t=>{
+    const {turn,unheard}=await pilot(t,{handset:true,omitSafetyWord:false,muteSafety});
+    await turn('Please repair my ceiling fan.');
+    assert.equal(await unheard(524),1);
+    assert.equal(await turn(reply),want);
+  });
+}
+test('unheard town repeats without accepting a town or skipping rates',async t=>{
+  const {turn,unheard}=await pilot(t,{handset:true});
+  await turn('Please repair my ceiling fan.');
+  assert.equal(await turn('No.'),'TOWN');
+  assert.equal(await unheard(600),1);
+  assert.equal(await turn('Fort Erie.',{town:'Fort Erie'}),'RATES');
+  assert.equal(await unheard(600),0);
+});
+test('speech gaps cannot authorize either text',async t=>{
+  const {turn,unheard,session}=await grimsbyRecap(t,{testTexts:true});
+  assert.equal(await turn('Yep.',{intent:'confirmed'}),'OFFER');
+  assert.equal(await unheard(800),0);
+  t.mock.timers.tick(14000);
+  assert.equal(require('./handsetTexts22').eligible(session),false);
+});
+test('an inserted answer before the safety replay cannot clear the gate',async t=>{
+  const {turn,unheard,rows}=await pilot(t,{handset:true,omitSafetyWord:false});
+  await turn('Please repair my ceiling fan.');
+  await unheard(524);
+  rows.push({role:'user',message:'No.',time:Date.now()-4000,endTime:Date.now()-3500});
+  assert.equal(await turn('No.'),'INCOMPLETE');
+});
+test('history of the unanswered safety question cannot be replaced later',async t=>{
+  const {turn,unheard,rows}=await pilot(t,{handset:true,omitSafetyWord:false});
+  await turn('Please repair my ceiling fan.');
+  await unheard(524);
+  assert.equal(await turn('No.'),'TOWN');
+  rows[2].message='Should I send two texts?';
+  assert.equal(await turn('Fort Erie.',{town:'Fort Erie'}),'CHANGED_DECISION');
+});
+test('speech gap clock needs a fresh pair and either channel can cancel it',t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:1700000000000});
+  const advance=ms=>t.mock.timers.tick(ms),sent=[];
+  const watch=require('./firstryRetry22').handset(()=>'Repeat?',d=>sent.push(d),()=>true);
+  const edge=(status,offset=0)=>watch.accept({type:'speech-update',role:'user',status,timestamp:Date.now()+offset},'server');
+  const pair=()=>{edge('started');advance(524);edge('stopped');};
+  for(const src of ['socket','server']){
+    for(const m of [
+      {type:'tool-calls'},{type:'status-update',status:'ended'},{type:'user-interrupted'},
+      {type:'voice-input',input:'Something else.'},
+      {type:'conversation-update',messages:[{role:'user',time:Date.now()+100000,message:'Stop.'}]},
+      {type:'speech-update',role:'user',status:'started'},
+      {type:'speech-update',role:'assistant',status:'started'},
+      {type:'transcript',role:'user',transcriptType:'partial',transcript:'sparks'},
+      {type:'transcript',role:'user',transcriptType:'final',transcript:'No.'}
+    ]){
+      watch.arm();pair();advance(2900);watch.accept(m,src);advance(5000);
+    }
+    watch.arm();watch.accept({type:'transcript',role:'user',transcriptType:'partial',transcript:'Hi'},src);
+    pair();advance(5000);
+  }
+  watch.arm();edge('stopped');advance(5000);
+  watch.arm();edge('started',-3000);advance(500);edge('stopped');advance(5000);
+  watch.arm();edge('started');advance(10000);
+  watch.arm();pair();watch.cancel();advance(5000);
+  assert.equal(sent.length,0);
+  watch.arm(true);pair();edge('stopped');advance(3000);
+  assert.equal(sent.length,1);
+  pair();advance(12000);
+  assert.equal(sent.length,1);
+});
+
+test('full replay audio is still required when assistant ASR drops the word safety',async t=>{
+  const {turn,unheard}=await pilot(t,{handset:true});
+  await turn('Please repair my ceiling fan.');
+  assert.equal(await unheard(524),1);
+  assert.equal(await turn('No.'),'TOWN');
+});

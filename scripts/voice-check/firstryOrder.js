@@ -75,8 +75,19 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
   let addressRestated=false,retrySummary,diagnostic,corrections=0,recapFacts=[],freeIssued=false;
   const sameEdit=(r,saved)=>r.role==='user'&&r.endTime===saved.end&&
     versions(r).every(v=>memory.sameDetail(v,saved.value));
+  // Only the exact unanswered prompt immediately before a reserved
+  // replay may be excluded from the duplicate-question check.
+  const unanswered=new Map();
   const alters=(rows,full=false)=>{
     const speech=speechTurns(rows,!!spoken.fixed);
+    for(const [at,saved] of unanswered){
+      const index=speech.findIndex(r=>r.time===saved.time);
+      if(index<0){if(full)return true;continue;}
+      const before=speech[index],after=speech[index+1];
+      if(speech.filter(r=>r.time===saved.time||r.time===at).length!==2||
+         !bot(before)||before.endTime!==saved.end||!versions(before).every(v=>same(v,saved.line))||
+         !after||!bot(after)||after.time!==at||after.endTime!==saved.repeatEnd||!versions(after).every(v=>same(v,saved.repeat)))return true;
+    }
     for(const [time,saved] of recapEdits){
       const matches=speech.filter(r=>r.time===time);
       if(matches.length?matches.length!==1||!sameEdit(matches[0],saved):full)return true;
@@ -103,7 +114,7 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
           echo?.role==='user'&&(echo.time>=reply.endTime||!versions(echo).every(allow)||speech[i+3]?.role==='user');
       }
       return reply?.role!=='user'||!versions(reply).every(allow)||norm(said(reply))!==a||
-        speech[i+2]?.role==='user'||speech.filter(r=>bot(r)&&match(said(r))).length!==1;
+        speech[i+2]?.role==='user'||speech.filter(r=>bot(r)&&r.time!==unanswered.get(at)?.time&&match(said(r))).length!==1;
     });
   };
   // Recovery can only repeat a server-selected intake question. Never
@@ -124,7 +135,15 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
     if(key==='task'||key==='town'||details.fields.includes(key))return key;
   }
   const repeatText=key=>"Sorry, I missed that. "+(questions[key]||prompts[key]);
-  function reserveReminder(){
+  let replayAt;
+  function reserveReminder(gap){
+    if(gap&&memory22&&spoken.fixed&&(state==='opening'||state==='safety')){
+      if(reminded.has(state))return;
+      reminded.add(state);
+      replayAt=Date.now();
+      reminder=state==='opening'?"Sorry, I missed that. How can I help you?":safety;
+      return state==='opening'?reminder:{step:'SAFETY',text:reminder};
+    }
     const key=retryField();
     if(!key||expected.startsWith(free)||repeated.has(key)||reminded.has(key))return;
     reminded.add(key);
@@ -132,7 +151,7 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
     return reminder;
   }
   function speak(id,to,content=prompts[to],result=to.toUpperCase()){
-    reminder=undefined;
+    reminder=replayAt=undefined;
     state=to;expected=content;
     return {toolCallId:id,result,message:{type:'request-complete',role:'assistant',content,endCallAfterSpokenEnabled:to==='done'||to==='danger'}};
   }
@@ -248,6 +267,20 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
     if(rows.some(r=>r.role==='user'&&versions(r).some(risk))||transcripts.some(x=>x.originalRisk||risk(x.text)))return alert();
     if(state==='safety'&&[value,final,...versions(last).map(norm)].some(x=>/^(yes|yeah|yep|sure|absolutely|there is(?! no danger$))\b/.test(x)))return alert();
     check(interpretation,'invalid-arguments');
+    if(replayAt!=null){
+      const before=rows[i-1];
+      const match=v=>state==='opening'?same(v,greeting):require('./firstryFixed22').reading('SAFETY',v,expected);
+      const repeatedLine=v=>state==='opening'?same(v,reminder):require('./firstryFixed22').reading('SAFETY',v,reminder);
+      // Require both questions in order and a fresh reply after playback.
+      // Late evidence for the first attempt cannot answer the replay.
+      if(!before||!bot(before)||before.endTime>replayAt||before.time>=before.endTime||
+         !versions(before).every(match)||q.time<replayAt-500||q.time<before.endTime||
+         !versions(q).every(repeatedLine)||!last||last.time<q.endTime||
+         transcripts.some(x=>x.time>=before.endTime&&x.time<q.endTime))return hold('INCOMPLETE');
+      unanswered.set(q.time,{time:before.time,end:before.endTime,line:said(before),repeat:said(q),repeatEnd:q.endTime});
+      expected=reminder;
+      botCount++;
+    }
     botCount++;
     if(rows.filter(bot).length!==botCount)return hold('EXTRA_SPEECH');
     // A Vapi correction reopens the recap. A formatting revision can never

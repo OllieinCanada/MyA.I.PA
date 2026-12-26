@@ -15,7 +15,7 @@ function observe(s,m,src){
   // A new caller turn after consent cancels pending sends on either channel.
   if(s.approval&&(m.type==='user-interrupted'||m.type==='tool-calls'||
      m.role==='user'&&(m.type==='transcript'||m.type==='speech-update'&&m.status==='started')))s.revoked=true;
-  if(src==='socket')s.retry?.accept(m);
+  s.retry?.accept(m,src);
   if(s.opening&&m.type==='voice-input'){
     const input=typeof m.input==='string'?m.input:'';
     const stale=s.telemetry&&m.timestamp!==undefined&&(!Number.isFinite(m.timestamp)||
