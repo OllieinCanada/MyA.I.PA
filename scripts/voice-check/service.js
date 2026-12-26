@@ -345,7 +345,7 @@ function operator(c,host,{sid,twilio,vapi},directoryBytes) {
 function makeServer(keys=pins,create=cfg=>operator(cfg.config,cfg.host,providers(process.env),cfg.directoryBytes)){
   const boot=crypto.randomUUID(),seen=new Set();
   let inUse=false,run,closed=false;
-  return http.createServer(async(req,res)=>{
+  const server=http.createServer(async(req,res)=>{
     const finish=(code,record)=>{
       res.writeHead(code,{'content-type':'application/json','cache-control':'private,no-store','x-content-type-options':'nosniff'});
       res.end(JSON.stringify(record));
@@ -394,11 +394,21 @@ function makeServer(keys=pins,create=cfg=>operator(cfg.config,cfg.host,providers
       finish(409,{error:e.safe||'provider-unconfirmed'});
     } finally { if(locked)inUse=false; }
   });
+  server.on('upgrade',(req,socket,head)=>{
+    if(closed||Date.now()>=keys.until||!run?.upgrade)return socket.destroy();
+    run.upgrade(req,socket,head);
+  });
+  return server;
 }
 module.exports={makeServer,operator};
 if(require.main===module)makeServer(pins,({config,host,directoryBytes})=>{
   if(pins.firstryHybrid===true){
     check(config.firstryHybrid===true && host==='https://'+process.env.RENDER_EXTERNAL_HOSTNAME,'lab-host');
+    if(config.handset){
+      const api=providers(process.env);
+      return require('./firstryLab').create(config,host,api.vapi,start=>
+        require('./humanPhone22').create(config.handset,host,api,process.env.TWILIO_AUTH_TOKEN,pins.until,start));
+    }
     if(config.independentPilot===true)return require('./firstryIndependent').create(config,host,voiceProvider(process.env));
     return require('./firstryLab').create(config,host,voiceProvider(process.env));
   }

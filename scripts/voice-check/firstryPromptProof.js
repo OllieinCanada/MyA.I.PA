@@ -126,7 +126,11 @@ function recordedTurn(turn,words,expected,pcm,origin,ref,q){
   const packets=fixed&&ref.frames!==undefined;
   const track=packets&&require('./firstryPackets22').playback(pcm,origin,ref.frames);
   if(packets&&!track)return false;
-  const intact=fixed?fixed.matches(ref.step,expected,track?track.pcm:pcm,ref.digest,!!track):matchesReference(ref,pcm);
+  // Both verifiers anchor comparison blocks at the first captured packet.
+  // playback already checked that every earlier sample is exactly zero.
+  // Retain the original times and every packet, including silent packets.
+  const signal=track?track.pcm.subarray(ref.frames[0][0]-origin*32):pcm;
+  const intact=fixed?fixed.matches(ref.step,expected,signal,ref.digest,!!track):matchesReference(ref,pcm);
   if(!intact)return false;
   let serverEdges;
   for(const src of ['server','socket']){

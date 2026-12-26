@@ -131,3 +131,27 @@ test('payment or consent language cannot be changed using a fragment boundary',(
     assert(!f.caller());assert(!f.lab());
   }
 });
+
+test('a shortened installation noun is allowed only in the free quote transcript',()=>{
+  const item=catalog.find(x=>x.step==='NAME');
+  for(const noun of ['install','installs','installation']){
+    const raw=item.text.replace('installations',noun);
+    const f=fixture(item,[raw]);
+    assert(f.lab());assert.equal(f.caller(),item.text);assert(!f.caller(raw));
+    f.s.audio.fill(0);assert(!f.lab());assert(!f.caller());
+    for(const value of [raw.replace('free','paid'),raw.replace('new','used'),raw.replace(noun,'repairs'),raw+' plus tax']){
+      const bad=fixture(item,[value]);assert(!bad.lab());assert(!bad.caller());
+    }
+  }
+});
+
+test('the caller cannot trim an earlier nonzero sample to get an offer match',()=>{
+  const item=catalog.find(x=>x.step==='OFFER');
+  const f=fixture(item,[item.text]);
+  assert(f.lab());assert.equal(f.caller(),item.text);
+  f.s.audio.writeInt16LE(1,100*32+16);
+  assert(!f.caller());
+  f.s.audio.writeInt16LE(0,100*32+16);
+  f.s.audio.fill(0,f.s.prompt.offset+5000,f.s.prompt.offset+20000);
+  assert(!f.lab());assert(!f.caller());
+});

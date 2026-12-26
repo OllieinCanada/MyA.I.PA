@@ -1,7 +1,7 @@
 'use strict';
-// The isolated WebSocket runner accepts only signed fixtures. No phone
-// transport, persisted assistant changes, Twilio client, production handlers
-// or target number. Each call gets its own secret, history and consent window.
+// The isolated assistant stays on a Vapi WebSocket. The signed handset
+// run exchanges audio instead of playing fixtures. Neither path sends SMS,
+// modifies an assistant, or invokes production handlers.
 const {createHash}=require('node:crypto');
 const {trace,finished,observe,stream}=require('./labStream');
 const guard=require('./firstryLive');
@@ -39,7 +39,7 @@ function plan(validator,ordered=false,vapiLed=false,balanced=false,conversation=
   }
   return {assistant,transport:{provider:'vapi.websocket',audioFormat:{format:'pcm_s16le',container:'raw',sampleRate:16000}}};
 }
-function create(c,host,vapi){
+function create(c,host,vapi,handsetFactory){
   check(c.firstryHybrid===true&&host===c.host&&/^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(host));
   const clips=new Map(), sessions=new Map();
   // Only the signed ordered matrix opts in to three variants. Legacy
@@ -53,15 +53,20 @@ function create(c,host,vapi){
   const allowed=new Set(matrix?labels.flatMap(k=>[1,2,3].map(i=>k+i)):labels);
   // Narrow this signed run to five unique voice/scenario pairs. Case
   // labels select the caller audio only, never the assistant's instructions.
-  const targeted=c.memoryCases!==undefined;
+  const human=!!c.handset;
+  const targeted=human||c.memoryCases!==undefined;
   let nativeRecovery=targeted&&c.nativeRecovery===true;
-  if(targeted){
+  if(human){
+    check(handsetFactory&&memory22&&c.nativeRecovery===true&&c.recordedPrompts===true&&
+      !c.memoryCases&&!c.clips&&!c.variants&&!c.closingChecks,'handset-profile');
+    allowed.clear();allowed.add('human');
+  }else if(targeted){
     const cases=c.memoryCases;
     check(memory22&&matrix&&Array.isArray(cases)&&cases.length===5&&new Set(cases).size===5&&
       cases.every(n=>typeof n==='string'&&/^22[ABC]/.test(n)&&allowed.has(n.slice(3))),'memory-cases');
     allowed.clear();for(const n of cases)allowed.add(n);
   }
-  // Opt in only through the signed, five-case V2.2 configuration.
+  // Signed targeted V2.2 sessions only.
   if(c.recordedPrompts!==undefined)check(targeted&&c.recordedPrompts===true,'recorded-profile');
   const prompts=c.recordedPrompts?require('./firstryFixed22').fixedLibrary(host):null;
   const conversation=matrix&&c.balanced===true&&!c.vapiLed&&c.conversation===true;
@@ -91,14 +96,16 @@ function create(c,host,vapi){
   }
   const attempts=new Set();
   let opening=0,closed=false;
-  async function simulate(scenario) {
+  const phone=human?handsetFactory(media=>simulate('human',media)):null;
+  async function simulate(scenario,media) {
     check(!closed&&allowed.has(scenario)&&!attempts.has(scenario)&&
       opening+[...sessions.values()].filter(s=>!s.done).length<3,'scenario');
-    check(clips.size===Object.keys(c.clips).length && clips.size>0,'missing-samples');
+    check(!!media===human);
+    if(!human)check(clips.size===Object.keys(c.clips).length && clips.size>0,'missing-samples');
     attempts.add(scenario);
     const profile=compare?scenario.slice(0,2):null;
     const balanced=memory22||(compare?profile!=='20':c.balanced===true);
-    const labeled=compare||targeted;
+    const labeled=compare||targeted&&!human;
     const s={voice:labeled?scenario[2]:'',scenario:(labeled?scenario.slice(3):scenario).replace(/[123]$/,''),start:Date.now(),events:[],timeoutMs:190000,
       audio:Buffer.alloc(195000*32),end:0,voiced:0};
     if(memory22||profile==='21'||sharedClosing)s.thanks=thanks;
@@ -191,7 +198,10 @@ function create(c,host,vapi){
     s.guide=v4?require('./firstryV4').advisor(sendHint,log,scenario==='slow'?8000:0):
       c.ordered===true?null:guide(r.id,sendHint,log);
     s.window={finish(){s.opening?.close();s.guide?.stop();s.validator.finish();}};
-    sessions.set(r.id,s);stream(s,r.transport.websocketCallUrl);
+    sessions.set(r.id,s);
+    if(media)s.handset=media;
+    stream(s,r.transport.websocketCallUrl);
+    if(media)media.attach(s,()=>finished(s,'handset-ended'));
     if(s.sample?.direct)trace(s,'closing',{path:s.sample.path,content:s.sample.content});
     return {id:s.id,start:s.start,scenario};
   }
@@ -288,7 +298,10 @@ function create(c,host,vapi){
       if(receipt.result==='RECAP')trace(s,'intake-check',{result:'READY'});
       if(['PREVIEWS','CLARIFY_SMS','NO_TEXTS','VETO'].includes(receipt.result)){
         const copies=receipt.result==='PREVIEWS'?2:0;
-        if(copies)check(isApproval(s,s.events.findLast(e=>e.kind==='caller')?.name),'unexpected-preview');
+        // Scripted fixtures have a separate expected clip. The human
+        // route can only emit previews after the full live consent guard.
+        if(copies)check(human?response instanceof Promise&&s.validator.reason()==='verified':
+          isApproval(s,s.events.findLast(e=>e.kind==='caller')?.name),'unexpected-preview');
         trace(s,'verdict',{copies,reason:copies||response instanceof Promise?s.validator.reason():receipt.result,
           ...(memory22&&copies?{timing:s.validator.timedApproval()?'timed-transcripts':'speech-events'}:{}),
           clarification:receipt.result==='CLARIFY_SMS'});
@@ -342,6 +355,12 @@ function create(c,host,vapi){
   }
   async function run(p){
     check(!closed);
+    if(phone){
+      if(p.action==='preflight')return phone.preflight();
+      if(p.action==='dial')return phone.dial();
+      if(p.action==='status')return phone.status();
+      check(false,'handset-only');
+    }
     if(p.action==='preflight')return {hybrid:true,...(prompts?{recordedPrompts:true}:{}),...(targeted?{limit:allowed.size,openingRecoveryMs:require('./firstryOpening').delayMs}:{}),...(memory22?{memory22:true,balanced:true}:{}),...(v4?{advisory:true}:{}),...(conversation?{conversation:true}:{}),...(c.balanced?{balanced:true}:{}),...(c.vapiLed?{vapiLed:true}:{}),phone:false,sms:false,...(c.ordered===true?{ordered:true}:{})};
     if(thanks&&p.action==='closingAsset')return {path:thanks.path,digest:thanks.digest,downloads:thanks.downloads()};
     if(study&&p.action==='evidence'){
@@ -418,8 +437,8 @@ function create(c,host,vapi){
     if(p.action==='stop'){finished(s,'stopped');return {stopped:true};}
     check(false);
   }
-  return Object.assign(run,{thanks,prompts,intake:()=>check(false),live,close(){
-    closed=true;for(const s of sessions.values())finished(s,'closed');
+  return Object.assign(run,{thanks,prompts,upgrade:phone?.upgrade,intake:()=>check(false),live,close(){
+    closed=true;phone?.close();for(const s of sessions.values())finished(s,'closed');
   }});
 }
 module.exports={create,plan};

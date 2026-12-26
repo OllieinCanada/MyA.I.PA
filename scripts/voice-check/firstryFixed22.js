@@ -81,6 +81,10 @@ function reading(step,raw,expected){
   const line=formatted(raw,step),full=formatted(expected,step);
   if(!line||!full)return false;
   if(line===full||splitFault(step,line,full))return true;
+  // Only the secondary transcript can shorten this noun. Require the
+  // full installation recording and full independent reading as before.
+  if(step==='NAME'&&full==='we offer a free quote for new installations may i have your name'&&
+     line.replace(/\binstalls?\b|\binstallation\b/,'installations')===full)return true;
   if(step==='CLARIFY_SMS')return !!clarificationVariant(raw);
   if(step==='SAFETY'&&line===full.replace('electrical safety','electric safety'))return true;
   if(step==='RATES'&&line===full.replace(' 50 per hour ',' dollars per hour '))return true;

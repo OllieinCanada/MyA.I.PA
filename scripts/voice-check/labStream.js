@@ -7,7 +7,8 @@ function finished(s,why){
   if(s.done)return;
   s.done=why;clearInterval(s.timer);clearTimeout(s.timeout);
   s.window.finish();trace(s,'closed',{why});
-  if(s.socket?.readyState===1)s.socket.close();
+  if(s.socket&&s.socket.readyState<2)s.socket.close();
+  s.handset?.end();
 }
 function observe(s,m,src){
   if(!m)return;
@@ -37,7 +38,7 @@ function observe(s,m,src){
   else if(m.type==='speech-update')trace(s,'speech',{src,role:m.role,status:m.status,at:m.timestamp,
     ...(s.telemetry&&(m.interrupted||m.isFiltered||m.detectedThreats?.length)?{disputed:true}:{})});
   else if(m.type==='status-update')trace(s,'status',{src,status:m.status});
-  else if(m.type==='user-interrupted')trace(s,'interrupt',{src});
+  else if(m.type==='user-interrupted'){trace(s,'interrupt',{src});if(src==='socket')s.handset?.interrupt();}
   else if(m.type==='tool-calls')trace(s,'tool',{src,name:(m.toolCallList||m.toolCalls)?.[0]?.function?.name});
 }
 function stream(s,url){
@@ -52,7 +53,7 @@ function stream(s,url){
     s.timer=setInterval(()=>{
       if(socket.readyState!==1)return;
       const buf=s.play;
-      let chunk=silence;
+      let chunk=s.handset?s.handset.take():silence;
       if(buf?.length){
         chunk=buf.subarray(0,640);s.play=buf.subarray(chunk.length);
         if(!s.play.length)trace(s,'spoken');
@@ -74,6 +75,7 @@ function stream(s,url){
     const at=Math.max(32*elapsed,s.end);
     if(at+data.length>s.audio.length)return finished(s,'time-bound');
     if(s.prompt?.frames)require('./firstryPackets22').capture(s.prompt,at,elapsed,data.length);
+    s.handset?.send(data);
     data.copy(s.audio,at);s.end=at+data.length;
     for(let i=0;i<data.length;i+=12)if(Math.abs(data.readInt16LE(i))>300){
       s.voiced=Math.ceil(s.end/32);break;
