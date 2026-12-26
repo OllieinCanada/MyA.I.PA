@@ -1,11 +1,13 @@
 'use strict';
-// Seven reviewed assistant-only recordings for the signed V2.2 WebSocket
+// Reviewed assistant-only recordings for the signed V2.2 WebSocket
 // pilot. A tool, transcript or caller can never supply an asset or URL.
 const {readFileSync}=require('node:fs');
 const {createHash,randomUUID}=require('node:crypto');
 const {clarificationVariant}=require('./firstryPlayback');
 const {matchesWave}=require('./firstryWave22');
 
+// safety-general.wav is the complete second sentence of safety-ceiling-fan.wav,
+// starting at sample 29440 (1.84 s) during the pause between sentences.
 const catalog=require('./firstryAudio22/manifest.json').map(({file,step,text,sha256})=>{
   if(!/^[a-z-]+\.wav$/.test(file))throw Error('prompt filename');
   const wav=readFileSync(require.resolve('./firstryAudio22/'+file));

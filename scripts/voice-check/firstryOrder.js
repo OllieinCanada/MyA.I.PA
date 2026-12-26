@@ -441,10 +441,13 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
         }
         job=found;
         if(state==='opening'){
-          // Choose the recording by fixture category only. Retain the caller's
-          // exact fixture for the job and recap. Never rewrite the safety question.
-          const topic=memory22&&spoken.fixed?require('./firstryFixed22').topic(fixture):fixture;
-          return tell('safety','I can help with '+(topic?'your '+topic:'that')+'. '+safety);
+          // Select a reviewed clip before advancing the conversation. Keep
+          // the original fixture for the job and recap. If no matching intro
+          // exists, ask the same safety question without naming a fixture.
+          const fixed=memory22&&spoken.fixed?require('./firstryFixed22'):null;
+          const topic=fixed?fixed.topic(fixture):fixture;
+          const prompt='I can help with '+(topic?'your '+topic:'that')+'. '+safety;
+          return tell('safety',fixed&&!fixed.reference('SAFETY',prompt)?safety:prompt);
         }
       }
     }else if(ordinary){

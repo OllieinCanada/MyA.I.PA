@@ -40,5 +40,11 @@
     "text": "We offer a free quote for new installations. May I have your name?",
     "step": "NAME",
     "sha256": "4ed9aae491f1c6851b3dd250b6c96bc982aba8f23c0226c4ee13af57c8b4bd3e"
+  },
+  {
+    "file": "safety-general.wav",
+    "text": "Is there an electrical safety concern right now?",
+    "step": "SAFETY",
+    "sha256": "4039f1e801e075d16a16bad584d517d16a79b5b5029f90ca0c491ead2209e652"
   }
 ]

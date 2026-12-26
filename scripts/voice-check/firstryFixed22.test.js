@@ -28,7 +28,7 @@ test('only a signed, ordered V2.2 pilot can use the exact fixed prompt library',
   assert.equal(create({...config,recordedPrompts:undefined},host,()=>assert.fail()).prompts,null);
   assert.throws(()=>fixedLibrary(host+'/elsewhere'));
   const run=fixedLibrary(host);
-  assert.equal(catalog.length,7);
+  assert.equal(catalog.length,8);
   for(const {step,text,sha256} of catalog){
     const obj={result:step,message:message(text)};
     const issued=run.issue(obj);
@@ -176,7 +176,7 @@ test('a flagged snapshot fragment and socket correction stay disputed',()=>{
 
 // In-memory transport. The provider never receives a request. Exercise the
 // actual router, bytes served by the asset handler, speech and SMS settlement.
-async function pilot(t){
+async function pilot(t,{muteSafety=false,omitSafetyWord=true}={}){
   const {create}=require('./firstryLab');
   t.mock.timers.enable({apis:['Date','setTimeout'],now:1700000000000});
   const advance=ms=>t.mock.timers.tick(ms);
@@ -223,7 +223,8 @@ async function pilot(t){
       text=entry.text;
       data=data.subarray(44);
       // Two recorded assistant ASR omissions remain in the unedited history.
-      if(entry.step==='SAFETY')text=text.replace('safety ','');
+      if(entry.step==='SAFETY'&&omitSafetyWord)text=text.replace('safety ','');
+      if(entry.step==='SAFETY'&&muteSafety)data=Buffer.alloc(data.length);
       if(entry.step==='RATES')text=text.replace('fifty ','');
     }
     await say('assistant',text,data);
@@ -292,4 +293,45 @@ test('a corrected answer cannot inherit a revised rate history',async t=>{
   assert.equal(await turn('Yes please.'),'NAME');
   rows.at(-2).originalTranscript=quote.replace('fifty','fifteen');
   assert.equal(await turn('Alex',{name:'Alex'}),'CHANGED_DECISION');
+});
+
+test('handset opening Yes with empty tool arguments asks safety before clarifying the job',async t=>{
+  const {turn,rows,act}=await pilot(t,{omitSafetyWord:false});
+  assert.equal(await turn('Yes.',{}),'SAFETY');
+  assert.equal(await turn('No.'),'TASK');
+  assert.equal(rows.at(-2).message,'Is there an electrical safety concern right now?');
+  assert.equal(await turn('Repair my outlet in Fort Erie',{town:'Fort Erie'}),'RATES');
+  assert.equal(rows.at(-2).message,'What specific electrical work do you need done?');
+  assert.equal(await turn('No.'),'RATES_DECLINED');
+  assert(!((await act('observe')).events.some(e=>e.kind==='verdict')));
+});
+test('a fixture without its own clip keeps its identity through the recap',async t=>{
+  const {turn,rows}=await pilot(t);
+  assert.equal(await turn('Repair my outlet in Fort Erie',{town:'Fort Erie'}),'SAFETY');
+  assert.equal(await turn('No.'),'RATES');
+  assert.equal(await turn('Yes please.'),'NAME');
+  for(const [field,value] of [['name','Alex'],['streetAddress','12 Maple Street'],['workTime','Next Tuesday'],['callbackTime','After 6 PM']])
+    await turn(value,{intent:'answer',[field]:value});
+  assert.equal(await turn('Yes.',{intent:'confirmed'}),'OFFER');
+  assert.match(rows.at(-2).message,/outlet repair/i);
+  assert.equal(await turn('No.',{smsConsent:'no'}),'VETO');
+});
+for(const reply of ['Yes.','There are sparks and smoke.']){
+  test('general safety question routes '+reply+' to emergency guidance',async t=>{
+    const {turn}=await pilot(t);
+    assert.equal(await turn('Hello.'),'SAFETY');
+    assert.equal(await turn(reply),'DANGER');
+  });
+}
+test('opening Yes and a subsequent No cannot bypass a missing safety recording',async t=>{
+  const {turn}=await pilot(t,{muteSafety:true,omitSafetyWord:false});
+  assert.equal(await turn('Yes.'),'SAFETY');
+  assert.equal(await turn('No.'),'UNVERIFIED_PROMPT');
+});
+test('general safety audio is exactly the reviewed question without the fixture intro',()=>{
+  const source=pcm(catalog.find(a=>a.file==='safety-ceiling-fan.wav'));
+  const general=catalog.find(a=>a.file==='safety-general.wav');
+  assert.equal(general.text,'Is there an electrical safety concern right now?');
+  assert.deepEqual(pcm(general),source.subarray(29440*2));
+  assert.throws(()=>fixedLibrary(host).issue({result:'SAFETY',message:message('Is it safe?')}),/unreviewed fixed prompt/);
 });
