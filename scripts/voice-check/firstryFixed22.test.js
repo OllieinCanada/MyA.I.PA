@@ -1,0 +1,295 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {readFileSync}=require('node:fs');
+const {createHash}=require('node:crypto');
+const {matchesWave}=require('./firstryWave22');
+const {reading,reference,independent,fixedLibrary}=require('./firstryFixed22');
+const {corroborates}=require('./firstryPromptProof');
+const {reviewClip,needsRecording}=require('./firstryCallerAudio');
+const {speechTurns}=require('./firstryPrompts');
+const {observe}=require('./labStream');
+const {quote}=require('./firstryRates');
+const {ask}=require('./firstryPlayback');
+const {clarifyAsk}=require('./firstry');
+const host='https://example.onrender.com';
+const catalog=require('./firstryAudio22/manifest.json');
+const wav=file=>readFileSync(require.resolve('./firstryAudio22/'+file));
+const pcm=entry=>wav(entry.file).subarray(44);
+const digest=data=>createHash('sha256').update(data).digest('hex');
+const offer=catalog.find(e=>e.step==='OFFER');
+const price=catalog.find(e=>e.step==='RATES');
+const message=content=>({type:'request-complete',role:'assistant',endCallAfterSpokenEnabled:false,content});
+
+test('only a signed, ordered V2.2 pilot can use the exact fixed prompt library',()=>{
+  const {create}=require('./firstryLab');
+  const config={host,ordered:true,firstryHybrid:true,memory22:true,variants:3,recordedPrompts:true};
+  assert.throws(()=>create(config,host,()=>assert.fail()));
+  assert.equal(create({...config,recordedPrompts:undefined},host,()=>assert.fail()).prompts,null);
+  assert.throws(()=>fixedLibrary(host+'/elsewhere'));
+  const run=fixedLibrary(host);
+  assert.equal(catalog.length,7);
+  for(const {step,text,sha256} of catalog){
+    const obj={result:step,message:message(text)};
+    const issued=run.issue(obj);
+    assert.deepEqual(issued,{step,content:text,digest:sha256});
+    assert(Object.isFrozen(issued));
+    const url=new URL(obj.message.content);
+    assert.equal(url.origin,host);
+    assert.equal(obj.message.endCallAfterSpokenEnabled,false);
+    const sink={writeHead(code,h){assert.equal(code,200);assert.equal(h['Content-Type'],'audio/wav');},
+      end(body){assert.equal(digest(body),sha256);}};
+    assert.equal(run.serve(url.pathname,sink,false),true);
+    assert.equal(run.serve(url.pathname+'?other',sink,false),false);
+    assert.equal(fixedLibrary(host).serve(url.pathname,sink,false),false);
+  }
+  assert(run.stats().every(x=>x.gets===1));
+  for(const step of ['DANGER','RECAP','DONE','NO_TEXTS','PREVIEWS']){
+    const obj={result:step,message:message(ask)};
+    assert.equal(run.issue(obj),undefined);assert.equal(obj.message.content,ask);
+  }
+  for(const m of [message('Can I send one text?'),message(host+'/attack.wav'),
+    {...message(ask),role:'user'},{...message(ask),endCallAfterSpokenEnabled:true}]){
+    assert.throws(()=>run.issue({result:'OFFER',message:m}));
+  }
+});
+
+for(const item of catalog){
+  test(item.file+' tolerates gain plus bounded zero padding, rejects missing or extra speech',()=>{
+    const ref=pcm(item),mid=2*Math.floor(ref.length/4);
+    const gap=(buf,samples)=>Buffer.concat([buf.subarray(0,mid),Buffer.alloc(2*samples),buf.subarray(mid)]);
+    for(const gain of [1,.99,.7,.5,1.2]){
+      const copy=Buffer.from(ref);
+      for(let i=0;i<ref.length;i+=2)copy.writeInt16LE(Math.round(ref.readInt16LE(i)*gain),i);
+      for(const delay of [0,96,320,1193,1600])assert(matchesWave(ref,gap(copy,delay)),gain+' '+delay);
+    }
+    const muted=Buffer.from(ref);muted.fill(0,mid-9600,mid+9600);
+    const other=pcm(item===offer?price:offer);
+    for(const bad of [muted,ref.subarray(mid),ref.subarray(0,mid),gap(ref,3000),other,
+      Buffer.concat([ref,ref]),Buffer.alloc(ref.length),Buffer.concat([other,ref]),
+      Buffer.concat([ref,other]),Buffer.from(ref).reverse(),ref.subarray(1),null]){
+      assert.equal(matchesWave(ref,bad),false);
+    }
+  });
+}
+
+function make(item=offer,raw=item.text){
+  const {step,text}=item;
+  const audio=pcm(item);
+  const start=1000,end=start+audio.length/32;
+  const events=[{kind:'recovery-mode'},{kind:'caller',name:'confirm',ms:start}];
+  for(const src of ['server','socket']){
+    events.push({src,kind:'speech',role:'assistant',ms:start,status:'started',at:start+50000},
+      {src,kind:'speech',role:'assistant',ms:end,status:'stopped',at:end+50000},
+      {src,kind:'transcript',role:'assistant',ms:end+100,at:end+50100,words:raw,final:true});
+  }
+  const q={time:start+50000,endTime:end+50000,role:'bot',message:raw};
+  const s={prompt:{...reference(step,text),offset:start*32,index:2},events,
+    audio:Buffer.concat([Buffer.alloc(start*32),audio]),end:end*32};
+  return {s,q};
+}
+test('every fixed prompt needs current complete playback and consistent evidence on both channels',()=>{
+  for(const item of catalog){
+    const verify=({s,q})=>corroborates(s,item.step,q);
+    assert(verify(make(item)));
+    for(const mutate of [
+      ({s})=>s.events.push({kind:'interrupt'}),
+      ({s})=>s.events.push({kind:'closed'}),
+      ({s})=>s.events.splice(3,1),
+      ({s})=>s.events.splice(7,1),
+      ({s})=>s.events[2].ms+=850,
+      ({s})=>s.events[4].words='A different question?',
+      ({s})=>s.events[7].final=false,
+      ({s})=>s.events.push({kind:'speech',src:'socket',role:'user',ms:1030}),
+      ({s})=>s.events.push({kind:'voice-input',src:'server',words:'A different question?'}),
+      ({s})=>s.events.push({kind:'voice-input',src:'socket',words:'A different question?'}),
+      ({s})=>s.events.push({...s.events[2]}),
+      ({s})=>s.events[7].disputed=true,
+      ({s})=>s.prompt.offset=s.end,
+      ({s})=>s.prompt.index=6,
+      ({s})=>s.prompt.digest='wrong',
+      ({s})=>s.prompt.content='A different question?',
+      ({s})=>s.telemetry={parseErrors:1},
+      ({s})=>s.done=true,
+      ({q})=>q.time-=1500,
+      ({q})=>q.metadata={llmConsumedTranscript:'other'},
+      ({q})=>q.interrupted=true,
+      ({q})=>q.isFiltered=true,
+      ({q})=>q.detectedThreats=['risk']
+    ]){
+      const pair=make(item);mutate(pair);
+      assert.equal(verify(pair),false,item.file+' '+mutate);
+    }
+  }
+});
+
+test('a secondary omission never supplies the canonical script or the caller reply',()=>{
+  for(const raw of [quote.replace('confirm ',''),quote.replace('fifty ',''),quote.replace('price ','')]){
+    const {q,s}=make(price,raw);
+    assert(corroborates(s,'RATES',q));
+    assert.equal(independent('RATES',raw),undefined);
+    s.audio.fill(0);
+    assert(!corroborates(s,'RATES',q));
+  }
+  for(const raw of [quote.replace('fifty','fifteen'),quote.replace('fifty','$15'),quote.replace('fifty','$.50'),
+    quote.replace('five hundred','five thousand'),quote.replace('hour','minute'),quote.replace('before','after'),
+    quote+' Plus travel.',quote.replace('confirm','waive'),quote.replace('fifty ','').replace('price ','')]){
+    const {s,q}=make(price,raw);assert(!corroborates(s,'RATES',q),raw);
+  }
+  for(const raw of ['Can I send you $2 text messages?','Can I send you 20 text messages?',clarifyAsk,ask+' Yes.']){
+    assert(!reading('OFFER',raw,ask));
+    const {s,q}=make();
+    s.events[7].words=raw;assert(!corroborates(s,'OFFER',q));
+  }
+  assert.equal(independent('RATES',quote.replace('fifty dollars','$50')),quote);
+});
+
+test('the signed caller checks the waveform even when generation is present',()=>{
+  const {s}=make();
+  s.events.push({kind:'voice-input',src:'server',words:ask});
+  const raw=s.audio.subarray(s.prompt.offset);
+  const pick=(data,answer='unclear')=>reviewClip(()=>answer,ask,['confirm'],'clarify1',s.events,ask,data,true);
+  assert.equal(pick(raw),'unclear');
+  assert.equal(pick(raw,'approve'),undefined);
+  assert.equal(pick(Buffer.alloc(raw.length)),undefined);
+  assert.equal(pick(pcm(price)),undefined);
+  for(const clip of ['approve','natural','unclear','price','clear'])assert(needsRecording(undefined,clip));
+  s.events.push({kind:'speech',role:'user',src:'server',ms:2000});
+  assert.equal(pick(raw),undefined);
+});
+test('a flagged snapshot fragment and socket correction stay disputed',()=>{
+  const pair=[{role:'bot',time:10,endTime:20,message:'Can I send you'},
+    {role:'bot',time:21,endTime:31,message:'two text messages?'}];
+  assert.equal(speechTurns(pair).length,1);
+  for(const field of [{isFiltered:true},{interrupted:true},{detectedThreats:['risk']}]){
+    assert.equal(speechTurns([{...pair[0],...field},pair[1]],true).length,2);
+  }
+  const s={start:Date.now(),events:[],opening:{},telemetry:{socket:{received:0,untimed:0,invalid:0}}};
+  observe(s,{type:'transcript',role:'assistant',transcript:ask,transcriptType:'final',originalTranscript:'One text?'},'socket');
+  assert(s.events.at(-1).disputed);
+  observe(s,{type:'voice-input',input:ask},'socket');
+  s.events.length=480;
+  observe(s,{type:'voice-input',input:''},'socket');
+  assert.deepEqual(s.telemetry.socket,{received:2,untimed:2,invalid:1});
+  assert.equal(s.events.length,480);
+});
+
+// In-memory transport. The provider never receives a request. Exercise the
+// actual router, bytes served by the asset handler, speech and SMS settlement.
+async function pilot(t){
+  const {create}=require('./firstryLab');
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:1700000000000});
+  const advance=ms=>t.mock.timers.tick(ms);
+  let socket,assistant,seq=0;
+  t.mock.method(global,'WebSocket',function(){
+    socket={readyState:1,close(){this.readyState=3;}};
+    return socket;
+  });
+  const cases=['22Cinstall2','22Binstall3','22Brepair2','22Cclarify1','22Adanger3'];
+  const call={id:'mock',type:'vapi.websocketCall',transport:{provider:'vapi.websocket',
+    websocketCallUrl:'wss://example.vapi.ai/unused'}};
+  const config={host,firstryHybrid:true,ordered:true,memory22:true,variants:3,recordedPrompts:true,
+    memoryCases:cases,clips:{Cunclear:digest(''),Capprove:digest('')}};
+  const run=create(config,host,async(resource,method,request)=>{
+    assert.equal(resource,'call');assert.equal(method,'POST');
+    assistant=request.assistant;return call;
+  });
+  t.after(()=>run.close());
+  const act=(action,o)=>run({action,id:call.id,...o});
+  for(const name of Object.keys(config.clips))await act('sample',{name,pcm:''});
+  await act('simulate',{scenario:'22Cclarify1'});
+  const send=m=>run.live({message:{call,timestamp:Date.now(),...m}},assistant.server.headers['x-private-call']);
+  const socketSend=m=>socket.onmessage({data:JSON.stringify(m)});
+  const both=async m=>{socketSend(m);await send(m);};
+  const rows=[];
+  let next=assistant.firstMessage;
+  async function say(role,text,bytes){
+    advance(250);
+    const time=Date.now();
+    await both({type:'speech-update',role,status:'started'});
+    if(bytes)socket.onmessage({data:bytes});
+    advance(bytes?Math.ceil(bytes.length/32):650);
+    await both({type:'speech-update',role,status:'stopped'});
+    const endTime=Date.now();
+    advance(50);
+    await both({type:'transcript',role,transcriptType:'final',transcript:text});
+    rows.push({role:role==='assistant'?'bot':'user',message:text,time,endTime});
+  }
+  async function turn(value,args={},clip,late){
+    let data,text=next;
+    if(next.startsWith('https://')){
+      assert(run.prompts.serve(new URL(next).pathname,{writeHead(){},end(w){data=w;}},false));
+      const entry=catalog.find(a=>a.sha256===digest(data));
+      text=entry.text;
+      data=data.subarray(44);
+      // Two recorded assistant ASR omissions remain in the unedited history.
+      if(entry.step==='SAFETY')text=text.replace('safety ','');
+      if(entry.step==='RATES')text=text.replace('fifty ','');
+    }
+    await say('assistant',text,data);
+    if(clip)await act('play',{name:clip});
+    await say('user',value);
+    advance(100);
+    const result=send({type:'tool-calls',artifact:{messages:structuredClone(rows)},
+      toolCallList:[{id:'tool'+(++seq),function:{name:'next_firstry_turn',arguments:args}}]});
+    if(late){
+      advance(360);
+      await late({send,socketSend});
+    }
+    for(let i=0;i<15;i++){advance(60);await new Promise(r=>setImmediate(r));}
+    const out=(await result).results[0];
+    next=out.message?.content;
+    return out.result;
+  }
+  return {turn,act,rows};
+}
+for(const [label,answer,signal,late,want] of [
+  ['explicit yes','Yes, you may.','yes',null,'PREVIEWS'],
+  ['no signal','Yes, you may.',undefined,null,'NO_TEXTS'],
+  ['refusal','No.', 'no',null,'VETO'],
+  ['uncertainty','Maybe.', 'unclear',null,'NO_TEXTS'],
+  ['withdrawal','Yes, you may.', 'yes',async({send})=>send({type:'transcript',role:'user',
+    transcriptType:'final',transcript:"Don't send any texts."}),'NO_TEXTS'],
+  ['late conflicting generation','Yes, you may.', 'yes',async({send})=>send({type:'voice-input',input:'Send a single text.'}),'NO_TEXTS'],
+  ['late interruption','Yes, you may.', 'yes',async({socketSend})=>socketSend({type:'user-interrupted'}),'NO_TEXTS']
+]){
+  test('recorded V2.2 disclosure, full intake and clarification with '+label,async t=>{
+    const {turn,act}=await pilot(t);
+    assert.equal(await turn('Check my circuit breaker in Fort Erie',{town:'Fort Erie'}),'SAFETY');
+    assert.equal(await turn('No.'),'RATES');
+    assert.equal(await turn('Yes please.'),'NAME');
+    for(const [field,value,step] of [['name','Alex','STREETADDRESS'],['streetAddress','12 Maple Street','WORKTIME'],
+      ['workTime','Next Tuesday','CALLBACKTIME'],['callbackTime','After 6 PM','RECAP']]){
+      assert.equal(await turn(value,{intent:'answer',[field]:value}),step);
+    }
+    assert.equal(await turn('Yep.',{intent:'confirmed'}),'OFFER');
+    await assert.rejects(act('play',{name:'approve'}),e=>e.safe==='unverified-offer');
+    assert.equal(await turn('Maybe.',{smsConsent:'unclear'},'unclear'),'CLARIFY_SMS');
+    assert.equal(await turn(answer,signal?{smsConsent:signal}:{},signal==='yes'?'approve':null,late),want);
+    const data=await act('observe');
+    assert.deepEqual(data.events.filter(e=>e.kind==='verdict').map(e=>e.copies),[0,want==='PREVIEWS'?2:0]);
+    const {inputs}=await act('promptDiagnostics');
+    assert(inputs.server.requested&&inputs.socket.requested);
+    assert.equal(inputs.server.received,label==='late conflicting generation'?1:0);
+  });
+}
+test('a filtered waveform with 75 ms of padding still requires every spoken phrase',()=>{
+  const ref=pcm(price),data=Buffer.from(ref);
+  for(let i=2;i<data.length;i+=2){
+    data.writeInt16LE(Math.round(.8*(.88*ref.readInt16LE(i)+.12*ref.readInt16LE(i-2))),i);
+  }
+  const k=2*Math.floor(ref.length/4);
+  const received=Buffer.concat([data.subarray(0,k),Buffer.alloc(1200*2),data.subarray(k)]);
+  assert(matchesWave(ref,received));
+  received.fill(0,k-12000,k);
+  assert(!matchesWave(ref,received));
+});
+
+test('a corrected answer cannot inherit a revised rate history',async t=>{
+  const {turn,rows}=await pilot(t);
+  assert.equal(await turn('Check my circuit breaker in Fort Erie',{town:'Fort Erie'}),'SAFETY');
+  assert.equal(await turn('No.'),'RATES');
+  assert.equal(await turn('Yes please.'),'NAME');
+  rows.at(-2).originalTranscript=quote.replace('fifty','fifteen');
+  assert.equal(await turn('Alex',{name:'Alex'}),'CHANGED_DECISION');
+});

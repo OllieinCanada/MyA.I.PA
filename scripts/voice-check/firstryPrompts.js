@@ -9,12 +9,13 @@ const said=r=>r.message??r.content;
 
 // Vapi can split one spoken turn into fragments. Don't merge across a
 // caller, an earlier question, a gap, or conflicting transcript metadata.
-function speechTurns(raw){
+function speechTurns(raw,protect=false){
   const out=[];
   for(const r of raw){
     if(!bot(r)&&r.role!=='user')continue;
     const p=out.at(-1);
-    const fragment=x=>x.originalTranscript==null&&x.metadata?.llmConsumedTranscript==null&&
+    const fragment=x=>(!protect||!x.interrupted&&!x.isFiltered&&!x.detectedThreats?.length)&&
+      x.originalTranscript==null&&x.metadata?.llmConsumedTranscript==null&&
       !(x.message!=null&&x.content!=null&&x.message!==x.content)&&typeof said(x)==='string';
     if(p&&bot(p)&&bot(r)&&fragment(p)&&fragment(r)&&!said(p).includes('?')&&
        r.time>=p.endTime-100&&r.time-p.endTime<1800&&r.endTime>p.endTime){

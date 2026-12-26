@@ -13,13 +13,29 @@ function observe(s,m,src){
   if(!m)return;
   if(s.opening&&m.type==='voice-input'){
     const input=typeof m.input==='string'?m.input:'';
-    trace(s,'voice-input',{src,words:input.slice(0,1000),at:m.timestamp,disputed:!!(!input.trim()||input.length>1000||m.interrupted||m.isFiltered||m.detectedThreats?.length)});
+    const stale=s.telemetry&&m.timestamp!==undefined&&(!Number.isFinite(m.timestamp)||
+      m.timestamp>Date.now()+2000||s.prompt?.digest&&m.timestamp<s.prompt.issuedAt-1000);
+    const disputed=!!(!input.trim()||input.length>1000||stale||m.interrupted||m.isFiltered||m.detectedThreats?.length);
+    const stats=s.telemetry?.[src];
+    if(stats){
+      stats.received++;
+      if(disputed)stats.invalid++;
+      if(!Number.isFinite(m.timestamp))stats.untimed++;
+    }
+    trace(s,'voice-input',{src,words:input.slice(0,1000),at:m.timestamp,disputed});
   }
-  else if(m.type==='transcript' && m.transcriptType!=='partial')
-    trace(s,'transcript',{src,role:m.role,words:String(m.transcript||'').slice(0,500),at:m.timestamp,final:m.transcriptType==='final',disputed:!!(m.isFiltered||m.detectedThreats?.length||m.interrupted||m.transcript?.length>500)});
+  else if(m.type==='transcript' && m.transcriptType!=='partial'){
+    const conflict=s.telemetry&&m.role==='assistant'&&
+      [m.originalTranscript,m.metadata?.llmConsumedTranscript].some(v=>v!=null&&
+        !require('./firstryPlayback').same(v,m.transcript));
+    trace(s,'transcript',{src,role:m.role,words:String(m.transcript||'').slice(0,500),at:m.timestamp,
+      final:m.transcriptType==='final',disputed:!!(conflict||m.isFiltered||m.detectedThreats?.length||
+        m.interrupted||m.transcript?.length>500)});
+  }
   else if(src==='server' && m.type==='transcript' && m.role==='user')
     trace(s,'interim',{src,at:m.timestamp,chars:String(m.transcript||'').length});
-  else if(m.type==='speech-update')trace(s,'speech',{src,role:m.role,status:m.status,at:m.timestamp});
+  else if(m.type==='speech-update')trace(s,'speech',{src,role:m.role,status:m.status,at:m.timestamp,
+    ...(s.telemetry&&(m.interrupted||m.isFiltered||m.detectedThreats?.length)?{disputed:true}:{})});
   else if(m.type==='status-update')trace(s,'status',{src,status:m.status});
   else if(m.type==='user-interrupted')trace(s,'interrupt',{src});
   else if(m.type==='tool-calls')trace(s,'tool',{src,name:(m.toolCallList||m.toolCalls)?.[0]?.function?.name});
@@ -46,7 +62,10 @@ function stream(s,url){
   };
   socket.onmessage=e=>{
     if(typeof e.data==='string'){
-      try{const msg=JSON.parse(e.data);observe(s,msg.message||msg,'socket');}catch{}
+      try{
+        const msg=JSON.parse(e.data);
+        observe(s,typeof msg.message==='object'&&msg.message?msg.message:msg,'socket');
+      }catch{if(s.telemetry)s.telemetry.parseErrors++;}
       return;
     }
     const data=Buffer.from(e.data);

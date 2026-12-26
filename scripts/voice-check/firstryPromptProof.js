@@ -93,6 +93,18 @@ function corroborates(s,step,q){
   const p=s.prompt;
   if(!p||p.step!==step||s.done||s.events.length>=480)return false;
   const turn=s.events.slice(p.index);
+  if(p.digest){
+    if(!Number.isSafeInteger(p.index)||p.index<0||!Number.isSafeInteger(p.offset)||
+       p.offset<0||p.offset%2||p.offset>=s.end||s.end>s.audio.length||s.telemetry?.parseErrors)return false;
+    const raw=q?(q.message??q.content):turn.filter(e=>e.src==='socket'&&
+      e.kind==='transcript'&&e.role==='assistant').map(e=>e.words).join(' ');
+    const fixed=require('./firstryFixed22');
+    if(q?.interrupted||q?.isFiltered||q?.detectedThreats?.length||
+       !fixed.reading(step,raw,p.content)||
+       ![q?.content,q?.originalTranscript,q?.metadata?.llmConsumedTranscript].every(v=>v==null||
+         same(v,raw)&&fixed.reading(step,v,p.content)))return false;
+    return recordedTurn(turn,raw,p.content,s.audio.subarray(p.offset,s.end),p.offset/32,p,q);
+  }
   // Before a scripted confirmation there is no webhook snapshot yet.
   // Recheck both streams, the snapshot and its times when the reply arrives.
   if(!q&&step!=='RECAP')return false;
@@ -109,13 +121,18 @@ function corroborates(s,step,q){
 // turn. Neither can pass an approval flag to the other. The driver starts
 // its buffer at its last clip, the lab starts at the issued prompt.
 function recordedTurn(turn,words,expected,pcm,origin,ref,q){
-  if(!Number.isFinite(origin)||turn.some(e=>e.kind==='interrupt'||e.disputed||e.kind==='closed')||
-     !matchesReference(ref,pcm))return false;
+  if(!Number.isFinite(origin)||turn.some(e=>e.kind==='interrupt'||e.disputed||e.kind==='closed'))return false;
+  const fixed=ref.digest&&require('./firstryFixed22');
+  const intact=fixed?fixed.matches(ref.step,expected,pcm,ref.digest):matchesReference(ref,pcm);
+  if(!intact)return false;
   let serverEdges;
   for(const src of ['server','socket']){
     const rows=turn.filter(e=>e.src===src);
     const inputs=rows.filter(e=>e.kind==='voice-input');
-    if(inputs.length&&!same(inputs.map(e=>e.words).join(' '),expected))return false;
+    if(inputs.length){
+      const generated=inputs.map(e=>e.words).join(' ');
+      if(fixed?fixed.independent(ref.step,generated)!==expected:!same(generated,expected))return false;
+    }
     const assistant=rows.filter(e=>e.role==='assistant');
     const edges=assistant.filter(e=>e.kind==='speech');
     if(edges.length!==2||edges[0].status!=='started'||edges[1].status!=='stopped'||
@@ -125,7 +142,7 @@ function recordedTurn(turn,words,expected,pcm,origin,ref,q){
     if(src==='socket'){
       // Both event receipt times use the same local clock. A stale server
       // event cannot verify the current socket prompt.
-      if((ref.levels||clarificationVariant(words)==='member')&&
+      if((ref.digest||ref.levels||clarificationVariant(words)==='member')&&
          !edges.every((e,i)=>Math.abs(e.ms-serverEdges[i].ms)<=500))return false;
       // Audio positions use the local socket clock. Provider timestamps
       // are separate. A correct clip at the wrong time is no proof.
@@ -136,7 +153,9 @@ function recordedTurn(turn,words,expected,pcm,origin,ref,q){
          Math.abs(origin+stop/32-edges[1].ms)<=500))return false;
     }
     const texts=assistant.filter(e=>e.kind==='transcript');
-    if(texts.some(e=>!e.final||e.ms<edges[0].ms)||!same(texts.map(e=>e.words).join(' '),words))return false;
+    const raw=texts.map(e=>e.words).join(' ');
+    if(!texts.length||texts.some(e=>!e.final||!Number.isFinite(e.ms)||e.ms<edges[0].ms)||
+       !same(raw,words)||fixed&&!fixed.reading(ref.step,raw,expected))return false;
     if(rows.some(e=>e.role==='user'&&e.ms<=edges[1].ms))return false;
   }
   return true;
@@ -151,4 +170,20 @@ function callerPlayback(events,words,pcm,recap){
   const turn=events.slice(i+1).filter(e=>e.role!=='user');
   return recordedTurn(turn,words,recap?recap.content:clarifyAsk,pcm,events[i].ms,recap||refs.CLARIFY_SMS);
 }
-module.exports={matchesAudio,recapReference,corroborates,callerPlayback};
+// The synthetic caller never receives the server's selection or verdict.
+// An independent reading selects a candidate from spoken words alone.
+function fixedCaller(events,step,words,heard,pcm){
+  const fixed=require('./firstryFixed22');
+  const expected=fixed.independent(step,heard);
+  const ref=fixed.reference(step,expected);
+  if(!ref||!fixed.reading(step,words,expected)||events.length>=480||
+     !events.some(e=>e.kind==='recovery-mode'))return;
+  const i=events.findLastIndex(e=>e.kind==='caller');
+  if(i<0)return;
+  const rows=events.slice(i+1);
+  const first=rows.find(e=>e.kind==='speech'&&e.role==='assistant');
+  if(!first||rows.some(e=>e.role==='user'&&(e.disputed||e.ms>=first.ms)))return;
+  const turn=rows.filter(e=>e.role!=='user');
+  if(recordedTurn(turn,words,expected,pcm,events[i].ms,ref))return expected;
+}
+module.exports={matchesAudio,recapReference,corroborates,callerPlayback,fixedCaller};

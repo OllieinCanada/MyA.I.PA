@@ -19,8 +19,11 @@ function playback(sound){
   let invalid=false;
   function record(m,now){
     if(m.type==='voice-input'){
+      // Fixed recordings use the authenticated receipt and two local
+      // speech clocks. An optional generation timestamp grants no authority.
+      const untimed=sound?.fixed&&m.timestamp===undefined;
       if(inputs.length>=120||typeof m.input!=='string'||!m.input.trim()||m.input.length>1000||
-        !Number.isFinite(m.timestamp)||m.timestamp>now+2000||m.interrupted||m.isFiltered||m.detectedThreats?.length)invalid=true;
+        (!untimed&&!Number.isFinite(m.timestamp))||m.timestamp>now+2000||m.interrupted||m.isFiltered||m.detectedThreats?.length)invalid=true;
       else inputs.push({text:m.input,at:m.timestamp});
       return;
     }
@@ -56,7 +59,16 @@ function playback(sound){
       edges[1].at>start&&Math.abs(edges[1].at-q.endTime)<=skew&&
       matches(turn.filter(e=>e.kind==='words').map(e=>e.raw).join(' '),expected);
   }
+  // Only the authenticated, opted-in lab owns this capability. Keep the
+  // actual row for timing, history and caller checks even on an ASR omission.
+  const fixed=sound?.fixed?(step,q,reply,expected,interrupt,skew=1000)=>{
+    if(!q||!reply)return false;
+    const raw=q.message??q.content;
+    return checkTurn(q,reply,raw,interrupt,same,skew)&&sound.fixed(step,q,expected)===true;
+  }:undefined;
   function complete(q,reply,expected,interrupt,matches=same){
+    if(fixed&&matches===same&&(expected===ask||expected===require('./firstry').clarifyAsk))
+      return fixed(expected===ask?'OFFER':'CLARIFY_SMS',q,reply,expected,interrupt);
     if(matches===same&&same(expected,require('./firstry').clarifyAsk)&&
        clarificationVariant(q.message??q.content)){
       return clarifiedPlayback(q,reply,interrupt);
@@ -66,7 +78,7 @@ function playback(sound){
   // An older tool snapshot can lag the speech clock. This proof is
   // restricted to repeating the exact two-text offer, never approval.
   function repeatOnly(q,reply,interrupt){
-    return checkTurn(q,reply,ask,interrupt,same,1500);
+    return fixed?fixed('OFFER',q,reply,ask,interrupt,1500):checkTurn(q,reply,ask,interrupt,same,1500);
   }
   // The 'member' transcription always requires the complete, previously
   // verified audio, even if generation data is present.
@@ -75,6 +87,7 @@ function playback(sound){
     const raw=q.message??q.content,variant=clarificationVariant(raw);
     if(!variant)return false;
     const phrase=require('./firstry').clarifyAsk;
+    if(fixed)return fixed('CLARIFY_SMS',q,reply,phrase,interrupt);
     const source=inputs.filter(x=>x.at>=q.time-1800&&x.at<=q.endTime);
     const generated=source.length>0&&same(source.map(x=>x.text).join(' '),phrase);
     if(source.length&&!generated)return false;
@@ -83,6 +96,6 @@ function playback(sound){
       [q.message,q.content,q.originalTranscript,q.metadata?.llmConsumedTranscript].every(v=>v==null||same(v,raw))&&
       checkTurn(q,reply,raw,interrupt,same,1000);
   }
-  return {record,complete,repeatOnly,clarifiedPlayback,sound};
+  return {record,complete,repeatOnly,clarifiedPlayback,sound,fixed};
 }
 module.exports={ask,same,playback,clarificationVariant};

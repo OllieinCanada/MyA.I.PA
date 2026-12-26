@@ -1,0 +1,90 @@
+'use strict';
+// Seven reviewed assistant-only recordings for the signed V2.2 WebSocket
+// pilot. A tool, transcript or caller can never supply an asset or URL.
+const {readFileSync}=require('node:fs');
+const {createHash,randomUUID}=require('node:crypto');
+const {clarificationVariant}=require('./firstryPlayback');
+const {matchesWave}=require('./firstryWave22');
+
+const catalog=require('./firstryAudio22/manifest.json').map(({file,step,text,sha256})=>{
+  if(!/^[a-z-]+\.wav$/.test(file))throw Error('prompt filename');
+  const wav=readFileSync(require.resolve('./firstryAudio22/'+file));
+  if(createHash('sha256').update(wav).digest('hex')!==sha256||
+     wav.toString('ascii',0,4)!=='RIFF'||wav.toString('ascii',8,16)!=='WAVEfmt '||
+     wav.readUInt32LE(16)!==16||wav.readUInt16LE(20)!==1||wav.readUInt16LE(22)!==1||
+     wav.readUInt32LE(24)!==16000||wav.readUInt16LE(34)!==16||
+     wav.toString('ascii',36,40)!=='data'||wav.readUInt32LE(40)!==wav.length-44)
+    throw Error('prompt recording mismatch');
+  return {step,text,sha256,wav};
+});
+
+// A script is selected by the local router BEFORE transmission. Preserve
+// its text separately from the wire representation throughout settlement.
+function fixedLibrary(host){
+  if(!/^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(host))throw Error('lab host');
+  const paths=new Map(),prefix='/audio/'+randomUUID()+'/';
+  for(const asset of catalog)paths.set(prefix+asset.sha256.slice(0,24)+'.wav',{asset,gets:0});
+  return {
+    serve(path,res,head){
+      const entry=paths.get(path);
+      if(!entry)return false;
+      const {wav}=entry.asset;
+      if(!head)entry.gets++;
+      res.writeHead(200,{'Content-Type':'audio/wav','Content-Length':wav.length,
+        'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});
+      res.end(head?undefined:wav);
+      return true;
+    },
+    stats:()=>Array.from(paths.values(),({asset,gets})=>({digest:asset.sha256,gets})),
+    issue(receipt){
+      const m=receipt.message,step=receipt.result;
+      if(!['SAFETY','RATES','OFFER','CLARIFY_SMS'].includes(step)&&
+         !(step==='NAME'&&m?.content?.startsWith('We offer a free quote')))return;
+      const entry=[...paths].find(([,r])=>r.asset.step===step&&r.asset.text===m?.content);
+      if(!entry||m.type!=='request-complete'||m.role!=='assistant'||m.endCallAfterSpokenEnabled!==false)
+        throw Error('unreviewed fixed prompt');
+      const [path,{asset}]=entry;
+      m.content=host+path;
+      return Object.freeze({step,content:asset.text,digest:asset.sha256});
+    }
+  };
+}
+
+function formatted(line,step){
+  if(typeof line!=='string'||(line.includes('$')&&(step!=='RATES'||/\$(?!(?:50|500)\b)/.test(line))))return '';
+  if(line.length>500||/[^a-z0-9\s.,?!$]/i.test(line)||/[.,]\d/.test(line))return '';
+  return line.toLowerCase().replace(/\$(?=\d)/g,'').replace(/[.,?!]/g,' ').trim().replace(/\s+/g,' ')
+    .replace(/\bfive hundred\b/g,'500').replace(/\bfifty\b/g,'50')
+    .replace(/\blabor\b/g,'labour').replace(/\bcost\b/g,'costs')
+    .replace(/\b(500|50) dollars\b/g,'$1').replace(/\b2 text messages\b/g,'two text messages');
+}
+// Only the secondary transcription of Jess may have a deletion. An explicit
+// replacement number, added condition, different fixture or scope vetoes.
+// The issued text and any independent generation input must be complete.
+function reading(step,raw,expected){
+  const line=formatted(raw,step),full=formatted(expected,step);
+  if(!line||!full)return false;
+  if(line===full)return true;
+  if(step==='CLARIFY_SMS')return !!clarificationVariant(raw);
+  if(step==='SAFETY'&&line===full.replace('electrical safety','electric safety'))return true;
+  if(step==='RATES'&&line===full.replace(' 50 per hour ',' dollars per hour '))return true;
+  const deletions=step==='SAFETY'?['is','safety']:step==='RATES'?['confirm','price','50']:[];
+  return deletions.some(w=>line===full.replace(' '+w+' ',' '));
+}
+function lookup(step,text){
+  return catalog.find(a=>a.step===step&&a.text===text);
+}
+function matches(step,text,pcm,digest){
+  const asset=lookup(step,text);
+  return !!asset&&asset.sha256===digest&&matchesWave(asset.wav.subarray(44),pcm);
+}
+function independent(step,heard){
+  const line=formatted(heard,step);
+  if(!line)return;
+  return catalog.find(a=>a.step===step&&formatted(a.text,step)===line)?.text;
+}
+function reference(step,text){
+  const asset=lookup(step,text);
+  if(asset)return {step,content:text,digest:asset.sha256};
+}
+module.exports={fixedLibrary,reading,matches,independent,reference};

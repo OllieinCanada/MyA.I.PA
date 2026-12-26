@@ -74,7 +74,7 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
   const sameEdit=(r,saved)=>r.role==='user'&&r.endTime===saved.end&&
     versions(r).every(v=>memory.sameDetail(v,saved.value));
   const alters=(rows,full=false)=>{
-    const speech=speechTurns(rows);
+    const speech=speechTurns(rows,!!spoken.fixed);
     for(const [time,saved] of recapEdits){
       const matches=speech.filter(r=>r.time===time);
       if(matches.length?matches.length!==1||!sameEdit(matches[0],saved):full)return true;
@@ -87,10 +87,13 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
       const prior=speech.find(r=>bot(r)&&r.time===retrySummary.time);
       if(prior ? !validQuestion('recap',said(prior),retrySummary.text,null,retrySummary.facts) : full)return true;
     }
-    return protectedTurns.some(({q,at,a,allow,recap,match})=>{
+    return protectedTurns.some(({q,at,a,allow,recap,match,fixed})=>{
       const i=speech.findLastIndex(r=>bot(r)&&(r.time===at||rates.matches(said(r),q)));
       if(i>=0&&!match(said(speech[i])))return true;
       if(i<0)return full;
+      const prior=speech[i];
+      if(fixed&&(prior.time!==at||prior.interrupted||prior.isFiltered||prior.detectedThreats?.length||
+        !versions(prior).every(match)))return true;
       const reply=speech[i+1];
       if(recap){
         const echo=speech[i+2];
@@ -128,7 +131,7 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
       ['offer','clarification'].includes(state)?noTexts:
       (code==='RATES_DECLINED'?'I’ll leave it there. ':'I couldn’t complete the request. ')+farewell,code);
     const alert=()=>tell('danger',emergency());
-    const rows=speechTurns(raw);
+    const rows=speechTurns(raw,!!spoken.fixed);
     let changes;
     const i=rows.findLastIndex(bot),q=rows[i],replies=rows.slice(i+1),last=replies.at(-1);
     const interpretation=details.read(t,conversation||memory22,memory22);
@@ -228,6 +231,16 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
       state='pending';
       return {mapped,clarified};
     }
+    // Require the complete fixed recording even when the secondary transcript
+    // looks perfect. Never infer a caller's clearance or rate agreement here.
+    const fixedStep=memory22&&spoken.fixed&&(
+      state==='safety'?'SAFETY':state==='rates'?'RATES':
+      state==='name'&&expected.startsWith(free)?'NAME':null);
+    if(fixedStep&&!spoken.fixed(fixedStep,q,last,expected,interrupt)){
+      return hold(state==='rates'?'UNVERIFIED_RATES':'UNVERIFIED_PROMPT');
+    }
+    const original=said(q),script=expected;
+    const unchanged=line=>same(line,original)&&require('./firstryFixed22').reading(fixedStep,line,script);
     // Narrow acoustic variants in the assistant transcript only. Bind the
     // exact issued script to both the snapshot and authenticated playback.
     const electric=memory22&&state==='safety'&&expected.endsWith(safety)&&
@@ -238,7 +251,7 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
         "I can't help with your ceiling fan, there an electrical safety concern right now?":
       state==='name'&&expected===free+' '+prompts.name?
         'We offer a free quote for new May I have your name?':null);
-    const recovered=omission&&same(said(q),omission)&&
+    const recovered=!fixedStep&&omission&&same(said(q),omission)&&
       !q.interrupted&&!q.isFiltered&&!q.detectedThreats?.length&&
       versions(q).every(line=>same(line,omission))&&spoken.complete(q,last,omission,interrupt)&&
       (!electric||!spoken.sound||spoken.sound('SAFETY',q));
@@ -255,7 +268,7 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
       if(!same(said(q),expected)||!rows.some(r=>bot(r)&&r.time===retrySummary.time&&
          validQuestion('recap',said(r),retrySummary.text,null,recapFacts)))return hold('CHANGED_DECISION');
     }else if(!['rates','priceTiming','priceAgreement'].includes(state)&&
-       !(ordinary&&!expected.startsWith(free))&&!recovered&&!verifiedRecap&&
+       !(ordinary&&!expected.startsWith(free))&&!fixedStep&&!recovered&&!verifiedRecap&&
        !validQuestion(state,said(q),expected,clarifying,recapFacts))return hold('UNEXPECTED_PROMPT');
     // No authority delegated for a safety or rate answer. A stale model
     // interpretation is ignored at both gates and throughout the SMS exchange.
@@ -271,7 +284,7 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
         !partials.every(x=>interim(x.text))?'inconsistent-interim':value!==final?'final-mismatch':null;
       const ok=!reason;
       if(reason)diagnostic={stage:state,reason,rows:replies.length,interims:partials.length};
-      if(ok)protectedTurns.push({q:said(q),at:q.time,a:value,allow,match});
+      if(ok)protectedTurns.push({q:said(q),at:q.time,a:value,allow,match,fixed:!!fixedStep});
       return ok;
     }
     function priceDecision(match){
@@ -307,12 +320,12 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
     }
     if(state==='safety'){
       const safetyText=expected;
-      if(!decision(s=>(clear.test(norm(s))||/^(no everything is safe|there is no danger)$/.test(norm(s)))&&!s.includes('?'),line=>recovered?same(line,omission):validQuestion('safety',line,safetyText)))return alert();
+      if(!decision(s=>(clear.test(norm(s))||/^(no everything is safe|there is no danger)$/.test(norm(s)))&&!s.includes('?'),fixedStep?unchanged:line=>recovered?same(line,omission):validQuestion('safety',line,safetyText)))return alert();
       safe=true;
     }else if(state==='rates'){
-      const verified=pricePlayback(q,last,spoken,interrupt,combined,memory22);
+      const verified=fixedStep?'complete':pricePlayback(q,last,spoken,interrupt,combined,memory22);
       if(verified==='missing')return hold('UNVERIFIED_RATES');
-      const answer=priceDecision(line=>matchesPrice(line,combined,memory22)===verified||matchesPrice(line,combined)==='complete');
+      const answer=priceDecision(fixedStep?unchanged:line=>matchesPrice(line,combined,memory22)===verified||matchesPrice(line,combined)==='complete');
       if(answer==='decline'){
         const refused=/^(?:no|nope|not now|stop|decline)\b/.test(final);
         diagnostic={...diagnostic,outcome:refused?'declined':'unconfirmed'};

@@ -61,6 +61,9 @@ function create(c,host,vapi){
       cases.every(n=>typeof n==='string'&&/^22[ABC]/.test(n)&&allowed.has(n.slice(3))),'memory-cases');
     allowed.clear();for(const n of cases)allowed.add(n);
   }
+  // Opt in only through the signed, five-case V2.2 configuration.
+  if(c.recordedPrompts!==undefined)check(targeted&&c.recordedPrompts===true,'recorded-profile');
+  const prompts=c.recordedPrompts?require('./firstryFixed22').fixedLibrary(host):null;
   const conversation=matrix&&c.balanced===true&&!c.vapiLed&&c.conversation===true;
   const v4=matrix&&c.vapiLed===true&&c.advisory===true;
   if(v4&&c.resilience===true)for(const n of ['slow','offline','offlineDanger'])allowed.add(n);
@@ -127,6 +130,14 @@ function create(c,host,vapi){
       }
       return matched;
     }:undefined;
+    if(prompts){
+      s.telemetry={server:{},socket:{},parseErrors:0};
+      sound.fixed=(step,q,text)=>{
+        const p=s.prompt;
+        if(!p?.digest||p.step!==step||p.content!==text)return false;
+        return sound(step,q);
+      };
+    }
     s.validator=guard.create({simulationOnly:true,opening:s.opening,advisory:v4,conversation,balanced,memory22,combined:memory22||profile==='21',vapiLed:c.vapiLed===true,ordered:c.ordered===true},host,[],bind,sound);
     let r;
     opening++;
@@ -137,6 +148,12 @@ function create(c,host,vapi){
       if(targeted){
         s.nativeRecovery=nativeRecovery;
         request.assistant.hooks=require('./firstryOpening').hooks(s.nativeRecovery);
+      }
+      if(prompts){
+        for(const [src,key] of [['server','serverMessages'],['socket','clientMessages']]){
+          const requested=request.assistant[key].includes('voice-input');
+          s.telemetry[src]={requested,received:0,invalid:0,untimed:0};
+        }
       }
       try{r=await vapi('call','POST',request);}
       catch(e){
@@ -202,8 +219,8 @@ function create(c,host,vapi){
     }
     observe(s,m,'server');
     if(v4)try{s.guide.accept(m);}catch{s.guide.stop();trace(s,'guide-disabled');}
-    // Synthetic WebSocket fixtures only. Record a category, never raw
-    // partial text. The observer cannot influence the validator.
+    // Synthetic WebSocket fixtures only. Record a category for partial
+    // caller speech without storing its raw text.
     if(c.ordered===true&&m.type==='transcript'&&m.role==='user'&&m.transcriptType==='partial'){
       const previous=s.events.findLast(e=>e.kind==='order')?.step;
       if(['RATES','PRICETIMING','PRICEAGREEMENT','RECAP'].includes(previous)){
@@ -254,8 +271,12 @@ function create(c,host,vapi){
       if(diagnostic)trace(s,'decision-detail',diagnostic);
       // Capture only the next turn of this socket. A subsequent receipt
       // replaces both cursors, even when it repeats the same question.
-      if(targeted)s.prompt=['SAFETY','RATES','RECAP','CLARIFY_SMS'].includes(receipt.result)?
-        {step:receipt.result,content:receipt.message?.content,offset:Math.max(s.end,32*(Date.now()-s.start)),index:s.events.length}:null;
+      const issued=prompts?.issue(receipt);
+      if(targeted){
+        const script=issued||(['SAFETY','RATES','RECAP','CLARIFY_SMS'].includes(receipt.result)?
+          {step:receipt.result,content:receipt.message?.content}:null);
+        s.prompt=script?{...script,issuedAt:Date.now(),offset:Math.max(s.end,32*(Date.now()-s.start)),index:s.events.length}:null;
+      }
       trace(s,'order',{step:receipt.result,intent:interpretation?.intent,field:interpretation?.field});
       if(receipt.result==='RATES')trace(s,'rates',{result:'RATES_ISSUED'});
       if(receipt.result==='RECAP')trace(s,'intake-check',{result:'READY'});
@@ -315,7 +336,7 @@ function create(c,host,vapi){
   }
   async function run(p){
     check(!closed);
-    if(p.action==='preflight')return {hybrid:true,...(targeted?{limit:allowed.size,openingRecoveryMs:require('./firstryOpening').delayMs}:{}),...(memory22?{memory22:true,balanced:true}:{}),...(v4?{advisory:true}:{}),...(conversation?{conversation:true}:{}),...(c.balanced?{balanced:true}:{}),...(c.vapiLed?{vapiLed:true}:{}),phone:false,sms:false,...(c.ordered===true?{ordered:true}:{})};
+    if(p.action==='preflight')return {hybrid:true,...(prompts?{recordedPrompts:true}:{}),...(targeted?{limit:allowed.size,openingRecoveryMs:require('./firstryOpening').delayMs}:{}),...(memory22?{memory22:true,balanced:true}:{}),...(v4?{advisory:true}:{}),...(conversation?{conversation:true}:{}),...(c.balanced?{balanced:true}:{}),...(c.vapiLed?{vapiLed:true}:{}),phone:false,sms:false,...(c.ordered===true?{ordered:true}:{})};
     if(thanks&&p.action==='closingAsset')return {path:thanks.path,digest:thanks.digest,downloads:thanks.downloads()};
     if(study&&p.action==='evidence'){
       check((sessions.get(p.id)?.done||c.history?.includes(p.id))&&/^[a-f0-9-]{36}$/.test(p.id));
@@ -339,8 +360,10 @@ function create(c,host,vapi){
     if(p.action==='simulate')return simulate(p.scenario);
     const s=sessions.get(p.id);
     check(s);
-    // These samples are the received assistant stream for this completed
-    // synthetic session. No inbound caller audio or persistent storage.
+    if(prompts&&p.action==='promptDiagnostics'){
+      return {inputs:structuredClone(s.telemetry),runAssets:prompts.stats(),traceFull:s.events.length>=480};
+    }
+    // Assistant-only audio from the completed synthetic session.
     if(p.action==='assistantAudio'){
       check(s.done&&s.end>0,'unfinished');
       return {pcm:s.audio.subarray(0,s.end).toString('base64')};
@@ -349,7 +372,11 @@ function create(c,host,vapi){
     // The buffer is assistant-only and is never fed back to the validator.
     if(targeted&&p.action==='recentAudio'){
       check(!s.done&&!s.play?.length&&Number.isSafeInteger(p.from)&&p.from>=0);
-      return {pcm:s.audio.subarray(Math.max(32*p.from,s.end-20000*32),s.end).toString('base64')};
+      // Do not rebase the first sample silently. Both clocks are indexed
+      // from the last caller clip. A rolling window can shift them apart.
+      if(prompts)check(s.end-p.from*32<=30000*32,'audio-window');
+      const from=prompts?32*p.from:Math.max(32*p.from,s.end-20000*32);
+      return {pcm:s.audio.subarray(from,s.end).toString('base64')};
     }
     if(p.action==='observe')return {events:s.events.slice(p.offset||0),done:s.done,ms:Date.now()-s.start,voiced:s.voiced,playing:!!s.play?.length};
     if(p.action==='say'&&s.sample?.path==='say'){
@@ -375,6 +402,7 @@ function create(c,host,vapi){
       if(targeted&&['approve','natural'].includes(p.name)){
         const phase=s.events.findLast(e=>e.kind==='order')?.step;
         const last=s.events.findLast(e=>e.kind==='caller')?.name;
+        if(prompts)check(s.prompt?.digest&&require('./firstryPromptProof').corroborates(s,phase),'unverified-offer');
         check((phase==='OFFER'&&last==='confirm'||phase==='CLARIFY_SMS'&&
           ['unclear','approve','natural'].includes(last))&&isApproval(s,p.name),'unverified-offer');
       }else check(!['approve','natural'].includes(p.name)||isApproval(s,p.name));
@@ -383,7 +411,7 @@ function create(c,host,vapi){
     if(p.action==='stop'){finished(s,'stopped');return {stopped:true};}
     check(false);
   }
-  return Object.assign(run,{thanks,intake:()=>check(false),live,close(){
+  return Object.assign(run,{thanks,prompts,intake:()=>check(false),live,close(){
     closed=true;for(const s of sessions.values())finished(s,'closed');
   }});
 }

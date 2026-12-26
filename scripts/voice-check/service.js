@@ -351,6 +351,8 @@ function makeServer(keys=pins,create=cfg=>operator(cfg.config,cfg.host,providers
       res.end(JSON.stringify(record));
     };
     if(run?.unavailable?.(req.url)){req.resume();return finish(503,{error:'unavailable'});}
+    if(keys.firstryHybrid===true && !closed && Date.now()<keys.until &&
+       (req.method==='GET'||req.method==='HEAD') && run?.prompts?.serve(req.url,res,req.method==='HEAD'))return;
     if(keys.firstryHybrid===true && !closed && Date.now()<keys.until && run?.thanks &&
        (req.method==='GET'||req.method==='HEAD') && req.url===run.thanks.path)
       return run.thanks.serve(res,req.method==='HEAD');

@@ -1,0 +1,44 @@
+[
+  {
+    "file": "safety-circuit-breaker.wav",
+    "text": "I can help with your circuit breaker. Is there an electrical safety concern right now?",
+    "step": "SAFETY",
+    "sha256": "03c4ad511b540859ca4036e8a8a040027470ce9935aa1329375e23ff3ae3f07f"
+  },
+  {
+    "file": "safety-ceiling-fan.wav",
+    "text": "I can help with your ceiling fan. Is there an electrical safety concern right now?",
+    "step": "SAFETY",
+    "sha256": "13c573d8db9df6c01ccffab82548ac23c7940743797143cc61e2fc20333cce1f"
+  },
+  {
+    "file": "safety-lights.wav",
+    "text": "I can help with your lights. Is there an electrical safety concern right now?",
+    "step": "SAFETY",
+    "sha256": "d213d880851a9dc8a7385c57bb3fc6946bed133cab2d9f12659cbc5298b66543"
+  },
+  {
+    "file": "rates.wav",
+    "text": "The minimum service visit costs five hundred dollars. Labour costs fifty dollars per hour. We assess the work and confirm the final price before starting. Would you like to continue?",
+    "step": "RATES",
+    "sha256": "2f22b911a0c5a5e644968c370065d6934a9a86f25a597e0adc6c26b9dc9ace18"
+  },
+  {
+    "file": "offer.wav",
+    "text": "Can I send you two text messages?",
+    "step": "OFFER",
+    "sha256": "678b00c4192b8385af3e8cb39bf8be00910a7a24c5e4b31d87883eeb914e1d13"
+  },
+  {
+    "file": "clarify-sms.wav",
+    "text": "May I send both texts to this number?",
+    "step": "CLARIFY_SMS",
+    "sha256": "19f591b78a66b052d7921461196ce50b5d63e8295c1aa451415835395870b7ed"
+  },
+  {
+    "file": "free-quote-name.wav",
+    "text": "We offer a free quote for new installations. May I have your name?",
+    "step": "NAME",
+    "sha256": "4ed9aae491f1c6851b3dd250b6c96bc982aba8f23c0226c4ee13af57c8b4bd3e"
+  }
+]

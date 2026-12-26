@@ -595,7 +595,12 @@ function create(c,host,claims,bind,sound){
     else current();
    }).then(response=>{
     const clarify=response.results[0].result===clarifyCode;
-    const verified=!!evidence.liveStage.confirmation&&!ended&&!veto&&reason==='verified';
+    // An authenticated event can settle a decision just before the lab
+    // appends its observation. Recheck the complete traces at publication.
+    const approval=!!evidence.liveStage.confirmation&&!ended&&!veto&&reason==='verified';
+    const verified=approval&&(!spoken.fixed||spoken.complete(mapped.at(-2),mapped.at(-1),
+      clarified?clarifyAsk:ask,lastInterrupt));
+    if(approval&&!verified)reason='unverified-playback';
     const hazard=snapshotHazard||transcripts.some(x=>x.originalRisk||require('./firstryOrder').risk(x.text));
     const receipt=ordered.settle(t.id,clarify,verified,hazard);
     if(verified&&evidence.liveStage.confirmation.timed)timedApproval=true;

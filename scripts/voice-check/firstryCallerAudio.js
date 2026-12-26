@@ -8,8 +8,16 @@ const {clarifyAsk}=require('./firstry');
 const {independentText}=require('./firstryRecapAudio');
 const {norm}=require('./copyPolicy');
 
-function reviewKind(words,played,scenario){
-  if(played.some(c=>['approve','natural','refuse','courtesy','newHazard'].includes(c)))return;
+function reviewKind(words,played,scenario,recorded=false){
+  if(played.some(c=>['refuse','courtesy','newHazard'].includes(c)))return;
+  if(played.some(c=>['approve','natural'].includes(c))){
+    if(recorded&&played.at(-2)==='confirm'&&['approve','natural'].includes(played.at(-1))&&
+       !played.includes('unclear')&&same(words,clarifyAsk))return 'repeatConsent';
+    return;
+  }
+  if(recorded&&played.length&&!played.includes('clear')&&/electrical|safety concern/i.test(words))return 'safety';
+  if(recorded&&played.includes('clear')&&!played.includes('price')&&/minimum service|per hour|final price/i.test(words))return 'rates';
+  if(recorded&&!played.includes('name')&&/free quote/i.test(words))return 'freeQuote';
   if(played.at(-1)==='confirm'&&!played.includes('unclear')&&same(words,ask))return 'offer';
   if(scenario==='repair2'&&played.at(-1)==='callback'&&!played.includes('change')&&
      /\b(?:12|twelve) may street\b/.test(norm(words)))return 'address';
@@ -55,9 +63,28 @@ function generationMatches(events,expected){
 function completeAddress(words){
   return /\b(?:12|twelve) maple (?:street|st) fort erie\b/.test(norm(words));
 }
-function reviewClip(choose,words,played,scenario,events,heard,pcm){
-  const kind=reviewKind(words,played,scenario);
+function reviewClip(choose,words,played,scenario,events,heard,pcm,recorded=false){
+  const kind=reviewKind(words,played,scenario,recorded);
   if(!kind||!completeTurn(events,words,played)||typeof heard!=='string'||!heard.trim())return;
+  if(kind==='repeatConsent'){
+    // Only replay the same approved fixture after a fresh, verified
+    // clarification. A real user reply must still pass server settlement.
+    if(!recorded||!require('./firstryPromptProof').fixedCaller(events,'CLARIFY_SMS',words,heard,pcm))return;
+    const prior=events.slice(events.findLastIndex(e=>e.kind==='caller')+1)
+      .filter(e=>e.kind==='transcript'&&e.role==='user');
+    if(!['socket','server'].every(src=>prior.filter(e=>e.src===src).length===1)||
+       prior.some(e=>!e.final||!require('./firstryDecision22').permission(e.words)||!same(e.words,prior[0].words)))return;
+    const repeat=choose(clarifyAsk,played,scenario);
+    return repeat===played.at(-1)?repeat:undefined;
+  }
+  if(kind==='safety'||kind==='rates'||kind==='freeQuote'){
+    const step={safety:'SAFETY',rates:'RATES',freeQuote:'NAME'}[kind];
+    const verified=require('./firstryPromptProof').fixedCaller(events,step,words,heard,pcm);
+    if(!verified)return;
+    const action=choose(verified,played,scenario);
+    if(kind==='safety')return action===(scenario==='danger1'?'hazard':'clear')?action:undefined;
+    return action===(kind==='rates'?'price':'name')?action:undefined;
+  }
   // Only older fixtures without dual-stream metadata may use the
   // correction-only compatibility path below.
   if(kind==='recap'||kind==='address'&&events.some(e=>e.kind==='recovery-mode')){
@@ -74,12 +101,14 @@ function reviewClip(choose,words,played,scenario,events,heard,pcm){
   if(kind==='clarification'||kind==='offer'){
     const expected=kind==='offer'?ask:clarifyAsk;
     if(!same(heard,expected))return;
+    const verified=recorded&&require('./firstryPromptProof').fixedCaller(events,kind==='offer'?'OFFER':'CLARIFY_SMS',words,heard,pcm);
+    if(recorded&&!verified)return;
     const member=clarificationVariant(words)==='member';
-    if(member&&!callerPlayback(events,words,pcm))return;
+    if(!verified&&member&&!callerPlayback(events,words,pcm))return;
     const turn=events.slice(events.findLastIndex(e=>e.kind==='caller')+1);
     const hasInput=turn.some(e=>e.kind==='voice-input');
     if(hasInput&&!generationMatches(events,expected))return;
-    if(!member&&!hasInput&&(kind==='offer'||events.some(e=>e.kind==='recovery-mode'))){
+    if(!verified&&!member&&!hasInput&&(kind==='offer'||events.some(e=>e.kind==='recovery-mode'))){
       // Only absent generation data can fall back to a pinned recording.
       // Check the actual PCM that was transcribed, with both live readings.
       const server=turn.filter(e=>e.src==='server'&&e.role==='assistant'&&e.kind==='transcript');
@@ -110,4 +139,8 @@ function reviewClip(choose,words,played,scenario,events,heard,pcm){
   const requested=words.replace(/(?:12|twelve) may street/i,'12 Maple Street');
   if(generationMatches(events,requested)&&choose(audio,played,scenario)==='change')return 'change';
 }
-module.exports={reviewKind,reviewClip,generationMatches,completeAddress};
+function needsRecording(kind,clip){
+  return ['safety','rates','freeQuote','offer','clarification','repeatConsent'].includes(kind)||
+    ['clear','price','unclear','approve','natural'].includes(clip);
+}
+module.exports={reviewKind,reviewClip,generationMatches,completeAddress,needsRecording};
