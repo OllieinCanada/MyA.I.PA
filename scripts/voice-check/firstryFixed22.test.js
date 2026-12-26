@@ -258,7 +258,7 @@ async function pilot(t,{muteSafety=false,omitSafetyWord=true,handset=false}={}){
     next=out.message?.content;
     return out.result;
   }
-  return {turn,act,rows,reminders};
+  return {turn,act,rows,reminders,assistant};
 }
 for(const [label,answer,signal,late,want] of [
   ['explicit yes','Yes, you may.','yes',null,'PREVIEWS'],
@@ -420,4 +420,93 @@ test('an unfamiliar extra statement is never treated as an ordinary reminder',as
   await turn('Repair my ceiling fan.');await turn('No.');
   rows.push({role:'bot',message:'Can I send you two texts?',time:Date.now(),endTime:Date.now()+100});
   assert.equal(await turn('Fort Erie',{town:'Fort Erie'}),'EXTRA_SPEECH');
+});
+
+for(const [reply,args,expected] of [
+  ['Fort Erie',{town:'Fort Erie'},'RATES'],
+  ['Port Colborne',{town:'Port Colborne'},'RATES'],
+  ['Grimsby',{town:'Grimsby'},'AREA'],
+  ['Yes.',{town:'Fort Erie'},'AREA'],
+  ['Not Fort Erie.',{town:'Fort Erie'},'AREA'],
+  ['Fort Erie or Port Colborne',{town:'Fort Erie'},'AREA'],
+]){
+  test('second town miss on the handset asks for a specific service town, then hears '+reply,async t=>{
+    const {turn,rows}=await pilot(t,{handset:true,omitSafetyWord:false});
+    assert.equal(await turn("Yes. I'm looking to get a ceiling fan repair."),'SAFETY');
+    assert.equal(await turn('Nope.'),'TOWN');
+    assert.equal(await turn("Green's Bee.",{intent:'unclear',unclearField:'town'}),'CONFIRM_TOWN');
+    assert.equal(await turn('Grinsby.',{intent:'correction',town:'Grinsby'}),'CONFIRM_TOWN');
+    assert.equal(await turn('Yes.'),'CHECK_SERVICE_TOWN');
+    assert.equal(await turn(reply,args),expected);
+    assert.match(rows.at(-2).message,/Port Colborne and Fort Erie/);
+    if(expected==='RATES')assert.equal(await turn('No.'),'RATES_DECLINED');
+  });
+}
+
+test('last handset call: both Grimsby renderings require a fresh spoken confirmation',async t=>{
+  const {turn,rows}=await pilot(t,{handset:true,omitSafetyWord:false});
+  assert.equal(await turn("Yes. I'm looking to get a ceiling fan repair."),'SAFETY');
+  assert.equal(await turn('Nope.'),'TOWN');
+  assert.equal(await turn("Green's Bee.",{intent:'unclear',unclearField:'town'}),'CONFIRM_TOWN');
+  assert.equal(await turn('Grinsby.',{intent:'correction',town:'Grinsby'}),'CONFIRM_TOWN');
+  assert.equal(rows.at(-2).message,'Did you say Grimsby?');
+  assert.equal(await turn('Yes.',{}),'CHECK_SERVICE_TOWN');
+  assert.equal(await turn('No.'),'AREA');
+  assert.match(rows.at(-2).message,/Grimsby.*Port Colborne and Fort Erie/);
+});
+
+test('Niagara vocabulary is configured on the actual transient Nova-3 handset',async t=>{
+  const {assistant}=await pilot(t,{handset:true});
+  const {provider,model,keyterm}=assistant.transcriber;
+  assert.equal(provider,'deepgram');assert.equal(model,'nova-3');
+  assert.equal(new Set(keyterm).size,keyterm.length);
+  const {names,candidate}=require('./firstryNiagara22');
+  assert.equal(names.length,24);
+  for(const name of names){
+    assert(keyterm.includes(name));
+    assert.deepEqual(candidate(name),{name,exact:true});
+  }
+  assert(keyterm.includes('ceiling fan'));
+  assert(!keyterm.includes('Grinsby'));
+  for(const [word,name] of [["Green's Bee",'Grimsby'],['Grinsby','Grimsby'],['Port Coal Born','Port Colborne'],
+    ['Fort Eerie','Fort Erie'],['Saint Catherines','St. Catharines'],['Well and','Welland'],['Thor old','Thorold']]){
+    assert.deepEqual(candidate(word),{name,exact:false});
+  }
+  for(const text of ['not Fort Erie','West','Niagara','Grimsby Road','123 Lincoln','Grimsby or Lincoln',
+    'Fort Erie St','Fort Erie and Port Colborne','stop','ok','yes','near Grimsby','Maybe Fort Erie','Fort Myers'])
+    assert.equal(candidate(text),undefined,text);
+});
+for(const [word,reply,expected] of [
+  ['Port Coal Born','Yes.','RATES'],['Fort Eerie','No.','CHECK_SERVICE_TOWN'],
+  ['Fort Eerie','Yes?','CHECK_SERVICE_TOWN'],['Port Coal Born','Maybe.','CHECK_SERVICE_TOWN'],
+  ['Grimsby','Yes.','CHECK_SERVICE_TOWN'],['Beamsville','Yes.','CHECK_SERVICE_TOWN'],
+  ['Green’s Bee','Sparks are flying.','DANGER'],['Green’s Bee','Stop.','VETO']
+]){
+  test('local confirmation for '+word+' followed by '+reply,async t=>{
+    const {turn}=await pilot(t,{handset:true,omitSafetyWord:false});
+    await turn('I need a ceiling fan repair.');assert.equal(await turn('No.'),'TOWN');
+    assert.equal(await turn(word,{town:word}),'CONFIRM_TOWN');
+    assert.equal(await turn(reply),expected);
+    if(expected==='RATES')assert.equal(await turn('No.'),'RATES_DECLINED');
+  });
+}
+test('volunteered fuzzy town waits for safety and can be corrected with a fresh name',async t=>{
+  const {turn,rows}=await pilot(t,{handset:true,omitSafetyWord:false});
+  assert.equal(await turn("Repair my ceiling fan in Green's Bee."),'SAFETY');
+  assert.equal(await turn('No.'),'CONFIRM_TOWN');
+  assert.equal(await turn('No, it is Fort Erie.',{intent:'correction',town:'Fort Erie'}),'RATES');
+  assert.equal(rows.at(-2).message,'Did you say Grimsby?');
+  assert.equal(await turn('No.'),'RATES_DECLINED');
+});
+test('a confirmed phonetic match cannot substitute for rates, recap or text consent',async t=>{
+  const {turn,rows}=await pilot(t,{handset:true,omitSafetyWord:false});
+  await turn('Repair my ceiling fan.');await turn('No.');
+  assert.equal(await turn('Port Coal Born.',{town:'Port Colborne'}),'CONFIRM_TOWN');
+  assert.equal(await turn('Yes.'),'RATES');
+  assert.equal(await turn('Yes please.'),'NAME');
+  for(const [field,value] of [['name','Alex'],['streetAddress','12 Maple Street'],['workTime','Tuesday'],['callbackTime','After 6 PM']])
+    await turn(value,{[field]:value});
+  assert.equal(await turn('Yes.',{intent:'confirmed'}),'OFFER');
+  assert.match(rows.at(-2).message,/port colborne/i);
+  assert.equal(await turn('No.',{smsConsent:'no'}),'VETO');
 });

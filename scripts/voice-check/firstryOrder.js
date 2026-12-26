@@ -4,6 +4,7 @@
 const details=require('./firstryDetails');
 const memory=require('./firstryMemory');
 const retry=require('./firstryRetry22');
+const niagara=require('./firstryNiagara22');
 const {norm}=require('./copyPolicy');
 const {identify,policy}=require('./firstryScope');
 const {clear,town,danger,priceFollowup,clarifyAsk}=require('./firstry');
@@ -108,9 +109,17 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
   // Recovery can only repeat a server-selected intake question. Never
   // advance, fill a slot or treat the missed turn as a decision.
   const repeated=new Set(),reminded=new Set();
-  let reminder;
+  let reminder,checkingTown=false,pendingTown,openingTown,townChecks=0;
+  const localTowns=memory22&&!!spoken.fixed;
+  function confirmTown(id,place){
+    pendingTown=place;
+    townChecks++;
+    return speak(id,'town','Did you say '+place+'?','CONFIRM_TOWN');
+  }
+  const areaLimit='I can only take requests in Port Colborne and Fort Erie.';
+  let areaQuestion=areaLimit+' Which of those towns is the work in?';
   function retryField(){
-    if(!memory22||!spoken.fixed||!safe)return;
+    if(!memory22||!spoken.fixed||!safe||checkingTown||pendingTown)return;
     const key=state==='resolve'?clarifying:state;
     if(key==='task'||key==='town'||details.fields.includes(key))return key;
   }
@@ -437,11 +446,63 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
       protectedTurns.push({q:said(q),at:q.time,a:norm(said(last)),allow,recap:true,match});
       return tell('offer');
     }else if(ordinary&&(state==='town'||interpretation.field==='town'&&(edit||interpretation.intent==='correction'))){
-      // Vapi supplies the municipality. The service boundary is server policy.
-      const place=interpretation.field==='town'?norm(interpretation.value):'';
-      if(outside.test(place)||outside.test(value)||outside.test(final)||policy.excluded(value))return hold('AREA');
-      if(!choices.town(place)||!['answer','correction'].includes(interpretation.intent)){
-        if(slot||clarifiedFields.has('town'))return hold('AREA');
+      // Recognized names are candidates, never a change to service coverage.
+      let place=interpretation.field==='town'?norm(interpretation.value):'';
+      let townAnswer=['answer','correction'].includes(interpretation.intent);
+      const askArea=outsideName=>{
+        checkingTown=true;
+        pendingTown=undefined;
+        if(outsideName)areaQuestion=outsideName+' is outside our service area. We serve Port Colborne and Fort Erie. Is the work in either town? Please say the town name or say no.';
+        return tell('town',areaQuestion,'CHECK_SERVICE_TOWN');
+      };
+      const rejectArea=()=>tell('closing',areaLimit+' '+farewell,'AREA');
+      if(localTowns&&state==='town'){
+        const finals=turn.filter(x=>x.final);
+        const one=replies.length===1&&last.time>=q.endTime&&finals.length===1&&
+          !last.interrupted&&!last.isFiltered&&!last.detectedThreats?.length;
+        const answers=one?[...versions(last),finals[0].text]:[];
+        const hits=answers.map(niagara.candidate);
+        const heard=one&&hits[0]&&hits.every(h=>h?.name===hits[0].name)?hits[0]:null;
+        const direct=heard&&hits.every(h=>h.exact)&&choices.town(norm(heard.name));
+        const agrees=direct&&(!place||place===norm(heard.name));
+        if(checkingTown){
+          // Never infer a service town from a yes to a list of alternatives.
+          if(!agrees||!same(said(q),areaQuestion))return rejectArea();
+          place=norm(heard.name);
+          townAnswer=true;
+          checkingTown=false;
+        }else if(pendingTown){
+          const proposed=pendingTown;
+          pendingTown=undefined;
+          const confirms=line=>!line.includes('?')&&/^(?:yes|yeah|yep|correct|thats right|thats correct|yes thats right|yes thats correct)$/.test(norm(line));
+          const agreed=one&&answers.every(confirms)&&(!place||place===norm(proposed))&&
+            versions(q).every(v=>same(v,expected))&&turn.every(x=>x.final||prefix(x.text));
+          if(agreed){
+            if(!choices.town(norm(proposed)))return askArea(proposed);
+            place=norm(proposed);
+            townAnswer=true;
+          }else if(agrees){
+            place=norm(heard.name);
+            townAnswer=true;
+          }else if(heard&&townChecks<2){
+            return confirmTown(id,heard.name);
+          }else{
+            return askArea();
+          }
+        }else if(heard&&!agrees){
+          return confirmTown(id,heard.name);
+        }else if(agrees){
+          place=norm(heard.name);
+          townAnswer=true;
+        }else if(place&&choices.town(place)){
+          // A model guess unsupported by the caller cannot establish location.
+          return askArea();
+        }
+      }
+      if(outside.test(place)||outside.test(value)||outside.test(final)||policy.excluded(value))return rejectArea();
+      if(!choices.town(place)||!townAnswer){
+        if(state==='town'&&spoken.fixed&&clarifiedFields.has('town'))return askArea();
+        if(slot||clarifiedFields.has('town'))return rejectArea();
         if(edit)asked.delete('recap');
         clarifiedFields.add('town');return tell('town',questions.town,'CLARIFY_FIELD');
       }
@@ -474,10 +535,15 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
         if(!fields[field])fields[field]=v;
       }
       const place=final.match(town)?.[0];
+      // A town volunteered in the job description still waits for safety.
+      if(localTowns){
+        const possible=niagara.fromOpening(final);
+        if(possible&&niagara.fromOpening(value)?.name===possible.name)openingTown=possible.name;
+      }
       areaConflict=outside.test(value)||outside.test(final)||policy.excluded(value)||(place&&city&&place!==city)||
          (state==='town'&&(!place||/\b(?:not|except|outside|or)\b/.test(final)))||new Set(value.match(new RegExp(town,'g'))).size>1||
          replies.some(r=>versions(r).some(v=>outside.test(norm(v))||town.test(norm(v))&&norm(v).match(town)[0]!==place));
-      if(place&&final.includes(place))city=place;
+      if(place&&final.includes(place)&&!(localTowns&&/\b(?:not|except|outside|near|or)\b/.test(final)))city=place;
       if(state!=='town'){
         const found=identify(value,'',job);
         if(found.fixture&&found.fixture.test(final))fixture=found.fixture.exec(value)?.[0]||fixture;
@@ -615,6 +681,7 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
     if(!safe)return hold('NO_CLEARANCE');
     if(areaConflict)return tell('closing','I can only take requests in Port Colborne or Fort Erie. '+farewell,'AREA');
     if(!fixture||!job?.kind)return once('task');
+    if(!city&&openingTown&&!townChecks)return confirmTown(id,openingTown);
     if(!city)return once('town');
     const install=job.kind==='install';
     if(!install&&!paid)return once('rates');

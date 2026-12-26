@@ -34,6 +34,7 @@ function configure(assistant){
     customerRegexOptions:[{type:'ignore-case',enabled:true}]
   });
   require('./firstryTurn22').configure(assistant);
+  require('./firstryNiagara22').configure(assistant);
 
 }
 
