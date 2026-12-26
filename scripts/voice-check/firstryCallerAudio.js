@@ -89,6 +89,15 @@ function reviewClip(choose,words,played,scenario,events,heard,pcm,recorded=false
   // correction-only compatibility path below.
   if(kind==='recap'||kind==='address'&&events.some(e=>e.kind==='recovery-mode')){
     const text=independentText(heard,words);
+    // A scripted caller may restate its own address once. This is never
+    // a yes. Only a new, complete recap can ask for confirmation.
+    if(recorded&&played.filter(x=>x==='address').length===1&&
+       ['start','callback','change'].includes(played.at(-1))&&
+       !played.some(x=>['unclear','approve','natural','confirm'].includes(x))&&
+       events.slice(events.findLastIndex(e=>e.kind==='caller')+1).some(e=>
+         e.src==='server'&&e.role==='assistant'&&e.kind==='transcript'&&e.final)&&
+       require('./firstryRecapAudio').missingName(words,text)&&completeAddress(text)&&
+       ['confirm','change'].includes(choose(text,played,scenario)))return 'address';
     const ref=recapReference(words,text);
     if(!ref||!completeAddress(text)||!['callback','start','change'].includes(played.at(-1))||
        played.some(c=>['confirm','unclear'].includes(c))||

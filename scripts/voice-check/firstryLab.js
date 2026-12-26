@@ -133,6 +133,7 @@ function create(c,host,vapi){
     if(prompts){
       s.telemetry={server:{},socket:{},parseErrors:0};
       s.recordings=[];
+      sound.align=(q,a,step)=>require('./firstryClock22').alignedPair(s,q,a,step);
       sound.fixed=(step,q,text)=>{
         const p=s.prompt;
         if(!p?.digest||p.step!==step||p.content!==text)return false;

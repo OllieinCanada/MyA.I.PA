@@ -15,7 +15,7 @@ function build(balanced=false,conversation=false,combined=false,advance,memory22
   const send=message=>guard.event({message:{timestamp:Date.now(),call,...message}},assistant.server.headers['x-private-call']);
   let prompt=assistant.firstMessage,seq=0;
   const rows=[],steps=[];
-  function turn(value,{override,voiceInput,detectorLag=0,skipPlayback=false,noEdges=false,toolDelay=0,partial,partialDelay=20,echoDelay,heard,args={},extraArgs,finalDelay=50,reverse=false,originalTranscript,eventOriginal,overlap,omitRow=false,skipFinal=false,final=value}={}){
+  function turn(value,{override,voiceInput,rowLag=0,detectorLag=0,skipPlayback=false,noEdges=false,toolDelay=0,partial,partialDelay=20,echoDelay,heard,args={},extraArgs,finalDelay=50,reverse=false,originalTranscript,eventOriginal,overlap,omitRow=false,skipFinal=false,final=value}={}){
     const clock=Date.now()-3000;
     const q={role:'bot',message:override||prompt,time:clock,endTime:clock+1200};
     const a={role:'user',message:value,time:clock+2100,endTime:clock+2700,metadata:{llmConsumedTranscript:heard},originalTranscript};
@@ -41,6 +41,9 @@ function build(balanced=false,conversation=false,combined=false,advance,memory22
     const t={id:'t'+(++seq),function:{name:router.name,arguments:JSON.stringify(args)}};
     const toolCallList=[t];
     if(extraArgs)toolCallList.push({id:'extra'+seq,function:{name:router.name,arguments:extraArgs}});
+    if(rowLag){
+      for(const row of [q,a]){row.time-=rowLag;row.endTime-=rowLag;}
+    }
     if(toolDelay)advance(toolDelay);
     const result=send({type:'tool-calls',artifact:{messages:omitRow?rows.slice(0,-1):rows.slice()},toolCallList});
     function receive(r){
@@ -1535,4 +1538,50 @@ test('V2.2 yes followed by an explicit correction always requires another recap'
   assert.equal(reply.result,'RECAP');
   assert.match(reply.message.content,/Next Tuesday.*After 7 PM/i);
   assert.equal(f.turn('Yes',{args:{intent:'confirmed'}}).result,'OFFER');
+});
+
+test('V2.2 a missing street name can trigger one complete readback, never automatic confirmation',t=>{
+  const override='Ceiling fan repair at 12 Street, Fort Erie. Preferred start next Tuesday. Requested callback after 6 PM. Is that correct?';
+  const repeat={override,args:{intent:'correction',field:'streetAddress',value:'12 Maple Street'}};
+  const f=memoryCall(t);recap22(f);
+  const second=f.turn('12 Maple Street',repeat);
+  assert.equal(second.result,'RECAP');
+  assert.match(second.message.content,/12 Maple Street/i);
+  assert.equal(f.turn('Yep',{args:{intent:'confirmed'}}).result,'OFFER');
+  for(const [reply,extra] of [['Yep',{}],['12 Oak Street',{}],['12 Maple Street',{skipPlayback:true}],
+    ['12 Maple Street',{override:override.replace('6 PM','7 PM')}],['12 Maple Street',{override:override.replace('12 Street','12 Road')}]]){
+    const g=memoryCall(t);recap22(g);
+    const r=g.turn(reply,{...repeat,args:{intent:'confirmed'},...extra});
+    assert(!['RECAP','OFFER','PREVIEWS'].includes(r.result),JSON.stringify([reply,extra,r.result]));
+  }
+  const h=memoryCall(t);recap22(h);h.turn('12 Maple Street',repeat);
+  assert.equal(h.turn('12 Maple Street',repeat).result,'UNEXPECTED_PROMPT');
+  const j=memoryCall(t);recap22(j);
+  assert.equal(j.turn('I see sparks',repeat).result,'DANGER');
+});
+
+test('a shared clock offset never substitutes for offer playback or current SMS permission',async t=>{
+  for(const [reply,extra,eligible] of [
+    ['Sure. Go ahead.',{},true],['No.',{},false],['Maybe.',{},false],
+    ['Yes.',{partial:'No.'},false],['Yes.',{final:'Maybe.'},false],
+    ['Yes.',{heard:'No.'},false],['Yes.',{skipPlayback:true},false],
+    ['Yes.',{proof:false},false],['Yes.',{stale:true},false],
+    ['Yes.',{signal:false},false],['I see sparks.',{},false]
+  ]){
+    const sound=()=>false;
+    sound.fixed=step=>step!=='OFFER'||extra.proof!==false;
+    // Test settlement separately from the real dual-stream offset estimator.
+    sound.align=(q,a)=>{
+      const moved=r=>({...r,time:r.time+2000,endTime:r.endTime+2000});
+      return {question:moved(q),answer:moved(a)};
+    };
+    const f=clocked(t,true,false,true,true,sound);
+    offer22(f);
+    f.advance(2300);
+    const result=f.turn(reply,{rowLag:2000,toolDelay:extra.stale?3000:0,
+      args:extra.signal===false?{}:{smsConsent:'yes'},...extra});
+    const out=await settle(f,result);
+    assert.equal(out.result==='PREVIEWS',eligible,JSON.stringify([reply,extra,out.result]));
+    if(reply.includes('sparks'))assert.equal(out.result,'DANGER');
+  }
 });

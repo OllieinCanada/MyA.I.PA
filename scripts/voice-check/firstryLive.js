@@ -342,6 +342,11 @@ function create(c,host,claims,bind,sound){
   call.artifact.messages=[...turns,row];
   call.liveStage.snapshotAt=now;
  }
+ // Preserve the provider rows for the history, consent policy and age checks.
+ // A timing comparison may use a different origin only with both live streams.
+ function playbackPair(q,a,clarified){
+  return memory22&&spoken.fixed&&lastInterrupt<q.time&&spoken.sound?.align?.(q,a,clarified?'CLARIFY_SMS':'OFFER')||{question:q,answer:a};
+ }
  function current(){
   if(!pending||ended)return;
   const {answer,call,mapped,stageTime}=pending;
@@ -355,7 +360,8 @@ function create(c,host,claims,bind,sound){
   const age=now-answer.endTime;
   const late=firstOffer&&age>=5000&&age<7000;
   const question=call.artifact.messages.at(-3);
-  const played=!intake||spoken.complete(question,answer,clarification?clarifyAsk:ask,lastInterrupt);
+  const pair=playbackPair(question,answer,clarification);
+  const played=!intake||spoken.complete(pair.question,pair.answer,clarification?clarifyAsk:ask,lastInterrupt);
   if(!played&&!(late&&spoken.repeatOnly(question,answer,lastInterrupt))){
    reason=lastInterrupt>=questionEnd?'interrupted':'unverified-playback';
    finish(claims,true);
@@ -363,7 +369,7 @@ function create(c,host,claims,bind,sound){
   }
   const relevant=transcripts.filter(t=>t.time>=questionEnd);
   const final=relevant.findLast(t=>t.final);
-  let turn=intake?labTurn(edges,relevant,answer,questionEnd,balanced,pending.affirmed):null;
+  let turn=intake?labTurn(edges,relevant,pair.answer,questionEnd,balanced,pending.affirmed):null;
   // A refusal can overlap the offer, or predate a request to repeat it.
   // An ordinary "No" to the earlier safety question is unrelated.
   if(intake){
@@ -598,7 +604,8 @@ function create(c,host,claims,bind,sound){
     // An authenticated event can settle a decision just before the lab
     // appends its observation. Recheck the complete traces at publication.
     const approval=!!evidence.liveStage.confirmation&&!ended&&!veto&&reason==='verified';
-    const verified=approval&&(!spoken.fixed||spoken.complete(mapped.at(-2),mapped.at(-1),
+    const pair=approval&&playbackPair(mapped.at(-2),mapped.at(-1),clarified);
+    const verified=approval&&(!spoken.fixed||spoken.complete(pair.question,pair.answer,
       clarified?clarifyAsk:ask,lastInterrupt));
     if(approval&&!verified)reason='unverified-playback';
     const hazard=snapshotHazard||transcripts.some(x=>x.originalRisk||require('./firstryOrder').risk(x.text));

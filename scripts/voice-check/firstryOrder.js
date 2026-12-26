@@ -70,7 +70,7 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
   const recapEdits=new Map();
   let areaConflict=false,state='opening',expected=greeting,priorEnd=0,botCount=0,firstPair,clarifying,job,fixture,city,paid=false,safe=false;
   const ids=new Set(),fields={},protectedTurns=[],asked=new Set(),clarifiedFields=new Set();
-  let retrySummary,diagnostic,corrections=0,recapFacts=[],freeIssued=false;
+  let addressRestated=false,retrySummary,diagnostic,corrections=0,recapFacts=[],freeIssued=false;
   const sameEdit=(r,saved)=>r.role==='user'&&r.endTime===saved.end&&
     versions(r).every(v=>memory.sameDetail(v,saved.value));
   const alters=(rows,full=false)=>{
@@ -255,6 +255,21 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
       !q.interrupted&&!q.isFiltered&&!q.detectedThreats?.length&&
       versions(q).every(line=>same(line,omission))&&spoken.complete(q,last,omission,interrupt)&&
       (!electric||!spoken.sound||spoken.sound('SAFETY',q));
+    // Only an exact restatement can trigger a readback. Keep the stored
+    // address unchanged. Never consume this reply as a confirmation.
+    const omittedName=memory22&&state==='recap'&&require('./firstryRecapAudio').missingName(said(q),expected);
+    if(omittedName&&!addressRestated&&
+       versions(q).every(v=>same(v,said(q)))&&!q.interrupted&&!q.isFiltered&&!q.detectedThreats?.length&&
+       replies.length===1&&last.time>=q.endTime&&interrupt<q.time&&
+       versions(last).every(v=>same(v,fields.streetAddress))&&
+       final===norm(fields.streetAddress)&&!turn.some(x=>x.disputed)&&
+       spoken.complete(q,last,said(q),interrupt)){
+      addressRestated=true;
+      const disputed=said(q);
+      priorSummaries.push({at:q.time,matches:line=>same(line,disputed)});
+      return tell('recap',expected);
+    }
+    if(omittedName)return hold('UNEXPECTED_PROMPT');
     // A disputed assistant recap needs its own complete playback proof.
     // It cannot supply a caller reply, correct a field, or approve a text.
     const disputedRecap=memory22&&state==='recap'&&require('./firstryRecapAudio').disputedStreet(said(q),expected);
@@ -425,7 +440,12 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
             return hold('DISPUTED_WORK');
         }
         job=found;
-        if(state==='opening')return tell('safety','I can help with '+(fixture?'your '+fixture:'that')+'. '+safety);
+        if(state==='opening'){
+          // Choose the recording by fixture category only. Retain the caller's
+          // exact fixture for the job and recap. Never rewrite the safety question.
+          const topic=memory22&&spoken.fixed?require('./firstryFixed22').topic(fixture):fixture;
+          return tell('safety','I can help with '+(topic?'your '+topic:'that')+'. '+safety);
+        }
       }
     }else if(ordinary){
       if((edit||interpretation.intent==='correction')&&corrections++>=2)return hold('UNRESOLVED_FIELD');

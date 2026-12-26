@@ -10,6 +10,14 @@ function split(text){
   const m=canonical(text).match(/^(.+? at \d+[a-z]?) ([a-z]+(?: [a-z]+){0,4}) ((?:fort erie|port colborne) preferred start .+ requested callback .+ is that correct)$/);
   if(m)return {prefix:m[1],street:m[2],rest:m[3]};
 }
+// A missing street name can request another readback. It never matches
+// an address, even when the house number and all other facts agree.
+function missingName(words,expected){
+  const a=split(words),b=split(expected);
+  if(!a||!b||a.prefix!==b.prefix||a.rest!==b.rest)return false;
+  return /^(street|road|lane|avenue|drive|boulevard)$/.test(a.street)&&
+    b.street.endsWith(' '+a.street);
+}
 function disputedStreet(words,expected){
   const a=split(words),b=split(expected);
   if(!a||!b||a.prefix!==b.prefix||a.rest!==b.rest)return false;
@@ -32,7 +40,7 @@ function disputedStreet(words,expected){
 function independentText(heard,words){
   let t=canonical(heard);
   if(/^ceiling fan /.test(canonical(words)))t=t.replace(/^sealing ?fan /,'ceiling fan ');
-  if(/\bfort erie preferred start\b/.test(canonical(words)))t=t.replace(/\bfort arie preferred start\b/,'fort erie preferred start');
+  if(/\bfort erie preferred start\b/.test(canonical(words)))t=t.replace(/\bfort (?:arie|airy) preferred start\b/,'fort erie preferred start');
   return t.replace(/ is that correct you$/,' is that correct');
 }
 
@@ -153,4 +161,4 @@ function aligned(ref,candidate){
   }
   return true;
 }
-module.exports={canonical,disputedStreet,independentText,profile,matches};
+module.exports={missingName,canonical,disputedStreet,independentText,profile,matches};

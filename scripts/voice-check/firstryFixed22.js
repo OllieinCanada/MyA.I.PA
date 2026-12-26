@@ -103,4 +103,10 @@ function reference(step,text){
   const asset=lookup(step,text);
   if(asset)return {step,content:text,digest:asset.sha256};
 }
-module.exports={fixedLibrary,reading,fragments,matches,independent,reference};
+function topic(fixture){
+  if(/^(?:light|lights|lighting)$/.test(fixture))return 'lights';
+  if(/^ceiling fans?$/.test(fixture))return 'ceiling fan';
+  if(/^(?:circuit )?breakers?$/.test(fixture))return 'circuit breaker';
+  return fixture;
+}
+module.exports={topic,fixedLibrary,reading,fragments,matches,independent,reference};
