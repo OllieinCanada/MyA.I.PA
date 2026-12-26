@@ -12,7 +12,7 @@ const {same,ask}=require('./firstryPlayback');
 const consent=require('./firstryConsent');
 const rates=require('./firstryRates');
 const {choices,questions}=require('./firstryDisputes');
-const {speechTurns,validQuestion,free}=require('./firstryPrompts');
+const {speechTurns,validQuestion:checkQuestion,free}=require('./firstryPrompts');
 const {pricePlayback,matchesPrice,timingMatches}=require('./firstryQuoteCheck');
 const name='next_firstry_turn';
 const greeting='Thank you for calling First Try Electrical. This test call is recorded. How can I help you?';
@@ -64,6 +64,9 @@ function valid(t){
   return t?.function?.name===name&&typeof t.id==='string'&&!!t.id&&t.id.length<=200;
 }
 function create(spoken,sameAnswer=null,conversation=false,combined=false,memory22=false,grimsbyTest=false){
+  // Apply the same comparison to the initial turn and later history checks.
+  const validQuestion=(state,line,expected,field,facts)=>
+    checkQuestion(state,line,expected,field,facts,memory22&&grimsbyTest&&!!spoken.fixed);
   const dialogue=require('./firstryConversation');
   const decisions=memory22?require('./firstryDecision22'):require('./firstry');
   const {permission,unclear,priceApproval}=decisions;

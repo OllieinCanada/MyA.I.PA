@@ -70,13 +70,24 @@ function ordinaryQuestion(field,actual){
   return topic===field;
 }
 const free='We offer a free quote for new installations.';
-function validQuestion(state,actual,expected,clarifying,facts){
+// The handset ASR can render a single stored house number as "2 80".
+// Join only spaces between digits at the address position. Require the
+// entire issued recap to match afterwards. Never rewrite caller input.
+function splitNumberMatches(actual,expected,address){
+  const number=address?.match(/^(\d+) [a-z]/i)?.[1];
+  if(!number||!expected.includes(' at '+address+','))return false;
+  const joined=actual.replace(/\bat[ \t]+(\d+(?:[ \t]+\d+)+)(?=[ \t]+[a-z])/i,
+    (raw,groups)=>groups.replace(/[ \t]/g,'')===number?'at '+number:raw);
+  return joined!==actual&&same(joined,expected);
+}
+function validQuestion(state,actual,expected,clarifying,facts,handset=false){
   if(typeof actual!=='string')return false;
   if(same(actual,expected))return true;
   if(state==='safety')return !/\b(?:no|not|safe to|text|sms|price|cost|rates|dollars)\b/.test(norm(actual))&&
     !(/\?.+\?/.test(actual))&&
     /\b(?:is there|are there|do you have|are you (?:seeing|experiencing)) (?:an? |any )?(?:electrical )?(?:safety concerns?|safe concern|immediate danger|danger|safety issues?)(?: right now| now| at the moment| currently)?$/.test(norm(actual));
-  if(state==='recap')return recapMatches(actual,facts);
+  if(state==='recap')return (handset&&splitNumberMatches(actual,expected,facts?.[2]))||
+    recapMatches(actual,facts);
   if(expected.startsWith(free)){
     if(state==='name'&&freeQuoteMatches(actual))return true;
     const words=actual.trim().split(/\s+/);

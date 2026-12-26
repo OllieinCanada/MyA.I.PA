@@ -236,6 +236,7 @@ async function pilot(t,{muteSafety=false,omitSafetyWord=true,handset=false,grims
     }
     if(miss==='wrong')text=text.replace(/at 12 /i,'at 19 ');
     if(miss==='number')text=text.replace(/at 12 /i,'at ');
+    if(miss==='split')text=text.replace(/at 280 /i,'at 2 80 ');
     await say('assistant',text,data);
   }
   async function unheard(duration){
@@ -557,7 +558,7 @@ for(const [word,reply,expected] of [
 test('Grimsby handset trial rejects non-handset runs',()=>{
   assert.throws(()=>require('./firstryLab').create({host,firstryHybrid:true,ordered:true,memory22:true,grimsbyTest:true},host,async()=>{}),/handset-profile/);
 });
-async function grimsbyRecap(t,opts={}){
+async function grimsbyRecap(t,opts={},address="12 Maple Avenue"){
   const p=await pilot(t,{handset:true,omitSafetyWord:false,grimsbyTest:true,...opts});
   const {turn}=p;
   assert.equal(await turn('Yes. I need a ceiling fan repaired.'),'SAFETY');
@@ -566,7 +567,7 @@ async function grimsbyRecap(t,opts={}){
   assert.equal(await turn('Yep.'),'RATES');
   assert.equal(await turn('Yes, please.'),'NAME');
   await turn('Alex.',{name:'Alex'});
-  await turn('12 Maple Avenue,',{streetAddress:'12 Maple Avenue'});
+  await turn(address+',',{streetAddress:address});
   await turn('Next week.',{workTime:'next week'});
   assert.equal(await turn('Uh, 6 PM.',{callbackTime:'6 PM'}),'RECAP');
   return p;
@@ -690,3 +691,29 @@ test('full replay audio is still required when assistant ASR drops the word safe
   assert.equal(await unheard(524),1);
   assert.equal(await turn('No.'),'TOWN');
 });
+
+test('split digits are equivalent only inside the stored handset recap address',()=>{
+  const {validQuestion}=require('./firstryPrompts');
+  const facts=['ceiling fan','repair','280 Oak Lane','Grimsby','next week','at 6 PM'];
+  const expected='Ceiling fan repair at 280 Oak Lane, Grimsby. Preferred start, next week. Requested callback, at 6 PM. Is that correct?';
+  const check=(text,handset=true)=>validQuestion('recap',text,expected,null,facts,handset);
+  const split=expected.replace('280','2 80');
+  assert.equal(check(split,false),false);
+  for(const n of ['280','2 80','28 0','2 8 0'])assert.equal(check(expected.replace('280',n)),true);
+  for(const n of ['281','2 81','28','2-80','2.80','2 080','2 80 or 281','2 80A','2 80 unit 3'])
+    assert.equal(check(expected.replace('280',n)),false,n);
+  for(const [a,b] of [['Oak','Elm'],['Grimsby','Fort Erie'],['6 PM','7 PM'],['next week','tomorrow'],
+    ['repair','installation'],['correct','correct and may I text you']])
+    assert.equal(check(split.replace(a,b)),false,b);
+});
+for(const [answer,signal,want] of [['Yes, you may.','yes','SMS_PENDING'],['Yes.',undefined,'NO_TEXTS'],['No.','no','VETO']]){
+  test('split house number still requires independent text consent for '+want,async t=>{
+    const {turn,session,rows}=await grimsbyRecap(t,{testTexts:true},'280 Oak Lane');
+    const {eligible}=require('./handsetTexts22');
+    assert.equal(await turn('Yes.',{intent:'confirmed'},null,null,'split'),'OFFER');
+    assert.match(rows.at(-2).message,/at 2 80 Oak Lane/i);
+    assert.equal(eligible(session),false);
+    assert.equal(await turn(answer,signal?{smsConsent:signal}:{}),want);
+    assert.equal(eligible(session),want==='SMS_PENDING');
+  });
+}
