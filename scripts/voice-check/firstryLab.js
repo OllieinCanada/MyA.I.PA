@@ -54,6 +54,7 @@ function create(c,host,vapi,handsetFactory){
   // Narrow this signed run to five unique voice/scenario pairs. Case
   // labels select the caller audio only, never the assistant's instructions.
   const human=!!c.handset;
+  if(c.grimsbyTest!==undefined)check(human&&c.grimsbyTest===true,'handset-profile');
   const targeted=human||c.memoryCases!==undefined;
   let nativeRecovery=targeted&&c.nativeRecovery===true;
   if(human){
@@ -147,7 +148,7 @@ function create(c,host,vapi,handsetFactory){
         return sound(step,q);
       };
     }
-    s.validator=guard.create({simulationOnly:true,opening:s.opening,advisory:v4,conversation,balanced,memory22,combined:memory22||profile==='21',vapiLed:c.vapiLed===true,ordered:c.ordered===true},host,[],bind,sound);
+    s.validator=guard.create({simulationOnly:true,grimsbyTest:human&&c.grimsbyTest===true,opening:s.opening,advisory:v4,conversation,balanced,memory22,combined:memory22||profile==='21',vapiLed:c.vapiLed===true,ordered:c.ordered===true},host,[],bind,sound);
     if(human)s.retry=require('./firstryRetry22').watch(s.validator.reserveReminder,draft=>{
       try{
         s.socket.send(JSON.stringify(draft));
@@ -369,7 +370,7 @@ function create(c,host,vapi,handsetFactory){
   async function run(p){
     check(!closed);
     if(phone){
-      if(p.action==='preflight')return phone.preflight();
+      if(p.action==='preflight')return {...await phone.preflight(),...(c.grimsbyTest?{grimsbyTest:true}:{})};
       if(p.action==='dial')return phone.dial();
       if(p.action==='status')return phone.status();
       check(false,'handset-only');

@@ -63,7 +63,7 @@ const check=(ok,safe)=>{if(!ok)throw Object.assign(Error('Invalid turn'),{safe})
 function valid(t){
   return t?.function?.name===name&&typeof t.id==='string'&&!!t.id&&t.id.length<=200;
 }
-function create(spoken,sameAnswer=null,conversation=false,combined=false,memory22=false){
+function create(spoken,sameAnswer=null,conversation=false,combined=false,memory22=false,grimsbyTest=false){
   const dialogue=require('./firstryConversation');
   const decisions=memory22?require('./firstryDecision22'):require('./firstry');
   const {permission,unclear,priceApproval}=decisions;
@@ -448,6 +448,7 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
     }else if(ordinary&&(state==='town'||interpretation.field==='town'&&(edit||interpretation.intent==='correction'))){
       // Recognized names are candidates, never a change to service coverage.
       let place=interpretation.field==='town'?norm(interpretation.value):'';
+      let confirmedTestTown=false;
       let townAnswer=['answer','correction'].includes(interpretation.intent);
       const askArea=outsideName=>{
         checkingTown=true;
@@ -478,7 +479,9 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
           const agreed=one&&answers.every(confirms)&&(!place||place===norm(proposed))&&
             versions(q).every(v=>same(v,expected))&&turn.every(x=>x.final||prefix(x.text));
           if(agreed){
-            if(!choices.town(norm(proposed)))return askArea(proposed);
+            // Only the signed handset trial can accept Grimsby after a fresh confirmation.
+            confirmedTestTown=grimsbyTest&&proposed==='Grimsby';
+            if(!confirmedTestTown&&!choices.town(norm(proposed)))return askArea(proposed);
             place=norm(proposed);
             townAnswer=true;
           }else if(agrees){
@@ -500,7 +503,7 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
         }
       }
       if(outside.test(place)||outside.test(value)||outside.test(final)||policy.excluded(value))return rejectArea();
-      if(!choices.town(place)||!townAnswer){
+      if((!choices.town(place)&&!confirmedTestTown)||!townAnswer){
         if(state==='town'&&spoken.fixed&&clarifiedFields.has('town'))return askArea();
         if(slot||clarifiedFields.has('town'))return rejectArea();
         if(edit)asked.delete('recap');

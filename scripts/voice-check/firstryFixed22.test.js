@@ -176,7 +176,7 @@ test('a flagged snapshot fragment and socket correction stay disputed',()=>{
 
 // In-memory transport. The provider never receives a request. Exercise the
 // actual router, bytes served by the asset handler, speech and SMS settlement.
-async function pilot(t,{muteSafety=false,omitSafetyWord=true,handset=false}={}){
+async function pilot(t,{muteSafety=false,omitSafetyWord=true,handset=false,grimsbyTest=false}={}){
   const {create}=require('./firstryLab');
   t.mock.timers.enable({apis:['Date','setTimeout'],now:1700000000000});
   const advance=ms=>t.mock.timers.tick(ms);
@@ -191,7 +191,7 @@ async function pilot(t,{muteSafety=false,omitSafetyWord=true,handset=false}={}){
     websocketCallUrl:'wss://example.vapi.ai/unused'}};
   const config={host,firstryHybrid:true,ordered:true,memory22:true,variants:3,recordedPrompts:true,
     memoryCases:cases,clips:{Cunclear:digest(''),Capprove:digest('')}};
-  const phone={host,firstryHybrid:true,ordered:true,memory22:true,recordedPrompts:true,nativeRecovery:true,handset:{}};
+  const phone={host,...(grimsbyTest?{grimsbyTest:true}:{}),firstryHybrid:true,ordered:true,memory22:true,recordedPrompts:true,nativeRecovery:true,handset:{}};
   const run=create(handset?phone:config,host,async(resource,method,request)=>{
     assert.equal(resource,'call');assert.equal(method,'POST');
     assistant=request.assistant;return call;
@@ -509,4 +509,33 @@ test('a confirmed phonetic match cannot substitute for rates, recap or text cons
   assert.equal(await turn('Yes.',{intent:'confirmed'}),'OFFER');
   assert.match(rows.at(-2).message,/port colborne/i);
   assert.equal(await turn('No.',{smsConsent:'no'}),'VETO');
+});
+test('Grimsby handset trial replays the fan repair call through pricing and recap',async t=>{
+  const {turn,rows}=await pilot(t,{handset:true,omitSafetyWord:false,grimsbyTest:true});
+  assert.equal(await turn('Yes. I need a ceiling fan repair.'),'SAFETY');
+  assert.equal(await turn('Nope.'),'TOWN');
+  assert.equal(await turn('Grimsby.',{town:'Grimsby'}),'CONFIRM_TOWN');
+  assert.equal(await turn('Yep.',{}),'RATES');
+  assert.equal(await turn('Yes please.'),'NAME');
+  for(const [field,value] of [['name','Alex'],['streetAddress','12 Maple Street'],['workTime','Tuesday'],['callbackTime','After 6 PM']])
+    await turn(value,{[field]:value});
+  assert.equal(await turn('Yes.',{intent:'confirmed'}),'OFFER');
+  assert.match(rows.at(-2).message,/grimsby/i);
+  assert.equal(await turn('No.',{smsConsent:'no'}),'VETO');
+});
+for(const [word,reply,expected] of [
+  ['Grinsby','Yes.','RATES'],['Grimsby','Maybe.','CHECK_SERVICE_TOWN'],
+  ['Grimsby','No.','CHECK_SERVICE_TOWN'],['Beamsville','Yep.','CHECK_SERVICE_TOWN'],
+  ['Grimsby','Sparks are flying.','DANGER'],['Grimsby','Stop.','VETO']
+]){
+  test('Grimsby handset trial checks '+word+' followed by '+reply,async t=>{
+    const {turn}=await pilot(t,{handset:true,omitSafetyWord:false,grimsbyTest:true});
+    await turn('Repair my ceiling fan.');assert.equal(await turn('No.'),'TOWN');
+    assert.equal(await turn(word,{town:word}),'CONFIRM_TOWN');
+    assert.equal(await turn(reply),expected);
+    if(expected==='RATES')assert.equal(await turn('No.'),'RATES_DECLINED');
+  });
+}
+test('Grimsby handset trial rejects non-handset runs',()=>{
+  assert.throws(()=>require('./firstryLab').create({host,firstryHybrid:true,ordered:true,memory22:true,grimsbyTest:true},host,async()=>{}),/handset-profile/);
 });

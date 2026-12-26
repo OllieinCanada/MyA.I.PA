@@ -285,7 +285,7 @@ function create(c,host,claims,bind,sound){
  if(memory22)ensure(simulation&&balanced&&c.combined===true&&!c.conversation&&!c.advisory&&!c.firstry,'memory-profile');
  const opening=memory22?c.opening:null;
  const v3=simulation&&c.ordered===true&&c.vapiLed===true;
- const ordered=v3?require('./firstryV3').create(advisory?sameAnswer:null):simulation&&c.ordered===true?require('./firstryOrder').create(spoken,balanced?sameAnswer:null,balanced&&c.conversation===true,balanced&&c.combined===true,memory22):null;
+ const ordered=v3?require('./firstryV3').create(advisory?sameAnswer:null):simulation&&c.ordered===true?require('./firstryOrder').create(spoken,balanced?sameAnswer:null,balanced&&c.conversation===true,balanced&&c.combined===true,memory22,c.grimsbyTest===true):null;
  const combined=balanced&&!v3&&c.combined===true;
  const verify=intake?rows=>consent.verify(rows,!!clarification):proof;
  const key=crypto.randomBytes(32).toString('hex');
