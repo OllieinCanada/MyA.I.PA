@@ -51,6 +51,18 @@ function matchesPlan(actual,expected) {
   if(expected && typeof expected==='object')return !!actual && Object.keys(expected).every(k=>matchesPlan(actual[k],expected[k]));
   return actual===expected;
 }
+async function checkInbound(c,sid,twilio) {
+  const history=await twilio('Messages',{From:c.to,To:c.from,PageSize:100});
+  check(Array.isArray(history.messages),'sms-history');
+  for(const row of history.messages){
+    check(row.account_sid===sid && row.from===c.to && row.to===c.from &&
+      row.direction==='inbound' && typeof row.body==='string' && row.body.trim(),'sms-history-unknown');
+    const words=normalize(row.body);
+    check(!/\b(stop|stopall|unsubscribe|cancel|end|quit|opt out|no (more )?(texts?|messages?|sms)|(do not|don t|never) (text|send|message|contact))\b/.test(words),'sms-opt-out');
+    if(['start','unstop'].includes(words))return;
+  }
+  check(!history.next_page_uri,'sms-history-partial');
+}
 function operator(c,host,{sid,twilio,vapi},directoryBytes) {
   const book=loadDirectory(c,directoryBytes);
   check(/^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(host),'bad-host');
@@ -72,18 +84,7 @@ function operator(c,host,{sid,twilio,vapi},directoryBytes) {
     check(p.appEnabled===true && Number.isSafeInteger(p.checkedAt) &&
       p.checkedAt<=Date.now()+3000 && Date.now()-p.checkedAt<22000,'app-check-required');
   }
-  async function noStop() {
-    const history=await twilio('Messages',{From:c.to,To:c.from,PageSize:100});
-    check(Array.isArray(history.messages),'sms-history');
-    for(const row of history.messages){
-      check(row.account_sid===sid && row.from===c.to && row.to===c.from &&
-        row.direction==='inbound' && typeof row.body==='string' && row.body.trim(),'sms-history-unknown');
-      const words=normalize(row.body);
-      check(!/\b(stop|stopall|unsubscribe|cancel|end|quit|opt out|no (more )?(texts?|messages?|sms)|(do not|don t|never) (text|send|message|contact))\b/.test(words),'sms-opt-out');
-      if(['start','unstop'].includes(words))return;
-    }
-    check(!history.next_page_uri,'sms-history-partial');
-  }
+  const noStop=()=>checkInbound(c,sid,twilio);
   async function verifySms() {
     const data=await twilio('IncomingPhoneNumbers',{PhoneNumber:c.from,PageSize:2});
     const n=data.incoming_phone_numbers?.[0];
@@ -406,6 +407,7 @@ if(require.main===module)makeServer(pins,({config,host,directoryBytes})=>{
     check(config.firstryHybrid===true && host==='https://'+process.env.RENDER_EXTERNAL_HOSTNAME,'lab-host');
     if(config.handset){
       const api=providers(process.env);
+      api.checkInbound=c=>checkInbound(c,api.sid,api.twilio);
       return require('./firstryLab').create(config,host,api.vapi,start=>
         require('./humanPhone22').create(config.handset,host,api,process.env.TWILIO_AUTH_TOKEN,pins.until,start));
     }

@@ -176,11 +176,11 @@ test('a flagged snapshot fragment and socket correction stay disputed',()=>{
 
 // In-memory transport. The provider never receives a request. Exercise the
 // actual router, bytes served by the asset handler, speech and SMS settlement.
-async function pilot(t,{muteSafety=false,omitSafetyWord=true,handset=false,grimsbyTest=false}={}){
+async function pilot(t,{muteSafety=false,omitSafetyWord=true,handset=false,grimsbyTest=false,testTexts=false}={}){
   const {create}=require('./firstryLab');
   t.mock.timers.enable({apis:['Date','setTimeout'],now:1700000000000});
   const advance=ms=>t.mock.timers.tick(ms);
-  let socket,assistant,seq=0,start;
+  let socket,assistant,seq=0,start,session;
   const reminders=[];
   t.mock.method(global,'WebSocket',function(){
     socket={readyState:1,send(data){reminders.push(JSON.parse(data));},close(){this.readyState=3;}};
@@ -191,7 +191,7 @@ async function pilot(t,{muteSafety=false,omitSafetyWord=true,handset=false,grims
     websocketCallUrl:'wss://example.vapi.ai/unused'}};
   const config={host,firstryHybrid:true,ordered:true,memory22:true,variants:3,recordedPrompts:true,
     memoryCases:cases,clips:{Cunclear:digest(''),Capprove:digest('')}};
-  const phone={host,...(grimsbyTest?{grimsbyTest:true}:{}),firstryHybrid:true,ordered:true,memory22:true,recordedPrompts:true,nativeRecovery:true,handset:{}};
+  const phone={host,...(grimsbyTest?{grimsbyTest:true}:{}),firstryHybrid:true,ordered:true,memory22:true,recordedPrompts:true,nativeRecovery:true,handset:{testTexts}};
   const run=create(handset?phone:config,host,async(resource,method,request)=>{
     assert.equal(resource,'call');assert.equal(method,'POST');
     assistant=request.assistant;return call;
@@ -199,7 +199,7 @@ async function pilot(t,{muteSafety=false,omitSafetyWord=true,handset=false,grims
   t.after(()=>run.close());
   const act=(action,o)=>run({action,id:call.id,...o});
   if(handset){
-    await start({attach(){},send(){},end(){}});
+    await start({attach(s){session=s;},send(){},end(){}});
     assert(!assistant.hooks.some(h=>h.on==='customer.speech.timeout'));
   }else{
     for(const name of Object.keys(config.clips))await act('sample',{name,pcm:''});
@@ -234,6 +234,8 @@ async function pilot(t,{muteSafety=false,omitSafetyWord=true,handset=false,grims
       if(entry.step==='SAFETY'&&muteSafety)data=Buffer.alloc(data.length);
       if(entry.step==='RATES')text=text.replace('fifty ','');
     }
+    if(miss==='wrong')text=text.replace(/at 12 /i,'at 19 ');
+    if(miss==='number')text=text.replace(/at 12 /i,'at ');
     await say('assistant',text,data);
     if(clip)await act('play',{name:clip});
     if(miss==='silence')advance(14000);
@@ -258,7 +260,7 @@ async function pilot(t,{muteSafety=false,omitSafetyWord=true,handset=false,grims
     next=out.message?.content;
     return out.result;
   }
-  return {turn,act,rows,reminders,assistant};
+  return {turn,act,rows,reminders,assistant,session,socketSend};
 }
 for(const [label,answer,signal,late,want] of [
   ['explicit yes','Yes, you may.','yes',null,'PREVIEWS'],
@@ -539,3 +541,47 @@ for(const [word,reply,expected] of [
 test('Grimsby handset trial rejects non-handset runs',()=>{
   assert.throws(()=>require('./firstryLab').create({host,firstryHybrid:true,ordered:true,memory22:true,grimsbyTest:true},host,async()=>{}),/handset-profile/);
 });
+async function grimsbyRecap(t,opts={}){
+  const p=await pilot(t,{handset:true,omitSafetyWord:false,grimsbyTest:true,...opts});
+  const {turn}=p;
+  assert.equal(await turn('Yes. I need a ceiling fan repaired.'),'SAFETY');
+  assert.equal(await turn('Nope.'),'TOWN');
+  assert.equal(await turn('Grimsby.',{town:'Grimsby'}),'CONFIRM_TOWN');
+  assert.equal(await turn('Yep.'),'RATES');
+  assert.equal(await turn('Yes, please.'),'NAME');
+  await turn('Alex.',{name:'Alex'});
+  await turn('12 Maple Avenue,',{streetAddress:'12 Maple Avenue'});
+  await turn('Next week.',{workTime:'next week'});
+  assert.equal(await turn('Uh, 6 PM.',{callbackTime:'6 PM'}),'RECAP');
+  return p;
+}
+test('handset replays missing house number and requires a second, independent confirmation',async t=>{
+  const {turn,rows}=await grimsbyRecap(t);
+  assert.equal(await turn('Yep.',{intent:'confirmed'},null,null,'number'),'RECAP');
+  assert.match(rows.at(-2).message,/at Maple Avenue, grimsby/i);
+  assert.equal(await turn('Yep.',{intent:'confirmed'}),'OFFER');
+  assert.match(rows.at(-2).message,/at 12 Maple Avenue, grimsby/i);
+  assert.equal(await turn('No.',{smsConsent:'no'}),'VETO');
+});
+test('a second omission or a different number never verifies the recap',async t=>{
+  const {turn}=await grimsbyRecap(t);
+  assert.equal(await turn('Yep.',{intent:'confirmed'},null,null,'number'),'RECAP');
+  assert.equal(await turn('Yep.',{intent:'confirmed'},null,null,'number'),'UNEXPECTED_PROMPT');
+});
+test('a changed number cannot enter the omission retry',async t=>{
+  const {turn}=await grimsbyRecap(t);
+  assert.equal(await turn('Yep.',{intent:'confirmed'},null,null,'wrong'),'UNEXPECTED_PROMPT');
+});
+for(const [answer,signal,want] of [['Yes, you may.','yes','SMS_PENDING'],['Yes.',undefined,'NO_TEXTS'],['No.','no','VETO']]){
+  test('signed text trial after missing-number replay: '+answer,async t=>{
+    const {turn,session,socketSend}=await grimsbyRecap(t,{testTexts:true});
+    const {eligible}=require('./handsetTexts22');
+    assert.equal(await turn('Yep.',{intent:'confirmed'},null,null,'number'),'RECAP');
+    assert.equal(await turn('Yep.',{intent:'confirmed'}),'OFFER');
+    assert.equal(eligible(session),false);
+    assert.equal(await turn(answer,signal?{smsConsent:signal}:{}),want);
+    assert.equal(eligible(session),want==='SMS_PENDING');
+    socketSend({type:'transcript',role:'user',transcriptType:'final',transcript:'Stop.'});
+    assert.equal(eligible(session),false);
+  });
+}

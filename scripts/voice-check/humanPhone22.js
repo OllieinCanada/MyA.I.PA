@@ -1,6 +1,6 @@
 'use strict';
 // One signed, destination-bound test. Only the isolated Vapi WebSocket
-// gets media. No change to saved assistants, line routing or SMS delivery.
+// gets media. No change to saved assistants, line routing or production.
 const crypto=require('node:crypto');
 const {WebSocketServer}=require('./vendor/ws');
 const ensure=(ok,safe='phone-binding')=>{if(!ok)throw Object.assign(Error(safe),{safe});};
@@ -31,12 +31,16 @@ function down(buf){
   for(let i=0;i<out.length;i++)out[i]=encode((buf.readInt16LE(4*i)+buf.readInt16LE(4*i+2))>>1);
   return out;
 }
-function create(c,host,{sid,twilio,vapi},token,until,start){
+function create(c,host,{sid,twilio,vapi,checkInbound},token,until,start){
   ensure(c&&uuid.test(c.prior)&&uuid.test(c.line)&&/^[a-f0-9]{64}$/.test(c.binding)&&token);
   const wss=new WebSocketServer({noServer:true,maxPayload:16384,perMessageDeflate:false});
   const nonce=crypto.randomBytes(32).toString('hex');
   let route,attempted=false,id,ws,media,call,closed=false,problem,expires=0;
   let received=0,sent=0,acks=0,queue=Buffer.alloc(0),connected=false;
+  const real=c.testTexts===true;
+  let texts,acceptedEnd=false,ending=false,draining=false,outcome,drainTimer,stopTimer;
+  const terminal=()=>['SMS_PENDING','DONE','DANGER'].includes(call?.s.events.findLast(e=>e.kind==='order')?.step);
+  const ready=()=>closed&&terminal()&&acceptedEnd&&outcome==='completed'&&!problem&&acks===sent&&sent>0;
   async function preflight(){
     ensure(!closed&&!attempted);
     const [prior,line]=await Promise.all([vapi('call/'+c.prior),vapi('phone-number/'+c.line)]);
@@ -48,8 +52,14 @@ function create(c,host,{sid,twilio,vapi},token,until,start){
     const list=await twilio('IncomingPhoneNumbers',{PhoneNumber:from,PageSize:2});
     const n=list.incoming_phone_numbers?.[0];
     ensure(list.incoming_phone_numbers?.length===1&&n.account_sid===sid&&n.phone_number===from&&n.capabilities?.voice===true,'line-unavailable');
-    route={From:from,To:to};
-    return {bound:true,limit:1,sms:false,ordered:true,memory22:true,recordedPrompts:true};
+    if(real){
+      ensure(n.capabilities?.sms===true&&checkInbound,'sms-unavailable');
+      const history=()=>checkInbound({from,to});
+      await history();
+      route={From:from,To:to};
+      texts=require('./handsetTexts22').create({sid,twilio,vapi},route,until,()=>call?.s,ready,history);
+    }else route={From:from,To:to};
+    return {bound:true,limit:1,sms:real,...(real?{copies:2}:{}),ordered:true,memory22:true,recordedPrompts:true};
   }
   async function dial(){
     ensure(route&&!closed&&!attempted&&Date.now()+270000<until,'not-armed');
@@ -61,9 +71,29 @@ function create(c,host,{sid,twilio,vapi},token,until,start){
     id=row.sid;
     return {attempted:true,status:row.status};
   }
-  function close(){
+  // Complete this bound Call via Twilio once the final playback mark
+  // returns. Let Twilio stop the stream first. A fallback close stays visible.
+  async function complete(){
+    if(closed||ending||!draining||sent!==acks)return;
+    ending=true;
+    clearTimeout(drainTimer);
+    stopTimer=setTimeout(()=>close('stop-timeout'),6000).unref();
+    try{
+      const r=await twilio('Calls/'+id,{Status:'completed'},true);
+      ensure(r.sid===id&&r.account_sid===sid&&r.from===route.From&&r.to===route.To&&r.status==='completed','completion');
+      acceptedEnd=true;
+    }catch{
+      problem='completion-unconfirmed';
+      close('completion-unconfirmed');
+    }
+  }
+  function close(why='operator'){
     if(closed)return;
     closed=true;
+    clearTimeout(stopTimer);clearTimeout(drainTimer);
+    outcome=why==='completed'&&!terminal()?'early-end':why;
+    if(connected)console.info(JSON.stringify({event:'handset-stream',outcome,acknowledged:acks===sent,
+      terminal:terminal(),source:call?.s.done?.startsWith('socket-')?'voice':'other'}));
     if(ws?.readyState===1)ws.close();
     call?.hangup();
   }
@@ -87,19 +117,21 @@ function create(c,host,{sid,twilio,vapi},token,until,start){
       if(!closed&&ws?.readyState===1)ws.send(JSON.stringify({event:'clear',streamSid:media}));
     },
     end(){
-      // Give the handset a chance to drain the last spoken packet.
-      if(acks===sent)return close();
-      setTimeout(close,2200).unref();
+      if(closed||draining)return;
+      draining=true;
+      if(acks===sent)return complete();
+      drainTimer=setTimeout(()=>close('playback-timeout'),2200).unref();
     }
   };
   function accept(socket){
     let started=false;
     socket.on('error',()=>socket.terminate());
-    socket.once('close',()=>{if(started)close();});
+    socket.once('close',code=>{if(started)close(ending&&code===1000?'completed':'unexpected-close');});
     const timer=setTimeout(()=>socket.terminate(),5000).unref();
     socket.on('message',(raw,binary)=>{
       try{
-        ensure(!binary&&!closed);
+        if(closed)return;
+        ensure(!binary);
         const m=JSON.parse(raw);
         if(m.event==='connected'&&!started)return;
         if(m.event==='start'){
@@ -111,11 +143,11 @@ function create(c,host,{sid,twilio,vapi},token,until,start){
           return;
         }
         ensure(started&&m.streamSid===media);
-        if(m.event==='stop')return close();
+        if(m.event==='stop')return close(ending?'completed':'remote-stop');
         if(m.event==='mark'){
           const seq=Number(m.mark.name);
           if(seq>acks&&seq<=sent)acks=seq;
-          if(call?.s.done&&acks===sent)close();
+          if(draining&&acks===sent)void complete();
         }
         if(m.event==='media'){
           ensure(m.media.track==='inbound');
@@ -142,9 +174,29 @@ function create(c,host,{sid,twilio,vapi},token,until,start){
     ensure(id);
     const row=await twilio('Calls/'+id);
     ensure(row.sid===id&&row.account_sid===sid&&row.to===route.To&&row.from===route.From);
-    return {status:row.status,duration:row.duration,connected,received,sent,acks,problem,closed,
+    const clean=ready()&&row.status==='completed'&&/^socket-10(?:00|05)$/.test(call?.s.done);
+    const stream=clean?'expected-end':closed?'review':ending?'ending':'active';
+    return {stream,outcome,smsEligible:!!texts&&clean&&require('./handsetTexts22').eligible(call?.s),
+      status:row.status,duration:row.duration,connected,received,sent,acks,problem,closed,
       id:call?.s.id,done:call?.s.done,events:call?.s.events.filter(e=>['order','verdict','closed','recorded-closing','ordinary-reminder','reminder-failed'].includes(e.kind))};
   }
-  return {preflight,dial,upgrade,status,close};
+  // Call-scoped, read-only. Never suppress generic 31921 alerts by code.
+  async function notices(){
+    const result=await status();
+    ensure(result.status==='completed','call-active');
+    const data=await twilio('Calls/'+id+'/Notifications',{PageSize:50});
+    ensure(Array.isArray(data.notifications)&&!data.next_page_uri,'notice-incomplete');
+    return data.notifications.map(n=>{
+      ensure(n.account_sid===sid&&n.call_sid===id&&/^\d{5}$/.test(n.error_code),'notice-binding');
+      const code=String(n.error_code);
+      return {code,classification:code==='31921'&&result.stream==='expected-end'?
+        'close-on-completed-call':'review'};
+    });
+  }
+  async function send(leg){
+    ensure(texts&&(await status()).smsEligible,'sms-held');
+    return texts.send(leg);
+  }
+  return {preflight,dial,upgrade,status,close,send,notices,receipts:()=>texts.receipts()};
 }
 module.exports={create,up,down};

@@ -1,7 +1,7 @@
 'use strict';
 // The isolated assistant stays on a Vapi WebSocket. The signed handset
-// run exchanges audio instead of playing fixtures. Neither path sends SMS,
-// modifies an assistant, or invokes production handlers.
+// run exchanges audio instead of playing fixtures. Only separate signed control
+// actions can submit the opted-in handset test copies.
 const {createHash}=require('node:crypto');
 const {trace,finished,observe,stream}=require('./labStream');
 const guard=require('./firstryLive');
@@ -54,6 +54,8 @@ function create(c,host,vapi,handsetFactory){
   // Narrow this signed run to five unique voice/scenario pairs. Case
   // labels select the caller audio only, never the assistant's instructions.
   const human=!!c.handset;
+  const real=human&&c.handset.testTexts===true;
+  if(real)check(c.grimsbyTest===true,'handset-profile');
   if(c.grimsbyTest!==undefined)check(human&&c.grimsbyTest===true,'handset-profile');
   const targeted=human||c.memoryCases!==undefined;
   let nativeRecovery=targeted&&c.nativeRecovery===true;
@@ -307,7 +309,6 @@ function create(c,host,vapi,handsetFactory){
       }
       if(['TOWN','TASK','NAME','STREETADDRESS','STREETNAME','HOUSENUMBER','WORKTIME','CALLBACKTIME','CLARIFY_FIELD'].includes(receipt.result))
         s.retry?.arm();
-      trace(s,'order',{step:receipt.result,intent:interpretation?.intent,field:interpretation?.field});
       if(receipt.result==='RATES')trace(s,'rates',{result:'RATES_ISSUED'});
       if(receipt.result==='RECAP')trace(s,'intake-check',{result:'READY'});
       if(['PREVIEWS','CLARIFY_SMS','NO_TEXTS','VETO'].includes(receipt.result)){
@@ -316,10 +317,17 @@ function create(c,host,vapi,handsetFactory){
         // route can only emit previews after the full live consent guard.
         if(copies)check(human?response instanceof Promise&&s.validator.reason()==='verified':
           isApproval(s,s.events.findLast(e=>e.kind==='caller')?.name),'unexpected-preview');
+        if(real&&copies){
+          require('./handsetTexts22').permissionRecord(s,m.artifact.messages);
+          receipt.result='SMS_PENDING';
+          receipt.message.content='Thank you. I’ll request both test texts after we hang up. Have a great day!';
+          receipt.message.endCallAfterSpokenEnabled=true;
+        }
         trace(s,'verdict',{copies,reason:copies||response instanceof Promise?s.validator.reason():receipt.result,
           ...(memory22&&copies?{timing:s.validator.timedApproval()?'timed-transcripts':'speech-events'}:{}),
           clarification:receipt.result==='CLARIFY_SMS'});
       }
+      trace(s,'order',{step:receipt.result,intent:interpretation?.intent,field:interpretation?.field});
       return result;
     }
     // The rates tool runs before intake. Keep observing the caller for
@@ -373,6 +381,9 @@ function create(c,host,vapi,handsetFactory){
       if(p.action==='preflight')return {...await phone.preflight(),...(c.grimsbyTest?{grimsbyTest:true}:{})};
       if(p.action==='dial')return phone.dial();
       if(p.action==='status')return phone.status();
+      if(real&&p.action==='send')return phone.send(p.leg);
+      if(p.action==='notices')return phone.notices();
+      if(real&&p.action==='receipts')return phone.receipts();
       check(false,'handset-only');
     }
     if(p.action==='preflight')return {hybrid:true,...(prompts?{recordedPrompts:true}:{}),...(targeted?{limit:allowed.size,openingRecoveryMs:require('./firstryOpening').delayMs}:{}),...(memory22?{memory22:true,balanced:true}:{}),...(v4?{advisory:true}:{}),...(conversation?{conversation:true}:{}),...(c.balanced?{balanced:true}:{}),...(c.vapiLed?{vapiLed:true}:{}),phone:false,sms:false,...(c.ordered===true?{ordered:true}:{})};

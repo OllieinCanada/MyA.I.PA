@@ -317,6 +317,21 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
       (!electric||!spoken.sound||spoken.sound('SAFETY',q));
     // Only an exact restatement can trigger a readback. Keep the stored
     // address unchanged. Never consume this reply as a confirmation.
+    // The phone trial lost just the house number in the assistant transcript.
+    // Repeat the entire stored recap once. Never repair the transcript or
+    // count the reply to a partial readback toward the next decision.
+    if(localTowns&&state==='recap'&&!short&&!addressRestated&&
+       /^\d+[a-z]? /i.test(fields.streetAddress)&&expected.includes(' at '+fields.streetAddress+',')&&
+       !q.interrupted&&!q.isFiltered&&!q.detectedThreats?.length&&interrupt<q.time&&
+       interpretation.intent==='confirmed'&&replies.length===1&&last.time>=q.endTime&&
+       !turn.some(x=>x.disputed)&&dialogue.confirmed(interpretation,replies,turn,q.endTime)){
+      const partial=expected.replace(/ at \d+[a-z]? /i,' at ');
+      if(versions(q).every(v=>same(v,partial))){
+        addressRestated=true;
+        priorSummaries.push({at:q.time,matches:line=>same(line,partial)});
+        return tell('recap','Let me repeat that. '+expected);
+      }
+    }
     const omittedName=memory22&&state==='recap'&&require('./firstryRecapAudio').missingName(said(q),expected);
     if(omittedName&&!addressRestated&&
        versions(q).every(v=>same(v,said(q)))&&!q.interrupted&&!q.isFiltered&&!q.detectedThreats?.length&&
