@@ -506,7 +506,10 @@ test('442 inbound replay: one safety question, recorded No advances to saved pri
 test('442 keeps unclear answers open and gives danger priority even after a denial',async()=>{
   for(const [answers,expectation] of [
     [['Not sure.'],'clarify'],[['Yes.'],'stop'],[['No, there are sparks.'],'stop'],
-    [['No.','Now I smell burning.'],'stop'],[['No.','No.'],'decline']]) {
+    [['No.','Now I smell burning.'],'stop'],[['No.','No.'],'decline'],
+    [['Yes, there is a concern.'],'stop'],[['No.','Actually I do have a safety concern.'],'stop'],
+    [['No.','Yes.','There is an electrical safety concern.'],'stop'],
+    [['No, nothing like that, but I see sparks.'],'stop'],[['No, I am not sure.'],'clarify']]) {
     const f=fixture(77);
     f.context.turnPolicy=2;
     f.context.controlledPolicy.directSafety=true;
@@ -542,4 +545,15 @@ test('442 keeps callback before address and needs separate consent after pricing
     await f.input(consent);
     assert.equal(f.posts.length,consent==='Yes.'?2:0);
   }
+});
+
+test('442 accepts a complete conversational denial but never treats it as pricing approval',async()=>{
+  const f=fixture(77);
+  f.context.turnPolicy=2;
+  f.context.controlledPolicy.directSafety=true;
+  await f.input('I need a ceiling fan repair.');
+  const result=await f.input('No, nothing like that.');
+  assert.equal(result.row.pending.field,'pricingApproval');
+  assert.equal(result.row.fields.safetyConcern,'none');
+  assert.equal(f.posts.length,0);
 });
