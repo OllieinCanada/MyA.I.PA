@@ -85,7 +85,7 @@
   "runtimeSourceHead": "bb2e52b4781c0c470899135572aad604b8af341c",
   "qualification": "runtimeSourceHead identifies the unchanged source baseline; exact candidate bytes are pinned below and the actual candidate head is bound separately in each CI report. New bytes require fresh SQL/review; reviewedHead identifies unchanged fixture dependencies, not candidate runtime approval.",
   "sha256": {
-    "server/directSignupReceptionist.js": "42e8bdfaca12eee56f4862294616d1e24e2c6203dec899a13a0a779923767df1",
+    "server/directSignupReceptionist.js": "43e199dfaa11c94ded52fa15efcf14fc3c1adae980736a09ce9dd566e684284a",
     "server/mondayElectricalPrompt.js": "614bdbf3c7bb0de4caa97fb0299e411d973a1bbc3d1766f76b4302266f0c6655",
     "server/trialGateOwnership.js": "aea2bacdece07f63019c250aef828677cf79e322aadb7dde1e2f8293a60d3da7",
     "server/privateQaAllowance.js": "beaa48dcba44b338fd3ff0214f88abeffde6123689602ee2d58965d93e90c659",

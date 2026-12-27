@@ -109,12 +109,21 @@ function conciseDirectResponse(response, gate, call) {
     if (name !== require('./newSignupAutomaticNotifications').toolName(gate.assistantId, gate.phoneNumber) ||
         directSignupMessages(model, name)[0].content !== original) return response;
   } catch { return response; }
-  const content = original
+  let content = original
     .replace('Be brief and natural. Ask one question and listen.',
       'Acknowledge the specific job once. Ask just the next missing question, then stop. Skip filler and never answer for the caller.')
     .replace('End that same turn with exactly:',
       'End the recap with a period. In the same turn ask this separate sentence exactly:')
     .replace('After a second rejection,', 'Never repeat the whole intake. After a second rejection,');
+  // Call 441: the extra hazard examples overlapped the caller's answer.
+  // Change only the verified inbound turn, preserving the provisioned template.
+  if (gate.businessId === 77) {
+    const { SAFETY } = require('./voicePhrasesV12');
+    const lead = '\nBefore pricing or personal details for routine work, ';
+    content = content.replace(
+      `${lead}ask once if still unknown: "${SAFETY}"`,
+      `${lead}if safety is still unknown, say only "${SAFETY}" End your turn immediately. No examples, lists or follow-up question. Ask once. After a clear no, do not recheck unless new information suggests danger.`);
+  }
   const patch = { model: { ...model, messages: [{ role: 'system', content }] } };
   const { MONDAY, matchesMondayLine } = require('./automaticCallbackConfirmation');
   if (matchesMondayLine(gate) && gate.businessId === MONDAY.businessId &&
