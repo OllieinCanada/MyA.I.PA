@@ -491,6 +491,11 @@ function priceWords(text) {
       (raw,prefix,n,unit)=>unit.toLowerCase()===(n==='1'?'dollar':'dollars') ? prefix+money(n) : raw);
 }
 
+// The original route opts in per call. Direct inbound calls opt in only
+// for the generated disclosure, never for a later standalone question.
+const scriptedPricing = row => row.pending?.field === 'pricingApproval'
+  && (row.pricingRecovery || row.pending.priceScript === true);
+
 function pricingTurn(row, broker, input) {
   const live = broker?.history, pending = row.pending;
   if (row.turnPolicy!==2 || pending?.field!=='pricingApproval' || !live?.length || !fresh(broker.historyAt)
@@ -513,28 +518,36 @@ function pricingTurn(row, broker, input) {
     || r.time < since || r.time >= r.endTime || r.endTime > (b.parts[i+1] || b.answer).time)) return null;
   const q = {...b.parts[0],endTime:b.parts.at(-1).endTime,content:line(b.parts)};
   const history = [...b.prior,q,b.answer];
-  if (!row.pricingRecovery) {
+  if (!scriptedPricing(row)) {
     if (!sameSpokenQuestion(line(a.parts),q.content) || !sameSpokenQuestion(priceWords(q.content),pending.text)
       || otherReplies(broker,v=>v===b.answer.content,since).length) return null;
     return spokenTurn(row,{...broker,history},history,pending.text);
   }
   const terms = pending.text.endsWith(PRICE_ASK) ? pending.text.slice(0,-PRICE_ASK.length) : null;
+  const required = spokenQuestionKey(terms), planned = spokenQuestionKey(pending.text);
   const full = text => sameSpokenQuestion(priceWords(text),pending.text);
-  const termsOnly = text => terms && sameSpokenQuestion(priceWords(text),terms);
+  // A direct inbound transcript can end after the terms or partway through
+  // the fixed question. Require every term and an exact prefix of the ask.
+  function disclosed(text) {
+    const actual = spokenQuestionKey(priceWords(text));
+    if (!actual || !required || !planned) return false;
+    return actual === required || (pending.priceScript === true
+      && actual.startsWith(required + ' ') && planned.startsWith(actual));
+  }
   const model = line(a.parts);
   // Call 376: only the untimed request lost the end of the disclosure.
   // Require all charges and conditions before the assessment, an exact
   // word prefix, and the complete question in independent timed history.
   function clippedAssessment() {
-    if (!full(q.content) || !terms?.endsWith(' ' + PRICE_ASSESSMENT)
+    if (!row.pricingRecovery || !full(q.content) || !terms?.endsWith(' ' + PRICE_ASSESSMENT)
       || a.parts.some(r=>r.time!=null || r.endTime!=null)) return false;
     const prefix = spokenQuestionKey(priceWords(model));
     const charges = spokenQuestionKey(terms.slice(0,-PRICE_ASSESSMENT.length));
     return charges && prefix?.startsWith(charges + ' ')
-      && spokenQuestionKey(pending.text).startsWith(prefix + ' ');
+      && planned.startsWith(prefix + ' ');
   }
-  if (broker.historyAt < q.endTime || !(full(q.content) || termsOnly(q.content))
-    || !(full(model) || termsOnly(model) || clippedAssessment())) return null;
+  if (broker.historyAt < q.endTime || !(full(q.content) || disclosed(q.content))
+    || !(full(model) || disclosed(model) || clippedAssessment())) return null;
   const turn = validateRecordedTurn(row,broker,history);
   if (!turn) return null;
   // The transcript can end at the last term. A speech start alone cannot
@@ -833,7 +846,10 @@ function next(row, context) {
   }
   if (!row.pricingDone && f.requestType !== 'message') {
     const line = prices(context.controlledPolicy.pricing, f.requestType);
-    if (!['installation', 'quote'].includes(f.requestType) && line) return {field: 'pricingApproval', text: line + PRICE_ASK};
+    if (!['installation', 'quote'].includes(f.requestType) && line) {
+      return {field: 'pricingApproval', text: line + PRICE_ASK,
+        ...(row.turnPolicy === 2 && context.controlledPolicy.directSafety === true ? {priceScript:true} : {})};
+    }
     row.pricingDone = true; f.pricingDiscussed = false;
     return withPreface(next(row, context), line);
   }
@@ -1279,10 +1295,12 @@ function verifiedExchange(row, broker, input) {
   if (row.turnPolicy !== 2 || !pending?.id || !live || !fresh(broker.historyAt)
     || broker.hazardKind || explicitStop(input.at(-1).content)) return null;
   const {field} = pending;
-  if (row.pricingRecovery && field === 'pricingApproval') {
+  if (scriptedPricing(row)) {
     if (pending.edit || row.disputedFields?.length) return null;
     const price = pricingTurn(row,broker,input);
-    if (price) return price;
+    // Direct inbound pricing never falls back to a generic fragment match.
+    // An omitted word inside an amount can change the charge.
+    if (price || pending.priceScript) return price;
     // Preserve the older prefix recovery only against a complete live
     // line. It must never provide a second, looser path for a clipped one.
     if (!sameSpokenQuestion(live.at(-2)?.content,pending.text)) return null;
@@ -1543,7 +1561,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     const readback = field === 'recap' && exchange;
     // The final often races the timed history or speech stop. Give the
     // current prompt its existing wait budget, then recheck under the lock.
-    if (row.pricingRecovery && field === 'pricingApproval' && !exchange && YES(latest.content)
+    if (scriptedPricing(row) && !exchange && YES(latest.content)
       && !matchesPending(answerPair(incoming).question?.content,row.pending)
       && !incomingHazard && !current?.hazardKind && row.revision===initial?.revision
       && performance.now()<end) return {waitForPrompt:row.pending.id};
@@ -1710,7 +1728,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       const last = current?.history?.at(-1);
       if (!current || current.final?.timestamp !== broker?.final?.timestamp || !corroborated(current,h)) {
         pending = true;
-      } else if (row.pricingRecovery && field === 'pricingApproval' && YES(text) && !exchange && matches
+      } else if (scriptedPricing(row) && YES(text) && !exchange && matches
         && current.historyAt >= since && current.history?.at(-2)?.role === 'assistant'
         && last?.role === 'user' && last.content === text
         && !matchesPending(current.history.at(-2).content,row.pending)) {
@@ -1783,7 +1801,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       check.source = 'mismatch';
       check.reason = 'question_mismatch';
       const acknowledged = !joined && !stopReason &&
-        ((!row.pricingRecovery && pricingTurn(row,current,incoming)) || acknowledgedPrompt(row,current,incoming));
+        ((!scriptedPricing(row) && pricingTurn(row,current,incoming)) || acknowledgedPrompt(row,current,incoming));
       if (acknowledged) {
         evidence = check.source = 'speech_turn';
         check.turn = acknowledged;
