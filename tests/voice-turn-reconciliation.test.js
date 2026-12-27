@@ -892,3 +892,106 @@ for(const [label,change] of [
   assert.equal(state(f).pending.field,'pricingApproval');
   assert.equal(f.posts.length,0);
 });
+
+// The inbound controller already has the exact pricing line. Its two live
+// transcripts stopped at the final term, despite two matching speech starts.
+const inboundTerms = 'The minimum service visit is 800 dollars. Labor is 80 dollars per hour. Parts are extra. '
+  + 'The technician will assess the work and confirm the final price before starting.';
+async function inboundPricing() {
+  const f=fixture(77);
+  f.context.turnPolicy=2;
+  f.context.controlledPolicy.directSafety=true;
+  Object.assign(f.context.controlledPolicy.pricing,{repairVisitFee:'800',repairHourlyRate:'80'});
+  await f.input('Yes. I need a a a ceiling fan repaired.');
+  assert.equal(state(f).pending.field,'safetyConcern');
+  await f.input('No.');
+  assert.equal(state(f).pending.field,'pricingApproval');
+  return f;
+}
+
+test('inbound pricing replay asks only for missing approval and requires a fresh answer',async t=>{
+  const f=await inboundPricing(), prompt=state(f).pending;
+  // Retained offsets relative to the saved prompt. No word-completion signal.
+  const at=offset=>prompt.at+offset;
+  t.mock.method(Date,'now',()=>at(14432));
+  await f.observe({type:'speech-update',role:'assistant',status:'started',turn:2,timestamp:at(294)});
+  for (const offset of [295,297]) {
+    await f.observe({type:'assistant.speechStarted',source:'model',text:prompt.text,turn:2,timestamp:at(offset)});
+  }
+  for (const [offset,role,status] of [[12201,'assistant','stopped'],
+    [13305,'user','started'],[13946,'user','stopped']]) {
+    await f.observe({type:'speech-update',role,status,turn:2,timestamp:at(offset)});
+  }
+  f.rows.push({role:'bot',message:inboundTerms,time:at(1095),endTime:at(12995)},
+    {role:'user',message:'Yes.',time:at(13925),endTime:at(14325)});
+  await f.observe({type:'conversation-update',artifact:{messages:f.rows},timestamp:at(14208)});
+  await f.observe({type:'transcript',role:'user',transcriptType:'final',transcript:'Yes.',timestamp:at(14210)});
+  const body=untimed({call:f.call,messages:f.rows});
+  const short=await run(f,body);
+  assert.equal(short.text,'Would you like to continue with those prices?');
+  assert.equal(short.reason,'pricing_question_needed');
+  assert.equal(state(f).fields.pricingDiscussed,undefined);
+  assert.equal((await run(f,body)).text,'');
+  assert.equal(state(f).fields.pricingDiscussed,undefined);
+  const accepted=await f.input('Yes.');
+  assert.equal(accepted.row.pending.field,'name');
+  assert.equal(accepted.row.fields.pricingDiscussed,true);
+  assert.equal(f.posts.length,0);
+});
+
+async function inboundPriceBody(f,line,options={}) {
+  const body=await f.prepare('Yes.',{questionTransform:q=>line??q,...options});
+  await f.observe({type:'speech-update',role:'assistant',status:'started',
+    turn:f.rows.length-1,timestamp:f.rows.at(-2).time});
+  return untimed(body);
+}
+
+test('inbound pricing recognizes the start of the fixed question without treating it as approval',async()=>{
+  const f=await inboundPricing();
+  const result=await run(f,await inboundPriceBody(f,inboundTerms+' Would you like to cont'));
+  assert.equal(result.reason,'pricing_question_needed');
+  assert.equal(result.row.fields.pricingDiscussed,undefined);
+  assert.equal((await f.input('No.')).reason,'pricing_declined');
+  assert.equal(f.posts.length,0);
+});
+
+test('inbound pricing advances once when timed history has the whole question',async()=>{
+  const f=await inboundPricing();
+  const body=await inboundPriceBody(f,inboundTerms+' Would you like to continue?');
+  body.messages.at(-2).message=inboundTerms;
+  assert.equal((await run(f,body)).row.pending.field,'name');
+  assert.ok((await run(f,body)).duplicate);
+  assert.equal(f.posts.length,0);
+});
+
+test('inbound pricing accepts one yes when playback independently proves the whole question',async()=>{
+  const f=await inboundPricing(), prompt=state(f).pending;
+  const body=await inboundPriceBody(f,inboundTerms);
+  const totalWords=prompt.text.split(/\s+/).length;
+  await f.observe({type:'assistant.speechStarted',source:'model',text:prompt.text,turn:f.rows.length-1,
+    timestamp:f.rows.at(-2).time+1,timing:{type:'word-progress',wordsSpoken:totalWords,totalWords}});
+  assert.equal((await run(f,body)).row.pending.field,'name');
+  assert.equal(f.posts.length,0);
+});
+
+for(const [label,line,options] of [
+  ['changed hourly rate',inboundTerms.replace('80 dollars per hour','90 dollars per hour')],
+  ['omitted condition',inboundTerms.replace('Parts are extra. ','')],
+  ['different question',inboundTerms+' Would you like a text?'],
+  ['interruption',inboundTerms,{interrupted:true}],
+  ['changed speech',inboundTerms,{speechTransform:q=>q.replace('eight hundred','eight')}],
+])test('inbound pricing refuses script association on '+label,async()=>{
+  const f=await inboundPricing();
+  const body=await inboundPriceBody(f,line,options);
+  await assert.rejects(run(f,body),e=>[pending.code,mismatch.code].includes(e.code));
+  assert.equal(state(f).fields.pricingDiscussed,undefined);
+  assert.equal(f.posts.length,0);
+});
+
+test('inbound pricing never fills a word inside a charge from live history',async()=>{
+  const f=await inboundPricing(), body=await inboundPriceBody(f);
+  body.messages.at(-2).message=body.messages.at(-2).message.replace('eight hundred','eight');
+  await assert.rejects(run(f,body),mismatch);
+  assert.equal(state(f).fields.pricingDiscussed,undefined);
+  assert.equal(f.posts.length,0);
+});
