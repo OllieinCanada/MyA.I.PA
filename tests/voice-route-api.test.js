@@ -292,3 +292,31 @@ for (const mode of ['paid', 'trial', 'limited', 'exhausted', 'changed', 'disable
     assert.equal(overridesFor(target),null);
   });
 }
+
+test('442 authenticated assistant request selects the controller for the exact direct line',async()=>{
+  const {SAFETY_ROUTE}=require('../server/controlledConversationPolicy');
+  const {assistantId,phoneNumberId,businessId}=SAFETY_ROUTE;
+  const record={...signup,businessId,businessType:'Electrical',serviceArea:'Niagara',serviceSummary:'Residential electrical work',
+    vapiAssistantId:assistantId,vapiPhoneNumberId:phoneNumberId,signupAttemptId:'signup_'+'7'.repeat(32),
+    pricing:{includeVisitFee:true,repairVisitFee:'800',includeHourlyRate:true,repairHourlyRate:'80',
+      includePartsExtra:true,includeAssessment:true,installationFreeEstimate:true}};
+  __test.upsertSignupDashboardRecord(record);
+  const assistant={...require('../server/signupAssistantVerification').buildExpectedSignupAssistantConfig(
+    record,{resourceName:'fixture-agent'}),id:assistantId};
+  const patch=require('../server/newSignupAutomaticNotifications').newSignupAutomaticPatch({
+    assistant,aiNumber:gate.phoneNumber,direct:true,webhookUrl:'https://fixture.invalid/api/webhooks/voice',
+    webhookSecret:'synthetic-voice-route-secret'});
+  const selected={...gate,...SAFETY_ROUTE,signupAttemptId:record.signupAttemptId,assistantSnapshot:{...assistant,...patch}};
+  rows.clear();
+  rows.set('trial-voice-gate:phone-id:'+phoneNumberId,clone(selected));
+  rows.set(keys[1],clone(selected));
+  const response=await fetch(base+'/api/webhooks/voice',{method:'POST',headers:{
+    'content-type':'application/json','x-vapi-secret':'synthetic-voice-route-secret'},
+    body:JSON.stringify({message:{type:'assistant-request',call:{id:'synthetic-442',type:'inboundPhoneCall',
+      phoneNumberId,customer:{number:'+19055550102'}}}})});
+  assert.equal(response.status,200);
+  const body=await response.json();
+  assert.equal(body.assistantId,assistantId);
+  require('./helpers/controlled-response-contract').assertControlledResponse(body);
+  assert.equal(body.assistantOverrides.model.model,'myaipa-controlled-v1');
+});

@@ -9523,7 +9523,7 @@ async function handleTrialAssistantRequest(message, guard, authenticated = false
       return {assistantId: config.assistantId, assistantOverrides: sunday};
     }
     const routed = require('./controlledConversationPolicy').responseFor({
-      response:privateQa.mondayVoiceResponse(config, response), gate:config,
+      response:privateQa.mondayVoiceResponse(config, response), gate:config, authenticatedCall:authenticated ? call : null,
       webhookUrl:TRIAL_USAGE_GATE_WEBHOOK_URL, webhookSecret:getVapiWebhookSecret()});
     return authenticated ? require('./directSignupReceptionist').conciseDirectResponse(routed, config, call) : routed;
   };

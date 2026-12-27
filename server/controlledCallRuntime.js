@@ -145,14 +145,22 @@ function answerPair(h) {
     && answers[0].time < answers[1].endTime && answers[1].time < answers[0].endTime;
   return {question: h[index], answers, valid: answers.length === 1 && answers[0].role === 'user' || overlap};
 }
+function callerRisk(text, context) {
+  const hazard = detectHazard(text);
+  if (hazard || !context?.controlledPolicy?.directSafety) return hazard;
+  // A caller can correct an earlier denial without naming a specific hazard.
+  // An explicit report vetoes pricing and submission, even on a later turn.
+  const report = /\b(?:there(?:['’]s| is| are)|(?:i|we) (?:do )?have|it(?:['’]s| is)|this is) (?:now )?(?:an? |some )?(?:(?:immediate|electrical) )*(?:safety (?:concerns?|issues?|hazards?|risks?)|hazards?|emergency|danger|unsafe|dangerous)\b/i;
+  return report.test(text) ? 'electrical' : null;
+}
 // Never scan the assistant's examples as caller warnings. A split warning
 // can stop intake, even when these fragments cannot authorize a field save.
-function callerHazard(answers) {
+function callerHazard(answers, context) {
   for (const reply of answers) {
-    const kind = detectHazard(reply.content);
+    const kind = callerRisk(reply.content, context);
     if (kind) return kind;
   }
-  return answers.length > 1 ? detectHazard(answers.map(r => r.content).join(' ')) : null;
+  return answers.length > 1 ? callerRisk(answers.map(r => r.content).join(' '), context) : null;
 }
 function corroborated(broker, h) {
   const pair = answerPair(h);
@@ -292,7 +300,7 @@ async function observe({prisma, authenticated, message, readContext, env = proce
       // A shorter history or a full event buffer must not erase a warning.
       // A call-scoped hazard can only veto an action, never authorize one.
       const {answers} = answerPair(h);
-      row.hazardKind ||= callerHazard(answers);
+      row.hazardKind ||= callerHazard(answers,context);
       for (const reply of answers) {
         const at = Number.isFinite(reply.time) ? reply.time : message.timestamp;
         if (explicitStop(reply.content) === 'safety_stop') event.hazardAt = Math.max(event.hazardAt ?? 0, at);
@@ -302,7 +310,7 @@ async function observe({prisma, authenticated, message, readContext, env = proce
     } else if (message.type.startsWith('transcript')) {
       if (message.role !== 'user' || typeof message.transcript !== 'string' || message.transcript.length > 1600) return {captured: false};
       event.text = message.transcript;
-      row.hazardKind ||= detectHazard(event.text);
+      row.hazardKind ||= callerRisk(event.text,context);
       if (!row.final || message.timestamp >= row.final.timestamp) row.final = {text: message.transcript, timestamp: message.timestamp};
     } else if (message.type === 'assistant.speechStarted') {
       if (typeof message.text !== 'string' || message.text.length > 5000 || !Number.isSafeInteger(message.turn)) return {captured: false};
@@ -820,7 +828,9 @@ function next(row, context) {
   const f = row.fields;
   if (!f.requestType) return {field: 'requestType', text: /ceiling fan/i.test(f.jobDetails || '') ? Q.jobDetails : Q.requestType};
   if (f.requestType !== 'message' && !f.jobDetails) return {field: 'jobDetails', text: 'What needs work?'};
-  if (f.requestType !== 'message' && !f.safetyConcern) return safetyPrompt(f);
+  if (f.requestType !== 'message' && !f.safetyConcern) {
+    return context.controlledPolicy.directSafety ? {field:'safetyConcern', text:Q.safetyConcern} : safetyPrompt(f);
+  }
   if (!row.pricingDone && f.requestType !== 'message') {
     const line = prices(context.controlledPolicy.pricing, f.requestType);
     if (!['installation', 'quote'].includes(f.requestType) && line) return {field: 'pricingApproval', text: line + PRICE_ASK};
@@ -832,7 +842,10 @@ function next(row, context) {
   // stale recap as a way to confirm a disputed detail.
   const disputed = row.disputedFields?.[0];
   if (DETAIL_FIELDS.has(disputed)) return {field:disputed,text:Q[disputed]};
-  for (const field of ['name', ...(f.requestType === 'message' ? ['message'] : ['streetAddress', 'city']), 'callbackNumber',
+  // Preserve the direct receptionist's callback-before-address order.
+  const details = f.requestType === 'message' ? ['message'] : ['streetAddress', 'city'];
+  const contact = context.controlledPolicy.directSafety ? ['callbackNumber', ...details] : [...details, 'callbackNumber'];
+  for (const field of ['name', ...contact,
     ...(f.requestType === 'message' ? [] : ['preferredStartDate']), 'bestCallbackTime']) {
     if (field === 'callbackNumber' ? !row.callbackConfirmed : !f[field]) return {field, text: Q[field]};
   }
@@ -1467,7 +1480,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
   const incoming = history(body.messages), latest = incoming.at(-1);
   if (latest?.role !== 'user' || !latest.content.trim() || latest.content.length > 1600) throw fail('controlled_final_answer_required');
   let broker, joined, restored, pending = false, separatedExchange = false;
-  const incomingHazard = callerHazard(answerPair(incoming).answers);
+  const incomingHazard = callerHazard(answerPair(incoming).answers,context);
   const checking = contactCheck(latest.content) && !/\b(?:smoke|sparks?|sparking|fire|shock|burning|exposed|cancel|stop|recording|record)\b/i.test(latest.content);
   // Pin the active prompt before waiting. A matching phrase from an older
   // turn must not end the wait, even when the speaker repeats it verbatim.
@@ -1667,9 +1680,11 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     const matches = Boolean(exchange || field === 'additions' && check.turn) || row.pending && matchesPending(question?.content, row.pending);
     const openedAt = row.pending?.at ?? Date.now() - 60000;
     // Also honor events stored before the hazard marker was introduced.
+    const safetyYes = context.controlledPolicy.directSafety && field === 'safetyConcern'
+      && /^(?:yes|yeah|yep)[,.! ]+(?:there (?:is|are)(?: an? (?:safety )?concern)?|i do)[.! ]*$/i.test(text);
     const hazard = incomingHazard || current?.hazardKind || current?.events
       .filter(e => e.timestamp >= openedAt && e.type.startsWith('transcript'))
-      .map(e => detectHazard(e.text)).find(Boolean);
+      .map(e => callerRisk(e.text, context)).find(Boolean) || (safetyYes && 'electrical');
     if (hazard || current?.events.some(e => e.hazardAt >= openedAt)) {
       evidence = null;
       check.reason = stopReason === 'safety_stop' ? 'initial' : 'event_conflict';
@@ -1967,8 +1982,11 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       } else if (field === 'callbackNumber') {
         if (require('./callbackSpokenNumber').confirmsSpokenCallbackNumber(text, call.customer.number) || YES(text) || /^(?:of course|course|(?:you can |please )?use this number)[.!\s]*$/i.test(text)) {row.callbackConfirmed = true; decisionRule = 'callback_assent_accepted';}
         else if (NO(text)) close('I cannot confirm a callback on this number. Please contact the business directly. No texts have been sent. Goodbye.', 'callback_declined');
-      } else if (field === 'safetyConcern' && SAFETY_NO(text)) {row.fields.safetyConcern = 'none'; decisionRule = 'safety_answer_accepted';}
-      else if (field === 'additions') {
+      } else if (field === 'safetyConcern' && (SAFETY_NO(text) || (context.controlledPolicy.directSafety
+          && /^no[,.! ]+(?:nothing like that|no(?: electrical)? safety concerns?|there isn['’]t|there are none)[.! ]*$/i.test(text)))) {
+        row.fields.safetyConcern = 'none';
+        decisionRule = 'safety_answer_accepted';
+      } else if (field === 'additions') {
         if (NO(text)) {row.additionsDone = true; decisionRule = 'no_additions';}
         else if (YES(text)) {output = {field: 'additionText', text: Q.additionText}; decisionRule = 'more_details_requested';}
         else { const patch=extract(text,'additionText',row.fields);Object.assign(row.fields,patch);if(patch.message){row.additionsDone=true;decisionRule='addition_saved';} }
@@ -1989,7 +2007,9 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
           reason = 'clarification_requested';
         } else { output = explain(row.pending); reason = 'bounded_clarification'; }
       }
-      if (!shouldSend && output && row.phase !== 'closed' && before.requestType !== row.fields.requestType && /ceiling fan/i.test(row.fields.jobDetails || '')) {
+      if (!shouldSend && output && row.phase !== 'closed'
+          && !(context.controlledPolicy.directSafety && output.field === 'safetyConcern')
+          && before.requestType !== row.fields.requestType && /ceiling fan/i.test(row.fields.jobDetails || '')) {
         output = withPreface(output, FAN_ACK[row.fields.requestType]);
       }
     }

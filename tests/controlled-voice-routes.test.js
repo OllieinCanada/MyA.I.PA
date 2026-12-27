@@ -464,3 +464,96 @@ test('the PDF shows the correction, fresh permission and delivery as separate fa
     await new Promise(resolve => f.server.close(resolve));
   }
 });
+
+test('442 inbound replay: one safety question, recorded No advances to saved prices, redelivery is silent', async t => {
+  const f = await serverFixture();
+  t.after(()=>f.server.close());
+  f.context.turnPolicy=2;
+  Object.assign(f.context.controlledPolicy,{directSafety:true});
+  Object.assign(f.context.controlledPolicy.pricing,{repairVisitFee:'800',repairHourlyRate:'80'});
+  // Retained turns relative to call start. Shift the clock and simulate final
+  // transcript/update webhooks, which were not stored in the original call.
+  const start=Date.now()-19000;
+  const turns=[
+    ['bot','Thanks for calling Secondary Electrical. This call will be recorded for service quality and accurate follow-up. We handle residential electrical work. How can we help you today?',1135,10574.999],
+    ['user','Yes. I need a ceiling fan repair.',11475,13315],
+    ['bot','Is there an electrical safety concern right now?',14965,17445],
+    ['user','No.',18465,18865],
+  ].map(([role,message,time,endTime])=>({role,message,time:start+time,endTime:start+endTime}));
+  const body=n=>({call:f.call,stream:false,messages:turns.slice(0,n).map(({role,message})=>({
+    role:role==='bot'?'assistant':role,content:message}))});
+  const step=async n=>{
+    const {message,endTime:timestamp}=turns[n-1];
+    await f.observe({type:'transcript',role:'user',transcriptType:'final',transcript:message,timestamp});
+    await f.observe({type:'conversation-update',artifact:{messages:turns.slice(0,n)},timestamp});
+    const response=await f.request(body(n));
+    assert.equal(response.status,200);
+    return (await response.json()).choices[0].message.content;
+  };
+  t.mock.method(Date,'now',()=>start+13500);
+  assert.equal(await step(2),turns[2].message);
+  Date.now.mock.mockImplementation(()=>start+19000);
+  const pricing=await step(4);
+  assert.match(pricing,/eight hundred dollars.*eighty dollars per hour.*Parts are extra.*confirm the final price.*Would you like to continue\?/);
+  assert.doesNotMatch(pricing,/safety|unsafe/i);
+  const row=f.stub.rows.get(runtime.keyFor(f.call.id)).data;
+  assert.equal(row.fields.safetyConcern,'none');
+  assert.equal(row.pending.field,'pricingApproval');
+  assert.equal((await (await f.request(body(4))).json()).choices[0].message.content,'');
+  assert.equal(f.posts.length,0);
+});
+
+test('442 keeps unclear answers open and gives danger priority even after a denial',async()=>{
+  for(const [answers,expectation] of [
+    [['Not sure.'],'clarify'],[['Yes.'],'stop'],[['No, there are sparks.'],'stop'],
+    [['No.','Now I smell burning.'],'stop'],[['No.','No.'],'decline'],
+    [['Yes, there is a concern.'],'stop'],[['No.','Actually I do have a safety concern.'],'stop'],
+    [['No.','Yes.','There is an electrical safety concern.'],'stop'],
+    [['No, nothing like that, but I see sparks.'],'stop'],[['No, I am not sure.'],'clarify']]) {
+    const f=fixture(77);
+    f.context.turnPolicy=2;
+    f.context.controlledPolicy.directSafety=true;
+    await f.input('Yes. I need a ceiling fan repair.');
+    for(const answer of answers) await f.input(answer);
+    const result=f.last();
+    if(expectation==='clarify') {
+      assert.equal(result.row.pending.field,'safetyConcern');
+      assert.equal(result.row.fields.safetyConcern,undefined);
+      assert.match((await f.input('No.')).text,/minimum service visit/);
+    } else if(expectation==='stop') {
+      assert.match(result.text,/911/);
+      assert.equal(result.row.fields.safetyConcern,'reported_hazard');
+    } else assert.equal(result.reason,'pricing_declined');
+    assert.doesNotMatch(result.text,/dollars/);
+    assert.equal(f.posts.length,0);
+  }
+});
+
+test('442 keeps callback before address and needs separate consent after pricing and recap',async()=>{
+  for(const consent of ['No.','Yes.']) {
+    const f=fixture(77);
+    f.context.turnPolicy=2;
+    f.context.controlledPolicy.directSafety=true;
+    const fields=[];
+    for(const reply of ['I need a ceiling fan repair.','No.','Yes.','Sam Smith','Yes.',
+      '123 Main Street','Welland','Next week','After lunch','No.','Yes.']) {
+      fields.push((await f.input(reply)).row.pending.field);
+      assert.equal(f.posts.length,0);
+    }
+    assert.deepEqual(fields,['safetyConcern','pricingApproval','name','callbackNumber','streetAddress',
+      'city','preferredStartDate','bestCallbackTime','additions','recap','permission']);
+    await f.input(consent);
+    assert.equal(f.posts.length,consent==='Yes.'?2:0);
+  }
+});
+
+test('442 accepts a complete conversational denial but never treats it as pricing approval',async()=>{
+  const f=fixture(77);
+  f.context.turnPolicy=2;
+  f.context.controlledPolicy.directSafety=true;
+  await f.input('I need a ceiling fan repair.');
+  const result=await f.input('No, nothing like that.');
+  assert.equal(result.row.pending.field,'pricingApproval');
+  assert.equal(result.row.fields.safetyConcern,'none');
+  assert.equal(f.posts.length,0);
+});

@@ -362,3 +362,51 @@ test('the server receipt selects direct mode only for its exact assistant and ph
  f.live.metadata.myaipaReceptionist=DIRECT_VERSION;
  await assert.rejects(provisionNewSignupAutomaticNotifications(f.options),/RECEIPT_MISMATCH/);
 });
+
+test('442 uses the controller only on the verified inbound binding, with the saved pricing and receipt',async()=>{
+  const {SAFETY_ROUTE, responseFor}=require('../server/controlledConversationPolicy');
+  const {assertControlledResponse}=require('./helpers/controlled-response-contract');
+  const f=fixture();
+  const {businessId,assistantId,phoneNumberId}=SAFETY_ROUTE;
+  Object.assign(f.signup,{businessId,vapiAssistantId:assistantId,vapiPhoneNumberId:phoneNumberId,
+    pricing:{includeVisitFee:true,repairVisitFee:'800',includeHourlyRate:true,repairHourlyRate:'80',
+      includePartsExtra:true,includeAssessment:true,installationFreeEstimate:true}});
+  f.db.db.business.findUnique=async()=>({id:businessId,name:f.signup.businessName,settings:{ownerPhone:f.signup.ownerPhone}});
+  Object.assign(f.receipt.result,{assistantId,receptionistVersion:DIRECT_VERSION});
+  f.live={...buildExpectedSignupAssistantConfig(f.signup,{resourceName:'fixture-agent'}),id:assistantId,
+    metadata:{myaipaReceptionist:DIRECT_VERSION,myaipaSignupNotifications:MARKER}};
+  await provisionNewSignupAutomaticNotifications({...f.options,assistant:f.live,direct:true});
+  const snapshot=structuredClone(f.live);
+  const gate={...SAFETY_ROUTE,status:'active',assistantSnapshot:f.live,phoneNumber:f.signup.twilioPhoneNumber,
+    subscriptionId:f.signup.subscriptionId,signupAttemptId:f.signup.signupAttemptId};
+  const call={id:'synthetic-inbound-442',type:'inboundPhoneCall',phoneNumberId,customer:{number:'+19055550102'}};
+  const response={assistantId};
+  const options={gate,response,authenticatedCall:call,webhookUrl:f.options.webhookUrl,webhookSecret:f.options.webhookSecret};
+  const saved=responseFor(options);
+  assertControlledResponse(saved);
+  assert.equal(saved.assistantOverrides.startSpeakingPlan.waitSeconds,0.25);
+  assert.equal(saved.assistantOverrides.model.url,'https://fixture.invalid/api/integrations/vapi/controlled/v1');
+  assert.ok(saved.assistantOverrides.serverMessages.includes('transcript'));
+  const capped=responseFor({...options,response:{assistant:{...snapshot,maxDurationSeconds:42}}});
+  assertControlledResponse(capped);
+  assert.equal(capped.assistantOverrides.maxDurationSeconds,42);
+  assert.deepEqual(capped.assistantOverrides.model,saved.assistantOverrides.model);
+  assert.deepEqual(f.live,snapshot);
+  for (const patch of [{authenticatedCall:null},{env:{CONTROLLED_VOICE_ENABLED:'false'}},
+    {gate:{...gate,businessId:7}},{gate:{...gate,status:'paused'}},
+    {gate:{...gate,assistantSnapshot:{...snapshot,model:{...snapshot.model,messages:[]}}}},
+    ...[{type:'outboundPhoneCall'},{assistantId:'other'},{phoneNumberId:'other'},{customer:{}}]
+      .map(fields=>({authenticatedCall:{...call,...fields}}))]) {
+    assert.equal(responseFor({...options,...patch}),response);
+  }
+  const read=createAutomaticNotificationContextReader({prisma:f.db.db,readGate:async()=>gate,
+    listSignups:()=>[f.signup],resolveBusinessId:async()=>businessId,includeControlled:true});
+  const ctx=await read({...call,assistantId});
+  assert.equal(ctx.controlledVoiceEligible,true);
+  assert.equal(ctx.controlledPolicy.directSafety,true);
+  assert.equal(ctx.controlledPolicy.pricing.repairVisitFee,'800');
+  assert.equal(ctx.controlledPolicy.pricing.repairHourlyRate,'80');
+  assert.equal((await read({...call,assistantId,type:'outboundPhoneCall'})).controlledVoiceEligible,undefined);
+  f.receipt.status='running';
+  assert.equal((await read({...call,assistantId})).controlledVoiceEligible,undefined);
+});
