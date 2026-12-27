@@ -1517,3 +1517,59 @@ test('inbound split answer cannot silently replace a disputed address with a gue
   assert.match(readback.text,/275 Oak Street in Welland/);
   assert.equal(f.posts.length,0);
 });
+
+async function atInboundRecap() {
+  const f=await atLocation();
+  for (const reply of ['Two eighty Maple Street Grimsby.','Next week.','After lunch.','No.']) await f.input(reply);
+  assert.equal(state(f).pending.field,'recap');
+  return f;
+}
+
+for (const answer of ['Yes. It is.',"Yes, everything's correct.","That's all correct."])
+  test('inbound explicit details answer only advances to text permission / '+answer, async()=>{
+    const f=await atInboundRecap();
+    const result=await f.input(answer);
+    assert.equal(result.row.pending.field,'permission');
+    assert.equal(result.row.audit.at(-1).decision.rule,'details_confirmed');
+    assert.equal(f.posts.length,0);
+    const retry=await f.input(answer);
+    assert.equal(retry.row.pending.field,'permission');
+    assert.match(retry.text,/Please say yes or no\. May I text the business these details and send you a confirmation\?/);
+    assert.equal(f.posts.length,0);
+    assert.equal((await f.input('No.')).reason,'text_permission_declined');
+    assert.equal(f.posts.length,0);
+  });
+
+for (const mode of ['wrong playback','missing stop','interruption','objection','conditional','rising'])
+  test('inbound unverified details cannot advance / '+mode,async()=>{
+    const f=await atInboundRecap();
+    const answer=mode==='conditional'?'Yes, it is but the city is wrong.':mode==='rising'?'Yes, it is?':'Yes, it is.';
+    const body=await f.prepare(answer,{speechTransform:q=>mode==='wrong playback'?q.replace('280','290'):q});
+    const stream=f.stub.rows.get(runtime.eventKey(f.call.id)).data;
+    const at=body.messages.at(-1).time;
+    if (mode==='missing stop') stream.events=stream.events.filter(e=>e.timestamp<state(f).pending.at || e.status!=='stopped');
+    if (mode==='interruption') await f.observe({type:'user-interrupted',timestamp:at-1});
+    if (mode==='objection') {
+      const conflict=structuredClone(body.messages);
+      conflict.at(-1).message='No.';
+      await f.observe({type:'conversation-update',timestamp:at,artifact:{messages:conflict}});
+    }
+    const result=await run(f,body);
+    assert.equal(result.row.pending.field,'recap');
+    assert.equal(result.row.confirmedDetails,undefined);
+    assert.equal(f.posts.length,0);
+  });
+
+test('inbound ambiguous SMS reply gets one clear full question and requires new consent',async()=>{
+  const f=await atInboundRecap();
+  await f.input('Yes, it is.');
+  const retry=await f.input('Yes, you can.');
+  assert.equal(retry.row.pending.field,'permission');
+  assert.match(retry.text,/Please say yes or no\. May I text the business these details and send you a confirmation\?/);
+  assert.equal(f.posts.length,0);
+  const body=await f.prepare('Yes, please.');
+  await run(f,body);
+  sent(f);
+  assert.equal((await run(f,body)).duplicate,true);
+  sent(f);
+});

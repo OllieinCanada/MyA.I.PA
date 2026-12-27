@@ -43,6 +43,9 @@ function callbackObjection(events,since,answers) {
   return events.some(e => e.objectionAt >= since && !(e.teamCallback
     && answers.some(reply => reply.time === e.objectionAt && teamCallback(reply.content))));
 }
+// Only a response to a verified details readback. This is deliberately
+// outside the shared affirmative matcher and cannot authorize a message.
+const confirmsDetails = text => /^(?:(?:yes|yeah|yep)[,.! ]+it is|(?:(?:yes|yeah|yep)[,.! ]+)?(?:everything(?:['’]s| is)|that(?:['’]s| is) all) (?:right|correct|accurate))[.! ]*$/i.test(text);
 const NO = text => /^(?:no(?:[, ]+(?:thanks|thank you))?|nope|not now|do not|don't|cancel|stop)[.!\s]*$/i.test(text);
 const EXPLAIN = text => /^(?:like what|what[’']s that|what is that|what do you mean(?: by that)?|what does that mean|(?:can|could) you (?:please )?explain(?: that)?|please explain(?: that)?|i (?:do not|don[’']t) understand|i[’']?m confused|i (?:did not|didn[’']t) (?:catch|get) that|can you (?:say that again|repeat that|say it (?:another way|more simply))|pardon|sorry|huh|such as|for example)[.!?\s]*$/i.test(text);
 const SAFETY_NO = text => deniedHazards(text) || /^(?:(?:no[.,!\s]+)*there(?:[’']s not| isn[’']t| is not)|nope|nothing unsafe|no danger|no,? (?:it[’']s )?just (?:a |an )?(?:planned )?(?:upgrade|installation))[.!\s]*$/i.test(text) || /^(?:no[.,!\s]*)+(?:(?:there(?:'s| is| are| isn't| is not)?\s+)?(?:no|none|not any)(?:\s+(?:safety concerns?|danger|problem|issues?))?[.!\s]*)?$/i.test(text) || /^(?:no safety concerns?|none)[.!\s]*$/i.test(text);
@@ -318,6 +321,8 @@ async function observe({prisma, authenticated, message, readContext, env = proce
           // be matched back to its own turn by callbackObjection.
           if (answers.length === 1 && Number.isFinite(reply.time) && teamCallback(reply.content))
             event.teamCallback = true;
+          if (answers.length === 1 && Number.isFinite(reply.time) && confirmsDetails(reply.content))
+            event.detailsAnswer = true;
         }
       }
       if (!row.historyAt || message.timestamp >= row.historyAt) { row.history = h; row.historyAt = message.timestamp; }
@@ -1467,13 +1472,15 @@ function recordedReadback(row, broker, incoming) {
   const {question:q,answers,valid} = answerPair(live);
   const model = answerPair(incoming), a = answers.at(-1);
   const citySpelling = answers.length === 1 && matchesSavedCity(row,a.content);
-  const sameAnswer = citySpelling ? value => value === a.content : YES;
+  const detailsAnswer = row.directIntake === true && answers.length === 1 && confirmsDetails(a.content);
+  const sameAnswer = citySpelling || detailsAnswer ? value => value === a.content : YES;
   if (!q || !valid || !model.question || model.answers.length !== 1 || !answers.every(r=>sameAnswer(r.content))
     || a.content !== broker.final.text || ![q.time,q.endTime,a.time,a.endTime].every(Number.isFinite)
     || !answers.every(r=>r.time >= q.endTime) || broker.historyAt + detailSkewMs(row) < a.time || broker.historyAt < q.endTime || q.time < since
     || otherReplies(broker,sameAnswer,since).length
-    // The broker flags every non-yes, including this spelling. Other objections still veto it.
-    || broker.events.some(e=>e.objectionAt >= since && !(citySpelling && e.objectionAt === a.time))) return null;
+    // Only exempt the single verified reply at its own timestamp.
+    || broker.events.some(e=>e.objectionAt >= since &&
+       !(e.objectionAt === a.time && (citySpelling || detailsAnswer && e.detailsAnswer)))) return null;
   const transcription = spokenQuestionKey(q.content);
   const modelText = spokenQuestionKey(model.question.content);
   // #356 transcribed the introductory "Thanks" as "Banks". Only the
@@ -1504,9 +1511,10 @@ function recordedReadback(row, broker, incoming) {
   // Vapi can omit the speech source. In either case require the exact
   // planned words, one provider turn, matching start/stop and timed history.
   let turn = spokenTurn(row, {...broker,history:single}, single, row.pending.text,{},{skew:detailSkewMs(row)});
-  // A spelling alone can only prompt a new question. With no start marker,
-  // require both transcripts to match the full recap without any ASR repair.
-  if (!turn && citySpelling && sameSpokenQuestion(q.content,row.pending.text)
+  // Without a separate start marker require exact transcripts, complete
+  // planned speech, its stop, and a single final. A spelling can only
+  // prompt a new question. A details answer can only proceed to permission.
+  if (!turn && (citySpelling || detailsAnswer) && sameSpokenQuestion(q.content,row.pending.text)
     && modelText === transcription && q.time < q.endTime && a.time < a.endTime
     && broker.final.timestamp >= a.time && broker.final.timestamp <= a.endTime + 1200
     && freshSingleAnswer(broker,row,live,broker.final.timestamp)) {
@@ -1519,7 +1527,7 @@ function recordedReadback(row, broker, incoming) {
   }
   if (!turn || answers.some(r=>r.time < turn.stopAt)
     || broker.events.some(e=>e.timestamp>=since && e.type==='assistant.speechStarted' && !['model','unknown'].includes(e.source))) return null;
-  return {turn,history:single,citySpelling};
+  return {turn,history:single,citySpelling,detailsAnswer};
 }
 
 function affirmativeProof(row, broker, h, check = {}) {
@@ -2067,7 +2075,8 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
           reason = 'correction_clarification';
           delete row.confirmedDetails;
           output = next(row, context);
-        } else if (!row.pending.edit && YES(text) && (readback || affirmativeProof(row, evidenceBroker, h, check))) {
+        } else if (!row.pending.edit && (readback?.detailsAnswer ||
+            YES(text) && (readback || affirmativeProof(row, evidenceBroker, h, check)))) {
           check.reason = 'details_verified';
           row.confirmedDetails = hash(row.fields);
           decisionRule = 'details_confirmed';
@@ -2076,7 +2085,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
           delete row.confirmedDetails;
           output = {field:'recap', edit:true, text:'Which detail should I change, and what should it be?'};
           reason = 'correction_clarification';
-        } else if (!row.pending.edit && YES(text) && performance.now() < end) {
+        } else if (!row.pending.edit && (YES(text) || row.directIntake && confirmsDetails(text)) && performance.now() < end) {
           return {waitForPrompt:row.pending.id};
         } else if (row.pending.edit) {
           output = {field:'recap', edit:true, text:'What should I change?'};
@@ -2098,7 +2107,11 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
           if (check.reason === 'question_matched') check.reason = 'permission_answer_unclear';
           const attempts = row.attempts.permission || 0; row.attempts.permission = attempts + 1;
           if (attempts || reconcile && current?.retry?.promptId === row.pending.id) boundedRecovery(field);
-          else { output = {field: 'permission', text: retryQuestion(row.pending)}; reason = 'permission_completion_unproven'; }
+          else {
+            const prompt={field:'permission',text:retryQuestion(row.pending)};
+            output=row.directIntake ? withPreface(prompt,'Please say yes or no.') : prompt;
+            reason='permission_completion_unproven';
+          }
         }
       } else if (field === 'pricingApproval') {
         if (exchange?.confirmOnly) {
