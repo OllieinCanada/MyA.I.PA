@@ -1202,3 +1202,374 @@ test('inbound pricing clock rejects a caller stop more than 50 ms early',async t
   assert.equal(state(f).fields.pricingDiscussed,undefined);
   assert.equal(f.posts.length,0);
 });
+
+// #445: the untimed request joined the callback answer to the caller's
+// name, then joined a second yes to the first. Replay both provider clocks
+// with synthetic details and independently recorded speech and finals.
+async function inboundCallback() {
+  const f=await inboundPricing();
+  await f.input('Yes, please.');
+  await f.input('Sam.');
+  assert.equal(state(f).pending.field,'callbackNumber');
+  return f;
+}
+
+async function callbackReplay(t,{retry=false,first='Yes. They can.',conflict=false,interrupted=false}={}) {
+  const f=await inboundCallback(), prompt=state(f).pending;
+  const base=prompt.at-42109;
+  let now=base+48598;
+  t.mock.method(Date,'now',()=>now);
+  const event=(type,at,fields)=>f.observe({type,timestamp:base+at,...fields});
+  const history=(at,messages)=>event('conversation-update',at,{artifact:{messages:structuredClone(messages)}});
+  async function attempt(turn,answer,[start,speech,stop,q0,q1,a0,a1,final,update]) {
+    await event('speech-update',start,{role:'assistant',status:'started',turn});
+    await event('assistant.speechStarted',speech,{source:'unknown',turn,text:prompt.text});
+    if (interrupted) await event('user-interrupted',speech+10,{});
+    await event('speech-update',stop,{role:'assistant',status:'stopped',turn});
+    await history(final-2,f.rows);
+    await event('transcript',final,{role:'user',transcriptType:'final',transcript:answer});
+    f.rows.push({role:'bot',message:prompt.text,time:base+q0,endTime:base+q1},
+      {role:'user',message:answer,time:base+a0,endTime:base+a1});
+    if (conflict) await history(final+1,[...f.rows.slice(0,-1),{...f.rows.at(-1),message:'No.'}]);
+    if (update) await history(update,f.rows);
+    return foldLast({call:f.call,messages:f.rows});
+  }
+  const body=await attempt(4,first,[42706,42755,45016,43986,45986,46886,47686,47316,retry?0:47355]);
+  if (!retry) return {f,body};
+  // Hold back the first complete history to force the real retry path.
+  await assert.rejects(run(f,body),pending);
+  now=base+54073;
+  return {f,body:await attempt(5,'Yes.',[49031,49032,50781,50266,51946,52815.998,53216,52874,53595])};
+}
+
+for (const mode of ['folded','retry','complete first']) test('445 callback advances once / '+mode,async t=>{
+  const {f,body}=await callbackReplay(t,{retry:mode==='retry'});
+  const full={call:f.call,messages:f.rows};
+  const result=await run(f,mode==='complete first'?full:body);
+  assert.equal(result.row.callbackConfirmed,true);
+  assert.equal(result.row.pending.field,'streetAddress');
+  assert.equal(result.row.audit.at(-1).decision.rule,'callback_assent_accepted');
+  assert.equal((await run(f,body)).duplicate,true);
+  assert.equal((await run(f,full)).duplicate,true);
+  for (const reply of ['123 Main Street','Grimsby','Next week','After lunch','No.','Yes.']) {
+    await f.input(reply);
+  }
+  assert.equal(state(f).pending.field,'permission');
+  assert.equal((await f.input('No.')).reason,'text_permission_declined');
+  assert.equal(f.posts.length,0);
+});
+
+for (const mode of ['conflict','complete conflict','interrupted','missing words','wrong number','conditional','negative','question','retry refusal'])
+  test('445 callback rejects / '+mode,async t=>{
+    const first=({'wrong number':'Yes, they can call me back on 555 0100.',conditional:'Yes, they can if I approve.',
+      negative:"Yes. They can't.",question:'Yes, they can?', 'retry refusal':'No.'})[mode];
+    const retry=mode==='retry refusal';
+    const {f,body}=await callbackReplay(t,{first,retry,conflict:mode.endsWith('conflict'),interrupted:mode==='interrupted'});
+    if (mode==='complete conflict') body.messages=f.rows;
+    if (mode==='missing words') body.messages.at(-1).message='Sam. Yes.';
+    if (retry) assert.equal((await run(f,body)).reason,'clarification_limit');
+    else await assert.rejects(run(f,body),pending);
+    assert.notEqual(state(f).callbackConfirmed,true);
+    assert.equal(f.posts.length,0);
+  });
+
+test('445 callback wording cannot approve prices or texts',async()=>{
+  const pricing=await inboundPricing();
+  await pricing.input('Yes. They can.');
+  assert.notEqual(state(pricing).pricingDone,true);
+  const f=await inboundCallback();
+  for (const reply of ['Yes, they can call me back.','123 Main Street','Grimsby','Next week','After lunch','No.','Yes.'])
+    await f.input(reply);
+  assert.equal(state(f).pending.field,'permission');
+  await f.input('Yes. They can.');
+  assert.equal(state(f).pending.field,'permission');
+  assert.equal(f.posts.length,0);
+});
+
+test('445 an explicit callback refusal still stops the request',async()=>{
+  const f=await inboundCallback();
+  assert.equal((await f.input('No.')).reason,'callback_declined');
+  assert.notEqual(state(f).callbackConfirmed,true);
+  assert.equal(f.posts.length,0);
+});
+
+test('445 a missing callback final never authorizes the incoming number',async()=>{
+  const f=await inboundCallback();
+  const body=await f.prepare('Yes. They can.',{final:false});
+  await assert.rejects(run(f,foldLast(body)),pending);
+  assert.notEqual(state(f).callbackConfirmed,true);
+  assert.equal(f.posts.length,0);
+});
+
+// Synthetic follow-through after the inbound callback question.
+async function atLocation() {
+  const f=await inboundCallback();
+  await f.input('Yes. They can.');
+  assert.equal(state(f).pending.field,'streetAddress');
+  return f;
+}
+
+for (const number of ['280','2 80','28 0','2 8 0','280.','two eighty','two-eighty','two eight zero',
+  'two hundred and eighty','two hundred eighty']) test('inbound house number / '+number,async()=>{
+  const f=await atLocation();
+  const result=await f.input(number+' Maple Street Grimsby.');
+  assert.equal(result.row.fields.streetAddress,'280 Maple Street');
+  assert.equal(result.row.fields.city,'Grimsby');
+  assert.equal(result.row.pending.field,'preferredStartDate');
+  assert.equal(f.posts.length,0);
+});
+
+for (const [first,second,missing] of [
+  ['280.','Maple Street.',/street name/i],
+  ['Maple Street.','Two eighty.',/house number/i],
+  ['280 Street.','Maple.',/street name/i],
+  ['280 Street.','Maple Street.',/street name/i]
+]) test('inbound address pieces / '+first+' / '+second,async()=>{
+  const f=await atLocation();
+  const partial=await f.input(first);
+  assert.match(partial.text,missing);
+  assert.equal(partial.row.fields.streetAddress,undefined);
+  assert.equal(partial.row.pending.field,'streetAddress');
+  const result=await f.input(second);
+  assert.equal(result.row.fields.streetAddress,'280 Maple Street');
+  assert.equal(result.row.pending.field,'city');
+  assert.equal(result.row.locationParts,undefined);
+  assert.equal(f.posts.length,0);
+});
+
+test('inbound address keeps an explicit town and unit when the name is missing',async()=>{
+  const f=await atLocation();
+  const first=await f.input('280 Street, unit 2 in Grimsby.');
+  assert.match(first.text,/street name/i);
+  const result=await f.input('Maple Street.');
+  assert.equal(result.row.fields.streetAddress,'280 Maple Street, unit 2');
+  assert.equal(result.row.fields.city,'Grimsby');
+  assert.equal(result.row.pending.field,'preferredStartDate');
+});
+
+test('inbound repeated address misses retain only verified parts, even after a provider retry',async()=>{
+  const f=await atLocation();
+  await f.input('280.');
+  for (const reply of ['Pardon?','Uh.','What do you mean?']) {
+    const attempt=await f.input(reply);
+    assert.equal(attempt.endCall,false);
+    assert.equal(attempt.row.pending.field,'streetAddress');
+    assert.equal(attempt.row.fields.streetAddress,undefined);
+    assert.match(attempt.text,/street name/i);
+  }
+  for (const reply of ['Oak Street.','King Street.']) {
+    const bad=await f.prepare(reply,{observed:false});
+    const result=await run(f,foldLast(bad));
+    assert.equal(result.endCall,false);
+    assert.equal(result.row.fields.streetAddress,undefined);
+  }
+  const final=await f.input('Maple Street.');
+  assert.equal(final.row.fields.streetAddress,'280 Maple Street');
+  assert.equal(final.row.pending.field,'city');
+  assert.equal(f.posts.length,0);
+});
+
+test('inbound folded address, date, time and no additions reach one full readback',async()=>{
+  const f=await atLocation();
+  for (const [answer,field] of [['280.','streetAddress'],['Maple Street Grimsby.','preferredStartDate'],
+    ['Monday?','bestCallbackTime'],['After three?','additions'],["No, that's all.",'recap']]) {
+    const full=await f.prepare(answer), short=foldLast(full);
+    const result=await run(f,short);
+    assert.equal(result.row.pending.field,field);
+    assert.equal((await run(f,full)).duplicate,true);
+    assert.equal((await run(f,short)).duplicate,true);
+  }
+  assert.match(state(f).pending.text,/280 Maple Street in Grimsby\. Your preferred start is Monday\. Callback, After three\. Is that correct\?/);
+  assert.equal(state(f).fields.message,undefined);
+  assert.equal(f.posts.length,0);
+});
+
+test('inbound split preferences require a verified recap and separate consent, once only',async()=>{
+  const f=await atLocation();
+  for (const [answer,field] of [['280 Maple Street, Grimsby, Ontario.','preferredStartDate'],
+    ['Next.','preferredStartDate'],['Week.','bestCallbackTime'],['After.','bestCallbackTime'],
+    ['Lunch.','additions'],['Nothing else.','recap'],["Yes, that's right.",'permission']]) {
+    const result=await f.input(answer);
+    assert.equal(result.row.pending.field,field);
+    assert.equal(f.posts.length,0);
+  }
+  const consent=await f.prepare('Yes. You may.');
+  await run(f,consent);
+  sent(f);
+  for (const post of f.posts) {
+    assert.match(post.Body,/Location: 280 Maple Street, Grimsby/);
+    assert.match(post.Body,/Preferred start date: Next Week/i);
+    assert.match(post.Body,/Preferred callback: After Lunch/i);
+    assert.doesNotMatch(post.Body,/nothing else/i);
+  }
+  assert.equal((await run(f,consent)).duplicate,true);
+  sent(f);
+});
+
+test('inbound corrections during text permission require a fresh full readback',async()=>{
+  const f=await atLocation();
+  for (const reply of ['280 Maple Street in Grimsby.','Tomorrow.','Anytime.','Yes.',
+    'Please use the side door.','Yes.']) await f.input(reply);
+  assert.equal(state(f).pending.field,'permission');
+  await f.input('Actually, the address is 275 Street in Welland.');
+  assert.equal(state(f).pending.field,'streetAddress');
+  assert.equal(state(f).confirmedDetails,undefined);
+  const edit=await f.input('Oak.');
+  assert.equal(edit.row.pending.field,'recap');
+  assert.match(edit.text,/275 Oak Street in Welland/);
+  assert.match(edit.text,/side door/);
+  assert.doesNotMatch(edit.text,/Maple|Grimsby|May I text/);
+  await f.input('Yes.');
+  assert.equal(state(f).pending.field,'permission');
+  assert.equal((await f.input('No.')).reason,'text_permission_declined');
+  assert.equal(f.posts.length,0);
+});
+
+test('inbound ambiguous locations re-ask and spelling can supply the city',async()=>{
+  const f=await atLocation();
+  for (const reply of ['280 Maple Street or 275 Oak Street.','280 or 275.','Maybe.']) {
+    const result=await f.input(reply);
+    assert.equal(result.row.pending.field,'streetAddress');
+    assert.equal(result.endCall,false);
+  }
+  await f.input('280 Maple Street in Grinsby.');
+  assert.equal(state(f).pending.field,'city');
+  await f.input('Grinsby.');
+  assert.equal(state(f).pending.field,'city');
+  const result=await f.input('G R I M S B Y.');
+  assert.equal(result.row.fields.city,'Grimsby');
+  assert.equal(result.row.pending.field,'preferredStartDate');
+});
+
+for (const [answer,reason] of [['There are sparks.','safety_stop'],['Stop.','caller_cancelled'],
+  ["I don't want to share my address.",'detail_declined'],['Do not text me.','text_permission_declined']])
+  test('inbound partial address respects / '+reason,async()=>{
+    const f=await atLocation();
+    await f.input('Two eighty.');
+    const result=await f.input(answer);
+    assert.equal(result.endCall,true);
+    assert.equal(result.reason,reason);
+    assert.equal(result.row.fields.streetAddress,undefined);
+    assert.equal(f.posts.length,0);
+  });
+
+test('inbound joined approvals never confirm the readback or grant text permission',async()=>{
+  const f=await atLocation();
+  for (const answer of ['280 Maple Street, Grimsby.','Monday.','After lunch.','No.']) await f.input(answer);
+  const recap=state(f).pending.text;
+  await assert.rejects(run(f,foldLast(await f.prepare('Yes.'))),pending);
+  const repeated=await run(f,foldLast(await f.prepare('Yes.')));
+  assert.equal(repeated.text,recap);
+  assert.equal(repeated.row.confirmedDetails,undefined);
+  await f.input('Yes.');
+  assert.equal(state(f).pending.field,'permission');
+  await assert.rejects(run(f,foldLast(await f.prepare('Yes.'))),pending);
+  assert.equal(state(f).pending.field,'permission');
+  assert.equal((await f.input('No.')).reason,'text_permission_declined');
+  assert.equal(f.posts.length,0);
+});
+
+test('inbound caller can change their mind about adding a note',async()=>{
+  const f=await atLocation();
+  for (const answer of ['280 Maple Street.','Grimsby?','Monday morning?','After 3?','Yes.']) await f.input(answer);
+  assert.equal(state(f).pending.field,'additionText');
+  const result=await f.input("No, that's it.");
+  assert.equal(result.row.pending.field,'recap');
+  assert.equal(result.row.fields.message,undefined);
+  assert.match(result.text,/Monday morning\. Callback, After 3\./);
+  assert.equal(f.posts.length,0);
+});
+
+test('inbound a mismatched folded street cannot replace a verified number',async()=>{
+  const f=await atLocation();
+  await f.input('280.');
+  const body=foldLast(await f.prepare('Maple Street.'));
+  body.messages.at(-1).message='280. Oak Street.';
+  await assert.rejects(run(f,body),pending);
+  assert.equal(state(f).fields.streetAddress,undefined);
+  const result=await f.input('Maple Street.');
+  assert.equal(result.row.fields.streetAddress,'280 Maple Street');
+  assert.equal(f.posts.length,0);
+});
+
+test('inbound ambiguous number across turns asks before joining any digits',async()=>{
+  const f=await atLocation();
+  await f.input('2.');
+  const check=await f.input('80 Maple Street in Grimsby.');
+  assert.equal(check.row.fields.streetAddress,undefined);
+  assert.match(check.text,/house number/i);
+  const result=await f.input('280.');
+  assert.equal(result.row.fields.streetAddress,'280 Maple Street');
+  assert.equal(result.row.fields.city,'Grimsby');
+  assert.equal(f.posts.length,0);
+});
+
+test('inbound split answer cannot silently replace a disputed address with a guessed town',async()=>{
+  const f=await atLocation();
+  for (const reply of ['280 Maple Street in Grimsby.','Next week.','After lunch.','No.','Yes.'])
+    await f.input(reply);
+  await f.input('Actually, the address is 275 Street in Grinsby.');
+  const edit=await f.input('Oak Street.');
+  assert.equal(edit.row.pending.field,'city');
+  assert.equal(edit.row.fields.city,undefined);
+  const readback=await f.input('Welland.');
+  assert.equal(readback.row.pending.field,'recap');
+  assert.match(readback.text,/275 Oak Street in Welland/);
+  assert.equal(f.posts.length,0);
+});
+
+async function atInboundRecap() {
+  const f=await atLocation();
+  for (const reply of ['Two eighty Maple Street Grimsby.','Next week.','After lunch.','No.']) await f.input(reply);
+  assert.equal(state(f).pending.field,'recap');
+  return f;
+}
+
+for (const answer of ['Yes. It is.',"Yes, everything's correct.","That's all correct."])
+  test('inbound explicit details answer only advances to text permission / '+answer, async()=>{
+    const f=await atInboundRecap();
+    const result=await f.input(answer);
+    assert.equal(result.row.pending.field,'permission');
+    assert.equal(result.row.audit.at(-1).decision.rule,'details_confirmed');
+    assert.equal(f.posts.length,0);
+    const retry=await f.input(answer);
+    assert.equal(retry.row.pending.field,'permission');
+    assert.match(retry.text,/Please say yes or no\. May I text the business these details and send you a confirmation\?/);
+    assert.equal(f.posts.length,0);
+    assert.equal((await f.input('No.')).reason,'text_permission_declined');
+    assert.equal(f.posts.length,0);
+  });
+
+for (const mode of ['wrong playback','missing stop','interruption','objection','conditional','rising'])
+  test('inbound unverified details cannot advance / '+mode,async()=>{
+    const f=await atInboundRecap();
+    const answer=mode==='conditional'?'Yes, it is but the city is wrong.':mode==='rising'?'Yes, it is?':'Yes, it is.';
+    const body=await f.prepare(answer,{speechTransform:q=>mode==='wrong playback'?q.replace('280','290'):q});
+    const stream=f.stub.rows.get(runtime.eventKey(f.call.id)).data;
+    const at=body.messages.at(-1).time;
+    if (mode==='missing stop') stream.events=stream.events.filter(e=>e.timestamp<state(f).pending.at || e.status!=='stopped');
+    if (mode==='interruption') await f.observe({type:'user-interrupted',timestamp:at-1});
+    if (mode==='objection') {
+      const conflict=structuredClone(body.messages);
+      conflict.at(-1).message='No.';
+      await f.observe({type:'conversation-update',timestamp:at,artifact:{messages:conflict}});
+    }
+    const result=await run(f,body);
+    assert.equal(result.row.pending.field,'recap');
+    assert.equal(result.row.confirmedDetails,undefined);
+    assert.equal(f.posts.length,0);
+  });
+
+test('inbound ambiguous SMS reply gets one clear full question and requires new consent',async()=>{
+  const f=await atInboundRecap();
+  await f.input('Yes, it is.');
+  const retry=await f.input('Yes, you can.');
+  assert.equal(retry.row.pending.field,'permission');
+  assert.match(retry.text,/Please say yes or no\. May I text the business these details and send you a confirmation\?/);
+  assert.equal(f.posts.length,0);
+  const body=await f.prepare('Yes, please.');
+  await run(f,body);
+  sent(f);
+  assert.equal((await run(f,body)).duplicate,true);
+  sent(f);
+});

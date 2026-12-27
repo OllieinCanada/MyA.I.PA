@@ -7,6 +7,8 @@ const path = require('node:path');
 
 const original = "if (YES(text) || /^(?:of course|course|(?:you can |please )?use this number)[.!\\s]*$/i.test(text))";
 const replacement = original.replace('YES(text)', "require('./callbackSpokenNumber').confirmsSpokenCallbackNumber(text, call.customer.number) || YES(text)");
+// Both known forms keep the spoken-number check against the incoming number.
+const directReplacement = replacement.replace('YES(text)', 'callbackYes(row.pending,text)');
 
 const runtimePath = 'server/controlledCallRuntime.js';
 const pinFiles = ['scripts/combined-pilot-repair-provenance.json', 'scripts/restored-http-pins.json'];
@@ -26,7 +28,7 @@ function updatedPin(contents, before, after) {
 function repairStatus(source) {
   const parts = source.split(callbackBranch);
   assert.equal(parts.length, 2, 'The callback branch could not be located uniquely');
-  if (parts[1].startsWith(replacement)) return 'repaired';
+  if (parts[1].startsWith(replacement) || parts[1].startsWith(directReplacement)) return 'repaired';
   assert.ok(parts[1].startsWith(original), 'The expected callback branch changed');
   return 'baseline';
 }
