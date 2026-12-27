@@ -35,6 +35,14 @@ function rejectedTurn(code, {context, call, history, timestamp, row}) {
 }
 const rejectionEvidence = error => rejectedTurns.get(error)||null;
 const YES = text => acceptsConfirmation(text, 'Should I send this request to the team now?');
+// A reply to "Can the team call you back on this number?" is not
+// authority for pricing, a recap, sending texts or changing the number.
+const teamCallback = text => /^(?:yes|yeah|yep|sure)[,.!\s]+(?:they|you) can(?: call me back(?: on this number)?)?[.!\s]*$/i.test(text);
+const callbackYes = (pending,text) => YES(text) || pending.directCallback === true && teamCallback(text);
+function callbackObjection(events,since,answers) {
+  return events.some(e => e.objectionAt >= since && !(e.teamCallback
+    && answers.some(reply => reply.time === e.objectionAt && teamCallback(reply.content))));
+}
 const NO = text => /^(?:no(?:[, ]+(?:thanks|thank you))?|nope|not now|do not|don't|cancel|stop)[.!\s]*$/i.test(text);
 const EXPLAIN = text => /^(?:like what|what[’']s that|what is that|what do you mean(?: by that)?|what does that mean|(?:can|could) you (?:please )?explain(?: that)?|please explain(?: that)?|i (?:do not|don[’']t) understand|i[’']?m confused|i (?:did not|didn[’']t) (?:catch|get) that|can you (?:say that again|repeat that|say it (?:another way|more simply))|pardon|sorry|huh|such as|for example)[.!?\s]*$/i.test(text);
 const SAFETY_NO = text => deniedHazards(text) || /^(?:(?:no[.,!\s]+)*there(?:[’']s not| isn[’']t| is not)|nope|nothing unsafe|no danger|no,? (?:it[’']s )?just (?:a |an )?(?:planned )?(?:upgrade|installation))[.!\s]*$/i.test(text) || /^(?:no[.,!\s]*)+(?:(?:there(?:'s| is| are| isn't| is not)?\s+)?(?:no|none|not any)(?:\s+(?:safety concerns?|danger|problem|issues?))?[.!\s]*)?$/i.test(text) || /^(?:no safety concerns?|none)[.!\s]*$/i.test(text);
@@ -304,7 +312,13 @@ async function observe({prisma, authenticated, message, readContext, env = proce
       for (const reply of answers) {
         const at = Number.isFinite(reply.time) ? reply.time : message.timestamp;
         if (explicitStop(reply.content) === 'safety_stop') event.hazardAt = Math.max(event.hazardAt ?? 0, at);
-        if (!YES(reply.content)) event.objectionAt = Math.max(event.objectionAt ?? 0, at);
+        if (!YES(reply.content)) {
+          event.objectionAt = Math.max(event.objectionAt ?? 0, at);
+          // Keep the generic veto. Only a single, timed callback reply can
+          // be matched back to its own turn by callbackObjection.
+          if (answers.length === 1 && Number.isFinite(reply.time) && teamCallback(reply.content))
+            event.teamCallback = true;
+        }
       }
       if (!row.historyAt || message.timestamp >= row.historyAt) { row.history = h; row.historyAt = message.timestamp; }
     } else if (message.type.startsWith('transcript')) {
@@ -969,7 +983,7 @@ const exchangeField = field => field === 'callbackNumber' || ORDINARY_FIELDS.has
 function fitsExchange(row, text) {
   const {field, nameCandidate, spellCity, edit} = row.pending;
   if (!text || nameCandidate || spellCity || edit || row.disputedFields?.length) return false;
-  if (field === 'callbackNumber') return YES(text);
+  if (field === 'callbackNumber') return callbackYes(row.pending,text);
   if (DETAIL_FIELDS.has(field)) return fitsPendingDetail(row, text);
   if (field === 'additions' && (YES(text) || NO(text))) return true;
   if (YES(text) || NO(text) || UNKNOWN(text) || EXPLAIN(text) || REPEAT_REQUEST(text)
@@ -1063,6 +1077,7 @@ function completedExchange(row, broker, input) {
   // question omitted. Require both independent finals, one per window.
   const retry = broker.retry?.promptId === pending.id;
   let previous = row.audit.at(-1)?.input;
+  const callbackAnswers = [a];
   if (retry && foldedReply(input,live,pending.field)) {
     const earlier = broker.events.filter(e => e.type.startsWith('transcript')
       && e.timestamp >= pending.at && e.timestamp < since);
@@ -1075,11 +1090,12 @@ function completedExchange(row, broker, input) {
         first.time < pending.at || first.time >= first.endTime || first.endTime > prior.time ||
         prior.time >= prior.endTime || prior.endTime > since ||
         earlier[0].timestamp + skew < prior.time || earlier[0].timestamp > prior.endTime + 1200 ||
-        explicitStop(prior.content) || (callback ? !YES(prior.content)
+        explicitStop(prior.content) || (callback ? !callbackYes(pending,prior.content)
           : prior.content !== a.content && !samePreference(pending.field,prior.content,a.content))) return false;
     previous = prior.content;
+    if (callback) callbackAnswers.push(prior);
   }
-  if (callback && broker.events.some(e => e.objectionAt >= pending.at)) return false;
+  if (callback && callbackObjection(broker.events,pending.at,callbackAnswers)) return false;
   const exact = sameFragment(input,live,previous,pending.field);
   if (!exact && !(callback && sameFragment(input,live,previous,pending.field,true))) return false;
   const events = broker.events.filter(e => e.timestamp >= since);
@@ -1133,6 +1149,7 @@ function sameFragment(input,live,previous,field,allowCallbackVariant=false) {
     && [fragment,a.content].every(value=>/^(?:yes|yeah)[.!]?$/i.test(value) && YES(value))) return true;
   // Never interpret a short prefix of a note or a yes/no answer as complete.
   if (!DETAIL_FIELDS.has(field) && field !== 'callbackNumber') return fragment === a.content;
+  if (field === 'callbackNumber' && fragment === a.content && teamCallback(fragment)) return true;
   if (samePreference(field,fragment,a.content)) return true;
   return Boolean(fragment && (a.content === fragment || a.content.startsWith(fragment + ' '))
     && (field !== 'callbackNumber' || YES(fragment) && YES(a.content)));
@@ -1798,6 +1815,10 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       } else if (cityEdit || DETAIL_FIELDS.has(field) || (separatedExchange && ORDINARY_FIELDS.has(field)) || stopReason || ['callbackNumber','pricingApproval','safetyConcern','recap'].includes(field) || (row.pricingRecovery && field === 'recoveryChoice')) {
         if (!question || (at != null && (!Number.isFinite(at) || at < attemptStart(row, current) || at < question.endTime))
           || !freshSingleAnswer(current, row, h, broker.final.timestamp)) pending = true;
+        // A complete model request can arrive before its folded copy.
+        // Preserve any conflicting history even if the latest update hid it.
+        if (field === 'callbackNumber' && row.pending.directCallback && teamCallback(text)
+          && callbackObjection(current.events,attemptStart(row,current),[h.at(-1)])) pending = true;
         if (!pending) {
           const conflicts = otherReplies(current, value => value.trim() === text
             || YES(text) && YES(value) || field === 'safetyConcern' && SAFETY_NO(text) && SAFETY_NO(value), since);
@@ -2046,7 +2067,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
         } else if (YES(text)) { row.pricingDone = true; row.fields.pricingDiscussed = true; decisionRule = 'pricing_accepted'; }
         else if (NO(text)) close('I understand. I will stop here without submitting a request. Goodbye.', 'pricing_declined');
       } else if (field === 'callbackNumber') {
-        if (require('./callbackSpokenNumber').confirmsSpokenCallbackNumber(text, call.customer.number) || YES(text) || /^(?:of course|course|(?:you can |please )?use this number)[.!\s]*$/i.test(text)) {row.callbackConfirmed = true; decisionRule = 'callback_assent_accepted';}
+        if (require('./callbackSpokenNumber').confirmsSpokenCallbackNumber(text, call.customer.number) || callbackYes(row.pending,text) || /^(?:of course|course|(?:you can |please )?use this number)[.!\s]*$/i.test(text)) {row.callbackConfirmed = true; decisionRule = 'callback_assent_accepted';}
         else if (NO(text)) close('I cannot confirm a callback on this number. Please contact the business directly. No texts have been sent. Goodbye.', 'callback_declined');
       } else if (field === 'safetyConcern' && (SAFETY_NO(text) || (context.controlledPolicy.directSafety
           && /^no[,.! ]+(?:nothing like that|no(?: electrical)? safety concerns?|there isn['’]t|there are none)[.! ]*$/i.test(text)))) {
@@ -2132,6 +2153,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       if (reconcile && output && !shouldSend && reason === 'bounded_clarification' &&
         ['preferredStartDate','bestCallbackTime'].includes(output.field)) output.text = output.text.split('?')[0] + '?';
       if (output && !shouldSend) row.pending = {...output, id: randomUUID(),
+        ...(output.field === 'callbackNumber' && reconcile && context.controlledPolicy.directSafety === true ? {directCallback:true} : {}),
         at: reconcile ? Math.max(Date.now(), (evidenceBroker?.final?.timestamp ?? 0) + 1) : Date.now(), endCall};
       const changedFields = [...new Set([...Object.keys(before), ...Object.keys(row.fields)])].filter(k => hash([Object.hasOwn(before,k),before[k]]) !== hash([Object.hasOwn(row.fields,k),row.fields[k]]));
       if (callbackBefore !== (row.callbackConfirmed === true)) changedFields.push('callbackNumberConfirmed');

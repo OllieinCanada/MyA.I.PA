@@ -1202,3 +1202,101 @@ test('inbound pricing clock rejects a caller stop more than 50 ms early',async t
   assert.equal(state(f).fields.pricingDiscussed,undefined);
   assert.equal(f.posts.length,0);
 });
+
+// #445: the untimed request joined the callback answer to the caller's
+// name, then joined a second yes to the first. Replay both provider clocks
+// with synthetic details and independently recorded speech and finals.
+async function inboundCallback() {
+  const f=await inboundPricing();
+  await f.input('Yes, please.');
+  await f.input('Sam.');
+  assert.equal(state(f).pending.field,'callbackNumber');
+  return f;
+}
+
+async function callbackReplay(t,{retry=false,first='Yes. They can.',conflict=false,interrupted=false}={}) {
+  const f=await inboundCallback(), prompt=state(f).pending;
+  const base=prompt.at-42109;
+  let now=base+48598;
+  t.mock.method(Date,'now',()=>now);
+  const event=(type,at,fields)=>f.observe({type,timestamp:base+at,...fields});
+  const history=(at,messages)=>event('conversation-update',at,{artifact:{messages:structuredClone(messages)}});
+  async function attempt(turn,answer,[start,speech,stop,q0,q1,a0,a1,final,update]) {
+    await event('speech-update',start,{role:'assistant',status:'started',turn});
+    await event('assistant.speechStarted',speech,{source:'unknown',turn,text:prompt.text});
+    if (interrupted) await event('user-interrupted',speech+10,{});
+    await event('speech-update',stop,{role:'assistant',status:'stopped',turn});
+    await history(final-2,f.rows);
+    await event('transcript',final,{role:'user',transcriptType:'final',transcript:answer});
+    f.rows.push({role:'bot',message:prompt.text,time:base+q0,endTime:base+q1},
+      {role:'user',message:answer,time:base+a0,endTime:base+a1});
+    if (conflict) await history(final+1,[...f.rows.slice(0,-1),{...f.rows.at(-1),message:'No.'}]);
+    if (update) await history(update,f.rows);
+    return foldLast({call:f.call,messages:f.rows});
+  }
+  const body=await attempt(4,first,[42706,42755,45016,43986,45986,46886,47686,47316,retry?0:47355]);
+  if (!retry) return {f,body};
+  // Hold back the first complete history to force the real retry path.
+  await assert.rejects(run(f,body),pending);
+  now=base+54073;
+  return {f,body:await attempt(5,'Yes.',[49031,49032,50781,50266,51946,52815.998,53216,52874,53595])};
+}
+
+for (const mode of ['folded','retry','complete first']) test('445 callback advances once / '+mode,async t=>{
+  const {f,body}=await callbackReplay(t,{retry:mode==='retry'});
+  const full={call:f.call,messages:f.rows};
+  const result=await run(f,mode==='complete first'?full:body);
+  assert.equal(result.row.callbackConfirmed,true);
+  assert.equal(result.row.pending.field,'streetAddress');
+  assert.equal(result.row.audit.at(-1).decision.rule,'callback_assent_accepted');
+  assert.equal((await run(f,body)).duplicate,true);
+  assert.equal((await run(f,full)).duplicate,true);
+  for (const reply of ['123 Main Street','Grimsby','Next week','After lunch','No.','Yes.']) {
+    await f.input(reply);
+  }
+  assert.equal(state(f).pending.field,'permission');
+  assert.equal((await f.input('No.')).reason,'text_permission_declined');
+  assert.equal(f.posts.length,0);
+});
+
+for (const mode of ['conflict','complete conflict','interrupted','missing words','wrong number','conditional','negative','question','retry refusal'])
+  test('445 callback rejects / '+mode,async t=>{
+    const first=({'wrong number':'Yes, they can call me back on 555 0100.',conditional:'Yes, they can if I approve.',
+      negative:"Yes. They can't.",question:'Yes, they can?', 'retry refusal':'No.'})[mode];
+    const retry=mode==='retry refusal';
+    const {f,body}=await callbackReplay(t,{first,retry,conflict:mode.endsWith('conflict'),interrupted:mode==='interrupted'});
+    if (mode==='complete conflict') body.messages=f.rows;
+    if (mode==='missing words') body.messages.at(-1).message='Sam. Yes.';
+    if (retry) assert.equal((await run(f,body)).reason,'clarification_limit');
+    else await assert.rejects(run(f,body),pending);
+    assert.notEqual(state(f).callbackConfirmed,true);
+    assert.equal(f.posts.length,0);
+  });
+
+test('445 callback wording cannot approve prices or texts',async()=>{
+  const pricing=await inboundPricing();
+  await pricing.input('Yes. They can.');
+  assert.notEqual(state(pricing).pricingDone,true);
+  const f=await inboundCallback();
+  for (const reply of ['Yes, they can call me back.','123 Main Street','Grimsby','Next week','After lunch','No.','Yes.'])
+    await f.input(reply);
+  assert.equal(state(f).pending.field,'permission');
+  await f.input('Yes. They can.');
+  assert.equal(state(f).pending.field,'permission');
+  assert.equal(f.posts.length,0);
+});
+
+test('445 an explicit callback refusal still stops the request',async()=>{
+  const f=await inboundCallback();
+  assert.equal((await f.input('No.')).reason,'callback_declined');
+  assert.notEqual(state(f).callbackConfirmed,true);
+  assert.equal(f.posts.length,0);
+});
+
+test('445 a missing callback final never authorizes the incoming number',async()=>{
+  const f=await inboundCallback();
+  const body=await f.prepare('Yes. They can.',{final:false});
+  await assert.rejects(run(f,foldLast(body)),pending);
+  assert.notEqual(state(f).callbackConfirmed,true);
+  assert.equal(f.posts.length,0);
+});
