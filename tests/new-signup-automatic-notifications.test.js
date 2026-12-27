@@ -216,6 +216,39 @@ test('exact previous combined policy and its original model-output setting remai
  assert.equal(assessSignupAssistantContentWithReceipt(input).passed,false);
 });
 
+test('call 441: ask only the electrical safety question, then listen on the affected inbound route', async () => {
+  const { conciseDirectResponse } = require('../server/directSignupReceptionist');
+  const f = fixture();
+  f.receipt.result.receptionistVersion = DIRECT_VERSION;
+  f.live.metadata.myaipaReceptionist = DIRECT_VERSION;
+  await provisionNewSignupAutomaticNotifications({ ...f.options, direct: true });
+  const gate = { status: 'active', businessId: 77, assistantSnapshot: f.live,
+    assistantId: f.live.id, phoneNumberId: f.signup.vapiPhoneNumberId, phoneNumber: f.signup.twilioPhoneNumber };
+  const call = { type: 'inboundPhoneCall', phoneNumberId: gate.phoneNumberId };
+  const saved = { assistantId: gate.assistantId };
+  const original = structuredClone(f.live);
+  const normal = conciseDirectResponse(saved, { ...gate, businessId: 7 }, call).assistantOverrides;
+  const override = conciseDirectResponse(saved, gate, call).assistantOverrides;
+  const question = 'Is there an electrical safety concern right now?';
+  const prompt = override.model.messages[0].content;
+  assert.equal(prompt.split(question).length - 1, 1);
+  assert.ok(prompt.includes('say only "' + question + '" End your turn immediately. No examples, lists or follow-up question.'));
+  assert.ok(prompt.includes('Silence, doubt and mixed answers never clear safety.'));
+  assert.ok(prompt.includes('After a safety denial go straight to applicable saved pricing'));
+  assert.ok(prompt.includes('For current danger stop routine intake, pricing and submission.'));
+  const expected = structuredClone(normal);
+  expected.model.messages[0].content = normal.model.messages[0].content.replace(
+    'ask once if still unknown: "' + question + '"',
+    'if safety is still unknown, say only "' + question + '" End your turn immediately. No examples, lists or follow-up question. Ask once. After a clear no, do not recheck unless new information suggests danger.');
+  assert.deepEqual(override, expected);
+  const capped = conciseDirectResponse({ assistant: { ...f.live, maxDurationSeconds: 42 } }, gate, call);
+  assert.deepEqual(capped.assistant.model, override.model);
+  assert.equal(capped.assistant.maxDurationSeconds, 42);
+  assert.deepEqual(f.live, original);
+  assert.equal(conciseDirectResponse(saved, gate, { ...call, phoneNumberId: 'other' }), saved);
+  assert.equal(conciseDirectResponse(saved, gate, { ...call, type: 'outboundPhoneCall' }), saved);
+});
+
 test('new direct assistants preserve tenant policies across saved calls, capped calls and setup retries',async()=>{
  const {eligibleGate,responseFor}=require('../server/controlledConversationPolicy');
  const {sanitizeTransientAssistant}=require('../server/trialUsagePolicy');
