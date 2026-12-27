@@ -505,6 +505,9 @@ const PRICE_LEAD_MS = 50;
 // Direct inbound caller-stop events can precede the first word timestamp
 // by 49.002 ms. This allowance never moves the final or playback limits.
 const PRICE_STOP_GAP_MS = 50;
+// A wider gap can only prompt a new question. It cannot authorize the price.
+const PRICE_REASK_GAP_MS = 250;
+const PRICE_EVIDENCE_WAIT_MS = 2000;
 const PRICE_ASK = ' Would you like to continue?';
 // Normalize only the two amount slots in assistant speech.
 function priceWords(text) {
@@ -570,13 +573,17 @@ function pricingTurn(row, broker, input) {
   }
   if (broker.historyAt < q.endTime || !(full(q.content) || disclosed(q.content))
     || !(full(model) || disclosed(model) || clippedAssessment())) return null;
-  const turn = validateRecordedTurn(row,broker,history);
+  const strictTurn = validateRecordedTurn(row,broker,history);
+  // Keep the disclosure, playback, single final and objection checks intact.
+  // If only the caller stop clock is early, require fresh assent on a new turn.
+  const turn = strictTurn || (pending.priceScript === true && YES(b.answer.content)
+    && validateRecordedTurn(row,broker,history,PRICE_REASK_GAP_MS));
   if (!turn) return null;
   // The transcript can end at the last term. A speech start alone cannot
   // prove the caller heard the question. Ask it separately on a new turn.
   const progress = broker.events.find(e=>e.type==='assistant.speechStarted'
     && e.timestamp===turn.speechAt && e.turn===turn.turn);
-  const confirmOnly = !full(q.content) && YES(b.answer.content) && progress?.completeWords!==true;
+  const confirmOnly = !strictTurn || (!full(q.content) && YES(b.answer.content) && progress?.completeWords!==true);
   return {history,turn,confirmOnly};
 }
 
@@ -1326,7 +1333,7 @@ function continuedFragment(part, observed, planned) {
 
 // The same evidence contract applies to ordinary answers, pricing and
 // retries. Safety and SMS keep their additional field-specific checks.
-function validateRecordedTurn(row,broker,history) {
+function validateRecordedTurn(row,broker,history,priceStopGap=PRICE_STOP_GAP_MS) {
   const answer = history.at(-1), since = attemptStart(row,broker);
   if (!broker.final || answer?.role !== 'user' || !Array.isArray(broker.events)
     || !broker.events.some(e=>e.type.startsWith('transcript') && e.timestamp===broker.final.timestamp && e.text===answer.content)
@@ -1335,7 +1342,7 @@ function validateRecordedTurn(row,broker,history) {
       || e.type==='assistant.speechStarted' && e.timestamp>=since && !['model','unknown'].includes(e.source))) return null;
   const pricing = row.pricingRecovery && row.pending.field==='pricingApproval';
   const turn = spokenTurn(row,{...broker,history},history,row.pending.text,{}, {
-    stopGap:row.pending.field==='pricingApproval' && row.pending.priceScript === true ? PRICE_STOP_GAP_MS : 0,
+    stopGap:row.pending.field==='pricingApproval' && row.pending.priceScript === true ? priceStopGap : 0,
     skew:detailSkewMs(row), finalLead:pricing ? PRICE_LEAD_MS : 0
   });
   if (pricing && turn && broker.historyAt < turn.stopAt) return null;
@@ -1594,7 +1601,7 @@ async function preparedArguments({prisma, message, context, provided}) {
   require('./confirmedCallRequest').requestFields(row.prepared.args, context, message.call);
   return {args: structuredClone(row.prepared.args), revision: row.revision};
 }
-async function run({prisma, authenticated, body, readContext, send, env = process.env, waitMs = 1200}) {
+async function run({prisma, authenticated, body, readContext, send, env = process.env, waitMs}) {
   if (authenticated !== true || !body || body.timestamp != null && !fresh(body.timestamp)) throw fail('controlled_auth_or_timestamp_required');
   const call = body.call, context = await readContext(call); assertContext(context, call, env);
   const incoming = history(body.messages), latest = incoming.at(-1);
@@ -1607,6 +1614,9 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
   const initial = context.turnPolicy === 2 ?
     (await prisma.runtimeStore.findUnique({where:{key:keyFor(call.id)}}))?.data : null;
   const reconcile = (initial ? initial.turnPolicy : context.turnPolicy) === 2;
+  // Share one deadline across polling and the locked recheck. Ready turns
+  // return immediately. Explicit wait budgets (including zero) take priority.
+  waitMs ??= reconcile && initial?.pending?.priceScript === true ? PRICE_EVIDENCE_WAIT_MS : 1200;
   // The second request in call 339 arrived at 1207 ms. Give only an
   // untimed fragment at these steps a small grace period, outside the lock.
   const fragmentWindow = reconcile && latest.time == null && waitMs === 1200 &&
@@ -1662,10 +1672,17 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     // Reprove under the call lock even if the poll observed a good answer.
     const exchange = reconcile && !checking && !incomingHazard && verifiedExchange(row,current,incoming);
     const readback = field === 'recap' && exchange;
+    // Even a verbatim model question cannot bypass an early caller stop.
+    // Only the verified pricing path above can recover it for clarification.
+    const liveAnswer = current?.history?.at(-1);
+    const priceWordAt = Math.max(latest.time ?? 0, liveAnswer?.role === 'user' ? liveAnswer.time ?? 0 : 0);
+    const earlyPriceStop = !exchange && row.pending?.priceScript === true && current?.events?.some(e =>
+      e.type === 'speech-update' && e.role === 'user' && e.status === 'stopped'
+      && e.timestamp >= attemptStart(row,current) && e.timestamp + PRICE_STOP_GAP_MS < priceWordAt);
     // The final often races the timed history or speech stop. Give the
     // current prompt its existing wait budget, then recheck under the lock.
     if (scriptedPricing(row) && !exchange && YES(latest.content)
-      && !matchesPending(answerPair(incoming).question?.content,row.pending)
+      && (earlyPriceStop || !matchesPending(answerPair(incoming).question?.content,row.pending))
       && !incomingHazard && !current?.hazardKind && row.revision===initial?.revision
       && performance.now()<end) return {waitForPrompt:row.pending.id};
     if (reconcile && field === 'permission' && !exchange && !checking && !incomingHazard && !current?.hazardKind
@@ -1841,10 +1858,10 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       if (!current || current.final?.timestamp !== broker?.final?.timestamp || !corroborated(current,h)) {
         pending = true;
       } else if (scriptedPricing(row) && YES(text) && !exchange && matches
-        && current.historyAt >= since && current.history?.at(-2)?.role === 'assistant'
-        && last?.role === 'user' && last.content === text
-        && !matchesPending(current.history.at(-2).content,row.pending)) {
-        // A complete model prompt cannot override a different live price.
+        && (earlyPriceStop || (current.historyAt >= since && current.history?.at(-2)?.role === 'assistant'
+          && last?.role === 'user' && last.content === text
+          && !matchesPending(current.history.at(-2).content,row.pending)))) {
+        // A complete model prompt cannot override conflicting live evidence.
         pending = true;
       } else if (field === 'permission' && last?.role === 'user' && current.historyAt >= since
         && (last.time == null || last.time >= since) && explicitStop(last.content) === 'text_permission_declined') {

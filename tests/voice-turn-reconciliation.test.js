@@ -1196,10 +1196,119 @@ test('inbound pricing clock cannot substitute for missing question playback',asy
   assert.equal(f.posts.length,0);
 });
 
-test('inbound pricing clock rejects a caller stop more than 50 ms early',async t=>{
+test('inbound pricing clock just over 50 ms may only request confirmation',async t=>{
   const {f,request}=await inboundPriceClock(t,{stop:40370});
-  await assert.rejects(run(f,request),mismatch);
+  const result=await run(f,request);
+  assert.equal(result.reason,'pricing_question_needed');
   assert.equal(state(f).fields.pricingDiscussed,undefined);
+  assert.equal(f.posts.length,0);
+});
+
+// Synthetic callers and relative provider times from the two pricing turns.
+// Use the question available at decision time, never the later call report.
+async function priceReplay(t,call,{gap,complete=call===445}={}) {
+  const f=await inboundPricing(), prompt=state(f).pending;
+  const at=ms=>prompt.at+ms;
+  t.mock.method(Date,'now',()=>at(15500));
+  const [start,first,second,stop,begin,end,qStart,qEnd,aStart,aEnd,update,final] = call===445
+    ? [347,349,350,13042,14008,14888,1561,13871,14791,15431,14988,14990]
+    : [441,443,490,13236,14148,14828,1682,12632,14892,15292,15005,15007];
+  const answer=call===445?'Yes, please.':'Yes.';
+  const terms=call===445?inboundTerms:inboundTerms.replace('dollars. Labor','dollars Labor');
+  const line=terms+(complete?' Would you like to continue?':'');
+  await f.observe({type:'speech-update',role:'assistant',status:'started',turn:2,timestamp:at(start)});
+  for(const ms of [first,second]) await f.observe({type:'assistant.speechStarted',
+    source:'unknown',text:prompt.text,turn:2,timestamp:at(ms)});
+  await f.observe({type:'speech-update',role:'assistant',status:'stopped',turn:2,timestamp:at(stop)});
+  await f.observe({type:'speech-update',role:'user',status:'started',turn:1,timestamp:at(begin)});
+  await f.observe({type:'speech-update',role:'user',status:'stopped',turn:1,
+    timestamp:at(gap==null?end:aStart-gap)});
+  f.rows.push({role:'bot',message:line,time:at(qStart),endTime:at(qEnd)},
+    {role:'user',message:answer,time:at(aStart),endTime:at(aEnd)});
+  const body={call:f.call,messages:structuredClone(f.rows)};
+  await f.observe({type:'conversation-update',artifact:{messages:body.messages},timestamp:at(update)});
+  await f.observe({type:'transcript',role:'user',transcriptType:'final',transcript:answer,timestamp:at(final)});
+  return {f,body,stream:f.stub.rows.get(runtime.eventKey(f.call.id)).data};
+}
+
+test('445 complete pricing accepts once without another question',async t=>{
+  const {f,body}=await priceReplay(t,445);
+  const result=await run(f,body);
+  assert.equal(result.row.pending.field,'name');
+  assert.equal(result.row.fields.pricingDiscussed,true);
+  assert.equal((await run(f,body)).duplicate,true);
+  assert.equal(f.posts.length,0);
+});
+
+for(const reply of ['Yes.','No.']) test('446 clipped pricing and 64 ms gap require fresh assent / '+reply,async t=>{
+  const {f,body}=await priceReplay(t,446);
+  const result=await run(f,body);
+  assert.equal(result.text,'Would you like to continue with those prices?');
+  assert.equal(result.row.pending.field,'pricingApproval');
+  assert.equal(result.row.fields.pricingDiscussed,undefined);
+  assert.equal((await run(f,body)).duplicate,true);
+  assert.equal(state(f).fields.pricingDiscussed,undefined);
+  const next=await f.input(reply);
+  if(reply==='Yes.') {
+    assert.equal(next.row.pending.field,'name');
+    assert.equal(next.row.fields.pricingDiscussed,true);
+  } else {
+    assert.equal(next.reason,'pricing_declined');
+    assert.equal(next.row.fields.pricingDiscussed,undefined);
+  }
+  assert.equal(f.posts.length,0);
+});
+
+for(const gap of [50,51,250]) test('446 complete question enforces the pricing approval boundary / '+gap,async t=>{
+  const {f,body}=await priceReplay(t,446,{gap,complete:true});
+  const result=await run(f,body);
+  assert.equal(result.row.pending.field,gap===50?'name':'pricingApproval');
+  assert.equal(result.row.fields.pricingDiscussed,gap===50?true:undefined);
+  if(gap>50) assert.equal(result.reason,'pricing_question_needed');
+  assert.equal(f.posts.length,0);
+});
+
+for(const mode of ['251 ms','changed price','missing term','interrupted','missing final','provider failure'])
+  test('446 refuses pricing recovery / '+mode,async t=>{
+    const {f,body,stream}=await priceReplay(t,446,{gap:mode==='251 ms'?251:64});
+    if(mode==='changed price') body.messages.at(-2).message=body.messages.at(-2).message.replace('800','80');
+    if(mode==='missing term') stream.history.at(-2).content=stream.history.at(-2).content.replace('Parts are extra. ','');
+    if(mode==='interrupted'||mode==='provider failure') stream.events.push({
+      type:mode==='interrupted'?'user-interrupted':'provider.failed',timestamp:stream.final.timestamp-500});
+    if(mode==='missing final') delete stream.final;
+    await assert.rejects(run(f,body),e=>[pending.code,mismatch.code].includes(e.code));
+    assert.equal(state(f).fields.pricingDiscussed,undefined);
+    assert.equal(f.posts.length,0);
+  });
+
+test('446 a verbatim price cannot bypass the clock limit',async t=>{
+  const {f,body,stream}=await priceReplay(t,446,{gap:251,complete:true});
+  body.messages.at(-2).message=stream.history.at(-2).content=state(f).pending.text;
+  await assert.rejects(run(f,body),pending);
+  assert.equal(state(f).fields.pricingDiscussed,undefined);
+  assert.equal(f.posts.length,0);
+});
+
+test('446 a new hazard takes priority over pricing recovery',async t=>{
+  const {f,body}=await priceReplay(t,446);
+  await f.observe({type:'transcript',role:'user',transcriptType:'final',transcript:'There are sparks.'});
+  const result=await run(f,body);
+  assert.equal(result.reason,'safety_stop');
+  assert.equal(result.row.fields.pricingDiscussed,undefined);
+  assert.equal(f.posts.length,0);
+});
+
+test('inbound pricing waits past 1.2 seconds for delayed playback evidence by default',async t=>{
+  const {f,body,stream}=await priceReplay(t,445);
+  const index=stream.events.findIndex(e=>e.type==='speech-update' && e.role==='assistant'
+    && e.status==='stopped' && e.timestamp===state(f).pending.at+13042);
+  assert.ok(index>=0);
+  const [stop]=stream.events.splice(index,1);
+  const delayed=new Promise(resolve=>setTimeout(resolve,1350)).then(()=>f.observe(stop));
+  const [result]=await Promise.all([runtime.run({prisma:f.stub.db,body,authenticated:true,
+    readContext:f.readContext,env:f.env,send:f.sender}),delayed]);
+  assert.equal(result.row.pending.field,'name');
+  assert.equal(result.row.fields.pricingDiscussed,true);
   assert.equal(f.posts.length,0);
 });
 
