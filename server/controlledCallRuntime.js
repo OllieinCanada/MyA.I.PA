@@ -1287,6 +1287,34 @@ function validateRecordedTurn(row,broker,history) {
   return turn;
 }
 
+// Vapi can put a partial "Yes." inside the same final word interval and
+// join the rows as "Yes. Yes." in the model request. Only a nested copy
+// can count as one answer. A doubled request alone can only prompt again.
+function inboundPriceAnswer(row, broker, input) {
+  const live = broker.history;
+  const {answers,valid} = answerPair(live);
+  if (!valid) return null;
+  const [answer,copy] = answers;
+  if (!/^yes[.!]?$/i.test(answer.content) || broker.final?.text !== answer.content
+    || copy && (copy.content !== answer.content || copy.time < answer.time
+      || copy.endTime > answer.endTime)) return null;
+  const supplied = answerPair(input).answers;
+  const joined = answer.content + ' ' + answer.content;
+  const merged = supplied.length === 1 && supplied[0].content === joined
+    && supplied[0].time == null && supplied[0].endTime == null;
+  if (!merged && (!copy || ![1,2].includes(supplied.length)
+    || !sameHistoryPrefix(supplied,answers,supplied.length))) return null;
+
+  // Retain every event and recheck the prompt, playback and single final.
+  const prior = input.slice(0,-supplied.length);
+  const history = copy ? live.slice(0,-1) : live;
+  const result = pricingTurn(row,{...broker,history},[...prior,answer]);
+  if (!result) return null;
+  const variants = [[answer],answers,[{role:'user',content:joined}]];
+  return {...result, confirmOnly:!copy || result.confirmOnly,
+    replyHashes:variants.map(rows=>hash(words([...prior,...rows])))};
+}
+
 // One entry point for reconciling single answers at every pending step.
 // The controller still owns interpretation and saving. SMS keeps its own
 // proof, including a second check immediately before dispatch.
@@ -1297,7 +1325,8 @@ function verifiedExchange(row, broker, input) {
   const {field} = pending;
   if (scriptedPricing(row)) {
     if (pending.edit || row.disputedFields?.length) return null;
-    const price = pricingTurn(row,broker,input);
+    const price = pricingTurn(row,broker,input)
+      || (pending.priceScript === true && inboundPriceAnswer(row,broker,input));
     // Direct inbound pricing never falls back to a generic fragment match.
     // An omitted word inside an amount can change the charge.
     if (price || pending.priceScript) return price;
@@ -2080,6 +2109,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       row.revision++; row.operations.push(operation);
       // Deduplicate both the merged request and the original separate turns.
       if (separatedExchange && operation !== hash(words(h))) row.operations.push(hash(words(h)));
+      for (const id of exchange?.replyHashes || []) if (!row.operations.includes(id)) row.operations.push(id);
       if (reconcile && output && !shouldSend && reason === 'bounded_clarification' &&
         ['preferredStartDate','bestCallbackTime'].includes(output.field)) output.text = output.text.split('?')[0] + '?';
       if (output && !shouldSend) row.pending = {...output, id: randomUUID(),

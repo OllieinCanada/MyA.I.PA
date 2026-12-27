@@ -995,3 +995,87 @@ test('inbound pricing never fills a word inside a charge from live history',asyn
   assert.equal(state(f).fields.pricingDiscussed,undefined);
   assert.equal(f.posts.length,0);
 });
+
+// Relative word times from the inbound retest. The final "Yes." contained a
+// second, partial "Yes." and the provider's model history joined the two.
+// Webhook times are synthetic. Keep them independent of the word intervals.
+async function inboundPriceCopies(t,{clipped=false,form='merged',copy='Yes.',offset=20,omitCopy=false}={}) {
+  const f=await inboundPricing(), prompt=state(f).pending;
+  const at=ms=>prompt.at+ms;
+  t.mock.method(Date,'now',()=>at(14500));
+  for (const [ms,event] of [
+    [300,{type:'speech-update',role:'assistant',status:'started'}],
+    [310,{type:'assistant.speechStarted',text:prompt.text,source:'model'}],
+    [11100,{type:'speech-update',role:'assistant',status:'stopped'}],
+    [11800,{type:'speech-update',role:'user',status:'started'}],
+    [12500,{type:'speech-update',role:'user',status:'stopped'}],
+  ]) await f.observe({...event,turn:3,timestamp:at(ms)});
+  const line=inboundTerms+(clipped?'':' Would you like to continue?');
+  const answer={role:'user',message:'Yes.',time:at(12220.002),endTime:at(12700)};
+  f.rows.push({role:'bot',message:line,time:at(500),endTime:at(11380)},answer,
+    {role:'user',message:copy,time:at(12220.002+offset),endTime:at(12640+offset-20),
+      metadata:{transcriptType:'partial'}});
+  const messages=omitCopy?f.rows.slice(0,-1):f.rows;
+  await f.observe({type:'conversation-update',artifact:{messages},timestamp:at(12900)});
+  await f.observe({type:'transcript',role:'user',transcriptType:'final',transcript:'Yes.',timestamp:at(12902)});
+  const split=untimed({call:f.call,messages:f.rows});
+  const single=structuredClone(split);
+  single.messages.pop();
+  const merged=structuredClone(single);
+  merged.messages.at(-1).message+=' '+copy;
+  return {f,body:{merged,single,split}[form],copies:[merged,single,split]};
+}
+
+for (const form of ['merged','split','single']) test('inbound nested pricing yes advances once / '+form,async t=>{
+  const {f,body,copies}=await inboundPriceCopies(t,{form});
+  const result=await run(f,body);
+  assert.equal(result.row.pending.field,'name');
+  assert.equal(result.row.audit.at(-1).decision.rule,'pricing_accepted');
+  for (const repeat of copies) assert.equal((await run(f,repeat)).duplicate,true);
+  assert.equal(state(f).revision,result.row.revision);
+  assert.equal(f.posts.length,0);
+});
+
+test('nested yes cannot supply a missing approval question',async t=>{
+  const {f,body,copies}=await inboundPriceCopies(t,{clipped:true});
+  assert.equal((await run(f,body)).text,'Would you like to continue with those prices?');
+  for (const repeat of copies) assert.equal((await run(f,repeat)).text,'');
+  assert.equal(state(f).fields.pricingDiscussed,undefined);
+  assert.equal((await f.input('No.')).reason,'pricing_declined');
+  assert.equal(f.posts.length,0);
+});
+
+for (const [label,options] of [
+  ['conflicting answer',{copy:'No.'}],['separate speech',{offset:550}],
+  ['only partial overlap',{offset:150}],['different wording',{copy:'Okay.'}],
+  ['missing final',{}],['changed hourly rate',{}],['second final',{}],['interruption',{}]
+]) test('inbound pricing rejects uncertain copies / '+label,async t=>{
+  const {f,body}=await inboundPriceCopies(t,options);
+  const events=f.stub.rows.get(runtime.eventKey(f.call.id)).data;
+  if (label==='missing final') delete events.final;
+  if (label==='changed hourly rate') body.messages.at(-2).message=inboundTerms.replace('80 dollars per hour','90 dollars per hour');
+  if (label==='second final') await f.observe({type:'transcript',role:'user',transcriptType:'final',transcript:'Yes.'});
+  if (label==='interruption') await f.observe({type:'user-interrupted'});
+  await assert.rejects(run(f,body),e=>[pending.code,mismatch.code].includes(e.code));
+  assert.equal(state(f).pending.field,'pricingApproval');
+  assert.equal(state(f).fields.pricingDiscussed,undefined);
+  assert.equal(f.posts.length,0);
+});
+
+test('a doubled model answer without a timed copy only asks for fresh approval',async t=>{
+  const {f,body}=await inboundPriceCopies(t,{omitCopy:true});
+  const result=await run(f,body);
+  assert.equal(result.text,'Would you like to continue with those prices?');
+  assert.equal(state(f).fields.pricingDiscussed,undefined);
+  assert.equal((await f.input('Yes.')).row.pending.field,'name');
+  assert.equal(f.posts.length,0);
+});
+
+test('a caller warning overrides nested pricing copies',async t=>{
+  const {f,body}=await inboundPriceCopies(t);
+  await f.observe({type:'transcript',role:'user',transcriptType:'final',transcript:'I see smoke.'});
+  const result=await run(f,body);
+  assert.equal(result.reason,'safety_stop');
+  assert.equal(state(f).fields.pricingDiscussed,undefined);
+  assert.equal(f.posts.length,0);
+});
