@@ -1300,3 +1300,220 @@ test('445 a missing callback final never authorizes the incoming number',async()
   assert.notEqual(state(f).callbackConfirmed,true);
   assert.equal(f.posts.length,0);
 });
+
+// Synthetic follow-through after the inbound callback question.
+async function atLocation() {
+  const f=await inboundCallback();
+  await f.input('Yes. They can.');
+  assert.equal(state(f).pending.field,'streetAddress');
+  return f;
+}
+
+for (const number of ['280','2 80','28 0','2 8 0','280.','two eighty','two-eighty','two eight zero',
+  'two hundred and eighty','two hundred eighty']) test('inbound house number / '+number,async()=>{
+  const f=await atLocation();
+  const result=await f.input(number+' Maple Street Grimsby.');
+  assert.equal(result.row.fields.streetAddress,'280 Maple Street');
+  assert.equal(result.row.fields.city,'Grimsby');
+  assert.equal(result.row.pending.field,'preferredStartDate');
+  assert.equal(f.posts.length,0);
+});
+
+for (const [first,second,missing] of [
+  ['280.','Maple Street.',/street name/i],
+  ['Maple Street.','Two eighty.',/house number/i],
+  ['280 Street.','Maple.',/street name/i],
+  ['280 Street.','Maple Street.',/street name/i]
+]) test('inbound address pieces / '+first+' / '+second,async()=>{
+  const f=await atLocation();
+  const partial=await f.input(first);
+  assert.match(partial.text,missing);
+  assert.equal(partial.row.fields.streetAddress,undefined);
+  assert.equal(partial.row.pending.field,'streetAddress');
+  const result=await f.input(second);
+  assert.equal(result.row.fields.streetAddress,'280 Maple Street');
+  assert.equal(result.row.pending.field,'city');
+  assert.equal(result.row.locationParts,undefined);
+  assert.equal(f.posts.length,0);
+});
+
+test('inbound address keeps an explicit town and unit when the name is missing',async()=>{
+  const f=await atLocation();
+  const first=await f.input('280 Street, unit 2 in Grimsby.');
+  assert.match(first.text,/street name/i);
+  const result=await f.input('Maple Street.');
+  assert.equal(result.row.fields.streetAddress,'280 Maple Street, unit 2');
+  assert.equal(result.row.fields.city,'Grimsby');
+  assert.equal(result.row.pending.field,'preferredStartDate');
+});
+
+test('inbound repeated address misses retain only verified parts, even after a provider retry',async()=>{
+  const f=await atLocation();
+  await f.input('280.');
+  for (const reply of ['Pardon?','Uh.','What do you mean?']) {
+    const attempt=await f.input(reply);
+    assert.equal(attempt.endCall,false);
+    assert.equal(attempt.row.pending.field,'streetAddress');
+    assert.equal(attempt.row.fields.streetAddress,undefined);
+    assert.match(attempt.text,/street name/i);
+  }
+  for (const reply of ['Oak Street.','King Street.']) {
+    const bad=await f.prepare(reply,{observed:false});
+    const result=await run(f,foldLast(bad));
+    assert.equal(result.endCall,false);
+    assert.equal(result.row.fields.streetAddress,undefined);
+  }
+  const final=await f.input('Maple Street.');
+  assert.equal(final.row.fields.streetAddress,'280 Maple Street');
+  assert.equal(final.row.pending.field,'city');
+  assert.equal(f.posts.length,0);
+});
+
+test('inbound folded address, date, time and no additions reach one full readback',async()=>{
+  const f=await atLocation();
+  for (const [answer,field] of [['280.','streetAddress'],['Maple Street Grimsby.','preferredStartDate'],
+    ['Monday?','bestCallbackTime'],['After three?','additions'],["No, that's all.",'recap']]) {
+    const full=await f.prepare(answer), short=foldLast(full);
+    const result=await run(f,short);
+    assert.equal(result.row.pending.field,field);
+    assert.equal((await run(f,full)).duplicate,true);
+    assert.equal((await run(f,short)).duplicate,true);
+  }
+  assert.match(state(f).pending.text,/280 Maple Street in Grimsby\. Your preferred start is Monday\. Callback, After three\. Is that correct\?/);
+  assert.equal(state(f).fields.message,undefined);
+  assert.equal(f.posts.length,0);
+});
+
+test('inbound split preferences require a verified recap and separate consent, once only',async()=>{
+  const f=await atLocation();
+  for (const [answer,field] of [['280 Maple Street, Grimsby, Ontario.','preferredStartDate'],
+    ['Next.','preferredStartDate'],['Week.','bestCallbackTime'],['After.','bestCallbackTime'],
+    ['Lunch.','additions'],['Nothing else.','recap'],["Yes, that's right.",'permission']]) {
+    const result=await f.input(answer);
+    assert.equal(result.row.pending.field,field);
+    assert.equal(f.posts.length,0);
+  }
+  const consent=await f.prepare('Yes. You may.');
+  await run(f,consent);
+  sent(f);
+  for (const post of f.posts) {
+    assert.match(post.Body,/Location: 280 Maple Street, Grimsby/);
+    assert.match(post.Body,/Preferred start date: Next Week/i);
+    assert.match(post.Body,/Preferred callback: After Lunch/i);
+    assert.doesNotMatch(post.Body,/nothing else/i);
+  }
+  assert.equal((await run(f,consent)).duplicate,true);
+  sent(f);
+});
+
+test('inbound corrections during text permission require a fresh full readback',async()=>{
+  const f=await atLocation();
+  for (const reply of ['280 Maple Street in Grimsby.','Tomorrow.','Anytime.','Yes.',
+    'Please use the side door.','Yes.']) await f.input(reply);
+  assert.equal(state(f).pending.field,'permission');
+  await f.input('Actually, the address is 275 Street in Welland.');
+  assert.equal(state(f).pending.field,'streetAddress');
+  assert.equal(state(f).confirmedDetails,undefined);
+  const edit=await f.input('Oak.');
+  assert.equal(edit.row.pending.field,'recap');
+  assert.match(edit.text,/275 Oak Street in Welland/);
+  assert.match(edit.text,/side door/);
+  assert.doesNotMatch(edit.text,/Maple|Grimsby|May I text/);
+  await f.input('Yes.');
+  assert.equal(state(f).pending.field,'permission');
+  assert.equal((await f.input('No.')).reason,'text_permission_declined');
+  assert.equal(f.posts.length,0);
+});
+
+test('inbound ambiguous locations re-ask and spelling can supply the city',async()=>{
+  const f=await atLocation();
+  for (const reply of ['280 Maple Street or 275 Oak Street.','280 or 275.','Maybe.']) {
+    const result=await f.input(reply);
+    assert.equal(result.row.pending.field,'streetAddress');
+    assert.equal(result.endCall,false);
+  }
+  await f.input('280 Maple Street in Grinsby.');
+  assert.equal(state(f).pending.field,'city');
+  await f.input('Grinsby.');
+  assert.equal(state(f).pending.field,'city');
+  const result=await f.input('G R I M S B Y.');
+  assert.equal(result.row.fields.city,'Grimsby');
+  assert.equal(result.row.pending.field,'preferredStartDate');
+});
+
+for (const [answer,reason] of [['There are sparks.','safety_stop'],['Stop.','caller_cancelled'],
+  ["I don't want to share my address.",'detail_declined'],['Do not text me.','text_permission_declined']])
+  test('inbound partial address respects / '+reason,async()=>{
+    const f=await atLocation();
+    await f.input('Two eighty.');
+    const result=await f.input(answer);
+    assert.equal(result.endCall,true);
+    assert.equal(result.reason,reason);
+    assert.equal(result.row.fields.streetAddress,undefined);
+    assert.equal(f.posts.length,0);
+  });
+
+test('inbound joined approvals never confirm the readback or grant text permission',async()=>{
+  const f=await atLocation();
+  for (const answer of ['280 Maple Street, Grimsby.','Monday.','After lunch.','No.']) await f.input(answer);
+  const recap=state(f).pending.text;
+  await assert.rejects(run(f,foldLast(await f.prepare('Yes.'))),pending);
+  const repeated=await run(f,foldLast(await f.prepare('Yes.')));
+  assert.equal(repeated.text,recap);
+  assert.equal(repeated.row.confirmedDetails,undefined);
+  await f.input('Yes.');
+  assert.equal(state(f).pending.field,'permission');
+  await assert.rejects(run(f,foldLast(await f.prepare('Yes.'))),pending);
+  assert.equal(state(f).pending.field,'permission');
+  assert.equal((await f.input('No.')).reason,'text_permission_declined');
+  assert.equal(f.posts.length,0);
+});
+
+test('inbound caller can change their mind about adding a note',async()=>{
+  const f=await atLocation();
+  for (const answer of ['280 Maple Street.','Grimsby?','Monday morning?','After 3?','Yes.']) await f.input(answer);
+  assert.equal(state(f).pending.field,'additionText');
+  const result=await f.input("No, that's it.");
+  assert.equal(result.row.pending.field,'recap');
+  assert.equal(result.row.fields.message,undefined);
+  assert.match(result.text,/Monday morning\. Callback, After 3\./);
+  assert.equal(f.posts.length,0);
+});
+
+test('inbound a mismatched folded street cannot replace a verified number',async()=>{
+  const f=await atLocation();
+  await f.input('280.');
+  const body=foldLast(await f.prepare('Maple Street.'));
+  body.messages.at(-1).message='280. Oak Street.';
+  await assert.rejects(run(f,body),pending);
+  assert.equal(state(f).fields.streetAddress,undefined);
+  const result=await f.input('Maple Street.');
+  assert.equal(result.row.fields.streetAddress,'280 Maple Street');
+  assert.equal(f.posts.length,0);
+});
+
+test('inbound ambiguous number across turns asks before joining any digits',async()=>{
+  const f=await atLocation();
+  await f.input('2.');
+  const check=await f.input('80 Maple Street in Grimsby.');
+  assert.equal(check.row.fields.streetAddress,undefined);
+  assert.match(check.text,/house number/i);
+  const result=await f.input('280.');
+  assert.equal(result.row.fields.streetAddress,'280 Maple Street');
+  assert.equal(result.row.fields.city,'Grimsby');
+  assert.equal(f.posts.length,0);
+});
+
+test('inbound split answer cannot silently replace a disputed address with a guessed town',async()=>{
+  const f=await atLocation();
+  for (const reply of ['280 Maple Street in Grimsby.','Next week.','After lunch.','No.','Yes.'])
+    await f.input(reply);
+  await f.input('Actually, the address is 275 Street in Grinsby.');
+  const edit=await f.input('Oak Street.');
+  assert.equal(edit.row.pending.field,'city');
+  assert.equal(edit.row.fields.city,undefined);
+  const readback=await f.input('Welland.');
+  assert.equal(readback.row.pending.field,'recap');
+  assert.match(readback.text,/275 Oak Street in Welland/);
+  assert.equal(f.posts.length,0);
+});

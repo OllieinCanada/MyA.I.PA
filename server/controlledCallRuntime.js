@@ -11,7 +11,7 @@ const {FAN_ACK} = require('./testoneIntakeRecovery');
 const policy = require('./controlledConversationPolicy');
 const {detectHazard, deniedHazards, safetyReply} = require('./voiceHazards');
 const {sameSpokenQuestion, spokenQuestionKey} = require('./spokenQuestionMatch');
-const {nameFromAnswer, nameCorrection, requiresNameReadback, cityFromAnswer, intakeDetails} = require('./voiceIntakeAnswers');
+const {nameFromAnswer, nameCorrection, requiresNameReadback, cityFromAnswer, intakeDetails, directCity, workLocation} = require('./voiceIntakeAnswers');
 const keyFor = id => 'controlled-call:v1:' + hash(id);
 const eventKey = id => 'controlled-events:v1:' + hash(id);
 const binding = call => hash([call.id, call.assistantId, call.phoneNumberId, call.customer?.number]);
@@ -635,6 +635,7 @@ function recapCityEdit(row, text) {
     && !UNKNOWN(value) && !YES(value) && !NO(value) && !EXPLAIN(value)
     && !/\b(?:i|we|unknown|forgot|dunno|know|unsure|sure|guess|think|maybe|perhaps|possibly|probably|don['’]t)\b/i.test(value)
     && !/\b(?:or|and|but|not|either|instead|actually|cancel|stop|wait|send|text|please|yes|no|is|wrong|change)\b/i.test(value);
+  if (row.directIntake && clear && !directCity(value)) return {explicit:Boolean(explicit),value:null,spellCity:true};
   return {explicit: Boolean(explicit), value: clear ? value : null};
 }
 
@@ -720,6 +721,33 @@ function completeSpeech(speech, expected) {
 
 // Apply the same narrow preference vocabulary when validating, comparing
 // retries and saving. Keep original provider words in history and the audit.
+
+// A missed detail is still open. Never store partial values in the
+// confirmed fields, or let recovery grant an approval.
+function locationPrompt(parts) {
+  if (parts?.number) return {field:'streetAddress',text:'What is the street name?'};
+  if (parts?.street) return {field:'streetAddress',text:'What is the house number?'};
+  return {field:'streetAddress',text:'What is the house number and street where the work is needed?'};
+}
+
+const scheduling = field => field==='preferredStartDate' || field==='bestCallbackTime';
+const scheduleLead = /^(?:next|this|after|before|around|at|in)[.!?]*$/i;
+const scheduleAnswer = /^(?:(?:next|this|on|in|after|before|around|at|by|about) )?(?:today|tomorrow|tonight|week|month|weekend|lunch|noon|midday|morning|afternoon|evening|monday|tuesday|wednesday|thursday|friday|saturday|sunday|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d{1,2})(?::[0-5]\d| (?:[0-5]\d|fifteen|thirty|forty five|weeks?|days?|months?))?)(?: (?:a\.?m|p\.?m|morning|afternoon|evening|o['’]clock))?[.!?]*$/i;
+function scheduleValue(row,field,text) {
+  const lead=row.schedulePart;
+  if (lead?.field===field && scheduleAnswer.test(lead.value+' '+text)
+      && !/^(?:today|tomorrow|tonight)\b/i.test(text)) text=lead.value+' '+text;
+  return scheduleAnswer.test(text) ? text.replace(/\?$/,'') : text;
+}
+
+const nothingMore = text => /^(?:no(?:pe)?[,.! ]+)?(?:nothing(?: else| more)?|that['’]s (?:it|all)|that is (?:it|all)|all good|i['’]m good|no more)(?:[,.! ]+(?:thanks|thank you))?[.! ]*$/i.test(text);
+function directDetail(row,field,text) {
+  if (field==='streetAddress') return Boolean(workLocation(text,row.locationParts));
+  if (field==='city') return Boolean(directCity(text));
+  if (scheduling(field)) return scheduleLead.test(text) || scheduleAnswer.test(scheduleValue(row,field,text));
+  return false;
+}
+
 function timingPhrase(field, text) {
   if (!['preferredStartDate','bestCallbackTime'].includes(field)) return null;
   const m = /^(after lunch|before lunch|next week|tomorrow|this (?:morning|afternoon|evening))[.?!]?$/i.exec(text);
@@ -747,6 +775,7 @@ function fitsPendingDetail(row, text) {
   const field = row.pending.field;
   if (!DETAIL_FIELDS.has(field) || row.pending.nameCandidate || row.pending.spellCity
     || row.fields[field] || YES(text) || NO(text) || UNKNOWN(text) || EXPLAIN(text)) return false;
+  if (row.directIntake && directDetail(row,field,text)) return true;
   const answer = extract(detailText(row,text), field, row.fields)[field];
   if (!answer) return false;
   if (field === 'preferredStartDate' || field === 'bestCallbackTime') {
@@ -773,7 +802,7 @@ function clippedPrompt(h, row, broker) {
   } else if (field === 'name') {
     if (!nameFromAnswer(answer)) return null;
   } else if (!['requestType','jobDetails','streetAddress','city','preferredStartDate','bestCallbackTime','message','additionText'].includes(field)
-    || EXPLAIN(answer) || !extract(answer, field, row.fields)[field]) return null;
+    || EXPLAIN(answer) || !(row.directIntake && directDetail(row,field,answer)) && !extract(answer, field, row.fields)[field]) return null;
   const prefix = spokenQuestionKey(question.content);
   if (!prefix || !prefix.includes(' ')) return null;
   const prompts = broker?.retry?.promptId === row.pending.id ? [text, retryQuestion(row.pending)] : [text];
@@ -985,7 +1014,7 @@ function fitsExchange(row, text) {
   if (!text || nameCandidate || spellCity || edit || row.disputedFields?.length) return false;
   if (field === 'callbackNumber') return callbackYes(row.pending,text);
   if (DETAIL_FIELDS.has(field)) return fitsPendingDetail(row, text);
-  if (field === 'additions' && (YES(text) || NO(text))) return true;
+  if (field === 'additions' && (YES(text) || NO(text) || row.directIntake && nothingMore(text))) return true;
   if (YES(text) || NO(text) || UNKNOWN(text) || EXPLAIN(text) || REPEAT_REQUEST(text)
     || contactCheck(text) || reviewRequest(text) || text.includes('?')) return false;
   // Reuse normal intake validation. Free-form notes share the message field.
@@ -1615,6 +1644,7 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     };
     if (row.phase === 'sending') throw rejectTurn('controlled_submission_requires_inspection', 'submission_guard');
     if (row.phase === 'closed') return {duplicate: true, text: '', row};
+    if (reconcile && context.controlledPolicy.directSafety === true) row.directIntake=true;
     const field = row.pending?.field;
     // All evidence for this decision comes from the same locked read.
     const current = (await tx.runtimeStore.findUnique({where:{key:eventKey(call.id)}}))?.data;
@@ -1741,6 +1771,15 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
         if (target === 'pricingApproval') row.pricingRecoveryOffered = true;
         output = offerRecovery(row, target);
         reason = 'recovery_offered';
+        return;
+      }
+      if (row.directIntake && ['streetAddress','city','preferredStartDate','bestCallbackTime','additions','additionText','recap'].includes(target)) {
+        // A missing final or an unclear answer gets another question.
+        // Keep the disputed field or full recap active with a fresh prompt ID.
+        output=target==='streetAddress' ? locationPrompt(row.locationParts)
+          : target==='recap' || row.pending?.spellCity ? {...row.pending}
+          : explain(row.pending);
+        reason='bounded_clarification';
         return;
       }
       // Only the two preferences already permitting 'Not provided' can
@@ -1964,7 +2003,8 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
       if (row.attempts[field] || current?.retry?.promptId === row.pending.id) boundedRecovery(field);
       else {
         row.attempts[field] = 1;
-        output = ['permission','recap','pricingApproval'].includes(field) ? {...row.pending} : explain(row.pending);
+        output = row.directIntake && field==='streetAddress' ? locationPrompt(row.locationParts)
+          : ['permission','recap','pricingApproval'].includes(field) ? {...row.pending} : explain(row.pending);
         reason = 'clarification_requested';
       }
     } else if (field && EXPLAIN(text)) {
@@ -2073,12 +2113,48 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
           && /^no[,.! ]+(?:nothing like that|no(?: electrical)? safety concerns?|there isn['’]t|there are none)[.! ]*$/i.test(text)))) {
         row.fields.safetyConcern = 'none';
         decisionRule = 'safety_answer_accepted';
+      } else if (row.directIntake && field==='streetAddress') {
+        saveLocation(text,false);
+      } else if (row.directIntake && field==='city') {
+        const town=directCity(spelledCity(text) || text);
+        if (town) row.fields.city=town;
+        else {
+          output={field:'city',text:'Sorry, could you spell the city or town for me?'};
+          reason='bounded_clarification';
+        }
+      } else if (row.directIntake && scheduling(field)) {
+        if (scheduleLead.test(text)) {
+          const value=text.replace(/[.!?]+$/,'');
+          row.schedulePart={field,value};
+          output={field,text:/^(?:after|before|at|around)$/i.test(value)
+            ? 'What time did you have in mind?' : 'Which day or time did you have in mind?'};
+          reason='bounded_clarification';
+        } else {
+          const answer=scheduleValue(row,field,text);
+          const value=extract(answer,field,row.fields)[field];
+          if (value && !/^(?:uh+|um+|hmm+|sorry|pardon|wait|well|please)[.!, ]*$/i.test(value)) {
+            row.fields[field]=value;
+            delete row.schedulePart;
+          }
+        }
+      } else if (row.directIntake && ['additions','additionText'].includes(field) &&
+          (NO(text) || nothingMore(text))) {
+        row.additionsDone=true;
+        decisionRule='no_additions';
       } else if (field === 'additions') {
         if (NO(text)) {row.additionsDone = true; decisionRule = 'no_additions';}
         else if (YES(text)) {output = {field: 'additionText', text: Q.additionText}; decisionRule = 'more_details_requested';}
         else { const patch=extract(text,'additionText',row.fields);Object.assign(row.fields,patch);if(patch.message){row.additionsDone=true;decisionRule='addition_saved';} }
       } else {
         const patch = extract(detailText(row,text),field,row.fields);
+        // Volunteered addresses must meet the same standard as prompted ones.
+        if (row.directIntake && patch.streetAddress) {
+          const location=workLocation(patch.streetAddress);
+          if (location?.streetAddress) {
+            patch.streetAddress=location.streetAddress;
+            if (location.city && !row.fields.city) patch.city=location.city;
+          } else delete patch.streetAddress;
+        }
         Object.assign(row.fields,patch);
         if (field==='additionText') {
           if (patch.message) row.additionsDone=true;
@@ -2102,11 +2178,39 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
     }
     return finish();
 
+    function saveLocation(value, correction) {
+      const result=workLocation(value,row.locationParts);
+      delete row.confirmedDetails;
+      row.prepared=null;
+      if (correction && row.fields.streetAddress) dispute(row,'streetAddress');
+      if (!result?.streetAddress) {
+        if (result?.parts) row.locationParts=result.parts;
+        output=locationPrompt(row.locationParts);
+        reason='bounded_clarification';
+        return;
+      }
+      delete row.locationParts;
+      resolveDispute(row,'streetAddress');
+      row.fields.streetAddress=result.streetAddress;
+      if (result.unclearCity) {
+        delete row.fields.city;
+        resolveDispute(row,'city');
+      } else if (result.city) {
+        resolveDispute(row,'city');
+        row.fields.city=result.city;
+      }
+      row.attempts.streetAddress=0;
+      decisionRule=correction ? 'caller_correction_saved' : 'answer_saved';
+    }
+
     function applyCorrection(target, value) {
+      if (row.directIntake && target==='streetAddress') return saveLocation(value,true);
+      if (row.directIntake && scheduling(target)) delete row.schedulePart;
       row.prepared = null;
       row.attempts.permission = 0;
       if (reconcile) row.attempts.recap = 0;
       const patch = extract(value, target, row.fields);
+      if (row.directIntake && target==='city') patch.city=directCity(value);
       if (['preferredStartDate','bestCallbackTime'].includes(target) &&
         /\b(?:wrong|incorrect|mistake|change|unsure|instead|either|or|not right|isn['’]t right)\b/i.test(value)) delete patch[target];
       // An explicitly supplied street and city are a single edit. Never
