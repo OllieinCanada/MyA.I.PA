@@ -1079,3 +1079,126 @@ test('a caller warning overrides nested pricing copies',async t=>{
   assert.equal(state(f).fields.pricingDiscussed,undefined);
   assert.equal(f.posts.length,0);
 });
+
+// The first live request appended the safety answer to the job. Replay the
+// separate provider events and word times relative to a synthetic call start.
+async function inboundSafetyReply(t,answer='No.') {
+  const f=fixture(77);
+  f.context.turnPolicy=2;
+  f.context.controlledPolicy.directSafety=true;
+  Object.assign(f.context.controlledPolicy.pricing,{repairVisitFee:'800',repairHourlyRate:'80'});
+  const start=Date.now()-42000;
+  let now=13557;
+  t.mock.method(Date,'now',()=>start+now);
+  const say=(role,message,from,to)=>f.rows.push({role,message,time:start+from,endTime:start+to});
+  const observe=(ms,event)=>f.observe({...event,timestamp:start+ms});
+  const history=ms=>observe(ms,{type:'conversation-update',artifact:{messages:structuredClone(f.rows)}});
+  const final=(ms,transcript)=>observe(ms,{type:'transcript',role:'user',transcriptType:'final',transcript});
+  say('bot','How can we help you today?',1520,10920);
+  say('user','Yes. I need a ceiling fan repair.',11700.001,13540.001);
+  await history(13079);
+  await final(13082,f.rows.at(-1).message);
+  const question=(await run(f,untimed({call:f.call,messages:f.rows}))).text;
+  assert.equal(question,'Is there an electrical safety concern right now?');
+  now=20140;
+  await observe(13928,{type:'speech-update',role:'assistant',status:'started',turn:1});
+  await observe(13978,{type:'assistant.speechStarted',source:'unknown',text:question,turn:1});
+  await observe(16578,{type:'speech-update',role:'assistant',status:'stopped',turn:1});
+  await final(18152,answer);
+  say('bot',question,15110,17350);
+  say('user',answer,18150.002,18470.001);
+  await history(18893);
+  const full={call:f.call,messages:structuredClone(f.rows)};
+  return {f,full,body:foldLast(full),observe,history,final,say,setTime:ms=>{now=ms;}};
+}
+
+test('inbound folded safety no uses the single recorded answer and both redeliveries stay silent',async t=>{
+  const {f,body,full}=await inboundSafetyReply(t);
+  const result=await run(f,body);
+  assert.equal(result.row.fields.safetyConcern,'none');
+  assert.equal(result.row.pending.field,'pricingApproval');
+  assert.equal(result.message.messages.at(-1).content,'Yes. I need a ceiling fan repair. No.');
+  assert.equal(result.message.artifact.messages.at(-1).content,'No.');
+  for (const repeat of [body,full]) assert.equal((await run(f,repeat)).duplicate,true);
+  assert.equal(state(f).revision,2);
+  assert.equal(f.posts.length,0);
+});
+
+for(const answer of ['Yes.','No, there are sparks.']) test('inbound folded safety stop / '+answer,async t=>{
+  const {f,body}=await inboundSafetyReply(t,answer);
+  const result=await run(f,body);
+  assert.equal(result.reason,'safety_stop');
+  assert.equal(result.row.fields.safetyConcern,'reported_hazard');
+  assert.equal(f.posts.length,0);
+});
+
+for (const [label,alter] of [
+  ['different job',(_,b)=>b.messages.at(-1).message='I need new lights. No.'],
+  ['different answer',(_,b)=>b.messages.at(-1).message='Yes. I need a ceiling fan repair. Yes.'],
+  ['wrong question',s=>s.history.at(-2).content='Are you ready?'],
+  ['missing playback',s=>s.events=s.events.filter(e=>e.type!=='assistant.speechStarted')],
+  ['interruption',s=>s.events.push({type:'user-interrupted',timestamp:s.final.timestamp-1})],
+  ['second final',s=>s.events.push({type:'transcript',timestamp:s.final.timestamp-1,text:'Yes.'})],
+  ['missing final',s=>delete s.final],
+  ['late stop',s=>s.events.find(e=>e.status==='stopped').timestamp=s.final.timestamp],
+  ['early final',s=>s.events.find(e=>e.type==='transcript').timestamp=s.final.timestamp=Math.floor(s.history.at(-1).time)-1],
+  ['no prior operation',(_,__,row)=>row.operations=[]],
+  ['different route',(_,__,row)=>delete row.pending.directSafety],
+  ['stale answer',s=>s.historyAt=Math.floor(s.history.at(-1).time)-1],
+  ['overlap',s=>s.history.at(-2).endTime=s.history.at(-1).time+1],
+]) test('inbound folded safety stays unconfirmed / '+label,async t=>{
+  const {f,body}=await inboundSafetyReply(t);
+  alter(f.stub.rows.get(runtime.eventKey(f.call.id)).data,body,state(f));
+  await assert.rejects(run(f,body),pending);
+  assert.equal(state(f).fields.safetyConcern,undefined);
+  assert.equal(state(f).pending.field,'safetyConcern');
+  assert.equal(f.posts.length,0);
+});
+
+// The pricing request itself had one yes, without the tail of the question.
+// The caller stop led the first word timestamp by 49.002 ms. Test both timed
+// transcript lengths since the final call record also held a nested partial.
+async function inboundPriceClock(t,{stop=40371,partial=false,clipped=false}={}) {
+  const {f,body,observe,history,final,say,setTime}=await inboundSafetyReply(t);
+  const price=await run(f,body);
+  setTime(40537);
+  for(const [ms,event] of [
+    [27515,{type:'speech-update',role:'assistant',turn:3,status:'started'}],
+    [27564,{type:'assistant.speechStarted',source:'unknown',turn:3,text:price.text}],
+    [27565,{type:'assistant.speechStarted',source:'unknown',turn:3,text:price.text}],
+    [38614,{type:'speech-update',role:'assistant',turn:3,status:'stopped'}],
+    [39691,{type:'speech-update',role:'user',turn:1,status:'started'}],
+    [stop,{type:'speech-update',role:'user',turn:1,status:'stopped'}],
+  ]) await observe(ms,event);
+  say('bot',clipped?inboundTerms:inboundTerms+' Would you like to continue?',28699.999,39580);
+  say('user','Yes.',40420.002,40900);
+  const request=untimed({call:f.call,messages:f.rows});
+  request.messages.at(-2).message=inboundTerms;
+  if(partial) say('user','Yes.',40440.002,40840);
+  await history(40527);
+  await final(40529,'Yes.');
+  return {f,request};
+}
+
+for(const partial of [false,true]) test('inbound pricing clock advances once / partial '+partial,async t=>{
+  const {f,request}=await inboundPriceClock(t,{partial});
+  const result=await run(f,request);
+  assert.equal(result.row.pending.field,'name');
+  assert.equal(result.row.fields.pricingDiscussed,true);
+  assert.equal((await run(f,request)).duplicate,true);
+  assert.equal(f.posts.length,0);
+});
+
+test('inbound pricing clock cannot substitute for missing question playback',async t=>{
+  const {f,request}=await inboundPriceClock(t,{clipped:true});
+  assert.equal((await run(f,request)).text,'Would you like to continue with those prices?');
+  assert.equal(state(f).fields.pricingDiscussed,undefined);
+  assert.equal(f.posts.length,0);
+});
+
+test('inbound pricing clock rejects a caller stop more than 50 ms early',async t=>{
+  const {f,request}=await inboundPriceClock(t,{stop:40370});
+  await assert.rejects(run(f,request),mismatch);
+  assert.equal(state(f).fields.pricingDiscussed,undefined);
+  assert.equal(f.posts.length,0);
+});

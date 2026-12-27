@@ -483,6 +483,9 @@ function snapshotEvidence(row, broker, h, check) {
 // #374: final and history preceded the word clock by 23 and 25 ms.
 // Only pricing can use this margin. Playback must still precede both.
 const PRICE_LEAD_MS = 50;
+// Direct inbound caller-stop events can precede the first word timestamp
+// by 49.002 ms. This allowance never moves the final or playback limits.
+const PRICE_STOP_GAP_MS = 50;
 const PRICE_ASK = ' Would you like to continue?';
 // Normalize only the two amount slots in assistant speech.
 function priceWords(text) {
@@ -842,7 +845,7 @@ function next(row, context) {
   if (!f.requestType) return {field: 'requestType', text: /ceiling fan/i.test(f.jobDetails || '') ? Q.jobDetails : Q.requestType};
   if (f.requestType !== 'message' && !f.jobDetails) return {field: 'jobDetails', text: 'What needs work?'};
   if (f.requestType !== 'message' && !f.safetyConcern) {
-    return context.controlledPolicy.directSafety ? {field:'safetyConcern', text:Q.safetyConcern} : safetyPrompt(f);
+    return context.controlledPolicy.directSafety ? {field:'safetyConcern', text:Q.safetyConcern, directSafety:true} : safetyPrompt(f);
   }
   if (!row.pricingDone && f.requestType !== 'message') {
     const line = prices(context.controlledPolicy.pricing, f.requestType);
@@ -1281,6 +1284,7 @@ function validateRecordedTurn(row,broker,history) {
       || e.type==='assistant.speechStarted' && e.timestamp>=since && !['model','unknown'].includes(e.source))) return null;
   const pricing = row.pricingRecovery && row.pending.field==='pricingApproval';
   const turn = spokenTurn(row,{...broker,history},history,row.pending.text,{}, {
+    stopGap:row.pending.field==='pricingApproval' && row.pending.priceScript === true ? PRICE_STOP_GAP_MS : 0,
     skew:detailSkewMs(row), finalLead:pricing ? PRICE_LEAD_MS : 0
   });
   if (pricing && turn && broker.historyAt < turn.stopAt) return null;
@@ -1323,6 +1327,21 @@ function verifiedExchange(row, broker, input) {
   if (row.turnPolicy !== 2 || !pending?.id || !live || !fresh(broker.historyAt)
     || broker.hazardKind || explicitStop(input.at(-1).content)) return null;
   const {field} = pending;
+  // The untimed request can omit the entire safety question and append
+  // the reply to the job description. Only use the separate timed reply
+  // after proving the saved request, complete question and one final.
+  if (field === 'safetyConcern' && pending.directSafety === true && live.length === input.length + 2) {
+    const [prior,q,a] = live.slice(-3);
+    if (pending.edit || row.disputedFields?.length || row.fields.safetyConcern
+      || broker.retry?.promptId === pending.id || pending.text !== Q.safetyConcern
+      || !sameFragment(input,live,row.audit.at(-1)?.input,field)
+      || !row.operations.includes(hash(words(live.slice(0,-2))))
+      || !sameSpokenQuestion(q.content,pending.text) || !/^(?:no|yes)[.!]?$/i.test(a.content)
+      || ![prior.endTime,q.time,q.endTime,a.time,a.endTime].every(Number.isFinite)
+      || prior.endTime > pending.at || broker.historyAt < a.time) return null;
+    const turn = validateRecordedTurn(row,broker,live);
+    return turn ? {history:live,turn} : null;
+  }
   if (scriptedPricing(row)) {
     if (pending.edit || row.disputedFields?.length) return null;
     const price = pricingTurn(row,broker,input)
