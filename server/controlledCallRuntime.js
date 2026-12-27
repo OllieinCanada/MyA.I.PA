@@ -820,7 +820,9 @@ function next(row, context) {
   const f = row.fields;
   if (!f.requestType) return {field: 'requestType', text: /ceiling fan/i.test(f.jobDetails || '') ? Q.jobDetails : Q.requestType};
   if (f.requestType !== 'message' && !f.jobDetails) return {field: 'jobDetails', text: 'What needs work?'};
-  if (f.requestType !== 'message' && !f.safetyConcern) return safetyPrompt(f);
+  if (f.requestType !== 'message' && !f.safetyConcern) {
+    return context.controlledPolicy.directSafety ? {field:'safetyConcern', text:Q.safetyConcern} : safetyPrompt(f);
+  }
   if (!row.pricingDone && f.requestType !== 'message') {
     const line = prices(context.controlledPolicy.pricing, f.requestType);
     if (!['installation', 'quote'].includes(f.requestType) && line) return {field: 'pricingApproval', text: line + PRICE_ASK};
@@ -832,7 +834,10 @@ function next(row, context) {
   // stale recap as a way to confirm a disputed detail.
   const disputed = row.disputedFields?.[0];
   if (DETAIL_FIELDS.has(disputed)) return {field:disputed,text:Q[disputed]};
-  for (const field of ['name', ...(f.requestType === 'message' ? ['message'] : ['streetAddress', 'city']), 'callbackNumber',
+  // Preserve the direct receptionist's callback-before-address order.
+  const details = f.requestType === 'message' ? ['message'] : ['streetAddress', 'city'];
+  const contact = context.controlledPolicy.directSafety ? ['callbackNumber', ...details] : [...details, 'callbackNumber'];
+  for (const field of ['name', ...contact,
     ...(f.requestType === 'message' ? [] : ['preferredStartDate']), 'bestCallbackTime']) {
     if (field === 'callbackNumber' ? !row.callbackConfirmed : !f[field]) return {field, text: Q[field]};
   }
@@ -1989,7 +1994,9 @@ async function run({prisma, authenticated, body, readContext, send, env = proces
           reason = 'clarification_requested';
         } else { output = explain(row.pending); reason = 'bounded_clarification'; }
       }
-      if (!shouldSend && output && row.phase !== 'closed' && before.requestType !== row.fields.requestType && /ceiling fan/i.test(row.fields.jobDetails || '')) {
+      if (!shouldSend && output && row.phase !== 'closed'
+          && !(context.controlledPolicy.directSafety && output.field === 'safetyConcern')
+          && before.requestType !== row.fields.requestType && /ceiling fan/i.test(row.fields.jobDetails || '')) {
         output = withPreface(output, FAN_ACK[row.fields.requestType]);
       }
     }

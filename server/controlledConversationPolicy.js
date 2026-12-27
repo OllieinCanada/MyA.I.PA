@@ -32,8 +32,28 @@ function eligibleGate(gate, env = process.env) {
   return env.CONTROLLED_VOICE_ENABLED !== 'false' && summaries.length === 1
     && (hasMarker(gate?.assistantSnapshot) || require('./testoneIntakeRecovery').enabledGate(gate));
 }
-function responseFor({response, gate, webhookUrl, webhookSecret, env = process.env}) {
-  if (!eligibleGate(gate, env)) return response;
+// Call 442. Match the server-selected binding, not a caller-supplied business
+// or prompt. The direct template check also verifies the exact summary tool.
+const SAFETY_ROUTE = Object.freeze({
+  businessId: 77,
+  assistantId: 'ada8ee7a-5c23-4ff3-a160-1b6acf07048a',
+  phoneNumberId: 'df185e4e-6077-4a15-95b8-0e58d296a820',
+});
+function directSafetyRoute(gate, call, env = process.env) {
+  if (env.CONTROLLED_VOICE_ENABLED === 'false' || gate?.businessId !== SAFETY_ROUTE.businessId
+      || gate.assistantId !== SAFETY_ROUTE.assistantId || gate.phoneNumberId !== SAFETY_ROUTE.phoneNumberId
+      || call?.type !== 'inboundPhoneCall' || !/^\+[1-9]\d{7,14}$/.test(call.customer?.number || '')) return false;
+  const saved = {assistantId:gate.assistantId};
+  return require('./directSignupReceptionist').conciseDirectResponse(saved,gate,call) !== saved;
+}
+function responseFor({response, gate, authenticatedCall, webhookUrl, webhookSecret, env = process.env}) {
+  const direct = directSafetyRoute(gate, authenticatedCall, env);
+  if (!direct && !eligibleGate(gate, env)) return response;
+  if (direct) {
+    const verified = require('./directSignupReceptionist').conciseDirectResponse(response,gate,authenticatedCall);
+    if (verified === response) return response;
+    response = verified;
+  }
   if (!webhookSecret || !/^https:\/\//.test(webhookUrl || '')) throw Error('CONTROLLED_VOICE_AUTH_CONFIGURATION_REQUIRED');
   const source = response.assistant || {...gate.assistantSnapshot, model: {...gate.assistantSnapshot.model, ...(response.assistantOverrides?.model || {})}};
   if (!source?.model?.messages || source.model.provider === 'custom-llm' && source.model.model !== 'myaipa-controlled-v1') throw Error('CONTROLLED_VOICE_SOURCE_UNPROVEN');
@@ -55,6 +75,7 @@ function responseFor({response, gate, webhookUrl, webhookSecret, env = process.e
     messages: [{type: 'request-start', content: CLOSING, blocking: true}]}];
   for (const key of ['maxDurationSeconds', 'firstMessage', 'firstMessageMode', 'firstMessageInterruptionsEnabled', 'voice', 'transcriber'])
     if (response.assistant?.[key] !== undefined) overrides[key] = response.assistant[key];
+  if (direct && response.assistant?.startSpeakingPlan) overrides.startSpeakingPlan = response.assistant.startSpeakingPlan;
   return {assistantId: gate.assistantId, assistantOverrides: overrides};
 }
-module.exports = {MARKER, BASE_PATH, CLOSING, hasMarker, markAssistant, policyForSignup, eligibleGate, responseFor};
+module.exports = {SAFETY_ROUTE, directSafetyRoute, MARKER, BASE_PATH, CLOSING, hasMarker, markAssistant, policyForSignup, eligibleGate, responseFor};

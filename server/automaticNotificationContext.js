@@ -37,13 +37,17 @@ function createAutomaticNotificationContextReader({ prisma, readGate, listSignup
     const timingQuestionsMode = requestRecordMode && gate.assistantSnapshot.model.messages.some(m=>m.role==='system'&&m.content?.split('\n').includes(require('./testoneRequestRecord').TIMING_MARKER));
     const intakeRecoveryMode = timingQuestionsMode && require('./testoneIntakeRecovery').enabledGate(gate);
     const controlled = require('./controlledConversationPolicy');
-    const controlledVoiceEligible = controlled.eligibleGate(gate) && (intakeRecoveryMode || automaticSignupEnrolled);
+    const directSafety = includeControlled && automaticSignupEnrolled && controlled.directSafetyRoute(gate,call);
+    const controlledVoiceEligible = directSafety || (controlled.eligibleGate(gate) && (intakeRecoveryMode || automaticSignupEnrolled));
     const summaryTools = gate.assistantSnapshot?.model?.tools?.filter(t=>/^send_call_summaries_auto_\d{4}_[a-f0-9]{8}_v\d+$/i.test(t.function?.name||'')) || [];
     const controlledSummaryToolName = automaticSignupEnrolled ? require('./newSignupAutomaticNotifications').toolName(gate.assistantId,from) : summaryTools.length === 1 ? summaryTools[0].function.name : '';
+    const controlledPolicy = includeControlled && controlledVoiceEligible && controlledSummaryToolName
+      ? controlled.policyForSignup(signup,gate.assistantSnapshot) : null;
+    if (directSafety) controlledPolicy.directSafety = true;
     return {
       ...(automaticSignupEnrolled && require('./sundayReceptionist').overridesFor(gate) ? {sundayCallerId:true} : {}),
       ...(includeControlled && controlledVoiceEligible && pricingRecoveryRoute(gate,from) ? {pricingRecovery:true} : {}),
-      ...(includeControlled && controlledVoiceEligible && controlledSummaryToolName ? {controlledVoiceEligible:true,turnPolicy:2,controlledPolicy:controlled.policyForSignup(signup,gate.assistantSnapshot),controlledSummaryToolName} : {}), ...(intakeRecoveryMode?{intakeRecoveryMode:true}:{}), ...(timingQuestionsMode?{timingQuestionsMode:true}:{}), ...(requestRecordMode?{requestRecordMode:true}:{}), ...(textPermissionMode ? {textPermissionMode} : {}), ...(automaticSignupEnrolled ? {automaticSignupEnrolled:true,automaticSignupToolName:require('./newSignupAutomaticNotifications').toolName(gate.assistantId,from)} : {}), businessId: routed, businessName: require('./privateQaAllowance').mondayDisplayName(gate, business.name), assistantId: gate.assistantId,
+      ...(controlledPolicy ? {controlledVoiceEligible:true,turnPolicy:2,controlledPolicy,controlledSummaryToolName} : {}), ...(intakeRecoveryMode?{intakeRecoveryMode:true}:{}), ...(timingQuestionsMode?{timingQuestionsMode:true}:{}), ...(requestRecordMode?{requestRecordMode:true}:{}), ...(textPermissionMode ? {textPermissionMode} : {}), ...(automaticSignupEnrolled ? {automaticSignupEnrolled:true,automaticSignupToolName:require('./newSignupAutomaticNotifications').toolName(gate.assistantId,from)} : {}), businessId: routed, businessName: require('./privateQaAllowance').mondayDisplayName(gate, business.name), assistantId: gate.assistantId,
       phoneNumberId: gate.phoneNumberId, from, owner, eligible: true,
       signupAttemptId: signup.signupAttemptId, subscriptionId: signup.subscriptionId,
       lifecycle: lifecycle.state, periodEnd: lifecycle.endAt,
