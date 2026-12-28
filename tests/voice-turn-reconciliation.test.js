@@ -893,6 +893,23 @@ for(const [label,change] of [
   assert.equal(f.posts.length,0);
 });
 
+// Calls before the controller retained transcripts only. Play the caller's
+// words against the current single safety question with synthetic events.
+for (const [call,job] of [[441,'Yes. I need a ceiling fan repaired.'],[442,'Yes. I need a ceiling fan repair.']]) {
+  test(call+' transcript reaches pricing after one safety answer',async()=>{
+    const f=fixture(77);
+    f.context.turnPolicy=2;
+    f.context.controlledPolicy.directSafety=true;
+    const safety=await f.input(job);
+    assert.equal(safety.text,'Is there an electrical safety concern right now?');
+    const result=await f.input('No.');
+    assert.equal(result.row.fields.safetyConcern,'none');
+    assert.equal(result.row.pending.field,'pricingApproval');
+    assert.equal(result.row.fields.pricingDiscussed,undefined);
+    assert.equal(f.posts.length,0);
+  });
+}
+
 // The inbound controller already has the exact pricing line. Its two live
 // transcripts stopped at the final term, despite two matching speech starts.
 const inboundTerms = 'The minimum service visit is 800 dollars. Labor is 80 dollars per hour. Parts are extra. '
@@ -909,7 +926,7 @@ async function inboundPricing() {
   return f;
 }
 
-test('inbound pricing replay asks only for missing approval and requires a fresh answer',async t=>{
+test('443 inbound pricing replay asks only for missing approval and requires a fresh answer',async t=>{
   const f=await inboundPricing(), prompt=state(f).pending;
   // Retained offsets relative to the saved prompt. No word-completion signal.
   const at=offset=>prompt.at+offset;
@@ -1112,7 +1129,7 @@ async function inboundSafetyReply(t,answer='No.') {
   return {f,full,body:foldLast(full),observe,history,final,say,setTime:ms=>{now=ms;}};
 }
 
-test('inbound folded safety no uses the single recorded answer and both redeliveries stay silent',async t=>{
+test('444 inbound folded safety no uses the single recorded answer and both redeliveries stay silent',async t=>{
   const {f,body,full}=await inboundSafetyReply(t);
   const result=await run(f,body);
   assert.equal(result.row.fields.safetyConcern,'none');
@@ -1152,6 +1169,60 @@ for (const [label,alter] of [
   await assert.rejects(run(f,body),pending);
   assert.equal(state(f).fields.safetyConcern,undefined);
   assert.equal(state(f).pending.field,'safetyConcern');
+  assert.equal(f.posts.length,0);
+});
+
+// #447. The caller stopped 66 ms before the first word timestamp.
+async function safety447(t) {
+  const f=fixture(77);
+  f.context.turnPolicy=2;
+  f.context.controlledPolicy.directSafety=true;
+  const start=Date.now()-22000;
+  let now=14377;
+  t.mock.method(Date,'now',()=>start+now);
+  const observe=(ms,event)=>f.observe({...event,timestamp:start+ms});
+  const history=ms=>observe(ms,{type:'conversation-update',artifact:{messages:structuredClone(f.rows)}});
+  const final=(ms,transcript)=>observe(ms,{type:'transcript',role:'user',transcriptType:'final',transcript});
+  f.rows.push({role:'bot',message:'How can we help you today?',time:start+1831,endTime:start+11251},
+    {role:'user',message:'I need a ceiling fan repair.',time:start+12011.001,endTime:start+13611.001});
+  await history(13083);
+  await final(13086,f.rows.at(-1).message);
+  const question=(await run(f,untimed({call:f.call,messages:f.rows}))).text;
+  now=21279;
+  await observe(14721,{type:'speech-update',role:'assistant',status:'started',turn:1});
+  await observe(14723,{type:'assistant.speechStarted',source:'unknown',text:question,turn:1});
+  await observe(17223,{type:'speech-update',role:'assistant',status:'stopped',turn:1});
+  await observe(18564,{type:'speech-update',role:'user',status:'started',turn:1});
+  await observe(19125,{type:'speech-update',role:'user',status:'stopped',turn:1});
+  f.rows.push({role:'bot',message:question,time:start+15901,endTime:start+18221},
+    {role:'user',message:'No.',time:start+19190.999,endTime:start+19590.999});
+  await history(19229);
+  await final(19232,'No.');
+  await history(19848);
+  const full={call:f.call,messages:structuredClone(f.rows)};
+  return {f,full,body:foldLast(full),stream:f.stub.rows.get(runtime.eventKey(f.call.id)).data};
+}
+
+test('447 one folded safety no after playback advances once despite separate clocks',async t=>{
+  const {f,body,full}=await safety447(t);
+  const result=await run(f,body);
+  assert.equal(result.row.fields.safetyConcern,'none');
+  assert.equal(result.row.pending.field,'pricingApproval');
+  for(const copy of [body,full]) assert.equal((await run(f,copy)).duplicate,true);
+  assert.equal(f.posts.length,0);
+});
+
+for(const [label,alter] of [
+  ['overlap',s=>s.events.find(e=>e.role==='user'&&e.status==='started').timestamp=s.history.at(-2).endTime-1],
+  ['missing caller start',s=>s.events=s.events.filter(e=>e.role!=='user'||e.status!=='started')],
+  ['late final',s=>s.events.find(e=>e.timestamp===s.final.timestamp).timestamp=s.final.timestamp=Math.ceil(s.history.at(-1).endTime)+1],
+  ['second final',s=>s.events.push({type:'transcript',timestamp:s.final.timestamp-1,text:'No.'})],
+  ['interrupted',s=>s.events.push({type:'user-interrupted',timestamp:s.final.timestamp-1})],
+]) test('447 folded safety still needs one unambiguous turn / '+label,async t=>{
+  const {f,body,stream}=await safety447(t);
+  alter(stream);
+  await assert.rejects(run(f,body),pending);
+  assert.equal(state(f).fields.safetyConcern,undefined);
   assert.equal(f.posts.length,0);
 });
 
@@ -1206,15 +1277,17 @@ test('inbound pricing clock just over 50 ms may only request confirmation',async
 
 // Synthetic callers and relative provider times from the two pricing turns.
 // Use the question available at decision time, never the later call report.
-async function priceReplay(t,call,{gap,complete=call===445}={}) {
+async function priceReplay(t,call,{gap,complete=call!==446}={}) {
   const f=await inboundPricing(), prompt=state(f).pending;
   const at=ms=>prompt.at+ms;
   t.mock.method(Date,'now',()=>at(15500));
-  const [start,first,second,stop,begin,end,qStart,qEnd,aStart,aEnd,update,final] = call===445
-    ? [347,349,350,13042,14008,14888,1561,13871,14791,15431,14988,14990]
-    : [441,443,490,13236,14148,14828,1682,12632,14892,15292,15005,15007];
+  const [start,first,second,stop,begin,end,qStart,qEnd,aStart,aEnd,update,final] = {
+    445:[347,349,350,13042,14008,14888,1561,13871,14791,15431,14988,14990],
+    446:[441,443,490,13236,14148,14828,1682,12632,14892,15292,15005,15007],
+    447:[353,355,356,12693,13960,14640,1535.999,13776,14906,15306,15063,15066]
+  }[call];
   const answer=call===445?'Yes, please.':'Yes.';
-  const terms=call===445?inboundTerms:inboundTerms.replace('dollars. Labor','dollars Labor');
+  const terms=call===446?inboundTerms.replace('dollars. Labor','dollars Labor'):inboundTerms;
   const line=terms+(complete?' Would you like to continue?':'');
   await f.observe({type:'speech-update',role:'assistant',status:'started',turn:2,timestamp:at(start)});
   for(const ms of [first,second]) await f.observe({type:'assistant.speechStarted',
@@ -1259,7 +1332,24 @@ for(const reply of ['Yes.','No.']) test('446 clipped pricing and 64 ms gap requi
   assert.equal(f.posts.length,0);
 });
 
-for(const gap of [50,51,250]) test('446 complete question enforces the pricing approval boundary / '+gap,async t=>{
+for(const reply of ['Yes.','No.']) test('447 early stop gets a short question and requires a new decision / '+reply,async t=>{
+  const {f,body}=await priceReplay(t,447);
+  const request=untimed(body);
+  request.messages.at(-2).message=inboundTerms;
+  const id=state(f).pending.id;
+  const result=await run(f,request);
+  assert.equal(result.text,'Would you like to continue with those prices?');
+  assert.ok(result.row.pending.id!==id);
+  assert.equal((await run(f,request)).duplicate,true);
+  assert.equal(state(f).fields.pricingDiscussed,undefined);
+  const next=await f.input(reply);
+  if(reply==='Yes.') assert.equal(next.row.pending.field,'name');
+  else assert.equal(next.reason,'pricing_declined');
+  assert.equal(next.row.fields.pricingDiscussed,reply==='Yes.'?true:undefined);
+  assert.equal(f.posts.length,0);
+});
+
+for(const gap of [50,51,250,251,266,500]) test('446 complete question enforces the pricing approval boundary / '+gap,async t=>{
   const {f,body}=await priceReplay(t,446,{gap,complete:true});
   const result=await run(f,body);
   assert.equal(result.row.pending.field,gap===50?'name':'pricingApproval');
@@ -1268,9 +1358,9 @@ for(const gap of [50,51,250]) test('446 complete question enforces the pricing a
   assert.equal(f.posts.length,0);
 });
 
-for(const mode of ['251 ms','changed price','missing term','interrupted','missing final','provider failure'])
+for(const mode of ['changed price','missing term','interrupted','missing final','provider failure'])
   test('446 refuses pricing recovery / '+mode,async t=>{
-    const {f,body,stream}=await priceReplay(t,446,{gap:mode==='251 ms'?251:64});
+    const {f,body,stream}=await priceReplay(t,446,{gap:266});
     if(mode==='changed price') body.messages.at(-2).message=body.messages.at(-2).message.replace('800','80');
     if(mode==='missing term') stream.history.at(-2).content=stream.history.at(-2).content.replace('Parts are extra. ','');
     if(mode==='interrupted'||mode==='provider failure') stream.events.push({
@@ -1281,10 +1371,10 @@ for(const mode of ['251 ms','changed price','missing term','interrupted','missin
     assert.equal(f.posts.length,0);
   });
 
-test('446 a verbatim price cannot bypass the clock limit',async t=>{
+test('446 a verbatim price still requires a fresh yes on clock disagreement',async t=>{
   const {f,body,stream}=await priceReplay(t,446,{gap:251,complete:true});
   body.messages.at(-2).message=stream.history.at(-2).content=state(f).pending.text;
-  await assert.rejects(run(f,body),pending);
+  assert.equal((await run(f,body)).reason,'pricing_question_needed');
   assert.equal(state(f).fields.pricingDiscussed,undefined);
   assert.equal(f.posts.length,0);
 });
@@ -1668,6 +1758,27 @@ for (const mode of ['wrong playback','missing stop','interruption','objection','
     assert.equal(result.row.confirmedDetails,undefined);
     assert.equal(f.posts.length,0);
   });
+
+for (const gap of [0,266]) test('447 price timing recovery never applies to SMS consent / '+gap,async()=>{
+  const f=await atInboundRecap();
+  await f.input('Yes, it is.');
+  assert.equal(state(f).pending.field,'permission');
+  const body=await f.prepare('Yes.',{observed:false});
+  const question=body.messages.at(-2), answer=body.messages.at(-1);
+  answer.time=question.endTime+800;
+  answer.endTime=answer.time+400;
+  await f.observe({type:'speech-update',role:'assistant',status:'started',
+    turn:body.messages.length-1,timestamp:question.time});
+  await f.observe({type:'speech-update',role:'user',status:'started',turn:1,timestamp:question.endTime+100});
+  await f.observe({type:'speech-update',role:'user',status:'stopped',turn:1,timestamp:answer.time-gap});
+  await deliver(f,body,true);
+  const result=await run(f,body);
+  if(!gap) sent(f);
+  else {
+    assert.equal(result.row.pending.field,'permission');
+    assert.equal(f.posts.length,0);
+  }
+});
 
 test('inbound ambiguous SMS reply gets one clear full question and requires new consent',async()=>{
   const f=await atInboundRecap();

@@ -505,8 +505,6 @@ const PRICE_LEAD_MS = 50;
 // Direct inbound caller-stop events can precede the first word timestamp
 // by 49.002 ms. This allowance never moves the final or playback limits.
 const PRICE_STOP_GAP_MS = 50;
-// A wider gap can only prompt a new question. It cannot authorize the price.
-const PRICE_REASK_GAP_MS = 250;
 const PRICE_EVIDENCE_WAIT_MS = 2000;
 const PRICE_ASK = ' Would you like to continue?';
 // Normalize only the two amount slots in assistant speech.
@@ -573,17 +571,17 @@ function pricingTurn(row, broker, input) {
   }
   if (broker.historyAt < q.endTime || !(full(q.content) || disclosed(q.content))
     || !(full(model) || disclosed(model) || clippedAssessment())) return null;
-  const strictTurn = validateRecordedTurn(row,broker,history);
-  // Keep the disclosure, playback, single final and objection checks intact.
-  // If only the caller stop clock is early, require fresh assent on a new turn.
-  const turn = strictTurn || (pending.priceScript === true && YES(b.answer.content)
-    && validateRecordedTurn(row,broker,history,PRICE_REASK_GAP_MS));
+  // Verify the disclosure once. A clock disagreement can clarify the
+  // question, but can never count as approval of the quoted prices.
+  const turn = validateRecordedTurn(row,broker,history,{
+    allowEarlyStop:pending.priceScript === true && YES(b.answer.content)
+  });
   if (!turn) return null;
   // The transcript can end at the last term. A speech start alone cannot
   // prove the caller heard the question. Ask it separately on a new turn.
   const progress = broker.events.find(e=>e.type==='assistant.speechStarted'
     && e.timestamp===turn.speechAt && e.turn===turn.turn);
-  const confirmOnly = !strictTurn || (!full(q.content) && YES(b.answer.content) && progress?.completeWords!==true);
+  const confirmOnly = turn.earlyCallerStop || (!full(q.content) && YES(b.answer.content) && progress?.completeWords!==true);
   return {history,turn,confirmOnly};
 }
 
@@ -1226,7 +1224,7 @@ function separateCallback(row, broker, input) {
 // Match one uninterrupted assistant turn to one subsequent caller answer.
 // Vapi's speech and transcript clocks can differ. Never pair turns by proximity
 // alone, or treat the model's planned prompt as evidence of playback.
-function spokenTurn(row, broker, h, expected, check = {}, {skew=0, stopGap=0, transcriptLead=0, finalLead=0} = {}) {
+function spokenTurn(row, broker, h, expected, check = {}, {skew=0, stopGap=0, transcriptLead=0, finalLead=0, allowEarlyStop=false} = {}) {
   const miss = code => { check.turnFailure = code; return null; };
   const since = attemptStart(row, broker), finalAt = broker.final?.timestamp;
   if (!Number.isSafeInteger(since) || !Array.isArray(broker.events) || !freshSingleAnswer(broker, row, h, finalAt)) return null;
@@ -1252,12 +1250,17 @@ function spokenTurn(row, broker, h, expected, check = {}, {skew=0, stopGap=0, tr
       || q.time >= stop.timestamp || q.endTime <= start.timestamp || stop.timestamp > a.time
       || finalAt + Math.max(skew,transcriptLead,finalLead) < a.time || finalAt < q.endTime || finalAt > a.endTime + 1200) return miss('permission_turn_timing');
   } else if ([q.time,q.endTime,a.time,a.endTime].some(t => t != null)) return miss('permission_turn_timing');
+  let earlyCallerStop = false;
   if (!timed || caller.length) {
     const [begin, end] = caller;
     if (caller.length !== 2 || begin.status !== 'started' || end.status !== 'stopped'
       || !Number.isSafeInteger(begin.turn) || begin.turn < 0 || begin.turn !== end.turn
       || begin.timestamp <= stop.timestamp || begin.timestamp >= end.timestamp || end.timestamp > finalAt + skew
-      || (timed && (begin.timestamp < q.endTime || end.timestamp + Math.max(skew, stopGap, transcriptLead) < a.time || begin.timestamp > a.endTime))) return miss('permission_caller_bounds');
+      || (timed && (begin.timestamp < q.endTime || begin.timestamp > a.endTime))) return miss('permission_caller_bounds');
+    // Both clocks must independently place one reply after playback. Only
+    // selected inbound turns can use that order when their intervals differ.
+    earlyCallerStop = timed && end.timestamp + Math.max(skew, stopGap, transcriptLead) < a.time;
+    if (earlyCallerStop && !allowEarlyStop) return miss('permission_caller_bounds');
   }
   // A later update can carry a correction or refusal missing from the request.
   if (broker.historyAt >= start.timestamp && broker.history?.length) {
@@ -1270,7 +1273,7 @@ function spokenTurn(row, broker, h, expected, check = {}, {skew=0, stopGap=0, tr
       || (history[question].time != null && (history[question].time < since - transcriptLead || history[question].time >= stop.timestamp))
       || (history[question+1]?.time != null && history[question+1].time < stop.timestamp)) return miss('permission_turn_history');
   }
-  return {turn:start.turn, speechAt:last.timestamp, stopAt:stop.timestamp, finalAt};
+  return {turn:start.turn, speechAt:last.timestamp, stopAt:stop.timestamp, finalAt, earlyCallerStop};
 }
 
 // Readback and dispatch have different authority. Only the second step
@@ -1333,7 +1336,7 @@ function continuedFragment(part, observed, planned) {
 
 // The same evidence contract applies to ordinary answers, pricing and
 // retries. Safety and SMS keep their additional field-specific checks.
-function validateRecordedTurn(row,broker,history,priceStopGap=PRICE_STOP_GAP_MS) {
+function validateRecordedTurn(row,broker,history,{allowEarlyStop=false}={}) {
   const answer = history.at(-1), since = attemptStart(row,broker);
   if (!broker.final || answer?.role !== 'user' || !Array.isArray(broker.events)
     || !broker.events.some(e=>e.type.startsWith('transcript') && e.timestamp===broker.final.timestamp && e.text===answer.content)
@@ -1342,7 +1345,8 @@ function validateRecordedTurn(row,broker,history,priceStopGap=PRICE_STOP_GAP_MS)
       || e.type==='assistant.speechStarted' && e.timestamp>=since && !['model','unknown'].includes(e.source))) return null;
   const pricing = row.pricingRecovery && row.pending.field==='pricingApproval';
   const turn = spokenTurn(row,{...broker,history},history,row.pending.text,{}, {
-    stopGap:row.pending.field==='pricingApproval' && row.pending.priceScript === true ? priceStopGap : 0,
+    allowEarlyStop,
+    stopGap:row.pending.field==='pricingApproval' && row.pending.priceScript === true ? PRICE_STOP_GAP_MS : 0,
     skew:detailSkewMs(row), finalLead:pricing ? PRICE_LEAD_MS : 0
   });
   if (pricing && turn && broker.historyAt < turn.stopAt) return null;
@@ -1397,7 +1401,12 @@ function verifiedExchange(row, broker, input) {
       || !sameSpokenQuestion(q.content,pending.text) || !/^(?:no|yes)[.!]?$/i.test(a.content)
       || ![prior.endTime,q.time,q.endTime,a.time,a.endTime].every(Number.isFinite)
       || prior.endTime > pending.at || broker.historyAt < a.time) return null;
-    const turn = validateRecordedTurn(row,broker,live);
+    // A folded "No" can survive an early stop only when its single
+    // matching final falls inside the independently timed answer.
+    const turn = validateRecordedTurn(row,broker,live,{
+      allowEarlyStop:/^no[.!]?$/i.test(a.content) && broker.final?.timestamp >= a.time
+        && broker.final.timestamp <= a.endTime
+    });
     return turn ? {history:live,turn} : null;
   }
   if (scriptedPricing(row)) {

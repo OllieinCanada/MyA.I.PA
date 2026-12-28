@@ -132,12 +132,15 @@ call 335 timing pattern and a full simulated intake.
   stop. A timestamp offset alone does not prove the caller heard anything.
 - For a clipped safety question, look for the completed assistant turn
   followed by one fresh caller answer. A report of danger takes priority.
+- If the inbound request joins a safety reply to the job, check the saved
+  job, full safety question, separate timed reply and single matching final.
+  When the speech stop precedes the word timing, require both records to
+  put the reply after playback and the final inside the spoken "No".
 - The inbound price disclosure can wait up to 2 seconds for missing evidence.
   A complete turn returns immediately. If the caller stop precedes the first
-  word by more than 50 ms and at most 250 ms, a verified disclosure and a
-  single affirmative reply can trigger only the short pricing question.
-  Require a fresh answer before advancing. Other steps retain their own
-  timing checks.
+  word by more than 50 ms, a verified disclosure and a single affirmative
+  reply can trigger only the short pricing question. Require a fresh answer
+  before advancing. Other steps retain their own timing checks.
 - The usual wait for matching live evidence is 1.2 seconds.
   A missing final or unverifiable clipped prompt gets one repeat, then a
   choice to try again or stop. Unrelated question mismatches have a separate
