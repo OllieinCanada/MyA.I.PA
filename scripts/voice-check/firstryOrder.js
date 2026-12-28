@@ -63,7 +63,9 @@ const check=(ok,safe)=>{if(!ok)throw Object.assign(Error('Invalid turn'),{safe})
 function valid(t){
   return t?.function?.name===name&&typeof t.id==='string'&&!!t.id&&t.id.length<=200;
 }
-function create(spoken,sameAnswer=null,conversation=false,combined=false,memory22=false,grimsbyTest=false){
+function create(spoken,sameAnswer=null,conversation=false,combined=false,memory22=false,grimsbyTest=false,understanding23=false){
+  if(understanding23)check(memory22&&combined&&!conversation&&!grimsbyTest,'understanding-profile');
+  const understanding=understanding23?require('./firstryUnderstanding23').create():null;
   // Apply the same comparison to the initial turn and later history checks.
   const validQuestion=(state,line,expected,field,facts)=>
     checkQuestion(state,line,expected,field,facts,memory22&&grimsbyTest&&!!spoken.fixed);
@@ -137,7 +139,8 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
     const key=state==='resolve'?clarifying:state;
     if(key==='task'||key==='town'||details.fields.includes(key))return key;
   }
-  const repeatText=key=>"Sorry, I missed that. "+(questions[key]||prompts[key]);
+  const repeatText=key=>(understanding && (key==='task'?understanding.question():understanding.explain(key))) ||
+    "Sorry, I missed that. "+(questions[key]||prompts[key]);
   let replayAt;
   function reserveReminder(gap){
     if(gap&&memory22&&spoken.fixed&&(state==='opening'||state==='safety')){
@@ -164,12 +167,13 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
     if(clarifying)return speak(id,'clarification',clarifyAsk,'CLARIFY_SMS');
     return speak(id,'closing',success?confirmed:noTexts,success?'PREVIEWS':'NO_TEXTS');
   }
+  const turnRisk=understanding23?require('./firstryUnderstanding23').risk:risk;
   function openingEcho(raw,transcripts,tools){
-    if(state!=='safety'||transcripts.some(x=>x.originalRisk||risk(x.text)||consent.blocked(x.text)))return false;
+    if(state!=='safety'||transcripts.some(x=>x.originalRisk||turnRisk(x.text)||consent.blocked(x.text)))return false;
     const callers=raw.filter(r=>r.role==='user');
     return callers.length>0&&callers.at(-1).endTime===priorEnd&&
-      callers.every(r=>r.endTime<=priorEnd&&versions(r).every(v=>!risk(v)&&!consent.blocked(v)))&&
-      tools.every(t=>!risk(JSON.stringify(t.function.arguments)));
+      callers.every(r=>r.endTime<=priorEnd&&versions(r).every(v=>!turnRisk(v)&&!consent.blocked(v)))&&
+      tools.every(t=>!turnRisk(JSON.stringify(t.function.arguments)));
   }
   function step(t,raw,now,interrupt,transcripts,veto,snapshotHazard=false,edges=[],opening=null){
     diagnostic=undefined;
@@ -192,8 +196,8 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
       [interpretation.value,...(interpretation.additional||[]).map(x=>x.value)].filter(Boolean):[];
     const fresh=transcripts.filter(x=>x.time>=(q?.endTime??priorEnd));
     const lateHazard=memory22&&(state==='closing'||state==='followup')&&
-      (transcripts.some(x=>x.originalRisk||risk(x.text))||rows.some(r=>r.role==='user'&&versions(r).some(risk)));
-    if(snapshotHazard||lateHazard||proposed.some(risk)||fresh.some(x=>x.originalRisk||risk(x.text))||replies.some(r=>versions(r).some(risk))){
+      (transcripts.some(x=>x.originalRisk||turnRisk(x.text))||rows.some(r=>r.role==='user'&&versions(r).some(turnRisk)));
+    if(snapshotHazard||lateHazard||proposed.some(turnRisk)||fresh.some(x=>x.originalRisk||turnRisk(x.text))||replies.some(r=>versions(r).some(turnRisk))){
       if(last?.endTime>priorEnd)priorEnd=last.endTime;
       return alert();
     }
@@ -239,7 +243,7 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
            rows.some(r=>r.role==='user'&&versions(r).some(consent.blocked))||
            transcripts.some(x=>x.originalBlocked||consent.blocked(x.text)))return hold('VETO');
         if(alters(rows,true))return hold('CHANGED_DECISION');
-        if(repeated.has(key))return hold('UNRESOLVED_FIELD');
+        if(!understanding&&repeated.has(key))return hold('UNRESOLVED_FIELD');
         repeated.add(key);
         botCount=count;
         if(timely)priorEnd=end;
@@ -267,7 +271,7 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
       return tell('followup',/\b(?:towns|cities|areas|serve|service area)\b/.test(value)?
         'We serve Port Colborne and Fort Erie. Was there something else?':'Was there something else?');
     }
-    if(rows.some(r=>r.role==='user'&&versions(r).some(risk))||transcripts.some(x=>x.originalRisk||risk(x.text)))return alert();
+    if(rows.some(r=>r.role==='user'&&versions(r).some(turnRisk))||transcripts.some(x=>x.originalRisk||turnRisk(x.text)))return alert();
     if(state==='safety'&&[value,final,...versions(last).map(norm)].some(x=>/^(yes|yeah|yep|sure|absolutely|there is(?! no danger$))\b/.test(x)))return alert();
     check(interpretation,'invalid-arguments');
     if(replayAt!=null){
@@ -335,6 +339,8 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
     if(fixedStep&&!spoken.fixed(fixedStep,q,last,expected,interrupt)){
       return hold(state==='rates'?'UNVERIFIED_RATES':'UNVERIFIED_PROMPT');
     }
+    if(understanding&&!fixedStep&&(state==='safety'||expected.startsWith(free))&&
+       !spoken.complete(q,last,expected,interrupt))return hold('UNVERIFIED_PROMPT');
     const original=said(q),script=expected;
     const unchanged=line=>same(line,original)&&require('./firstryFixed22').reading(fixedStep,line,script);
     // Narrow acoustic variants in the assistant transcript only. Bind the
@@ -443,6 +449,20 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
     if(conversation&&state==='recap'&&['correction','unclear'].includes(interpretation.intent)){
       const summary=expected,facts=recapFacts,isShort=short;
       priorSummaries.push({at:q.time,matches:line=>isShort?dialogue.matches(line,summary):validQuestion('recap',line,summary,null,facts)});
+    }
+    // Never interpret a complaint as an ordinary value. Protected decisions
+    // still go through their original playback and confirmation paths.
+    if(understanding && (slot||state==='task'||state==='town') &&
+       /^(?:cancel|stop|end the call|never mind|forget it)$/.test(value) && value===final)
+      return tell('done','I have stopped this test. No texts were sent. '+farewell,'CANCELLED');
+    // Do not carry a quote, rate approval or recap across a job change.
+    if(understanding && (slot||state==='town'||state==='recap') &&
+       (understanding.workChanged(value,t.hint)||understanding.workChanged(final))){
+      return tell('done','The work has changed, so I cannot use the previous details or pricing. No request was submitted. '+farewell,'WORK_CHANGED');
+    }
+    if(understanding && (slot || state==='town'&&!pendingTown&&!checkingTown) &&
+       understanding.needsHelp(value,t.hint) && interpretation.intent!=='correction'){
+      return tell(state,understanding.explain(clarifying||state),'CLARIFY_FIELD');
     }
     if(state==='safety'){
       const safetyText=expected;
@@ -555,6 +575,8 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
       }
       if(outside.test(place)||outside.test(value)||outside.test(final)||policy.excluded(value))return rejectArea();
       if((!choices.town(place)&&!confirmedTestTown)||!townAnswer){
+        if(understanding&&state==='town'&&!checkingTown&&!pendingTown&&!place)
+          return tell('town',understanding.explain('town'),'CLARIFY_FIELD');
         if(state==='town'&&spoken.fixed&&clarifiedFields.has('town'))return askArea();
         if(slot||clarifiedFields.has('town'))return rejectArea();
         if(edit)asked.delete('recap');
@@ -599,18 +621,33 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
          replies.some(r=>versions(r).some(v=>outside.test(norm(v))||town.test(norm(v))&&norm(v).match(town)[0]!==place));
       if(place&&final.includes(place)&&!(localTowns&&/\b(?:not|except|outside|near|or)\b/.test(final)))city=place;
       if(state!=='town'){
-        const found=identify(value,'',job);
-        if(found.fixture&&found.fixture.test(final))fixture=found.fixture.exec(value)?.[0]||fixture;
-        const heard=identify(final,'',job);
-        if(found.kind!==heard.kind||found.fixture?.source!==heard.fixture?.source)return hold('DISPUTED_WORK');
-        for(const r of replies){
-          const model=r.metadata?.llmConsumedTranscript;
-          if(model==null)continue;
-          const other=identify(norm(model),'');
-          if(other.kind&&other.kind!==found.kind||other.fixture&&other.fixture.source!==found.fixture?.source)
-            return hold('DISPUTED_WORK');
+        if(understanding){
+          // Compare current speech only. A model proposal cannot resolve a
+          // conflicting final, or turn a stale answer into a new commitment.
+          const agree=value===final && replies.every(r=>versions(r).every(v=>norm(v)===norm(said(r))));
+          const single=state==='task'&&replies.length===1&&q.endTime<=last.time&&
+             spoken.complete(q,last,expected,interrupt)&&
+            versions(q).every(v=>same(v,expected))&&turn.length===1&&turn[0].final&&
+            turn[0].time>=last.time&&turn[0].time<=now&&
+            [...versions(last),turn[0].text].every(s=>!/[?？]/.test(s));
+          if(agree)understanding.read(value,t.hint,single);
+          const facts=understanding.job();
+          fixture=facts.label;
+          job={kind:agree?facts.kind:undefined};
+        }else{
+          const found=identify(value,'',job);
+          if(found.fixture&&found.fixture.test(final))fixture=found.fixture.exec(value)?.[0]||fixture;
+          const heard=identify(final,'',job);
+          if(found.kind!==heard.kind||found.fixture?.source!==heard.fixture?.source)return hold('DISPUTED_WORK');
+          for(const r of replies){
+            const model=r.metadata?.llmConsumedTranscript;
+            if(model==null)continue;
+            const other=identify(norm(model),'');
+            if(other.kind&&other.kind!==found.kind||other.fixture&&other.fixture.source!==found.fixture?.source)
+              return hold('DISPUTED_WORK');
+          }
+          job=found;
         }
-        job=found;
         if(state==='opening'){
           // Select a reviewed clip before advancing the conversation. Keep
           // the original fixture for the job and recap. If no matching intro
@@ -626,10 +663,10 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
       const current=clarifying||state;
       const update=memory.apply(fields,interpretation,current,edit,state==='resolve');
       if(update.ask){
-        if(!details.fields.includes(update.ask)||clarifiedFields.has(update.ask))return hold('UNRESOLVED_FIELD');
+        if(!details.fields.includes(update.ask)||!understanding&&clarifiedFields.has(update.ask))return hold('UNRESOLVED_FIELD');
         clarifiedFields.add(update.ask);
         clarifying=update.ask;
-        const question=update.shortStreet?'Could you repeat the full street name, including the street type?':questions[clarifying];
+        const question=understanding?understanding.explain(clarifying):update.shortStreet?'Could you repeat the full street name, including the street type?':questions[clarifying];
         return tell('resolve',question,'CLARIFY_FIELD');
       }
       if(edit||state==='resolve')asked.delete('recap');
@@ -734,7 +771,7 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
     }
     if(!safe)return hold('NO_CLEARANCE');
     if(areaConflict)return tell('closing','I can only take requests in Port Colborne or Fort Erie. '+farewell,'AREA');
-    if(!fixture||!job?.kind)return once('task');
+    if(!fixture||!job?.kind)return understanding?tell('task',understanding.question()):once('task');
     if(!city&&openingTown&&!townChecks)return confirmTown(id,openingTown);
     if(!city)return once('town');
     const install=job.kind==='install';

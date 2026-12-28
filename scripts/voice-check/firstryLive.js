@@ -250,7 +250,7 @@ function create(c,host,claims,bind,sound){
    for(const r of rows){
      if(r.role!=='user')continue;
      const texts=[r.message,r.content,r.originalTranscript,r.metadata?.llmConsumedTranscript].filter(x=>typeof x==='string');
-     if(texts.some(require('./firstryOrder').risk))snapshotHazard=true;
+     if(texts.some(turnRisk))snapshotHazard=true;
      if(!Number.isFinite(r.time)||!texts.length||revisions.size>=480||
         r.isFiltered||r.interrupted||r.detectedThreats?.length){veto=true;continue;}
      const prev=revisions.get(r.time);
@@ -282,10 +282,13 @@ function create(c,host,claims,bind,sound){
  const pricing=intake?rates.create(spoken):null;
  const consumed=new Set();
  const memory22=c.memory22===true;
+ const understanding23=c.understanding23===true;
+ const turnRisk=understanding23?require('./firstryUnderstanding23').risk:require('./firstryOrder').risk;
+ if(understanding23)ensure(memory22&&simulation&&c.ordered===true&&!c.vapiLed&&!c.handset&&!c.inCallSms&&!c.grimsbyTest&&!c.testTexts,'understanding-profile');
  if(memory22)ensure(simulation&&balanced&&c.combined===true&&!c.conversation&&!c.advisory&&!c.firstry,'memory-profile');
  const opening=memory22?c.opening:null;
  const v3=simulation&&c.ordered===true&&c.vapiLed===true;
- const ordered=v3?require('./firstryV3').create(advisory?sameAnswer:null):simulation&&c.ordered===true?require('./firstryOrder').create(spoken,balanced?sameAnswer:null,balanced&&c.conversation===true,balanced&&c.combined===true,memory22,c.grimsbyTest===true):null;
+ const ordered=v3?require('./firstryV3').create(advisory?sameAnswer:null):simulation&&c.ordered===true?require('./firstryOrder').create(spoken,balanced?sameAnswer:null,balanced&&c.conversation===true,balanced&&c.combined===true,memory22,c.grimsbyTest===true,understanding23):null;
  const combined=balanced&&!v3&&c.combined===true;
  const verify=intake?rows=>consent.verify(rows,!!clarification):proof;
  const key=crypto.randomBytes(32).toString('hex');
@@ -535,7 +538,7 @@ function create(c,host,claims,bind,sound){
      // A late withdrawal can predate the end of the permission question.
      // Preserve it even if the provider revised the text to an innocuous final.
      if(ordered&&pending&&(consent.blocked(m.originalTranscript)||consent.blocked(m.transcript)||
-        require('./firstryOrder').risk(m.originalTranscript)||require('./firstryOrder').risk(m.transcript))){
+        turnRisk(m.originalTranscript)||turnRisk(m.transcript))){
        veto=true;reason='withdrawn';
      }
      transcripts.push({time:Number.isFinite(m.timestamp)?m.timestamp:now,received:now,
@@ -544,7 +547,7 @@ function create(c,host,claims,bind,sound){
          sameDetail:memory22&&!invalid&&require('./firstryMemory').sameDetail(m.originalTranscript,m.transcript),
          originalNegative:/\b(no|nope|nah|never|dont|do not|wait|hold on|stop)\b/.test(norm(m.originalTranscript)),
          originalBlocked:consent.blocked(m.originalTranscript),
-         originalRisk:require('./firstryOrder').risk(m.originalTranscript)}:{})});
+         originalRisk:turnRisk(m.originalTranscript)}:{})});
     }
    }
    if(ended||ordered&&veto)finish(claims,true);else current();
@@ -571,10 +574,11 @@ function create(c,host,claims,bind,sound){
    const respond=choice=>({results:[choice,...tools.slice(1).map(item=>({toolCallId:item.id,result:'SAME_TURN'}))]});
    let turn=t,batchRisk=false,batchVeto=false,smsConsent;
    if(memory22){
-     const combined=require('./firstryTurn22').combine(tools,ordered.phase(),require('./firstryOrder').risk);
+     const decoder=understanding23?require('./firstryUnderstanding23'):require('./firstryTurn22');
+     const combined=decoder.combine(tools,ordered.phase(),turnRisk);
      ensure(combined,'invalid-arguments');
      batchRisk=combined.hazard;batchVeto=combined.veto;smsConsent=combined.smsConsent;
-     turn={id:t.id,function:{name:t.function.name,arguments:combined.values}};
+     turn={id:t.id,function:{name:t.function.name,arguments:combined.values},hint:combined.hint};
    }else if(batch){
      ensure(tools.every(item=>require('./firstryDetails').read(item)),'invalid-arguments');
      turn={id:t.id,function:{name:t.function.name,arguments:{}}};
@@ -608,7 +612,7 @@ function create(c,host,claims,bind,sound){
     const verified=approval&&(!spoken.fixed||spoken.complete(pair.question,pair.answer,
       clarified?clarifyAsk:ask,lastInterrupt));
     if(approval&&!verified)reason='unverified-playback';
-    const hazard=snapshotHazard||transcripts.some(x=>x.originalRisk||require('./firstryOrder').risk(x.text));
+    const hazard=snapshotHazard||transcripts.some(x=>x.originalRisk||turnRisk(x.text));
     const receipt=ordered.settle(t.id,clarify,verified,hazard);
     if(verified&&evidence.liveStage.confirmation.timed)timedApproval=true;
     return respond(receipt);
