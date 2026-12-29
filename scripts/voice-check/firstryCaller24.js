@@ -50,4 +50,11 @@ function response(k,step,line,history){
     if(k==='install'||k==='repair')return 'approve';
   }
 }
-module.exports={clip,expected,response};
+// The operator's offline recognizer receives only the assistant audio.
+// Compare it against what the test caller requested, never the order text.
+async function reviewRecap(k,history,fetchClip,transcribe){
+  const {pcm,digest}=await fetchClip();
+  const text=await transcribe(Buffer.from(pcm,'base64'));
+  if(typeof text==='string'&&response(k,'RECAP',text,history)==='confirm')return {digest,text};
+}
+module.exports={clip,expected,response,reviewRecap};

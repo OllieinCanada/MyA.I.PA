@@ -1,15 +1,15 @@
 'use strict';
 const {norm}=require('./copyPolicy');
-const {canonical}=require('./firstryRecapAudio');
+const {clean,corroborated}=require('./firstryRecap24');
 const {corroborates}=require('./firstryPromptProof');
 const {denied}=require('./firstry');
-const {create,hazard,refuses}=require('./firstryBackend24');
+const {create,hazard,refuses,detail}=require('./firstryBackend24');
 const {trace,observe}=require('./labStream');
-const clean=s=>canonical(s).replace(/\bsix\b/g,'6').replace(/\b6 in the evening\b/g,'6 pm');
 const channels=['socket','server'];
 function playback(s,p,events){
   if(p.recorded)return corroborates(s,p.step);
   if(s.telemetry.parseErrors||events.some(e=>e.kind==='interrupt'||e.disputed))return false;
+  if(p.step==='RECAP'&&s.prompt?.review)return corroborated(s,p,events,s.prompt.review);
   // Normalize the spoken emergency number only in the assistant's
   // callback prompt, never in the caller's answer or a price or recap.
   const spoken=text=>p.step==='CONTACT'?clean(text).replace(/\bcall (?:nine one one|9 1 1)\b/g,'call 911'):clean(text);
@@ -21,6 +21,21 @@ function playback(s,p,events){
       edges[0].ms<edges[1].ms&&s.voiced>edges[0].ms-500&&Math.abs(s.voiced-edges[1].ms)<800&&
       spoken(words)===spoken(p.text);
   });
+}
+// A partial can evolve from words to digits. Keep an actual competing
+// house number or completed street out of the recap until clarified.
+function addressConflict(partial,answer){
+  const parts=text=>{
+    const v=detail('streetAddress',text);
+    if(v?.streetAddress){
+      const [number,...street]=norm(v.streetAddress).split(' ');
+      return {number,street:street.join(' ')};
+    }
+    return {number:v?.houseNumber||detail('houseNumber',norm(text).split(' ')[0])?.houseNumber,
+      street:norm(v?.streetName)};
+  };
+  const a=parts(partial),b=parts(answer);
+  return !!(a.number&&b.number&&a.number!==b.number||a.street&&b.street&&a.street!==b.street);
 }
 const maxPause=900;
 const ordinaryPrompt=p=>!!p.field||['OPEN','TASK','TOWN'].includes(p.step);
@@ -94,7 +109,7 @@ function connect(s,number,library,send){
     const fixed=p.recorded?library.issue({result:p.step,message}):null;
     if(p.recorded&&!fixed)throw Error('missing recording');
     trace(s,'order',{step:p.step,id:p.id,text:p.text,terminal:!!p.end});
-    s.prompt={index:s.events.length,issuedAt:Date.now(),offset:Math.max(s.end,32*(Date.now()-s.start)),
+    s.prompt={id:p.id,index:s.events.length,issuedAt:Date.now(),offset:Math.max(s.end,32*(Date.now()-s.start)),
       ...(fixed?{...fixed,frames:[]}:{})};
     if(fixed)s.recordings.push(s.prompt);
     if(p.step!=='OPEN')send({type:'say',content:message.content,interruptAssistantEnabled:p.step==='DANGER',
@@ -109,7 +124,10 @@ function connect(s,number,library,send){
     if(s.events.length>=470||s.play?.length)return;
     if(timeout||!e.answer){e.fresh=false;e.conflict=true;e.ordinary=false;}
     const played=playback(s,p,turn);
-    trace(s,'evidence',{step:p.step,id,played,split:e.split,fresh:e.fresh,conflict:e.conflict,changed:e.changed,questioned:e.questioned,ordinary:e.ordinary,timeout,refusal:e.refusal});
+    if(['streetAddress','houseNumber','streetName'].includes(p.field)){
+      e.addressDisputed=partial.some(w=>addressConflict(w.text,e.answer));
+    }
+    trace(s,'evidence',{step:p.step,id,played,audioReview:!!s.prompt.review,addressDisputed:e.addressDisputed,split:e.split,fresh:e.fresh,conflict:e.conflict,changed:e.changed,questioned:e.questioned,ordinary:e.ordinary,timeout,refusal:e.refusal});
     issue(manager.next(id,e.answer,{...e,played}));
   }
   const versions=m=>[m.transcript,m.originalTranscript,m.metadata?.llmConsumedTranscript].filter(x=>typeof x==='string');
@@ -173,4 +191,4 @@ function connect(s,number,library,send){
   function stop(){stopped=true;clearTimeout(timer);}
   return {accept,server,stop,snapshot:manager.snapshot};
 }
-module.exports={connect,playback,evidence};
+module.exports={connect,playback,evidence,addressConflict};

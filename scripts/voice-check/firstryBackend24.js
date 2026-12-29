@@ -94,7 +94,7 @@ function create(number){
     if(key)return questions[key]?issue(key.toUpperCase(),questions[key],{field:key}):retry(key);
     return issue('RECAP',m.summary(work,city,fields));
   }
-  function next(id,raw,{played=false,fresh=false,conflict=false,split=false,ordinary=false,refusal=false}={}){
+  function next(id,raw,{played=false,fresh=false,conflict=false,split=false,ordinary=false,refusal=false,addressDisputed=false,questioned=false}={}){
     if(hazard(raw))return emergency();
     if(current.end||current.id!==id||seq>24)return;
     const {step,field,recorded}=current;
@@ -158,13 +158,17 @@ function create(number){
         if(!played)return m.tryAgain(field)?repeat():hold();
         free=true;
       }
-      if(!played||(conflict&&!groupedAnswer)||job.needsHelp(value))return retry(field);
+      const address=['streetAddress','houseNumber','streetName'].includes(field);
+      const revisedAddress=address&&ordinary&&!declined&&!questioned&&!/[?？]/.test(raw);
+      if(!played||addressDisputed||job.needsHelp(value)||
+         (conflict&&!(address?revisedAddress:groupedAnswer)))return retry(field);
       // Separate labeled details, never infer which of two times is which.
       // Recognition may insert a full stop during a short pause.
       const detailText=groupedAnswer?raw.replace(/([a-z0-9])\. +(?=[a-z])/ig,'$1 '):raw;
       const parts=detailText.split(/(?:,\s*|\s+and\s+)(?=(?:my |the )?(?:address|work date|callback time) is )/i);
       const answer=detail(field,parts[0]);
       if(parts.length>1){
+        if(address&&conflict)return retry(field);
         const extra={};
         for(const part of parts.slice(1)){
           const match=/^(?:my |the )?(address|work date|callback time) is (.+)$/i.exec(part);

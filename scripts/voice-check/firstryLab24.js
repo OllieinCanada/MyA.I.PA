@@ -5,6 +5,7 @@ const crypto=require('node:crypto');
 const {trace,stream,finished}=require('./labStream');
 const {connect,playback}=require('./firstryQueue24');
 const {greeting}=require('./firstryBackend24');
+const {capture,corroborated}=require('./firstryRecap24');
 const cases=['danger','clarify','install','repair','service','decline','noCallback','unknown','unclear','interrupt'];
 const check=(v,safe='invalid-lab')=>{if(!v)throw Object.assign(Error(safe),{safe});};
 function plan(host,key){
@@ -78,9 +79,25 @@ function create(c,host,vapi){
     const s=sessions.get(p.id);check(s);
     if(p.action==='observe')return {events:s.events.slice(p.offset||0),done:s.done,playing:!!s.play?.length,
       ms:Date.now()-s.start,voiced:s.voiced,...(s.done?{result:s.manager.snapshot()}:{})};
+    if(p.action==='recapAudio'){
+      const last=s.events.findLast(e=>e.kind==='order');
+      const turn=s.events.slice(s.prompt.index);
+      check(!s.done&&last.id===p.turn&&last.step==='RECAP'&&s.played!==p.turn&&
+        !turn.some(e=>e.role==='user'||e.kind==='interim'),'stale');
+      const clip=capture(s,last,turn);
+      check(clip&&Date.now()-s.start>=clip.pcm.length/32+s.prompt.offset/32,'unverified-question');
+      s.prompt.reviewDigest=clip.digest;
+      return {pcm:clip.pcm.toString('base64'),digest:clip.digest};
+    }
     if(p.action==='play'){
       const last=s.events.findLast(e=>e.kind==='order');
       check(!s.done&&!last.terminal&&last.id===p.turn&&!s.play?.length&&clips.has(p.name)&&s.played!==p.turn,'stale');
+      if(p.review){
+        const turn=s.events.slice(s.prompt.index);
+        check(p.name==='confirm'&&last.step==='RECAP'&&!turn.some(e=>e.role==='user'||e.kind==='interim')&&
+          s.prompt.reviewDigest===p.review.digest&&corroborated(s,last,turn,p.review),'unverified-question');
+        s.prompt.review={digest:p.review.digest,text:p.review.text};
+      }
       if(['approve','price','confirm','contact'].includes(p.name)){
         check(({approve:['OFFER','CLARIFY_SMS'],price:['RATES'],confirm:['RECAP'],contact:['CONTACT']})[p.name].includes(last.step)&&
           playback(s,{...last,recorded:!!s.prompt.digest},s.events.slice(s.prompt.index)),'unverified-question');
