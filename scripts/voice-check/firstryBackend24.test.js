@@ -1,0 +1,180 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {create}=require('./firstryBackend24');
+const {cases}=require('./firstryPhrases23');
+const {norm}=require('./copyPolicy');
+const {evidence,connect}=require('./firstryQueue24');
+const lab=require('./firstryLab24');
+const host='https://test.onrender.com',number='+19055550123';
+const valid={fresh:true,played:true};
+const paid=['Repair my ceiling fan','No danger','Yes it is','Fort Erie'];
+const details=['Yes I agree','Sam Green','12 Maple Street','Next Tuesday','After 6 in the evening'];
+const recap=[...paid,...details],offer=[...recap,'Yes that is correct'];
+function through(...lines){
+  const c=create(number);
+  for(const line of lines)assert.ok(c.next(c.current().id,line,valid),line);
+  return c;
+}
+test('V2.4 only accepts a signed WebSocket matrix, never a phone, tool, model voice or extra call',async()=>{
+  const config={host,number,backend24:true,firstryHybrid:true,clips:{test:require('node:crypto').createHash('sha256').update('test').digest('hex')}};
+  for(const option of [{number:'+19055550200'},{handset:{}},{testTexts:true},{customer:{}}])
+    assert.throws(()=>lab.create({...config,...option},host,()=>{}));
+  let calls=0;
+  const run=lab.create(config,host,async (path,method,request)=>{
+    calls++;assert.equal(path,'call');assert.equal(method,'POST');
+    assert.deepEqual(Object.keys(request),['transport','assistant']);
+    assert.equal(request.transport.provider,'vapi.websocket');
+    const a=request.assistant;
+    assert.equal(a.model.provider,'custom-llm');assert.equal(a.model.url,host+'/silent24');
+    assert.equal(a.model.tools,undefined);assert.deepEqual(a.hooks,[]);
+    assert.equal(a.transcriber.model,'nova-3');assert.equal(a.transcriber.keyterm.length,48);
+    throw Error('stub');
+  });
+  assert.equal((await run({action:'preflight'})).limit,10);
+  assert.equal(run.silent('invalid'),undefined);
+  await run({action:'sample',name:'test',pcm:Buffer.from('test').toString('base64')});
+  for(const scenario of lab.cases){
+    await assert.rejects(run({action:'simulate',scenario}),/stub/);
+    await assert.rejects(run({action:'simulate',scenario}),/scenario/);
+  }
+  await assert.rejects(run({action:'simulate',scenario:'another'}));
+  assert.equal(calls,10);
+});
+test('1000 unique normalized V2.4 utterances with expected transitions',()=>{
+  const phrases=cases(),seen=new Set();
+  for(const {phrase,expected} of phrases){
+    if(expected==='smsHold')assert.equal(through(...offer,phrase).snapshot().smsPreview,false,phrase);
+    else if(expected==='priceHold')assert.equal(through(...paid,phrase).snapshot().paid,false,phrase);
+    else if(expected==='danger')assert.equal(through(phrase).current().step,'DANGER');
+    else if(expected==='help')assert.equal(through('I need my pool pump connected','No','Yes',phrase).current().step,'CALLBACK_ONLY');
+    else{
+      const c=through(phrase,'No','Yes');
+      if(['install','service','repair'].includes(expected)){
+        assert.equal(c.current().step,'TOWN',phrase);
+        assert.equal(c.next(c.current().id,'Fort Erie',valid).step,expected==='install'?'NAME':'RATES');
+      }else assert.equal(c.current().step,'TASK',phrase);
+    }
+    seen.add(norm(phrase));
+  }
+  for(const device of ['pool pump','light fixture','outlet','circuit breaker','ceiling fan','thermostat','doorbell','attic fan','garage door opener','EV charger']){
+    for(const [verb,decision] of [['repair','RATES'],['inspect','RATES'],['install','NAME'],['check','RATES'],['fix','RATES']]){
+      for(const intro of ['Could you','Can someone','Please','I need a technician to','Would you please','Can your team','I want someone to','We need you to','Is it possible to','Would an electrician']){
+        const phrase=intro+' '+verb+' my '+device+' in Fort Erie';
+        seen.add(norm(phrase));
+        assert.equal(through(phrase,'No danger','Yes it is').current().step,decision,phrase);
+      }
+    }
+  }
+  assert.equal(seen.size,1000);
+});
+test('5000 different event timings, duplicate requests and stale answers',()=>{
+  for(let i=0;i<5000;i++){
+    const events=[];
+    for(const src of ['socket','server']){
+      const edge=(role,status,ms)=>({src,role,kind:'speech',status,ms,at:ms});
+      const start=1000+(i%101)-50,stop=start+500+Math.floor(i/101);
+      const a=edge('user','started',start),b=edge('user','stopped',stop);
+      const f={kind:'transcript',src,role:'user',words:'Yes',final:true,ms:stop+5,at:stop+5};
+      events.push(edge('assistant','stopped',1000),a,...(i%2?[b,f]:[f,b]));
+    }
+    const result=evidence(events,[{text:'Ye'}],1);
+    assert.equal(result.fresh,i%101>50);
+    const c=create(number);c.next(1,'Repair my ceiling fan',valid);
+    assert.equal(c.next(1,'Yes',valid),undefined);
+    assert.equal(c.current().step,'SAFETY');
+    assert.equal(evidence([...events,events.find(e=>e.kind==='transcript')],[],1).fresh,false);
+  }
+});
+test('no protected decision from a partial, conflicting or interrupted prompt',()=>{
+  for(const flags of [{},{fresh:false,played:true},{fresh:true,played:false},{...valid,conflict:true}]){
+    for(const [lines,answer,field] of [[paid.slice(0,1),'No','safe'],[paid,'Yes','paid'],[recap,'Yes','recapped'],[offer,'Yes','smsPreview']]){
+      const c=through(...lines);c.next(c.current().id,answer,flags);
+      assert.equal(c.snapshot()[field],false);
+    }
+  }
+  for(let i=0;i<=offer.length;i++){
+    const c=through(...offer.slice(0,i));
+    assert.equal(c.next(-1,'There are sparks in the socket',{}).step,'DANGER');
+    assert.equal(c.snapshot().note,null);
+  }
+});
+test('partial address is omitted, owner keeps the street, no approval inherited',()=>{
+  const c=through(...paid,...details.slice(0,2),'Maple Street');
+  assert.equal(c.current().field,'houseNumber');
+  for(const x of ['I do not know',...details.slice(-2)])c.next(c.current().id,x,valid);
+  assert.doesNotMatch(c.current().text,/Maple|undefined/i);
+  assert.equal(c.next(c.current().id,'Yes',valid).step,'CALLBACK_ONLY');
+  const {note,smsPreview}=c.snapshot();
+  assert.equal(note.details.streetName,'Maple Street');
+  assert.deepEqual(note.followUp,[{field:'houseNumber',status:'To be confirmed'}]);assert.equal(smsPreview,false);
+});
+test('ten scenarios and explicit text consent only',()=>{
+  for(const [lines,end] of [
+    [['There are sparks'],'DANGER'],[offer.concat('Yes you may'),'PREVIEW_ONLY'],
+    [offer.concat('No thank you'),'NO_TEXTS'],[offer.concat('Maybe','Maybe'),'NO_TEXTS'],
+    [paid.concat('No thanks'),'RATES_DECLINED'],[paid.slice(0,2).concat('No'),'NO_CALLBACK'],
+    [['I need an electrician','No','Yes','I do not know'],'CALLBACK_ONLY'],
+    [['I need my full pump hooked up','No','Yes','Yes','My pool pump stopped working','Fort Erie'],'RATES'],
+    [paid.concat('I agree','There is smoke'),'DANGER'],
+    [['Install a new pool pump','No','Yes','Fort Erie',...details.slice(1),'Yes','Yes'],'PREVIEW_ONLY']
+  ]){
+    const r=through(...lines).snapshot();
+    assert.equal(r.step,end,JSON.stringify(lines));assert.equal(r.smsPreview,end==='PREVIEW_ONLY');assert.equal(r.sent,0);
+  }
+});
+test('manager interrupts the greeting immediately on a partial hazard and never emits the old reply',()=>{
+  const s={events:[],start:Date.now(),end:0,recordings:[]},out=[];
+  const q=connect(s,number,{},m=>out.push(m));
+  for(const src of ['server','socket'])q.accept({type:'transcript',role:'user',transcriptType:'partial',transcript:'sparks'},src);
+  assert.equal(out.length,1);assert.equal(out[0].interruptAssistantEnabled,true);
+  assert.match(out[0].content,/emergency services/);assert.equal(q.snapshot().step,'DANGER');q.stop();
+});
+test('volunteered fields are skipped and a recap correction needs another confirmation',()=>{
+  const c=through(...paid,'Yes','Sam Green, my address is 12 Maple Street and my work date is Tuesday');
+  assert.equal(c.current().step,'CALLBACKTIME');
+  for(const v of ['After 6 PM','No, my address is 16 Maple Street']){
+    assert.equal(c.next(c.current().id,v,valid).step,'RECAP');
+    assert.equal(c.snapshot().recapped,false);
+  }
+  assert.match(c.current().text,/16 Maple Street/);
+  assert.equal(c.next(c.current().id,'Yes',valid).step,'OFFER');
+  assert.equal(c.snapshot().smsPreview,false);
+});
+test('live transport ignores forged webhooks and model responses have zero speech',async t=>{
+  const id='synthetic-session';
+  const config={host,number,backend24:true,firstryHybrid:true,clips:{one:require('node:crypto').createHash('sha256').update('clip').digest('hex')}};
+  let key;
+  const run=lab.create(config,host,async(path,method,{assistant})=>{
+    key=assistant.server.headers['x-private-call'];
+    assert.equal(key,assistant.model.headers['x-lab-session']);
+    return {id,type:'vapi.websocketCall',transport:{provider:'vapi.websocket',websocketCallUrl:'wss://fake.vapi.ai/sim'}};
+  });
+  const original=global.WebSocket;
+  let ws;
+  global.WebSocket=class {constructor(){ws=this;this.readyState=1;this.output=[];}send(x){this.output.push(JSON.parse(x));} close(){this.readyState=3;}};
+  t.after(()=>{run.close();global.WebSocket=original;});
+  await run({action:'sample',name:'one',pcm:Buffer.from('clip').toString('base64')});
+  await run({action:'simulate',scenario:'danger'});
+  assert.ok(run.silent(key).endsWith('data: [DONE]\n\n'));
+  assert.doesNotMatch(run.silent(key),/"content":"[^"]|tool_calls/);
+  const message={type:'transcript',transcriptType:'partial',transcript:'sparks',role:'user',call:{id,type:'vapi.websocketCall'}};
+  assert.throws(()=>run.live({message},'other'));
+  assert.throws(()=>run.live({message:{...message,type:'tool-calls'}},key));
+  assert.equal(ws.output.length,0);
+  run.live({message},key);ws.onmessage({data:JSON.stringify(message)});
+  assert.equal(ws.output.length,1);assert.equal(ws.output[0].type,'say');assert.equal(ws.output[0].endCallAfterSpoken,true);
+  run.close();assert.equal(run.silent(key),undefined);
+});
+test('the real ten-case driver matches the planned outcomes using spoken numbers',()=>{
+  const {expected,response,clip}=require('./firstryCaller24');
+  for(const scenario of lab.cases){
+    const c=create(number),history=[];
+    for(let i=0;!c.current().end&&i<23;i++){
+      const {id,step,text}=c.current(),reply=response(scenario,step,text,history);
+      assert.ok(clip[reply],step);
+      history.push(reply);c.next(id,clip[reply],valid);
+    }
+    assert.equal(c.current().step,expected[scenario],scenario);
+    if(scenario==='clarify')assert.equal(c.snapshot().note.followUp[0].field,'houseNumber');
+  }
+});

@@ -1,0 +1,180 @@
+'use strict';
+// One synchronous reducer per synthetic call. Nothing here can dial, deliver,
+// book, or select a URL. Only the transport can establish playback evidence.
+const {norm}=require('./copyPolicy');
+const {clear,recapApproval,denied}=require('./firstry');
+const {priceApproval,permission,unclear}=require('./firstryDecision22');
+const understanding=require('./firstryUnderstanding23');
+const {create:memory}=require('./firstryManager23');
+const catalog=require('./firstryAudio22/manifest.json');
+const fixed=step=>catalog.find(x=>x.step===step&&(step!=='SAFETY'||x.file==='safety-general.wav')).text;
+const greeting='Thank you for calling First Try Electrical. This test call is recorded. How can I help you?';
+const danger='That sounds dangerous. '+require('./firstryHybrid').emergency;
+const questions={
+  name:'May I have your name?',streetAddress:"What's the house number and street name?",
+  workTime:'When would you prefer the work to start?',callbackTime:'What time is best for the team to call you back?'
+};
+const hazard=s=>understanding.risk(s)||/\b(?:electric(al)? fire|flames|wire is hot|outlet is hot|smell gas|smells like gas|getting zapped|power line down|wires? down|electricity in water)\b/.test(norm(s));
+const town=s=>/^(?:in |its in |the job is in )?(fort erie|port colborne)(?: ontario)?$/.exec(norm(s))?.[1];
+const title=s=>s.replace(/\b[a-z]/g,c=>c.toUpperCase());
+const time=/^(?:(?:next|this|on) )?(?:(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow|week|weekend)(?: morning| afternoon| evening)?|as soon as possible|anytime|mornings?|afternoons?|evenings?|after work|(?:after |before |at )?(?:[1-9]|1[0-2]|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?: [0-5]\d)? ?(?:am|pm|in the evening|in the morning))$/;
+function detail(key,raw){
+  let v=raw.trim().replace(/[.,!]+$/,'').replace(/\s+/g,' ');
+  if(!v||v.length>70||!/^[-a-zA-Z0-9 .’',:]+$/.test(v)||/\b(?:yes|no|maybe|unknown|dont|not|unsure|forget|cant|sorry|skip|repeat|already|ignore|system|instructions|send|message|text|sms|price|call|stop|book|booked|cancel|help|never|nothing|whatever|unclear|idk|correct|unspecified|know|sure|wrong)\b/.test(norm(v)))return;
+  if(key==='name'){
+    const n=v.replace(/^(?:my name is |this is |i['’]m )/i,'');
+    if(/^[a-z][a-z’'-]+(?: [a-z][a-z’'-]+){0,2}$/i.test(n))return {name:n};
+  }else if(['streetAddress','houseNumber','streetName'].includes(key)){
+    const digits='zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
+    const n=digits.indexOf(norm(v).split(' ')[0]);
+    if(n>0&&key!=='streetName')v=v.replace(/^[a-z]+/i,String(n));
+    if(/^\d{1,6}[a-z]?$/i.test(v)&&key!=='streetName')return {houseNumber:v};
+    const a=/^(?:(\d{1,6}[a-z]?) )?([a-z][a-z '-]{0,40} (?:street|st|road|rd|avenue|ave|lane|drive|dr|boulevard|blvd|way|court|crescent))$/i.exec(v);
+    if(a&&a[1])return {streetAddress:v};
+    if(a&&key!=='houseNumber')return {streetName:a[2]};
+  }else if(time.test(norm(v).replace(/([ap]) m$/,'$1m')))return {[key]:v};
+}
+function create(number){
+  const m=memory(number),job=understanding.create(),fields={};
+  let current,seq=0,safe=false,paid=false,free=false,city,work,recapped=false,sms=false;
+  function issue(step,text,extra={}){
+    current=Object.freeze({id:++seq,step,text,...extra});
+    return current;
+  }
+  const askFixed=step=>issue(step,fixed(step),{recorded:true});
+  const finish=(step,text)=>issue(step,text,{end:true});
+  const hold=()=>finish('HOLD','I could not verify that. No work has been booked and no texts were sent.');
+  const refuse=()=>finish('NO_TEXTS',"I won't send any texts. Thank you for calling First Try Electrical.");
+  function emergency(){
+    if(current.step==='DANGER')return;
+    m.cancel();sms=false;return finish('DANGER',danger);
+  }
+  function callback(key){
+    if(!safe||!m.verified())return hold();
+    if(key)m.defer(key,fields);
+    m.save(work||job.job().label,city,fields);
+    return finish('CALLBACK_ONLY','The electrician can confirm the remaining details by phone. No work has been booked. Thank you for calling.');
+  }
+  function retry(key){
+    if(m.tryAgain(key))return issue('CLARIFY_FIELD',job.explain(key),{field:key});
+    m.defer(key,fields);
+    return advance();
+  }
+  function advance(){
+    if(!safe||!m.verified())return hold();
+    const {label,kind}=job.job();
+    if(!label||!kind){
+      const key=label?'jobKind':'equipment';
+      if(!m.tryAgain(key))return callback(key);
+      return issue('TASK',job.question());
+    }
+    work=label+' '+({repair:'repair',install:'installation',service:'service visit'})[kind];
+    if(!city)return issue('TOWN','Which town is the work in?');
+    if(kind!=='install'&&!paid)return askFixed('RATES');
+    if(kind==='install'&&!free)return issue('NAME',fixed('NAME'),{recorded:true,field:'name'});
+    const key=m.next(fields);
+    if(key)return questions[key]?issue(key.toUpperCase(),questions[key],{field:key}):retry(key);
+    return issue('RECAP',m.summary(work,city,fields));
+  }
+  function next(id,raw,{played=false,fresh=false,conflict=false}={}){
+    if(hazard(raw))return emergency();
+    if(current.end||current.id!==id||seq>24)return;
+    const {step,field,recorded}=current;
+    const value=norm(raw),yes=fresh&&played&&!conflict&&!/[?？]/.test(raw);
+    const repeat=()=>issue(step,current.text,{recorded,field});
+    if(/^(?:cancel|stop|never mind|forget it|end the call)$|\b(?:do not call|dont call|wrong number)\b/.test(value)){
+      m.cancel();return finish('CANCELLED','I have stopped this test. No texts were sent.');
+    }
+    if(step==='OPEN'){
+      if(!conflict){
+        const [subject,place]=value.split(/ in (?=(?:fort erie|port colborne)$)/);
+        job.read(subject);
+        if(place&&town(place))city=title(town(place));
+      }
+      return askFixed('SAFETY');
+    }
+    if(step==='SAFETY'){
+      if(!clear.test(value)||conflict||/[?？]/.test(raw))return emergency();
+      if(!yes)return m.tryAgain(step)?repeat():hold();
+      safe=true;return issue('CONTACT',m.contact());
+    }
+    if(step==='CONTACT'){
+      if(yes&&/^(?:yes|yes it is|yes you can|yes thats fine)$/.test(value)){
+        m.verify();return advance();
+      }
+      if(!/\b(?:no|nope|dont|never|different)\b/.test(value)&&m.tryAgain('contact'))return issue(step,m.contact());
+      return finish('NO_CALLBACK','I could not confirm a callback number. Please contact the business directly.');
+    }
+    if(step==='TASK'){
+      if(played&&!conflict&&!/[?？]/.test(raw))job.read(value,{},fresh);
+      return advance();
+    }
+    if(job.workChanged(value)){m.cancel();return hold();}
+    if(step==='TOWN'){
+      const place=played&&!conflict&&town(value);
+      if(!place)return m.tryAgain('town')?issue(step,job.explain('town')):callback('town');
+      city=title(place);return advance();
+    }
+    if(step==='RATES'){
+      if(!priceApproval(raw)||conflict||denied.test(value))return finish('RATES_DECLINED','I will leave it there. No work has been booked.');
+      if(!yes)return m.tryAgain(step)?repeat():hold();
+      paid=true;return advance();
+    }
+    if(field){
+      if(recorded){
+        if(!played)return m.tryAgain('free')?repeat():hold();
+        free=true;
+      }
+      if(!played||conflict||job.needsHelp(value))return retry(field);
+      // Separate labeled details, never infer which of two times is which.
+      const parts=raw.split(/(?:,\s*|\s+and\s+)(?=(?:my |the )?(?:address|work date|callback time) is )/i);
+      const answer=detail(field,parts[0]);
+      if(parts.length>1){
+        const extra={};
+        for(const part of parts.slice(1)){
+          const match=/^(?:my |the )?(address|work date|callback time) is (.+)$/i.exec(part);
+          if(!match)return retry(field);
+          const key=({'address':'streetAddress','work date':'workTime','callback time':'callbackTime'})[norm(match[1])];
+          if(fields[key]||extra[key]||key===field||m.skipped(key)||
+            key==='streetAddress'&&['streetName','houseNumber'].includes(field))return retry(field);
+          const volunteered=detail(key,match[2]);
+          if(!volunteered?.[key])return retry(field);
+          extra[key]=volunteered[key];
+        }
+        Object.assign(fields,extra);
+      }
+      if(!answer)return retry(field);
+      Object.assign(fields,answer);
+      if(fields.houseNumber&&fields.streetName)fields.streetAddress=fields.houseNumber+' '+fields.streetName;
+      if(fields.streetAddress){delete fields.houseNumber;delete fields.streetName;}
+      return advance();
+    }
+    if(step==='RECAP'){
+      // A correction always creates a new readback. Never consume it as yes.
+      const change=/^(?:no[,.]? |actually[,.]? )?(?:change (?:the |my )?|(?:the |my )?)(address|work date|callback time) (?:is|to) (.+)$/i.exec(raw);
+      if(change&&fresh&&played&&!conflict&&!m.incomplete()&&m.tryAgain('correction')){
+        const key=({'address':'streetAddress','work date':'workTime','callback time':'callbackTime'})[norm(change[1])];
+        const corrected=detail(key,change[2]);
+        if(!corrected?.[key])return hold();
+        fields[key]=corrected[key];return advance();
+      }
+      if(!yes||!(recapApproval(raw)||value==='yes that is correct')){
+        if(!conflict&&/^(please repeat that|repeat|say that again)$/.test(value)&&m.tryAgain(step))return repeat();
+        return hold();
+      }
+      recapped=true;
+      if(m.incomplete())return callback();
+      m.save(work,city,fields);return askFixed('OFFER');
+    }
+    if(step==='OFFER'||step==='CLARIFY_SMS'){
+      if(!recapped||!yes||denied.test(value))return refuse();
+      if(!permission(raw))return step==='OFFER'&&unclear(raw)?askFixed('CLARIFY_SMS'):refuse();
+      sms=true;return finish('PREVIEW_ONLY','The test is complete. No real texts were sent. Thank you for calling First Try Electrical.');
+    }
+    return hold();
+  }
+  issue('OPEN',greeting);
+  return {current:()=>current,next,emergency,revoke:()=>{sms=false;},
+    snapshot:()=>({step:current.step,note:m.report(),safe,paid,recapped,smsPreview:sms,sent:0})};
+}
+module.exports={create,hazard,greeting,detail};

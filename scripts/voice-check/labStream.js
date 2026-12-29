@@ -69,7 +69,9 @@ function stream(s,url){
     if(typeof e.data==='string'){
       try{
         const msg=JSON.parse(e.data);
-        observe(s,typeof msg.message==='object'&&msg.message?msg.message:msg,'socket');
+        const event=typeof msg.message==='object'&&msg.message?msg.message:msg;
+        observe(s,event,'socket');
+        s.manager?.accept(event,'socket');
       }catch{if(s.telemetry)s.telemetry.parseErrors++;}
       return;
     }

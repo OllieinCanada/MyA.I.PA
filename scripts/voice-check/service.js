@@ -17,7 +17,7 @@ async function api(url, options, kind) {
   const r=await fetch(url,{...options,redirect:'error',signal:AbortSignal.timeout(9500)});
   const value=await r.json().catch(()=>null);
   if(kind==='voice-call-POST'&&r.status===400&&!value?.id&&
-    pins.firstryHybrid===true&&options.body?.includes('Firstry V2.2 isolated voice QA')){
+    pins.firstryHybrid===true&&/Firstry V2\.[24] isolated voice QA/.test(options.body)){
     // Return only allowlisted categories. Provider errors can echo payloads.
     check(false,require('./firstryTurn22').validationError(value));
   }
@@ -358,6 +358,14 @@ function makeServer(keys=pins,create=cfg=>operator(cfg.config,cfg.host,providers
        (req.method==='GET'||req.method==='HEAD') && req.url===run.thanks.path)
       return run.thanks.serve(res,req.method==='HEAD');
     if(req.method==='GET' && req.url==='/health')return finish(200,{boot,now:Date.now()});
+    if(req.method==='POST'&&req.url==='/silent24/chat/completions'&&keys.firstryHybrid===true&&
+       !closed&&run?.silent&&Date.now()<keys.until){
+      req.resume();
+      const stream=run.silent(req.headers['x-lab-session']);
+      if(!stream)return finish(403,{});
+      res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-store'});
+      return res.end(stream);
+    }
     if(req.method==='POST' && req.url==='/events'){req.resume();return finish(200,{});}
     if(req.method==='POST' && ['/intake','/private-live'].includes(req.url) && !closed && run?.intake && Date.now()<keys.until){
       try {
@@ -405,6 +413,7 @@ module.exports={makeServer,operator};
 if(require.main===module)makeServer(pins,({config,host,directoryBytes})=>{
   if(pins.firstryHybrid===true){
     check(config.firstryHybrid===true && host==='https://'+process.env.RENDER_EXTERNAL_HOSTNAME,'lab-host');
+    if(config.backend24===true)return require('./firstryLab24').create(config,host,voiceProvider(process.env));
     if(config.compareAudio23===true&&!config.handset)return require('./firstryBenchmark23').create(config,host,voiceProvider(process.env));
     if(config.handset){
       const api=providers(process.env);
