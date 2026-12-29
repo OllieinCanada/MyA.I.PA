@@ -366,6 +366,8 @@ function makeServer(keys=pins,create=cfg=>operator(cfg.config,cfg.host,providers
       res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-store'});
       return res.end(stream);
     }
+    if(req.url.startsWith('/incoming24/')&&run?.inbound&&!closed&&Date.now()<keys.until)
+      return run.inbound(req,res);
     if(req.method==='POST' && req.url==='/events'){req.resume();return finish(200,{});}
     if(req.method==='POST' && ['/intake','/private-live'].includes(req.url) && !closed && run?.intake && Date.now()<keys.until){
       try {
@@ -410,10 +412,23 @@ function makeServer(keys=pins,create=cfg=>operator(cfg.config,cfg.host,providers
   return server;
 }
 module.exports={makeServer,operator};
+if(require.main===module&&pins.inboundRestore&&Date.now()<pins.until+3600000){
+  const host='https://'+process.env.RENDER_EXTERNAL_HOSTNAME;
+  if(hash(host)===pins.inboundRestore.hostDigest){
+    const api=providers(process.env);
+    require('./inboundPhone24').create(pins.inboundRestore,host,api,process.env.TWILIO_AUTH_TOKEN,pins.until)
+      .recover().catch(()=>console.warn('inbound24 restart check failed'));
+  }
+}
 if(require.main===module)makeServer(pins,({config,host,directoryBytes})=>{
   if(pins.firstryHybrid===true){
     check(config.firstryHybrid===true && host==='https://'+process.env.RENDER_EXTERNAL_HOSTNAME,'lab-host');
-    if(config.inboundInventory24===true)return p=>{check(["preflight","inspect"].includes(p.action),"read-only");return require("./lineInventory24").inspect(providers(process.env),p);};
+    if(config.backend24===true&&config.incoming24){
+      const api=providers(process.env);
+      const {incoming24,...lab}=config;
+      return require('./firstryLab24').create(lab,host,api.vapi,start=>
+        require('./inboundPhone24').create(incoming24,host,api,process.env.TWILIO_AUTH_TOKEN,pins.until,start));
+    }
     if(config.backend24===true)return require('./firstryLab24').create(config,host,voiceProvider(process.env));
     if(config.compareAudio23===true&&!config.handset)return require('./firstryBenchmark23').create(config,host,voiceProvider(process.env));
     if(config.handset){

@@ -1,0 +1,125 @@
+'use strict';
+const test=require('node:test'),a=require('node:assert/strict'),crypto=require('node:crypto');
+const {once}=require('node:events'),{Readable}=require('node:stream'),http=require('node:http');
+const WS=require('./vendor/ws');
+const {create}=require('./inboundPhone24');
+const sid='AC'+'1'.repeat(32),host='https://example.onrender.com',token='fixture',
+  id='CA'+'a'.repeat(32),streamSid='MZ'+'b'.repeat(32),c={suffix:'0101',tag:'c'.repeat(32)};
+function fixture(start=a.fail){
+  const n={account_sid:sid,sid:'PN'+'a'.repeat(32),phone_number:'+12895550101',
+    friendly_name:'myaipa-diagnostic-blams-fixture',capabilities:{voice:true},status:'in-use',voice_method:'POST',voice_url:''};
+  const updates=[];
+  const twilio=async(r,p,post)=>{
+    if(r==='IncomingPhoneNumbers')return {incoming_phone_numbers:[n]};
+    if(r==='Calls'||r==='Messages'){a.ok(!post);return {[r.toLowerCase()]:[]};}
+    a.equal(r,'IncomingPhoneNumbers/'+n.sid);
+    if(post){a.deepEqual(Object.keys(p),['VoiceUrl']);updates.push(p.VoiceUrl);n.voice_url=p.VoiceUrl;}
+    return {...n};
+  };
+  const op=create(c,host,{sid,twilio},token,Date.now()+3600000,start);
+  function sign(url,form={}){
+    const raw=url+Object.keys(form).sort().map(k=>k+form[k]).join('');
+    return crypto.createHmac('sha1',token).update(raw).digest('base64');
+  }
+  const path='/incoming24/'+c.tag;
+  async function request(suffix='',more={},invalid=false){
+    const form={AccountSid:sid,To:n.phone_number,CallSid:id,Direction:'inbound',...more};
+    const req=Readable.from([Buffer.from(new URLSearchParams(form).toString())]);
+    req.method='POST';req.url=path+suffix;
+    req.headers={'x-twilio-signature':invalid?'invalid':sign(host+req.url,form)};
+    let status,text;
+    await op.inbound(req,{writeHead(x){status=x;},end(x){text=x;}});
+    return {status,text};
+  }
+  return {n,op,updates,path,sign,request};
+}
+test('inbound lab rejects unrelated numbers, new routes and unsigned requests',async()=>{
+  for(const changes of [{voice_url:'https://prod.example'},{friendly_name:'reserve'},{sms_url:'x'},{voice_application_sid:'AP'}]){
+    const {op,n,updates}=fixture();
+    Object.assign(n,changes);
+    await a.rejects(op({action:'preflight'}));a.equal(updates.length,0);
+  }
+  const {op,request,updates}=fixture();
+  await a.rejects(op({action:'arm'}));
+  await op({action:'preflight'});a.equal(updates.length,0);
+  const {pin}=await op({action:'arm'});
+  await a.rejects(op({action:'arm'}));
+  a.equal((await request('',{},true)).status,403);
+  a.equal((await request('',{To:'+12895550102'})).status,403);
+  a.equal((await request('/pin',{Digits:pin})).status,403);
+  a.match((await request()).text,/Gather/);
+  a.doesNotMatch((await request('/pin',{Digits:'000000'})).text,/Stream/);
+  a.equal((await request('/pin',{CallSid:'CA'+'d'.repeat(32),Digits:pin})).status,403);
+  await op({action:'release'});a.equal(updates.at(-1),'');
+});
+test('expiry restores the original empty route and never overwrites another owner',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:100000});
+  for(const changed of [true,false]){
+    const {n,op,request}=fixture();await op({action:'preflight'});await op({action:'arm'});
+    if(changed)n.voice_url='other';
+    t.mock.timers.tick(720001);
+    if(changed)await a.rejects(op({action:'release'}));else await op({action:'release'});
+    a.equal(n.voice_url,changed?'other':'');
+    a.equal((await request()).status,403);
+  }
+});
+test('valid DTMF binds a single stream, restores route and carries audio both ways',async t=>{
+  let bridge,stops=0;
+  const {op,request,path,sign,n}=fixture(async b=>{
+    bridge=b;b.attach({socket:{readyState:1}},()=>stops++);
+  });
+  await op({action:'preflight'});const {pin}=await op({action:'arm'});
+  await request();
+  const xml=(await request('/pin',{Digits:pin})).text;
+  const session=xml.match(/name="session" value="([a-f0-9]+)"/)[1];
+  a.equal((await request('/pin',{Digits:pin})).status,403);
+  const server=http.createServer();server.on('upgrade',op.upgrade);
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(()=>{op.shutdown();server.close();});
+  const pathAudio=path+'/audio';
+  const ws=new WS('ws://127.0.0.1:'+server.address().port+pathAudio,{headers:{'X-Twilio-Signature':sign(host+pathAudio)}});
+  await once(ws,'open');a.equal(n.voice_url,'');
+  const send=o=>ws.send(JSON.stringify({streamSid,...o}));
+  send({event:'start',start:{accountSid:sid,callSid:id,customParameters:{session},
+    mediaFormat:{encoding:'audio/x-mulaw',sampleRate:8000,channels:1}}});
+  send({event:'media',media:{track:'inbound',payload:Buffer.alloc(160,128).toString('base64')}});
+  await new Promise(resolve=>ws.ping('test',resolve));
+  for(let i=0;!bridge&&i<40;i++)await new Promise(resolve=>setTimeout(resolve,10));
+  a.equal(bridge.take().readInt16LE(0),32124);
+  const recv=once(ws,'message');bridge.send(Buffer.alloc(640));
+  a.equal(Buffer.from(JSON.parse((await recv)[0]).media.payload,'base64').length,160);
+  const closed=once(ws,'close');bridge.end();send({event:'mark',mark:{name:'end'}});await closed;
+  await new Promise(resolve=>setImmediate(resolve));a.equal(stops,1);
+});
+test('handset uses the original V2.4 WebSocket manager and cannot run scripted calls',async t=>{
+  let start,ws,call,hook;
+  const orig=global.WebSocket;
+  global.WebSocket=class {constructor(){ws=this;this.readyState=1;}send(){}close(){}};
+  const run=require('./firstryLab24').create({host,firstryHybrid:true,backend24:true,number:'+19055550101'},host,
+    async(path,method,body)=>{
+      a.equal(path,'call');a.equal(method,'POST');a.equal(body.transport.provider,'vapi.websocket');
+      a.equal(body.assistant.firstMessage,require('./firstryBackend24').greeting);
+      a.equal(body.phoneNumberId,undefined);a.equal(body.customer,undefined);
+      hook=body.assistant.server.headers['x-private-call'];
+      return {type:'vapi.websocketCall',id:'isolated',transport:{provider:'vapi.websocket',websocketCallUrl:'wss://fixture.vapi.ai/test'}};
+    },fn=>{start=fn;return Object.assign(async()=>{throw Error('no scripts');},{shutdown(){}});});
+  t.after(()=>{run.close();global.WebSocket=orig;});
+  await a.rejects(run({action:'simulate',scenario:'install'}));
+  const audio=[];
+  await start({attach(s){call=s;},send(b){audio.push(b);},end(){},take(){return Buffer.alloc(640);}});
+  a.equal(call.manager.snapshot().step,'OPEN');
+  ws.onmessage({data:Buffer.alloc(640)});
+  a.equal(audio.length,1);
+  run.live({message:{call:{id:'isolated',type:'vapi.websocketCall'},type:'transcript',role:'user',
+    transcriptType:'partial',transcript:'There are sparks coming from the outlet',timestamp:Date.now()}},hook);
+  a.equal(call.manager.snapshot().step,'DANGER');
+  a.equal(call.manager.snapshot().sent,0);
+});
+test('recovery after restart only resets an exact matching route',async()=>{
+  const {op,n,path,updates}=fixture();
+  n.voice_url='https://other.example'+path;
+  await op.recover();a.equal(updates.length,0);
+  n.voice_url=host+path;
+  await op.recover();a.deepEqual(updates,['']);
+  await a.rejects(op({action:'arm'}));
+});

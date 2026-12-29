@@ -34,3 +34,9 @@ The manager binds the review to the current assistant audio, call and turn. It c
 When a burst of WebSocket packets moves the recording cursor ahead of the speech events, ordinary detail prompts and the recap can use the original packet arrival times. This requires a valid packet sequence and audio onset and end within 500 ms of both channels' speech edges. Transcripts and all other checks still apply. Contact, pricing, free quote and text permission playback keep their existing verification paths.
 
 If the server stop event is late, the current turn's provider duration can corroborate the end of the audio. The socket and packet times must still agree, and both the webhook delay and the projected end must stay within the 500 ms bounds. This check applies only to the packet fallback above.
+
+### Private inbound phone test
+
+The optional signed incoming24 profile accepts one carrier call. Preflight checks the isolated diagnostic label, route, activity and voice capability again before arming. It cannot use reserve lines or any previously used line. Arming temporarily sets only the diagnostic voice URL. The carrier must sign both HTTP requests and the media upgrade. A six-digit challenge binds one call to one audio stream. The voice URL is cleared after a correct code, four wrong attempts, explicit release or twelve minutes. Only the matching temporary URL can be removed.
+
+The handset provides live audio in place of test clips. The existing manager still uses a fictional callback number. No dial, SMS or booking action is available. Use fictional details on recorded calls. The human caller must listen to the recap and correct errors. Signed status reports the route, session state and step without the caller's details.

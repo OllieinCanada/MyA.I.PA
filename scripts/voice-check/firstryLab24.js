@@ -21,7 +21,7 @@ function plan(host,key){
     model:{provider:'custom-llm',model:'firstry-24',url:host+'/silent24',
       headers:{'x-lab-session':key},metadataSendMode:'off'}}};
 }
-function create(c,host,vapi){
+function create(c,host,vapi,visitor){
   check(host===c.host&&/^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(host)&&c.firstryHybrid===true&&
     c.backend24===true&&require('./firstryManager23').valid(c.number)&&
     Object.keys(c).every(k=>['host','backend24','firstryHybrid','number','clips'].includes(k)));
@@ -33,6 +33,10 @@ function create(c,host,vapi){
       pending+[...sessions.values()].filter(s=>!s.done).length<3,'scenario');
     check(clips.size>0&&clips.size===Object.keys(c.clips).length);
     attempts.add(scenario);
+    return start();
+  }
+  async function start(media){
+    check(!closed&&(!visitor||(!pending&&!sessions.size&&media)));
     const key=crypto.randomUUID();
     let r;
     pending++;
@@ -47,6 +51,11 @@ function create(c,host,vapi){
     });
     s.window={finish(){s.manager.stop();}};
     sessions.set(s.id,s);
+    if(media){
+      s.handset=media;
+      media.attach(s,()=>finished(s,'handset-ended'));
+      if(s.done)return;
+    }
     stream(s,r.transport.websocketCallUrl);
     return {id:s.id};
   }
@@ -110,6 +119,11 @@ function create(c,host,vapi){
     if(p.action==='assistantAudio')return {pcm:s.audio.subarray(0,s.end).toString('base64')};
     if(p.action==='promptDiagnostics')return {recordings:s.recordings,inputs:s.telemetry};
     check(false);
+  }
+  if(visitor){
+    const entry=visitor(start);
+    return Object.assign(entry,{live,silent,prompts,intake:()=>check(false),
+      close(){closed=true;entry.shutdown();for(const s of sessions.values())finished(s,'closed');}});
   }
   return Object.assign(run,{live,silent,prompts,intake:()=>check(false),
     close(){closed=true;for(const s of sessions.values())finished(s,'closed');}});
