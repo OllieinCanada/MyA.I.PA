@@ -413,7 +413,7 @@ module.exports={makeServer,operator};
 if(require.main===module)makeServer(pins,({config,host,directoryBytes})=>{
   if(pins.firstryHybrid===true){
     check(config.firstryHybrid===true && host==='https://'+process.env.RENDER_EXTERNAL_HOSTNAME,'lab-host');
-    if(config.inboundInventory24===true)return p=>{check(p.action==="preflight","read-only");return require("./lineInventory24").inspect(providers(process.env));};
+    if(config.inboundInventory24===true)return p=>{check(["preflight","inspect"].includes(p.action),"read-only");return require("./lineInventory24").inspect(providers(process.env),p);};
     if(config.backend24===true)return require('./firstryLab24').create(config,host,voiceProvider(process.env));
     if(config.compareAudio23===true&&!config.handset)return require('./firstryBenchmark23').create(config,host,voiceProvider(process.env));
     if(config.handset){
