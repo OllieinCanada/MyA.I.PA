@@ -1,6 +1,6 @@
 {
   "firstryHybrid": true,
-  "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAY3HCiERjlnk1CxeoYwkAO09MVz2iNAZ4NJ/lH4c9RRU=\n-----END PUBLIC KEY-----\n",
-  "config": "b8075eb1de06c217f92ec13f67ceb2ede6400dd4bd5013a4919a33ca3f432253",
-  "until": 1798518598070
+  "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAIytHo6t0rjYoXk13b79x6tRYD7qR/M1X1ll+69Az1oo=\n-----END PUBLIC KEY-----\n",
+  "config": "e23bc7e641372715c400e051e78a6abc9d8998867a566993375a9f33b0dc4b3d",
+  "until": 1798584463855
 }
