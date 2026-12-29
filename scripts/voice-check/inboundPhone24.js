@@ -32,9 +32,18 @@ function create(c,host,{sid,twilio},token,until,start){
   async function bindRetry(row,x,completed){
     const prior=c.retest;
     const priorUrl=prior?host+'/incoming24/'+prior.tag:url;
+    // A new signed invitation can replace an unused window for the exact
+    // two-call history only. The PIN-only recovery still expires in one hour.
+    const age=Date.now()-c.retryAt;
+    const renewed=prior?.renewedAt!==undefined;
+    if(renewed){
+      ensure(Number.isSafeInteger(prior.renewedAt)&&prior.renewedAt>prior.at&&
+        prior.renewedAt<=Date.now()&&Date.now()-prior.renewedAt<lifetime&&
+        Date.parse(completed?.date_created)===prior.at,'expired-invitation');
+    }
     ensure(row?.account_sid===sid&&row.to===x.phone_number&&row.direction==='inbound'&&
       /^CA[a-f0-9]{32}$/i.test(row.sid)&&row.status==='completed'&&
-      Date.parse(row.date_created)===c.retryAt&&Date.now()>=c.retryAt&&Date.now()-c.retryAt<3600000&&
+      Date.parse(row.date_created)===c.retryAt&&age>=0&&age<(renewed?2:1)*3600000&&
       /^\+1[2-9]\d{2}[2-9]\d{6}$/.test(row.from)&&row.from!==row.to,'retry-binding');
     const data=await twilio('Calls/'+row.sid+'/Events',{PageSize:12});
     const e=data.events?.[0];

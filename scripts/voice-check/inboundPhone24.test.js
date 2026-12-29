@@ -192,3 +192,27 @@ test('a signed follow-up requires exactly the known lab challenge and matching m
   a.equal((await request('',caller)).status,403);
   await op({action:'release'});a.equal(updates.at(-1),'');
 });
+
+test('renewing an unused slot requires a fresh invitation and both exact call times',async t=>{
+  const now=Date.UTC(2026,5,15,10);
+  t.mock.timers.enable({apis:['Date','setTimeout'],now});
+  const when=now-70*60000,at=when+400000;
+  const first={sid:id,account_sid:sid,to:'+12895550101',direction:'inbound',from:'+14165550123',
+    status:'completed',date_created:new Date(when).toUTCString()};
+  const second={...first,sid:'CA'+'b'.repeat(32),date_created:new Date(at).toUTCString()};
+  const prior={tag:c.tag,at,renewedAt:now};
+  const stream='<Response><Connect><Stream url="wss://example.onrender.com/incoming24/'+c.tag+'/audio"/></Connect></Response>';
+  const make=(change={},start=when)=>fixture(a.fail,[second,{...first,date_created:new Date(start).toUTCString()}],
+    start,'<Response><Gather/></Response>',{...prior,...change},stream);
+  for(const f of [make({renewedAt:undefined}),make({renewedAt:now+1}),make({at:at+1000}),
+    make({renewedAt:now-720000}),make({},now-7200000),fixture(a.fail,[first],when,'<Gather/>')]){
+    await a.rejects(f.op({action:'preflight'}));a.equal(f.updates.length,0);
+  }
+  const f=make(),g=make();
+  a.equal((await f.op({action:'preflight'})).callerBound,true);
+  a.equal((await f.op({action:'arm'})).callerBound,true);
+  await f.op({action:'release'});
+  await g.op({action:'preflight'});
+  t.mock.timers.tick(720000);
+  await a.rejects(g.op({action:'arm'}));a.equal(g.updates.length,0);
+});
