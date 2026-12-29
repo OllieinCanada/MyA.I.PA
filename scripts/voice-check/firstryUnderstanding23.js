@@ -19,6 +19,10 @@ const suggestions = {
 };
 function configure(a) {
   a.name = 'Firstry V2.3 isolated voice QA';
+  // WebSocket simulation only. Listen through the greeting and use speech
+  // activity instead of waiting for the first transcribed word.
+  a.firstMessageInterruptionsEnabled=true;
+  a.stopSpeakingPlan={numWords:0,voiceSeconds:0.15,backoffSeconds:1};
   const t=a.transcriber;
   if(t?.provider==='deepgram' && t.model==='nova-3')
     a.transcriber={...t,keyterm:[...new Set([...(t.keyterm||[]),...require('./firstryVocabulary23')])]};

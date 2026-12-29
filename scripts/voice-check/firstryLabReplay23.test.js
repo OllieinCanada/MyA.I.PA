@@ -114,3 +114,19 @@ test('test caller answers the actual equipment question before giving a job type
  for(let i=0;i<2;i++)assert.equal((await s.turn('I just told you')).step,'TASK');
  assert.equal((await s.turn('I just told you')).step,'UNRESOLVED_EQUIPMENT');
 });
+
+test('V2.3 enables greeting interruptions and gives hazards priority over unfinished playback',async t=>{
+ const session=sessions(t);
+ const s=session();
+ assert.equal(s.assistant.firstMessageInterruptionsEnabled,true);
+ assert.equal(s.assistant.stopSpeakingPlan.numWords,0);
+ assert.equal((await s.turn(openings.danger,{},{gapMs:-700})).step,'DANGER');
+ const c=session();
+ await c.turn(openings.clarify);
+ await c.turn('No');
+ assert.equal((await c.turn(openings.danger,{},{gapMs:-700})).step,'DANGER');
+ const {response}=require('./firstryTestCaller23');
+ const question='Is it the pump for your swimming pool?';
+ assert.equal(response('clarify','REPEAT_FIELD',question,['equipmentYes']),'equipmentAgain');
+ assert.equal(response('clarify','REPEAT_FIELD','May I send texts?',[]),undefined);
+});

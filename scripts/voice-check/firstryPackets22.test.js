@@ -155,3 +155,34 @@ test('the caller cannot trim an earlier nonzero sample to get an offer match',()
   f.s.audio.fill(0,f.s.prompt.offset+5000,f.s.prompt.offset+20000);
   assert(!f.lab());assert(!f.caller());
 });
+
+test('V2.3 uses complete offer audio to anchor only the question, never to approve an answer',()=>{
+  const {alignedPair}=require('./firstryClock22');
+  const item=catalog.find(x=>x.step==='OFFER');
+  const {s,q}=fixture(item,[item.text]);
+  const end=q.endTime;
+  const a={time:end+1350,endTime:end+2250,message:'Yes, you may.'};
+  q.time-=510;q.endTime-=1113;
+  for(const e of s.events)if(e.kind==='transcript')e.at=end+50;
+  s.events.push({kind:'caller',ms:end-50000+1450});
+  for(const src of ['server','socket']){
+    const common={src,role:'user'};
+    s.events.push({...common,kind:'speech',status:'started',at:a.time+1600,ms:a.time+1600-50000},
+      {...common,kind:'speech',status:'stopped',at:a.endTime+1600,ms:a.endTime+1600-50000},
+      {...common,kind:'transcript',final:true,words:a.message,ms:a.endTime+1700-50000});
+  }
+  assert(!alignedPair(s,q,a,'OFFER'));
+  const result=alignedPair(s,q,a,'OFFER',true);
+  assert.equal(result.answer,a);
+  assert.equal(result.shift,811.5);
+  for(const mutate of [
+    x=>x.audio.fill(0), x=>x.prompt.frames.pop(), x=>x.events.push({kind:'interrupt'}),
+    x=>x.events.at(-1).words='No', x=>x.events[4].words='May I send more messages?',
+    x=>x.events[7].at=a.time, x=>x.events[7].disputed=true,
+    x=>x.events[8].ms=1000, x=>x.events.push({kind:'caller',ms:9999})
+  ]){
+    const copy={...structuredClone(s),audio:Buffer.from(s.audio)};
+    mutate(copy);
+    assert(!alignedPair(copy,q,a,'OFFER',true),String(mutate));
+  }
+});

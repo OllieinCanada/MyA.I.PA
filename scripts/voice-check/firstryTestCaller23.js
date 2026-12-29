@@ -3,6 +3,9 @@
 const {canonical}=require('./firstryRecapAudio');
 function response(label,step,words,played){
   const previous=key=>played.includes(key);
+  if(step==='REPEAT_FIELD'&&['install','clarify'].includes(label)&&
+     /is it (?:a pool pump|the pump for your swimming pool)/i.test(words))
+    return previous('equipmentYes')?'equipmentAgain':'equipmentYes';
   if(step==='TASK'){
     if(label==='clarify'&&!previous('frustrated'))return 'frustrated';
     if(['install','clarify'].includes(label)&&/is it (?:a pool pump|the pump for your swimming pool)/i.test(words))
@@ -29,6 +32,6 @@ function response(label,step,words,played){
     WORKTIME:'work',CALLBACKTIME:'callback',OFFER:label==='service'?'refuse':label==='clarify'?'unclear':'approve',
     CLARIFY_SMS:'approve',PREVIEWS:'courtesy',NO_TEXTS:'courtesy',VETO:'courtesy'}[step];
 }
-const clips={equipmentYes:'Yes.',newJob:'This is a new installation.',fault:'It stopped working.',
+const clips={equipmentAgain:'Yes it is.',equipmentYes:'Yes.',newJob:'This is a new installation.',fault:'It stopped working.',
   inspect:'Please inspect my electrical panel.',safeAgain:'No danger.',repeat:'Please repeat that.'};
 module.exports={response,clips};
