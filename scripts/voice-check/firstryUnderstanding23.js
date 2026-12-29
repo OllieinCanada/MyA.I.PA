@@ -60,6 +60,11 @@ function combine(tools, phase, risk) {
   }
   const result = wire.combine(clean, phase, risk);
   if (!result || result.hazard || result.veto || !hints.length) return result;
+  // Only request another reading. The controller must independently
+  // verify the words and can never use this hint as a confirmation.
+  if (phase==='recap' && tools.length===1 && !result.smsConsent &&
+      !Object.keys(result.values).length && Object.keys(hints[0]).length===1 &&
+      hints[0].conversationSignal==='repeated') return {...result,hint:{repeatOnly:true}};
   if (result.smsConsent || result.values.intent === 'confirmed' || result.values.closing ||
       ['offer','clarification','recap','closing','followup'].includes(phase))
     return {hazard:false, veto:true, values:{}};
@@ -126,7 +131,7 @@ const ordinaryHelp = {
 const equivalent = (a,b) => a && b && a.replace(/^swimming pool /,'pool ').replace(/s$/,'') ===
   b.replace(/^swimming pool /,'pool ').replace(/s$/,'');
 function create() {
-  let possiblePump=false;
+  let possiblePump=false, askedPump=false;
   let label, kind, candidate, pending, confirmation, round = 0, verified = false;
   const turns = new Map();
   function explain(field) {
@@ -138,6 +143,22 @@ function create() {
   }
   function read(raw, hint = {}, canConfirm = false) {
     const text = norm(raw);
+    const pumpQuestion=askedPump;
+    askedPump=false;
+    if (possiblePump && pumpQuestion && canConfirm && !Object.keys(hint).length) {
+      if (/^(yes|yes it is|correct)$/.test(text)) {
+        label='pool pump';
+        verified=true;
+        possiblePump=false;
+        round=0;
+        return;
+      }
+      if (/^(no|nope|thats wrong)$/.test(text)) {
+        possiblePump=false;
+        round=0;
+        return;
+      }
+    }
     const proposal = confirmation;
     confirmation = undefined;
     if (canConfirm && proposal && !hint.conversationSignal && !hint.jobKind &&
@@ -157,14 +178,14 @@ function create() {
     const d = device(text, hint.equipment), action = intent(text);
     // Homophones prompt a question only. Require the actual equipment
     // in a new answer before choosing either pricing path.
-    if (!d.multiple && /\b(?:swimming pool pond|full pump)\b/.test(text) &&
+    if (!possiblePump && !d.multiple && /\b(?:swimming pool pond|full pump)\b/.test(text) &&
         /\b(?:connected|hooked up|installed)\b/.test(text) && (!d.label || d.label==='pump')) {
       possiblePump=true;
       label=kind=candidate=pending=undefined;
       round=0;
       return;
     }
-    if (possiblePump && (!d.label || d.suggested || d.multiple)) return;
+    if (possiblePump && (d.label==='pump' || !d.label || d.suggested || d.multiple)) return;
     possiblePump=false;
     const complaint = help.test(text) || hint.conversationSignal;
     if (complaint && !d.label && !action) return;
@@ -197,8 +218,12 @@ function create() {
     confirmation = undefined;
     const n = round++;
     if (!n && pending === 'multiple' && !label) return 'I heard more than one item. Which one should we start with?';
-    if (possiblePump) return n ? 'I need the equipment name to get the pricing right. What should we work on?' :
-      'I may have misheard the equipment. Is it a pool pump or something else? Please say the item name.';
+    if (possiblePump) {
+      askedPump=true;
+      return n===0 ? 'I may have misheard the equipment. Is it a pool pump?' :
+        n===1 ? 'I need the right equipment for pricing. Is it the pump for your swimming pool?' :
+        'To check the equipment, please say yes or no. Is it a pool pump?';
+    }
     if (!label) return n % 2 ? 'For example, a light or an outlet. Which item needs work?' :
       'What equipment or part of the home needs electrical work?';
     const item = 'the '+label;
@@ -228,7 +253,7 @@ function create() {
     if (specific && action !== kind && ['repair','service','install','connection'].includes(action)) return true;
     return negate.test(text) || Boolean(d.label && action === 'unsure');
   }
-  return {read, question, explain, workChanged,
+  return {read, question, explain, workChanged, pumpUnresolved:()=>possiblePump&&round>=3,
     needsHelp:(s,h)=>Boolean(help.test(norm(s)) || h?.conversationSignal),
     job:()=>({label,kind:label && verified ? kind : undefined})};
 }

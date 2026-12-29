@@ -59,3 +59,58 @@ test('caller preserves an inspection and refuses clipped dates and times',()=>{
  assert.equal(response('repair','RECAP',words,[]),'confirm');
  for(const missing of ['next ','6 ','12 '])assert.equal(response('repair','RECAP',words.replace(missing,''),[]),'repeat');
 });
+test('fresh equipment confirmation is separate from the job and pricing',async t=>{
+ const session=sessions(t);
+ for(const [opening,bad,answer,step] of [[openings.install,'I need a new Pelham installation.','This is a new installation.','NAME'],
+   [openings.clarify,'My tool pump stopped working.','It stopped working.','RATES']]){
+  const s=session();
+  await s.turn(opening);
+  const first=await s.turn('No');
+  const retry=await s.turn(bad);
+  assert.equal(retry.step,'TASK');
+  assert.notEqual(first.text,retry.text);
+  assert.equal((await s.turn('Yes')).step,'TASK');
+  assert.equal((await s.turn(answer)).step,'TOWN');
+  assert.equal((await s.turn('Fort Erie',{town:'Fort Erie'})).step,step);
+ }
+});
+test('requesting a repeat on lab ASR variants cannot confirm or approve SMS',async t=>{
+ const session=sessions(t);
+ for(const [from,to] of [['fort erie','4 Erie'],['Requested callback','Request callback']]){
+  const s=session();
+  await require('./firstryOffline23').toRates(s);
+  await s.turn('Yes');
+  await s.turn('Sam',{name:'Sam'});
+  await s.turn('12 Maple Street',{streetAddress:'12 Maple Street'});
+  await s.turn('Next Tuesday',{workTime:'Next Tuesday'});
+  const r=await s.turn('After six',{callbackTime:'After 6 PM'});
+  const prompt=r.text.replace(from,to);
+  assert.notEqual(prompt,r.text);
+  const replay=await s.turn('Please repeat that.',{conversationSignal:'repeated'},{prompt});
+  assert.deepEqual(replay,r);
+  assert.equal((await s.turn('Yes',{intent:'confirmed'})).step,'OFFER');
+  assert.equal((await s.turn('No thank you',{smsConsent:'no'})).step,'VETO');
+ }
+});
+test('test caller answers the actual equipment question before giving a job type',async t=>{
+ const {response,clips}=require('./firstryTestCaller23');
+ const session=sessions(t);
+ for(const label of ['install','clarify']){
+  const s=session(), played=[];
+  await s.turn(openings[label]);
+  let result=await s.turn('No');
+  for(let i=0;i<3&&result.step==='TASK';i++){
+   const key=response(label,'TASK',result.text,played);
+   assert.ok(!played.includes(key));
+   played.push(key);
+   result=await s.turn(key==='frustrated'?'I just told you':clips[key]);
+  }
+  assert.equal(result.step,'TOWN');
+  assert.equal((await s.turn('Fort Erie',{town:'Fort Erie'})).step,label==='install'?'NAME':'RATES');
+ }
+ const s=session();
+ await s.turn(openings.install);
+ await s.turn('No');
+ for(let i=0;i<2;i++)assert.equal((await s.turn('I just told you')).step,'TASK');
+ assert.equal((await s.turn('I just told you')).step,'UNRESOLVED_EQUIPMENT');
+});

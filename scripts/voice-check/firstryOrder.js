@@ -381,6 +381,9 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
         return tell('recap','Let me repeat that. '+expected);
       }
     }
+    const repeatRequest=understanding&&state==='recap'&&value==='please repeat that'&&
+      final===value&&versions(last).every(v=>norm(v)===value);
+    if(t.hint?.repeatOnly&&!repeatRequest)return hold('VETO');
     // A clipped schedule can trigger one fresh readback, never approval.
     if(understanding&&state==='recap'&&!short&&!recapRetry&&(!edit||final==='please repeat that')&&
        !q.interrupted&&!q.isFiltered&&!q.detectedThreats?.length&&interrupt<q.time&&
@@ -388,7 +391,7 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
        versions(q).every(v=>same(v,said(q)))&&spoken.complete(q,last,said(q),interrupt)){
       const canonical=require('./firstryRecapAudio').canonical;
       const full=canonical(expected), heard=canonical(said(q));
-      if((heard===full&&final==='please repeat that')||(heard!==full&&(
+      if(repeatRequest||(heard!==full&&(
         heard===full.replace(/preferred start next /,'preferred start ')||
         heard===full.replace(/requested callback after \d{1,2} pm /,'requested callback after pm ')))){
         recapRetry=true;
@@ -396,6 +399,7 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
         return tell('recap',expected);
       }
     }
+    if(repeatRequest)return hold('RECAP_UNCONFIRMED');
     const omittedName=memory22&&state==='recap'&&require('./firstryRecapAudio').missingName(said(q),expected);
     if(omittedName&&!addressRestated&&
        versions(q).every(v=>same(v,said(q)))&&!q.interrupted&&!q.isFiltered&&!q.detectedThreats?.length&&
@@ -803,6 +807,7 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
     }
     if(!safe)return hold('NO_CLEARANCE');
     if(areaConflict)return tell('closing','I can only take requests in Port Colborne or Fort Erie. '+farewell,'AREA');
+    if(understanding?.pumpUnresolved())return hold('UNRESOLVED_EQUIPMENT');
     if(!fixture||!job?.kind)return understanding?tell('task',understanding.question()):once('task');
     if(!city&&openingTown&&!townChecks)return confirmTown(id,openingTown);
     if(!city)return once('town');
