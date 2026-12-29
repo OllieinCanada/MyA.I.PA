@@ -13,7 +13,10 @@ function plan(host,key){
   const {voice,transcriber}=assistant;
   const events=['speech-update','transcript','status-update','voice-input'];
   return {transport,assistant:{name:'Firstry V2.4 isolated voice QA',voice,transcriber,
-    firstMessage:greeting,firstMessageMode:'assistant-speaks-first',firstMessageInterruptionsEnabled:true,
+    firstMessage:greeting,firstMessageMode:'assistant-speaks-first',
+    // A brief noise on the phone must not cut off the recorded-call notice.
+    // Explicit hazard stops are still sent by the manager on partial speech.
+    firstMessageInterruptionsEnabled:false,
     stopSpeakingPlan:{numWords:0,voiceSeconds:0.15,backoffSeconds:1},
     backgroundSound:'off',maxDurationSeconds:185,silenceTimeoutSeconds:32,hooks:[],endCallPhrases:[],
     clientMessages:events,serverMessages:[...events,'user-interrupted'],

@@ -4,7 +4,7 @@ const {clean,corroborated,timed}=require('./firstryRecap24');
 const {corroborates}=require('./firstryPromptProof');
 const {denied}=require('./firstry');
 const understanding=require('./firstryUnderstanding23');
-const {create,hazard,refuses,detail,ordinaryPrompt,confident,highConfidence,callbackYes,cancelled}=require('./firstryBackend24');
+const {create,hazard,refuses,detail,openingCheck,ordinaryPrompt,confident,highConfidence,callbackYes,cancelled}=require('./firstryBackend24');
 const {contact}=require('./firstryManager23');
 const {trace,observe}=require('./labStream');
 const channels=['socket','server'];
@@ -171,7 +171,8 @@ function connect(s,number,library,send){
     s.prompt={id:p.id,orderedAt:s.events.at(-1).ms,index:s.events.length,issuedAt:Date.now(),offset:Math.max(s.end,32*(Date.now()-s.start)),
       ...fixed,...(fixed||p.field||p.step==='RECAP'?{frames:[]}:{})};
     if(fixed)s.recordings.push(s.prompt);
-    if(p.step!=='OPEN')send({type:'say',content:message.content,interruptAssistantEnabled:p.step==='DANGER',
+    // Vapi plays only the first greeting. Send a recovery like any other turn.
+    if(p.id!==1)send({type:'say',content:message.content,interruptAssistantEnabled:p.step==='DANGER',
       endCallAfterSpoken:!!p.end,interruptionsEnabled:p.step!=='DANGER'});
   }
   issue(manager.current());
@@ -189,7 +190,9 @@ function connect(s,number,library,send){
     if(direct){
       // The installation name prompt also contains a recorded price disclosure.
       // Check that separately without rejecting or repeating the name.
-      const played=p.recorded?playback(s,p,turn):null;
+      // For a line check, playback determines whether to restore the notice.
+      const checkNotice=p.step==='OPEN'&&openingCheck(norm(direct.answer));
+      const played=p.recorded||checkNotice?playback(s,p,turn):null;
       const {answer,...proof}=direct;
       trace(s,'evidence',{step:p.step,id,path:'confidence',played,...proof});
       issue(manager.next(id,answer,{...proof,played}));
@@ -233,7 +236,7 @@ function connect(s,number,library,send){
   function accept(m,src){
     if(stopped)return;
     if(m.role==='assistant'&&m.type==='speech-update'&&m.status==='stopped'){
-      if(!timer&&!manager.current().end)schedule(last,true);
+      if(!timer&&!manager.current().end)schedule(last,true,last===1?4500:9000);
       return;
     }
     if(m.role!=='user'&&m.type!=='user-interrupted')return;
@@ -288,11 +291,11 @@ function connect(s,number,library,send){
       channels.some(src=>turn.findLast(e=>e.src===src&&e.kind==='speech'&&e.role==='user')?.status==='started');
     schedule(p.id,pending);
   }
-  function schedule(id,timeout){
+  function schedule(id,timeout,wait=9000){
     clearTimeout(timer);
     timer=setTimeout(()=>{
       try{settle(id,timeout);}catch{stop();trace(s,'manager-error');}
-    },timeout?9000:ordinaryPrompt(manager.current())?maxPause+300:800);
+    },timeout?wait:ordinaryPrompt(manager.current())?maxPause+300:800);
   }
   function stop(){stopped=true;clearTimeout(timer);}
   return {accept,server,stop,snapshot:manager.snapshot};

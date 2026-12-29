@@ -393,3 +393,44 @@ test('unclear or unsupported requests never get a guessed acknowledgement',()=>{
   assert.equal(c.current().step,'DANGER');
   assert.doesNotMatch(c.current().text,/Got it|callback/);
 });
+
+test('clipped greeting and 94% Hello stay in the opening until a job arrives',t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:1000});
+  const s={events:[],start:1000,end:0,recordings:[],telemetry:{}},out=[];
+  const q=connect(s,number,{},m=>out.push(m));
+  t.after(q.stop);
+  const tick=n=>t.mock.timers.tick(n);
+  const say=transcript=>q.server({role:'user',type:'transcript',transcriptType:'final',
+    transcript,timestamp:Date.now(),confidence:0.9370117,confidenceSource:'provider'});
+  assert.equal(lab.plan(host,'test').assistant.firstMessageInterruptionsEnabled,false);
+  tick(2015);
+  q.server({role:'assistant',type:'transcript',transcriptType:'final',transcript:'Thank you for calling'});
+  q.server({role:'assistant',type:'speech-update',status:'stopped'});
+  tick(4500);
+  assert.equal(out.length,1);
+  assert.match(out[0].content,/recorded.*electrical work/);
+  tick(11290-6515);
+  say('Hello?');tick(1200);
+  assert.equal(q.snapshot().step,'OPEN');
+  assert.equal(q.snapshot().callbackVerified,false);
+  assert.equal(out.length,2);
+  assert.match(out[1].content,/here.*electrical work/);
+  assert.ok(out.every(m=>!m.content.includes(contact)));
+  say('I need my ceiling fan repaired.');tick(1200);
+  assert.equal(q.snapshot().step,'CONTACT');
+  assert.match(out[2].content,/ceiling fan/);
+  assert.ok(out[2].content.endsWith(contact));
+});
+test('opening recovery is bounded, preserves the full request and never grants consent',()=>{
+  for(const line of ['','Hello?','Hi there','Hello, can you hear me?','Are you there?','Please repeat']){
+    const c=through(line,line);
+    assert.equal(c.current().step,'NO_REQUEST');
+    assert.equal(c.snapshot().callbackVerified,false);
+    assert.equal(c.snapshot().smsPreview,false);
+    assert.equal(c.snapshot().paid,false);
+    assert.equal(c.snapshot().note,null);
+  }
+  assert.equal(through('Hello, repair my ceiling fan','Yes').current().step,'TOWN');
+  assert.equal(through('Hello?', 'There are sparks').current().step,'DANGER');
+  assert.equal(through('Hello?', 'Stop').current().step,'CANCELLED');
+});

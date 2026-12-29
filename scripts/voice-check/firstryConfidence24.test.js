@@ -272,3 +272,14 @@ test('a question or refusal in the original transcript cannot be rewritten as ca
     assert.equal(q.snapshot().callbackVerified,false);
   }
 });
+test('a scored line check after a complete greeting gets a short response without a second notice',t=>{
+  clock(t);
+  const q=session(t);
+  q.complete('Hello?',{confidence:0.9370117,confidenceSource:'provider'});
+  assert.equal(q.decision().played,true);
+  assert.equal(q.snapshot().step,'OPEN');
+  q.complete('Hi, please repair my ceiling fan.',high);
+  assert.equal(q.snapshot().step,'CONTACT');
+  assert.equal(q.snapshot().callbackVerified,false);
+  assert.doesNotMatch(through('Hello?').current().text,/recorded/);
+});

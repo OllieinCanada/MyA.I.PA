@@ -9,6 +9,7 @@ const {create:memory,contact}=require('./firstryManager23');
 const catalog=require('./firstryAudio22/manifest.json');
 const fixed=step=>catalog.find(x=>x.step===step).text;
 const greeting='Thank you for calling First Try Electrical. This test call is recorded. How can I help you?';
+const openingCheck=value=>!value||/^(?:(?:hello|hi|hey)(?: there)? ?)*(?:can you hear me|are you there|is anyone there|anyone there|i cant hear you)?$/.test(value);
 const ordinaryPrompt=p=>!!p.field||['OPEN','TASK','TOWN'].includes(p.step);
 const highConfidence=({confidence,confidenceSource})=>
   ['provider','derived'].includes(confidenceSource)&&Number.isFinite(confidence)&&confidence>0.75&&confidence<=1;
@@ -137,6 +138,15 @@ function create(number){
       m.cancel();return finish('CANCELLED','I have stopped this test. No texts were sent.');
     }
     if(step==='OPEN'){
+      // Recognition confidence tells us what was said, not whether the
+      // caller got through the greeting or described a job.
+      if(openingCheck(value)||repeatRequested){
+        if(!m.tryAgain(value?'openingCheck':'openingSilence'))
+          return finish('NO_REQUEST',"I couldn't hear a service request. Please call back.");
+        const intro=value?"I'm here. ":"";
+        const notice=played&&!repeatRequested?'':'This is First Try Electrical. This test call is recorded. ';
+        return issue('OPEN',intro+notice+'What electrical work do you need?');
+      }
       if(direct||!conflict||ordinary){
         const [subject,place]=value.split(/ in (?=(?:fort erie|port colborne)$)/);
         job.read(subject);
@@ -274,4 +284,4 @@ function create(number){
     snapshot:()=>({step:current.step,note:m.report(),callbackVerified:m.verified(),
       safetyStatus:current.step==='DANGER'?'hazard':'unverified',paid,recapped,smsPreview:sms,sent:0})};
 }
-module.exports={create,hazard,greeting,detail,refuses,ordinaryPrompt,confident,highConfidence,callbackYes,cancelled};
+module.exports={create,hazard,greeting,detail,refuses,openingCheck,ordinaryPrompt,confident,highConfidence,callbackYes,cancelled};
