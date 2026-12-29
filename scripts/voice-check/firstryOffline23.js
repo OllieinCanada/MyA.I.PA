@@ -9,11 +9,11 @@ const {name} = require('./firstryOrder');
 function sessions(t) {
   let now = Date.now();
   t.mock.method(Date,'now',()=>now);
-  return function session(understanding23=true) {
-    const profile = {simulationOnly:true, ordered:true, balanced:true, combined:true, memory22:true, understanding23};
+  return function session(understanding23=true,callback23,sound) {
+    const profile = {simulationOnly:true, callback23, ordered:true, balanced:true, combined:true, memory22:true, understanding23};
     const claims = [];
     const call = {id:'offline-23', type:'vapi.websocketCall'};
-    const guard = create(profile,'https://offline.invalid',claims,c=>assert.equal(c.id,call.id));
+    const guard = create(profile,'https://offline.invalid',claims,c=>assert.equal(c.id,call.id),sound);
     const {assistant} = plan(guard,true,false,true,false,false,true,understanding23);
     const token = assistant.server.headers['x-private-call'];
     const send = message => guard.event({message:{timestamp:now,call,...message}},token);
@@ -40,12 +40,21 @@ function sessions(t) {
       }
       edge('user','started',reply.time);
       edge('user','stopped',reply.endTime);
+      if (opts.fragments) {
+        history.pop();
+        for (const [i,part] of opts.fragments.entries()) {
+          const piece=(reply.endTime-reply.time)/opts.fragments.length;
+          history.push({...reply,message:part,time:start+i*piece,endTime:start+(i+1)*piece});
+          words('user',part,start+(i+1)*piece);
+        }
+      }
       if (opts.interim) send({type:'transcript',role:'user',transcript:opts.interim,transcriptType:'partial',timestamp:reply.endTime-50});
-      if (!opts.skipFinal) words('user',opts.final??value,reply.endTime+20);
+      if (!opts.skipFinal&&!opts.fragments) words('user',opts.final??value,reply.endTime+20);
       const toolCallList = [args,...(opts.batch||[])].map(data=>({
         id:'test-'+(++seq),function:{name,arguments:JSON.stringify(data)}
       }));
-      const result = send({type:'tool-calls',artifact:{messages:history.slice()},toolCallList});
+      const submit=()=>send({type:'tool-calls',artifact:{messages:history.slice()},toolCallList});
+      const result = submit();
       if (result instanceof Promise) {
         now += 750;
         guard.current();
@@ -54,9 +63,13 @@ function sessions(t) {
       const item = (await result).results[0];
       steps.push(item.result);
       prompt = item.message?.content;
+      if (opts.duplicate) {
+        toolCallList[0].id='test-'+(++seq);
+        assert.equal(submit().results[0].result,'SAME_TURN');
+      }
       return {step:item.result, text:prompt, end:item.message?.endCallAfterSpokenEnabled};
     }
-    return {turn, steps, claims, assistant, prompt:()=>prompt};
+    return {turn, note:guard.callbackNote, steps, claims, assistant, prompt:()=>prompt};
   };
 }
 async function toRates(s) {

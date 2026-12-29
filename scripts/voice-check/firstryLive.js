@@ -283,12 +283,13 @@ function create(c,host,claims,bind,sound){
  const consumed=new Set();
  const memory22=c.memory22===true;
  const understanding23=c.understanding23===true;
+ if(c.callback23!==undefined)ensure(understanding23&&require('./firstryManager23').valid(c.callback23),'callback-profile');
  const turnRisk=understanding23?require('./firstryUnderstanding23').risk:require('./firstryOrder').risk;
  if(understanding23)ensure(memory22&&simulation&&c.ordered===true&&!c.vapiLed&&!c.handset&&!c.inCallSms&&!c.grimsbyTest&&!c.testTexts,'understanding-profile');
  if(memory22)ensure(simulation&&balanced&&c.combined===true&&!c.conversation&&!c.advisory&&!c.firstry,'memory-profile');
  const opening=memory22?c.opening:null;
  const v3=simulation&&c.ordered===true&&c.vapiLed===true;
- const ordered=v3?require('./firstryV3').create(advisory?sameAnswer:null):simulation&&c.ordered===true?require('./firstryOrder').create(spoken,balanced?sameAnswer:null,balanced&&c.conversation===true,balanced&&c.combined===true,memory22,c.grimsbyTest===true,understanding23):null;
+ const ordered=v3?require('./firstryV3').create(advisory?sameAnswer:null):simulation&&c.ordered===true?require('./firstryOrder').create(spoken,balanced?sameAnswer:null,balanced&&c.conversation===true,balanced&&c.combined===true,memory22,c.grimsbyTest===true,understanding23,c.callback23):null;
  const combined=balanced&&!v3&&c.combined===true;
  const verify=intake?rows=>consent.verify(rows,!!clarification):proof;
  const key=crypto.randomBytes(32).toString('hex');
@@ -679,7 +680,8 @@ function create(c,host,claims,bind,sound){
     content:"I didn't send any texts. "+farewell,endCallAfterSpokenEnabled:false}}]};
   }
  }
- return {reserveReminder:gap=>!ended&&!veto&&!snapshotHazard&&!pending&&ordered?.reserveReminder?.(gap),
+ return {callbackNote:()=>snapshotHazard||transcripts.some(x=>x.originalRisk||turnRisk(x.text))?null:ordered?.callbackNote?.(),
+  reserveReminder:gap=>!ended&&!veto&&!snapshotHazard&&!pending&&ordered?.reserveReminder?.(gap),
   plan:(a,tools)=>plan(c,a,tools,host,key),event,current,finish,diagnostic:()=>ordered?.diagnostic(),timedApproval:()=>timedApproval,reason:()=>reason,
   ...(c.simulationOnly===true?{simulationPlan:()=>voicePlan([],host,key)}:{})};
 }

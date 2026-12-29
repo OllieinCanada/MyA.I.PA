@@ -51,6 +51,8 @@ function create(c,host,vapi,handsetFactory){
   const understanding23=c.understanding23===true;
   if(c.understanding23!==undefined)check(understanding23&&memory22&&!c.handset&&
     !c.firstry&&!c.inCallSms&&!c.testTexts&&!c.grimsbyTest,'understanding-profile');
+  if(c.callback23!==undefined)check(understanding23&&c.recordedPrompts===true&&
+    require('./firstryManager23').valid(c.callback23),'callback-profile');
   const {permission,priceApproval,unclear}=memory22?require('./firstryDecision22'):require('./firstry');
   if(memory22)check(c.ordered===true&&!c.compare21&&!c.conversation&&!c.vapiLed&&!c.advisory&&
     !c.independentPilot&&!c.closingStudy&&!c.closingChecks&&!c.sharedClosing,'memory-profile');
@@ -170,7 +172,7 @@ function create(c,host,vapi,handsetFactory){
         return sound(step,q);
       };
     }
-    s.validator=guard.create({simulationOnly:true,understanding23,grimsbyTest:human&&c.grimsbyTest===true,opening:s.opening,advisory:v4,conversation,balanced,memory22,combined:memory22||profile==='21',vapiLed:c.vapiLed===true,ordered:c.ordered===true},host,[],bind,sound);
+    s.validator=guard.create({simulationOnly:true,understanding23,callback23:c.callback23,grimsbyTest:human&&c.grimsbyTest===true,opening:s.opening,advisory:v4,conversation,balanced,memory22,combined:memory22||profile==='21',vapiLed:c.vapiLed===true,ordered:c.ordered===true},host,[],bind,sound);
     if(human)s.retry=require('./firstryRetry22').handset(s.validator.reserveReminder,(draft,gap)=>{
       try{
         if(gap)s.opening?.close();
@@ -193,6 +195,8 @@ function create(c,host,vapi,handsetFactory){
     opening++;
     try{
       const request=plan(s.validator,c.ordered===true,c.vapiLed===true,balanced,conversation,v4,memory22,understanding23);
+      if(c.callback23)request.assistant.model.messages[0].content+=
+        ' For the question about calling back on this number, report {}. It is never text permission. For WAIT_FOR_REPLY stay silent until speech ends, then report the complete reply. If a detail is missing never guess it.';
       if(profile==='21')request.assistant.name='Firstry V2.1 isolated voice QA';
       if(study)require('./firstryClosingStudy').apply(request.assistant,s.sample);
       if(targeted){
@@ -268,7 +272,7 @@ function create(c,host,vapi,handsetFactory){
     }
     // A silent deferral is not a completed turn. Leave the one-shot
     // reminder eligible after the actual final transcript and speech stop.
-    if(response?.results?.[0]?.result==='WAIT_FOR_OPENING'){
+    if(['WAIT_FOR_OPENING','WAIT_FOR_REPLY'].includes(response?.results?.[0]?.result)){
       trace(s,'opening-wait',{});
       return response;
     }
@@ -406,7 +410,7 @@ function create(c,host,vapi,handsetFactory){
       if(real&&p.action==='receipts')return phone.receipts();
       check(false,'handset-only');
     }
-    if(p.action==='preflight')return {hybrid:true,...(understanding23?{understanding23:true}:{}),...(prompts?{recordedPrompts:true}:{}),...(targeted?{limit:allowed.size,openingRecoveryMs:require('./firstryOpening').delayMs}:{}),...(memory22?{memory22:true,balanced:true}:{}),...(v4?{advisory:true}:{}),...(conversation?{conversation:true}:{}),...(c.balanced?{balanced:true}:{}),...(c.vapiLed?{vapiLed:true}:{}),phone:false,sms:false,...(c.ordered===true?{ordered:true}:{})};
+    if(p.action==='preflight')return {hybrid:true,...(c.callback23?{callback23:true}:{}),...(understanding23?{understanding23:true}:{}),...(prompts?{recordedPrompts:true}:{}),...(targeted?{limit:allowed.size,openingRecoveryMs:require('./firstryOpening').delayMs}:{}),...(memory22?{memory22:true,balanced:true}:{}),...(v4?{advisory:true}:{}),...(conversation?{conversation:true}:{}),...(c.balanced?{balanced:true}:{}),...(c.vapiLed?{vapiLed:true}:{}),phone:false,sms:false,...(c.ordered===true?{ordered:true}:{})};
     if(thanks&&p.action==='closingAsset')return {path:thanks.path,digest:thanks.digest,downloads:thanks.downloads()};
     if(study&&p.action==='evidence'){
       check((sessions.get(p.id)?.done||c.history?.includes(p.id))&&/^[a-f0-9-]{36}$/.test(p.id));
@@ -430,6 +434,10 @@ function create(c,host,vapi,handsetFactory){
     if(p.action==='simulate')return simulate(p.scenario);
     const s=sessions.get(p.id);
     check(s);
+    if(c.callback23&&p.action==='callbackNote'){
+      check(s.done,'unfinished');
+      return {note:s.validator.callbackNote()};
+    }
     if(prompts&&p.action==='promptDiagnostics'){
       return {inputs:structuredClone(s.telemetry),recordings:structuredClone(s.recordings),runAssets:prompts.stats(),traceFull:s.events.length>=480};
     }

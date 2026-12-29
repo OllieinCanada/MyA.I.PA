@@ -63,11 +63,14 @@ const check=(ok,safe)=>{if(!ok)throw Object.assign(Error('Invalid turn'),{safe})
 function valid(t){
   return t?.function?.name===name&&typeof t.id==='string'&&!!t.id&&t.id.length<=200;
 }
-function create(spoken,sameAnswer=null,conversation=false,combined=false,memory22=false,grimsbyTest=false,understanding23=false){
+function create(spoken,sameAnswer=null,conversation=false,combined=false,memory22=false,grimsbyTest=false,understanding23=false,callback23){
+  if(callback23)check(understanding23,'callback-profile');
+  const manager=callback23?require('./firstryManager23').create(callback23):null;
   if(understanding23)check(memory22&&combined&&!conversation&&!grimsbyTest,'understanding-profile');
   const understanding=understanding23?require('./firstryUnderstanding23').create():null;
   // Apply the same comparison to the initial turn and later history checks.
   const validQuestion=(state,line,expected,field,facts)=>
+    manager&&state==='recap'&&manager.incomplete()?same(line,expected):
     checkQuestion(state,line,expected,field,facts,memory22&&grimsbyTest&&!!spoken.fixed);
   const dialogue=require('./firstryConversation');
   const decisions=memory22?require('./firstryDecision22'):require('./firstry');
@@ -191,7 +194,23 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
     const hold=(code='HOLD')=>tell('closing',
       ['offer','clarification'].includes(state)?noTexts:
       (code==='RATES_DECLINED'?'I’ll leave it there. ':'I couldn’t complete the request. ')+farewell,code);
-    const alert=()=>tell('danger',emergency());
+    const alert=()=>{manager?.cancel();return tell('danger',emergency());};
+    function callbackOnly(key){
+      manager.defer(key,fields);
+      manager.save(fixture,city,fields);
+      return tell('done','The electrician can check the remaining details by phone. No work has been booked. '+farewell,'CALLBACK_ONLY');
+    }
+    function clarify(key){
+      if(!details.fields.includes(key))return hold('UNRESOLVED_FIELD');
+      if(!manager.tryAgain(key)){
+        manager.defer(key,fields);
+        clarifying=undefined;
+        asked.delete('recap');
+        return advance();
+      }
+      clarifying=key;
+      return tell('resolve',understanding.explain(key),'CLARIFY_FIELD');
+    }
     const rows=speechTurns(raw,!!spoken.fixed);
     let changes;
     const i=rows.findLastIndex(bot),q=rows[i],replies=rows.slice(i+1),last=replies.at(-1);
@@ -204,9 +223,22 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
     const fresh=transcripts.filter(x=>x.time>=(q?.endTime??priorEnd));
     const lateHazard=memory22&&(state==='closing'||state==='followup')&&
       (transcripts.some(x=>x.originalRisk||turnRisk(x.text))||rows.some(r=>r.role==='user'&&versions(r).some(turnRisk)));
-    if(snapshotHazard||lateHazard||proposed.some(turnRisk)||fresh.some(x=>x.originalRisk||turnRisk(x.text))||replies.some(r=>versions(r).some(turnRisk))){
+    if(snapshotHazard||lateHazard||manager&&transcripts.some(x=>x.originalRisk||turnRisk(x.text))||proposed.some(turnRisk)||fresh.some(x=>x.originalRisk||turnRisk(x.text))||replies.some(r=>versions(r).some(turnRisk))){
       if(last?.endTime>priorEnd)priorEnd=last.endTime;
       return alert();
+    }
+    if(manager&&last&&/^(?:cancel|stop|end the call|never mind|forget it)$/.test(norm(said(last)))&&
+       fresh.some(x=>x.final&&norm(x.text)===norm(said(last)))){
+      manager.cancel();
+      return tell('done','I have stopped this test. No texts were sent. '+farewell,'CANCELLED');
+    }
+    if(manager&&!veto&&!transcripts.some(x=>x.originalBlocked||consent.blocked(x.text))&&
+       !rows.some(r=>r.role==='user'&&versions(r).some(consent.blocked))){
+      if(manager.duplicate(q,last)&&!alters(rows,true))return {toolCallId:id,result:'SAME_TURN'};
+      if((slot||state==='task'||state==='town')&&q&&q.time>=priorEnd&&
+         (edges.at(-1)?.status==='started'&&edges.at(-1).time>=q.endTime||
+          fresh.length&&!fresh.at(-1).final&&now-fresh.at(-1).time<2000))
+        return {toolCallId:id,result:'WAIT_FOR_REPLY'};
     }
     // Consume the ID, but do not speak, fill a field or advance on an
     // empty opening request while only fresh interim speech is available.
@@ -256,7 +288,14 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
         if(timely)priorEnd=end;
         // A name prompt with a free quote must replay the full recording
         // and pass the original playback check on the next answer.
-        if(expected.startsWith(free))return tell(state,expected,'NAME');
+        if(manager)manager.remember(q,last);
+        if(manager&&slot&&!expected.startsWith(free))return clarify(key);
+        if(manager&&key==='task')return askTask();
+        if(manager&&key==='town'&&!manager.tryAgain('town'))return callbackOnly('town');
+        if(expected.startsWith(free)){
+          if(manager&&!manager.tryAgain('name'))return hold('UNVERIFIED_PROMPT');
+          return tell(state,expected,'NAME');
+        }
         return tell(state,repeatText(key),'REPEAT_FIELD');
       }
       if(echo&&timely)botCount++;
@@ -310,6 +349,10 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
     if(veto||proposed.some(consent.blocked)||consent.disputed(rows,{allowRecapRevision:true,recapEdit})||rows.some(r=>r.role==='user'&&versions(r).some(consent.blocked))||
        transcripts.some(x=>x.originalBlocked||consent.blocked(x.text)))return hold('VETO');
     if(alters(rows,true))return hold('CHANGED_DECISION');
+    if(manager){
+      if(!manager.claim(botCount,end))return hold('STALE_REPLY');
+      manager.remember(q,last);
+    }
     if(revisedEdit&&(!recapEdit(last)||turn.some(x=>x.final&&!memory.sameDetail(x.text,said(last)))))
       return hold('INCOMPLETE');
     if(state==='offer'||state==='clarification'){
@@ -344,6 +387,16 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
       state==='safety'?'SAFETY':state==='rates'?'RATES':
       state==='name'&&expected.startsWith(free)?'NAME':null);
     if(fixedStep&&!spoken.fixed(fixedStep,q,last,expected,interrupt)){
+      // A missing proof can request ONE new verified recording and a new
+      // answer. It never clears danger, even if a transcript says "no".
+      if(manager&&state==='safety'&&!safetyRetry&&value==='no'&&final==='no'&&
+         replies.length===1&&last.time>=q.endTime&&interrupt<q.time&&
+         versions(last).every(v=>norm(v)==='no'&&!/[?？]/.test(v))&&
+         turn.every(x=>!x.disputed&&/^(?:n|no)$/.test(norm(x.text)))&&
+         validQuestion('safety',said(q),expected)){
+        safetyRetry={time:q.time,answer:last.time,line:said(q)};
+        return tell('safety',safety);
+      }
       return hold(state==='rates'?'UNVERIFIED_RATES':'UNVERIFIED_PROMPT');
     }
     if(understanding&&!fixedStep&&(state==='safety'||expected.startsWith(free))&&
@@ -486,8 +539,13 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
        (understanding.workChanged(value,t.hint)||understanding.workChanged(final))){
       return tell('done','The work has changed, so I cannot use the previous details or pricing. No request was submitted. '+farewell,'WORK_CHANGED');
     }
+    if(manager&&slot&&!expected.startsWith(free)&&
+       (!versions(q).every(v=>validQuestion(state,v,expected,clarifying))||
+        replies.some(r=>r.time<q.endTime)||turn.some(x=>x.time>now)))return clarify(clarifying||state);
     if(understanding && (slot || state==='town'&&!pendingTown&&!checkingTown) &&
        understanding.needsHelp(value,t.hint) && interpretation.intent!=='correction'){
+      if(manager&&slot)return clarify(clarifying||state);
+      if(manager&&!manager.tryAgain('town'))return callbackOnly('town');
       return tell(state,understanding.explain(clarifying||state),'CLARIFY_FIELD');
     }
     if(state==='safety'){
@@ -504,6 +562,16 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
         return alert();
       }
       safe=true;
+      if(manager)return tell('contact',manager.contact(),'CONTACT');
+    }else if(manager&&state==='contact'){
+      const prompt=expected;
+      const ok=text=>/^(?:yes|yes it is|yes thats fine|yes that is fine|yes you can)$/.test(norm(text))&&!/[?？]/.test(text);
+      if(!spoken.complete(q,last,prompt,interrupt)||!decision(ok,line=>same(line,prompt))){
+        if(!/\b(?:no|nope|dont|stop|cancel)\b/.test(value)&&manager.tryAgain('contact'))
+          return tell('contact',manager.contact(),'CONTACT');
+        return tell('done','I couldn’t confirm a callback number. Please contact the business directly. '+farewell,'NO_CALLBACK');
+      }
+      manager.verify();
     }else if(state==='rates'){
       const verified=fixedStep?'complete':pricePlayback(q,last,spoken,interrupt,combined,memory22);
       if(verified==='missing')return hold('UNVERIFIED_RATES');
@@ -551,6 +619,10 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
         summary===prompts.recapCheck?line=>same(line,summary):
         line=>validQuestion('recap',line,summary,null,facts);
       protectedTurns.push({q:said(q),at:q.time,a:norm(said(last)),allow,recap:true,match});
+      if(manager){
+        manager.save(workLabel(),city,fields);
+        if(manager.incomplete())return tell('done','The electrician can confirm the remaining details by phone. '+farewell,'CALLBACK_ONLY');
+      }
       return tell('offer');
     }else if(ordinary&&(state==='town'||interpretation.field==='town'&&(edit||interpretation.intent==='correction'))){
       // Recognized names are candidates, never a change to service coverage.
@@ -611,6 +683,8 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
       }
       if(outside.test(place)||outside.test(value)||outside.test(final)||policy.excluded(value))return rejectArea();
       if((!choices.town(place)&&!confirmedTestTown)||!townAnswer){
+        if(manager&&state==='town'&&!checkingTown&&!pendingTown&&!place&&!manager.tryAgain('town'))
+          return callbackOnly('town');
         if(understanding&&state==='town'&&!checkingTown&&!pendingTown&&!place)
           return tell('town',understanding.explain('town'),'CLARIFY_FIELD');
         if(state==='town'&&spoken.fixed&&clarifiedFields.has('town'))return askArea();
@@ -666,7 +740,13 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
             versions(q).every(v=>same(v,expected))&&turn.length===1&&turn[0].final&&
             turn[0].time>=last.time&&turn[0].time<=now&&
             [...versions(last),turn[0].text].every(s=>!/[?？]/.test(s));
-          if(agree)understanding.read(value,t.hint,single);
+          const cleanAnswer=manager&&state==='task'&&replies.length===1&&
+            last.time>=q.endTime&&turn.filter(x=>x.final).length===1&&
+            turn.every(x=>!x.disputed&&(x.final||norm(x.text).length>=2&&final.startsWith(norm(x.text))))&&
+            versions(q).every(v=>same(v,expected))&&spoken.complete(q,last,expected,interrupt)&&
+            [...versions(last),...turn.map(x=>x.text)].every(v=>!/[?？]/.test(v))&&
+            /^(?:yes|yes it is|correct|no|nope)$/.test(value);
+          if(agree)understanding.read(value,cleanAnswer?{}:t.hint,single||cleanAnswer);
           const facts=understanding.job();
           fixture=facts.label;
           job={kind:agree?facts.kind:undefined};
@@ -697,9 +777,11 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
     }else if(ordinary){
       if((edit||interpretation.intent==='correction')&&corrections++>=2)return hold('UNRESOLVED_FIELD');
       const current=clarifying||state;
-      const update=memory.apply(fields,interpretation,current,edit,state==='resolve');
+      const update=manager?manager.record(fields,interpretation,current,edit,state==='resolve',value,final):
+        memory.apply(fields,interpretation,current,edit,state==='resolve');
       if(update.ask){
         if(!details.fields.includes(update.ask)||!understanding&&clarifiedFields.has(update.ask))return hold('UNRESOLVED_FIELD');
+        if(manager)return clarify(update.ask);
         clarifiedFields.add(update.ask);
         clarifying=update.ask;
         const question=understanding?understanding.explain(clarifying):update.shortStreet?'Could you repeat the full street name, including the street type?':questions[clarifying];
@@ -805,25 +887,43 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
       }
       asked.add(key);return tell(key,content);
     }
-    if(!safe)return hold('NO_CLEARANCE');
-    if(areaConflict)return tell('closing','I can only take requests in Port Colborne or Fort Erie. '+farewell,'AREA');
-    if(understanding?.pumpUnresolved())return hold('UNRESOLVED_EQUIPMENT');
-    if(!fixture||!job?.kind)return understanding?tell('task',understanding.question()):once('task');
-    if(!city&&openingTown&&!townChecks)return confirmTown(id,openingTown);
-    if(!city)return once('town');
-    const install=job.kind==='install';
-    if(!install&&!paid)return once('rates');
-    if(!fields.name)return once('name');
-    if(!fields.streetAddress)return once(fields.houseNumber?'streetName':fields.streetName?'houseNumber':'streetAddress');
-    if(!fields.workTime)return once('workTime');
-    if(!fields.callbackTime)return once('callbackTime');
-    const work=fixture+' '+(install?'installation':job.kind==='repair'?'repair':'service visit');
-    recapFacts=[fixture,install?'installation':job.kind,fields.streetAddress,city,fields.workTime,fields.callbackTime];
-    const recap=work+' at '+fields.streetAddress+', '+city+'. Preferred start, '+fields.workTime+
-      '. Requested callback, '+fields.callbackTime+'. Is that correct?';
-    short=!!changes;
-    return once('recap',short?dialogue.changes(changes):recap);
+    function workLabel(){
+      return fixture+' '+(job.kind==='install'?'installation':job.kind==='repair'?'repair':'service visit');
+    }
+    function askTask(){
+      const key=fixture?'jobKind':'equipment';
+      if(manager&&!manager.tryAgain(key))return callbackOnly(key);
+      return tell('task',understanding.question());
+    }
+    function advance(){
+      if(!safe||manager&&!manager.verified())return hold('NO_CLEARANCE');
+      if(areaConflict)return tell('closing','I can only take requests in Port Colborne or Fort Erie. '+farewell,'AREA');
+      if(understanding?.pumpUnresolved())return hold('UNRESOLVED_EQUIPMENT');
+      if(!fixture||!job?.kind)return understanding?askTask():once('task');
+      if(!city&&openingTown&&!townChecks)return confirmTown(id,openingTown);
+      if(!city)return once('town');
+      const install=job.kind==='install';
+      if(!install&&!paid)return once('rates');
+      if(manager){
+        const key=manager.next(fields);
+        if(key==='houseNumber'||key==='streetName')return clarify(key);
+        if(key)return once(key);
+        recapFacts=[fixture,install?'installation':job.kind,fields.streetAddress,city,fields.workTime,fields.callbackTime];
+        return once('recap',manager.summary(workLabel(),city,fields));
+      }
+      if(!fields.name)return once('name');
+      if(!fields.streetAddress)return once(fields.houseNumber?'streetName':fields.streetName?'houseNumber':'streetAddress');
+      if(!fields.workTime)return once('workTime');
+      if(!fields.callbackTime)return once('callbackTime');
+      const work=workLabel();
+      recapFacts=[fixture,install?'installation':job.kind,fields.streetAddress,city,fields.workTime,fields.callbackTime];
+      const recap=work+' at '+fields.streetAddress+', '+city+'. Preferred start, '+fields.workTime+
+        '. Requested callback, '+fields.callbackTime+'. Is that correct?';
+      short=!!changes;
+      return once('recap',short?dialogue.changes(changes):recap);
+    }
+    return advance();
   }
-  return {step,settle,alters,openingEcho,reserveReminder,phase:()=>clarifying||state,diagnostic:()=>diagnostic,isOpening:()=>state==='opening'};
+  return {callbackNote:()=>manager?.report(),step,settle,alters,openingEcho,reserveReminder,phase:()=>clarifying||state,diagnostic:()=>diagnostic,isOpening:()=>state==='opening'};
 }
 module.exports={name,configure,create,risk};

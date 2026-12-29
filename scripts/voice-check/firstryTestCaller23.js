@@ -35,3 +35,31 @@ function response(label,step,words,played){
 const clips={equipmentAgain:'Yes it is.',equipmentYes:'Yes.',newJob:'This is a new installation.',fault:'It stopped working.',
   inspect:'Please inspect my electrical panel.',safeAgain:'No danger.',repeat:'Please repeat that.'};
 module.exports={response,clips};
+
+// The callback trial supplies its own speech, never a real destination.
+// Confirm only the exact expected summary. The partial case deliberately
+// withholds the number so neither a guessed number nor a full recap passes.
+function callbackResponse(label,step,words,played){
+  const previous=k=>played.includes(k);
+  if(step==='CONTACT'){
+    const prompt=canonical(words);
+    if(!['is the number you called from the best number for a callback',
+         'may the electrician call you back on this number'].includes(prompt))return;
+    return previous('contact')?'contactAgain':'contact';
+  }
+  if(step==='TASK'&&label==='clarify'){
+    if(/is it (?:a pool pump|the pump for your swimming pool)/i.test(words))
+      return previous('equipmentYes')?'equipmentAgain':'equipmentYes';
+    return 'fault';
+  }
+  if(step==='STREETADDRESS'&&label==='clarify')return 'streetOnly';
+  if(['HOUSENUMBER','CLARIFY_FIELD'].includes(step)&&previous('streetOnly')&&!previous('work'))
+    return 'unknownNumber';
+  if(step==='RECAP'&&label==='clarify'){
+    const heard=canonical(words).replace(/^swimming pool /,'pool ').replace(/\bsix\b/g,'6').replace('6 in the evening','6 pm');
+    return heard==='pool pump repair in fort erie preferred start next tuesday requested callback after 6 pm is that correct'?'confirm':'repeat';
+  }
+  if(step==='OFFER'&&label==='clarify')return;
+  return response(label,step,words,played);
+}
+module.exports.callbackResponse=callbackResponse;
