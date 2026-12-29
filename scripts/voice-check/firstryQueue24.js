@@ -3,20 +3,23 @@ const {norm}=require('./copyPolicy');
 const {canonical}=require('./firstryRecapAudio');
 const {corroborates}=require('./firstryPromptProof');
 const {denied}=require('./firstry');
-const {create,hazard,refuses,reportsDanger}=require('./firstryBackend24');
+const {create,hazard,refuses}=require('./firstryBackend24');
 const {trace,observe}=require('./labStream');
 const clean=s=>canonical(s).replace(/\bsix\b/g,'6').replace(/\b6 in the evening\b/g,'6 pm');
 const channels=['socket','server'];
 function playback(s,p,events){
   if(p.recorded)return corroborates(s,p.step);
   if(s.telemetry.parseErrors||events.some(e=>e.kind==='interrupt'||e.disputed))return false;
+  // Normalize the spoken emergency number only in the assistant's
+  // callback prompt, never in the caller's answer or a price or recap.
+  const spoken=text=>p.step==='CONTACT'?clean(text).replace(/\bcall (?:nine one one|9 1 1)\b/g,'call 911'):clean(text);
   return channels.every(src=>{
     const r=events.filter(e=>e.src===src&&e.role==='assistant');
     const edges=r.filter(e=>e.kind==='speech');
     const words=r.filter(e=>e.kind==='transcript'&&e.final).map(e=>e.words).join(' ');
     return edges.length===2&&edges[0].status==='started'&&edges[1].status==='stopped'&&
       edges[0].ms<edges[1].ms&&s.voiced>edges[0].ms-500&&Math.abs(s.voiced-edges[1].ms)<800&&
-      clean(words)===clean(p.text);
+      spoken(words)===spoken(p.text);
   });
 }
 // Compare the two paths separately. Only one fresh, consistent final after
@@ -104,7 +107,7 @@ function connect(s,number,library,send){
     if(m.role!=='user'&&m.type!=='user-interrupted')return;
     if(m.type==='transcript'){
       const words=versions(m);
-      if(words.some(hazard)||manager.current().step==='SAFETY'&&m.transcriptType==='final'&&words.some(reportsDanger)){
+      if(words.some(hazard)){
         issue(manager.emergency());return;
       }
       if(words.some(refuses))manager.revoke();

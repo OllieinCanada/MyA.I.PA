@@ -264,4 +264,6 @@ function create() {
     needsHelp:(s,h)=>Boolean(help.test(norm(s)) || h?.conversationSignal),
     job:()=>({label,kind:label && verified ? kind : undefined})};
 }
-module.exports = {configure, combine, create, risk};
+// Exclude open-ended subject guesses when choosing a spoken acknowledgement.
+const knownEquipment = label => !!label && label.match(equipment)?.[0] === label;
+module.exports = {configure, combine, create, risk, knownEquipment};

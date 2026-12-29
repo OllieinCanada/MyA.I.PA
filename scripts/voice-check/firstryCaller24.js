@@ -7,7 +7,7 @@ const clip={
   service:'Could you inspect my electrical panel please?',clarify:'I need my pool pump hooked up.',
   unknown:'I need an electrician.',newJob:'I need a new pool pump installation.',
   fault:'My pool pump stopped working.',inspect:'Please inspect my electrical panel.',
-  yes:'Yes it is.',clear:'No danger.',contact:'Yes it is.',town:'Fort Erie.',price:'Yes I agree.',
+  yes:'Yes it is.',contact:'Yes it is.',town:'Fort Erie.',price:'Yes I agree.',
   decline:'No thank you.',name:'Sam Green.',address:'Twelve Maple Street.',streetOnly:'Maple Street.',
   unsure:'I do not know.',work:'Next Tuesday.',callback:'After six in the evening.',again:'After six PM.',
   confirm:'Yes that is correct.',approve:'Yes you may.',unclear:'Maybe.',refuse:'No thank you.',
@@ -20,7 +20,6 @@ function response(k,step,line,history){
   const said=name=>history.includes(name);
   const heard=canonical(line).replace(/^swimming pool /,'pool ').replace(/\bsix\b/g,'6').replace('6 in the evening','6 pm');
   if(step==='OPEN')return ['danger','install','repair','service','unknown','clarify'].includes(k)?k:'repair';
-  if(step==='SAFETY')return k==='decline'&&!said('repeat')?'repeat':'clear';
   if(step==='CONTACT')return k==='noCallback'?'refuseContact':'contact';
   if(step==='TASK'){
     if(k==='unknown')return 'unsure';

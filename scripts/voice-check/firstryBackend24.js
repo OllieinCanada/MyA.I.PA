@@ -2,24 +2,26 @@
 // One synchronous reducer per synthetic call. Nothing here can dial, deliver,
 // book, or select a URL. Only the transport can establish playback evidence.
 const {norm}=require('./copyPolicy');
-const {clear,recapApproval,denied}=require('./firstry');
+const {recapApproval,denied}=require('./firstry');
 const {priceApproval,permission,unclear}=require('./firstryDecision22');
 const understanding=require('./firstryUnderstanding23');
-const {create:memory}=require('./firstryManager23');
+const {create:memory,contact}=require('./firstryManager23');
 const catalog=require('./firstryAudio22/manifest.json');
-const fixed=step=>catalog.find(x=>x.step===step&&(step!=='SAFETY'||x.file==='safety-general.wav')).text;
+const fixed=step=>catalog.find(x=>x.step===step).text;
 const greeting='Thank you for calling First Try Electrical. This test call is recorded. How can I help you?';
+const notice='If this is an emergency, please hang up and call 911.';
 const danger='That sounds dangerous. '+require('./firstryHybrid').emergency;
 const questions={
   name:'May I have your name?',streetAddress:"What's the house number and street name?",
   workTime:'When would you prefer the work to start?',callbackTime:'What time is best for the team to call you back?'
 };
 const refuses=s=>denied.test(norm(s))||/\b(no|nope|never|dont|not|decline|different|refuse|withdraw|disagree)\b/.test(norm(s));
-const hazard=s=>understanding.risk(s)||/\b(?:electric(al)? fire|flames|wire is hot|outlet is hot|smell gas|smells like gas|getting zapped|power line down|wires? down|electricity in water)\b/.test(norm(s));
+const hazard=s=>understanding.risk(s)||reportsDanger(s)||/\b(?:electric(al)? fire|flames|wire is hot|outlet is hot|smell gas|smells like gas|getting zapped|power line down|wires? down|electricity in water)\b/.test(norm(s));
 const reportsDanger=s=>{
   const value=norm(s);
-  return /\b(yes|yeah|yep|yup|unsafe|not safe|there is one|there is a problem|there is a risk)\b/.test(value)||
-    /\b(danger|dangerous|concern|hazard)\b/.test(value.replace(/\bno (?:electrical |safety )?(?:danger|concern|hazard)\b/g,''));
+  // A callback answer is never a response to a safety question.
+  return /\b(danger|dangerous|hazard|not safe|electrical safety concern|there is a risk)\b/.test(
+    value.replace(/\bno (?:electrical )?(?:safety )?(?:danger|concern|hazard)\b/g,''));
 };
 const town=s=>/^(?:in |its in |the job is in )?(fort erie|port colborne)(?: ontario)?$/.exec(norm(s))?.[1];
 const title=s=>s.replace(/\b[a-z]/g,c=>c.toUpperCase());
@@ -40,9 +42,19 @@ function detail(key,raw){
     if(a&&key!=='houseNumber')return {streetName:a[2]};
   }else if(time.test(norm(v).replace(/([ap]) m$/,'$1m')))return {[key]:v};
 }
+// Reflect one grounded detail, never the raw caller turn or a promise of service.
+function acknowledge({label,kind},value){
+  if(!kind||!understanding.knownEquipment(label))return '';
+  if(kind==='repair'&&(' '+value+' ').includes(' '+label+' stopped working '))
+    return 'Got it, your '+label+' stopped working. ';
+  if(kind==='install'&&/\b(?:install|installed|installation)\b/.test(value))
+    return "Got it, you'd like the "+label+' installed. ';
+  if(kind==='service')return "Got it, you'd like the "+label+' checked. ';
+  return 'Got it, you need help with your '+label+'. ';
+}
 function create(number){
   const m=memory(number),job=understanding.create(),fields={};
-  let current,seq=0,safe=false,paid=false,free=false,city,work,recapped=false,sms=false;
+  let current,seq=0,noticePlayed=false,paid=false,free=false,city,work,recapped=false,sms=false;
   function issue(step,text,extra={}){
     current=Object.freeze({id:++seq,step,text,...extra});
     return current;
@@ -53,10 +65,10 @@ function create(number){
   const refuse=()=>finish('NO_TEXTS',"I won't send any texts. Thank you for calling First Try Electrical.");
   function emergency(){
     if(current.step==='DANGER')return;
-    m.cancel();sms=false;safe=false;return finish('DANGER',danger);
+    m.cancel();sms=false;return finish('DANGER',danger);
   }
   function callback(key){
-    if(!safe||!m.verified())return hold();
+    if(!noticePlayed||!m.verified())return hold();
     if(key)m.defer(key,fields);
     m.save(work||job.job().label,city,fields);
     return finish('CALLBACK_ONLY','The electrician can confirm the remaining details by phone. No work has been booked. Thank you for calling.');
@@ -67,7 +79,7 @@ function create(number){
     return advance();
   }
   function advance(){
-    if(!safe||!m.verified())return hold();
+    if(!noticePlayed||!m.verified())return hold();
     const {label,kind}=job.job();
     if(!label||!kind){
       const key=label?'jobKind':'equipment';
@@ -100,23 +112,20 @@ function create(number){
         job.read(subject);
         if(place&&town(place))city=title(town(place));
       }
-      return askFixed('SAFETY');
-    }
-    if(step==='SAFETY'){
-      // A positive report always wins. A recognition failure cannot prove
-      // either outcome. Spend one retry across ALL failure modes.
-      if(reportsDanger(raw))return emergency();
-      if(!yes||!clear.test(value)){
-        return retryOnce()||finish('SAFETY_HOLD','I could not confirm that it is safe. If there is any electrical danger, '+
-          require('./firstryHybrid').emergency);
-      }
-      safe=true;return issue('CONTACT',m.contact());
+      // Say the notice in the same turn as the next question. There is
+      // no safety answer to collect, infer or reuse as permission.
+      const intro=ordinary||(fresh&&!conflict)?acknowledge(job.job(),value):'';
+      return issue('CONTACT',intro+notice+' '+m.contact());
     }
     if(step==='CONTACT'){
+      if(played)noticePlayed=true;
       if(!declined&&yes&&/^(?:yes|yes it is|yes you can|yes thats fine)$/.test(value)){
         m.verify();return advance();
       }
-      if(!declined&&m.tryAgain('contact'))return issue(step,m.contact());
+      if(!declined&&m.tryAgain('contact')){
+        // Never repeat the acknowledgement, even if the notice was interrupted.
+        return issue(step,noticePlayed?m.contact():notice+' '+contact);
+      }
       return finish('NO_CALLBACK','I could not confirm a callback number. Please contact the business directly.');
     }
     if(step==='TASK'){
@@ -202,7 +211,7 @@ function create(number){
   }
   issue('OPEN',greeting);
   return {current:()=>current,next,emergency,revoke:()=>{sms=false;},
-    snapshot:()=>({step:current.step,note:m.report(),safe,
-      safetyStatus:current.step==='DANGER'?'hazard':safe?'verified':'unverified',paid,recapped,smsPreview:sms,sent:0})};
+    snapshot:()=>({step:current.step,note:m.report(),noticePlayed,callbackVerified:m.verified(),
+      safetyStatus:current.step==='DANGER'?'hazard':'unverified',paid,recapped,smsPreview:sms,sent:0})};
 }
-module.exports={create,hazard,greeting,detail,refuses,reportsDanger};
+module.exports={create,hazard,greeting,detail,refuses};
