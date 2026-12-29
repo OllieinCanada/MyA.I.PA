@@ -73,6 +73,7 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
   const decisions=memory22?require('./firstryDecision22'):require('./firstry');
   const {permission,unclear,priceApproval}=decisions;
   let short=false,revisionField;
+  let safetyRetry=null, recapRetry=false;
   const priorSummaries=[];
   const recapEdits=new Map();
   let areaConflict=false,state='opening',expected=greeting,priorEnd=0,botCount=0,firstPair,clarifying,job,fixture,city,paid=false,safe=false;
@@ -97,6 +98,12 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
       const matches=speech.filter(r=>r.time===time);
       if(matches.length?matches.length!==1||!sameEdit(matches[0],saved):full)return true;
     }
+    if(safetyRetry){
+      const i=speech.findIndex(r=>bot(r)&&r.time===safetyRetry.time);
+      if(i<0?full:!versions(speech[i]).every(v=>same(v,safetyRetry.line))||
+         speech[i+1]?.time!==safetyRetry.answer||speech[i+1].role!=='user'||
+         !versions(speech[i+1]).every(v=>norm(v)==='no'))return true;
+    }
     for(const saved of priorSummaries){
       const r=speech.find(x=>bot(x)&&x.time===saved.at);
       if(r?!saved.matches(said(r)):full)return true;
@@ -119,7 +126,7 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
           echo?.role==='user'&&(echo.time>=reply.endTime||!versions(echo).every(allow)||speech[i+3]?.role==='user');
       }
       return reply?.role!=='user'||!versions(reply).every(allow)||norm(said(reply))!==a||
-        speech[i+2]?.role==='user'||speech.filter(r=>bot(r)&&r.time!==unanswered.get(at)?.time&&match(said(r))).length!==1;
+        speech[i+2]?.role==='user'||speech.filter(r=>bot(r)&&r.time!==unanswered.get(at)?.time&&r.time!==safetyRetry?.time&&match(said(r))).length!==1;
     });
   };
   // Recovery can only repeat a server-selected intake question. Never
@@ -374,6 +381,21 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
         return tell('recap','Let me repeat that. '+expected);
       }
     }
+    // A clipped schedule can trigger one fresh readback, never approval.
+    if(understanding&&state==='recap'&&!short&&!recapRetry&&(!edit||final==='please repeat that')&&
+       !q.interrupted&&!q.isFiltered&&!q.detectedThreats?.length&&interrupt<q.time&&
+       replies.length===1&&last.time>=q.endTime&&!turn.some(x=>x.disputed)&&
+       versions(q).every(v=>same(v,said(q)))&&spoken.complete(q,last,said(q),interrupt)){
+      const canonical=require('./firstryRecapAudio').canonical;
+      const full=canonical(expected), heard=canonical(said(q));
+      if((heard===full&&final==='please repeat that')||(heard!==full&&(
+        heard===full.replace(/preferred start next /,'preferred start ')||
+        heard===full.replace(/requested callback after \d{1,2} pm /,'requested callback after pm ')))){
+        recapRetry=true;
+        priorSummaries.push({at:q.time,matches:line=>canonical(line)===heard});
+        return tell('recap',expected);
+      }
+    }
     const omittedName=memory22&&state==='recap'&&require('./firstryRecapAudio').missingName(said(q),expected);
     if(omittedName&&!addressRestated&&
        versions(q).every(v=>same(v,said(q)))&&!q.interrupted&&!q.isFiltered&&!q.detectedThreats?.length&&
@@ -466,7 +488,17 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
     }
     if(state==='safety'){
       const safetyText=expected;
-      if(!decision(s=>(clear.test(norm(s))||/^(no everything is safe|there is no danger)$/.test(norm(s)))&&!s.includes('?'),fixedStep?unchanged:line=>recovered?same(line,omission):validQuestion('safety',line,safetyText)))return alert();
+      if(!decision(s=>(clear.test(norm(s))||/^(no everything is safe|there is no danger)$/.test(norm(s)))&&!s.includes('?'),fixedStep?unchanged:line=>recovered?same(line,omission):validQuestion('safety',line,safetyText))){
+        // Never use a revised negative as clearance. An affirmative or
+        // hazard still escalates immediately, as does a second conflict.
+        if(understanding&&!safetyRetry&&diagnostic?.reason==='inconsistent-interim'&&
+           value===final&&final==='no'&&turn.at(-1)?.final&&
+           !turn.some(x=>/^(yes|yeah|yep|yup|sure|absolutely|there is)\b/.test(norm(x.text)))){
+          safetyRetry={time:q.time,answer:last.time,line:said(q)};
+          return tell('safety',safety);
+        }
+        return alert();
+      }
       safe=true;
     }else if(state==='rates'){
       const verified=fixedStep?'complete':pricePlayback(q,last,spoken,interrupt,combined,memory22);
@@ -494,7 +526,7 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
       if(priceDecision(match)!=='approved')return hold('RATES_DECLINED');
       paid=true;
     }else if(state==='recap'&&interpretation.intent!=='correction'&&interpretation.intent!=='unclear'){
-      const allow=((conversation||combined)?dialogue.confirmed:details.confirmed)(interpretation,replies,turn,q.endTime);
+      const allow=((conversation||combined)?dialogue.confirmed:details.confirmed)(interpretation,replies,turn,q.endTime,understanding23);
       if(!allow){
         // Only a new, independent reply can confirm a disputed recap.
         diagnostic={stage:'recap',reason:replies.length!==1?'multiple-rows':

@@ -40,6 +40,7 @@ function sessions(t) {
       }
       edge('user','started',reply.time);
       edge('user','stopped',reply.endTime);
+      if (opts.interim) send({type:'transcript',role:'user',transcript:opts.interim,transcriptType:'partial',timestamp:reply.endTime-50});
       if (!opts.skipFinal) words('user',opts.final??value,reply.endTime+20);
       const toolCallList = [args,...(opts.batch||[])].map(data=>({
         id:'test-'+(++seq),function:{name,arguments:JSON.stringify(data)}

@@ -126,6 +126,7 @@ const ordinaryHelp = {
 const equivalent = (a,b) => a && b && a.replace(/^swimming pool /,'pool ').replace(/s$/,'') ===
   b.replace(/^swimming pool /,'pool ').replace(/s$/,'');
 function create() {
+  let possiblePump=false;
   let label, kind, candidate, pending, confirmation, round = 0, verified = false;
   const turns = new Map();
   function explain(field) {
@@ -154,6 +155,17 @@ function create() {
     }
     if (instruction.test(text)) return;
     const d = device(text, hint.equipment), action = intent(text);
+    // Homophones prompt a question only. Require the actual equipment
+    // in a new answer before choosing either pricing path.
+    if (!d.multiple && /\b(?:swimming pool pond|full pump)\b/.test(text) &&
+        /\b(?:connected|hooked up|installed)\b/.test(text) && (!d.label || d.label==='pump')) {
+      possiblePump=true;
+      label=kind=candidate=pending=undefined;
+      round=0;
+      return;
+    }
+    if (possiblePump && (!d.label || d.suggested || d.multiple)) return;
+    possiblePump=false;
     const complaint = help.test(text) || hint.conversationSignal;
     if (complaint && !d.label && !action) return;
     if (d.multiple) {
@@ -185,6 +197,8 @@ function create() {
     confirmation = undefined;
     const n = round++;
     if (!n && pending === 'multiple' && !label) return 'I heard more than one item. Which one should we start with?';
+    if (possiblePump) return n ? 'I need the equipment name to get the pricing right. What should we work on?' :
+      'I may have misheard the equipment. Is it a pool pump or something else? Please say the item name.';
     if (!label) return n % 2 ? 'For example, a light or an outlet. Which item needs work?' :
       'What equipment or part of the home needs electrical work?';
     const item = 'the '+label;

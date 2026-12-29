@@ -4,11 +4,12 @@ const {norm}=require('./copyPolicy');
 const {recapApproval}=require('./firstry');
 const {same}=require('./firstryPlayback');
 const versions=r=>[r.message??r.content,r.originalTranscript,r.metadata?.llmConsumedTranscript].filter(x=>x!=null);
-function confirmed(a,replies,turn,end){
+function confirmed(a,replies,turn,end,understanding23=false){
   const finals=turn.filter(x=>x.final);
   if(a.intent==='unclear'||a.intent==='correction'||a.additional?.length||a.field||
      finals.length!==1||!replies.length||replies.length>2)return false;
   const yes=s=>typeof s==='string'&&!s.includes('?')&&(recapApproval(s)||
+    understanding23&&a.intent==='confirmed'&&norm(s)==='yes that is correct'||
     /^(?:(?:yes|yep|yeah|yup) ){1,2}(yes|yep|yeah|yup)$/.test(norm(s))||
     a.intent==='confirmed'&&/^(?:all correct|that sounds (?:good|right)|you got it|thats (?:all )?correct|everything is correct|exactly|sounds (?:good|right)|right|yes thats right|thats perfect|perfect|thats it)$/.test(norm(s)));
   if(!yes(finals[0].text)||replies.some(r=>r.time<end||!versions(r).every(yes)))return false;
