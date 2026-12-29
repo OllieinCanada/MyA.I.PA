@@ -3,21 +3,40 @@ const {norm}=require('./copyPolicy');
 const {clean,corroborated,timed}=require('./firstryRecap24');
 const {corroborates}=require('./firstryPromptProof');
 const {denied}=require('./firstry');
-const {create,hazard,refuses,detail}=require('./firstryBackend24');
+const understanding=require('./firstryUnderstanding23');
+const {create,hazard,refuses,detail,notice}=require('./firstryBackend24');
 const {trace,observe}=require('./labStream');
 const channels=['socket','server'];
+// A recognizer can drop words from the optional acknowledgement. Only
+// allow omissions from that issued prefix, never additions or substitutions.
+function contactPlayback(issued,heard){
+  const spoken=text=>norm(text).replace(/\bcall back\b/g,'callback')
+    .replace(/\bcall (?:nine one one|9 1 1)\b/g,'call 911');
+  const start=issued.indexOf(notice);
+  if(start<=0)return spoken(heard)===spoken(issued);
+  const required=spoken(issued.slice(start)),actual=spoken(heard);
+  if(actual===required)return true;
+  if(!actual.endsWith(' '+required))return false;
+  const intro=spoken(issued.slice(0,start)).split(' ');
+  const prefix=actual.slice(0,-required.length-1).split(' ');
+  let i=0;
+  for(const word of prefix){
+    i=intro.indexOf(word,i);
+    if(i<0)return false;
+    i++;
+  }
+  return true;
+}
 function playback(s,p,events){
   if(p.recorded)return corroborates(s,p.step);
   if(s.telemetry.parseErrors||events.some(e=>e.kind==='interrupt'||e.disputed))return false;
   if(p.step==='RECAP'&&s.prompt?.review)return corroborated(s,p,events,s.prompt.review);
-  // Normalize the spoken emergency number only in the assistant's
-  // callback prompt, never in the caller's answer or a price or recap.
-  const spoken=text=>p.step==='CONTACT'?clean(text).replace(/\bcall (?:nine one one|9 1 1)\b/g,'call 911'):clean(text);
   if(!timed(s,p,events))return false;
   return channels.every(src=>{
     const r=events.filter(e=>e.src===src&&e.role==='assistant');
     const words=r.filter(e=>e.kind==='transcript'&&e.final).map(e=>e.words).join(' ');
-    return spoken(words)===spoken(p.text);
+    if(p.step==='CONTACT')return !r.some(e=>e.kind==='transcript'&&!e.final)&&contactPlayback(p.text,words);
+    return clean(words)===clean(p.text);
   });
 }
 // A partial can evolve from words to digits. Keep an actual competing
@@ -62,8 +81,14 @@ function grouped(src,stop,edges,finals,issuedAt){
   }
   return new Set(finals.map(e=>norm(e.words))).size===finals.length;
 }
-// Compare the two paths separately. Only one fresh, consistent final after
-// playback can approve a protected prompt. No caller fixture data here.
+function competingReply({text}){
+  const value=norm(text);
+  if(/[?？]/.test(text)||/\b(?:maybe|unsure|uncertain|perhaps|nah|negative|incorrect|rather|sorry|meant|except|but)\b/.test(value))return true;
+  const other=understanding.create();
+  other.read(value);
+  return !!other.job().label||other.needsHelp(value);
+}
+// Only one fresh, consistent final after playback can approve a protected prompt.
 function evidence(events,partials,issuedAt){
   let conflict=false,fresh=true,split=false,aligned=true;
   const lines=channels.map(src=>{
@@ -95,7 +120,12 @@ function evidence(events,partials,issuedAt){
   const ordinary=stable&&coherent&&!partials.some(w=>!value.startsWith(norm(w.text))&&
     correction.test(norm(w.text)));
   const refusal=[...lines,...partials.map(w=>w.text)].some(refuses);
-  return {answer,split,conflict,fresh:fresh&&!conflict,ordinary,questioned,changed,refusal};
+  // Preserve the strict verdict. A changing hypothesis is only eligible
+  // for a device check, with a single timely matching final on both paths.
+  const equipmentReply=changed&&ordinary&&aligned&&!split&&!questioned&&!refusal&&
+    /^(yes|yes it is|correct)$/.test(value)&&!events.some(e=>e.kind==='interrupt'||e.disputed)&&
+    !partials.some(competingReply);
+  return {answer,split,conflict,fresh:fresh&&!conflict,ordinary,questioned,changed,refusal,equipmentReply};
 }
 function connect(s,number,library,send){
   const manager=create(number);
@@ -125,7 +155,7 @@ function connect(s,number,library,send){
     if(['streetAddress','houseNumber','streetName'].includes(p.field)){
       e.addressDisputed=partial.some(w=>addressConflict(w.text,e.answer));
     }
-    trace(s,'evidence',{step:p.step,id,played,audioReview:!!s.prompt.review,addressDisputed:e.addressDisputed,split:e.split,fresh:e.fresh,conflict:e.conflict,changed:e.changed,questioned:e.questioned,ordinary:e.ordinary,timeout,refusal:e.refusal});
+    trace(s,'evidence',{step:p.step,id,played,equipmentReply:!!p.equipment&&e.equipmentReply,audioReview:!!s.prompt.review,addressDisputed:e.addressDisputed,split:e.split,fresh:e.fresh,conflict:e.conflict,changed:e.changed,questioned:e.questioned,ordinary:e.ordinary,timeout,refusal:e.refusal});
     issue(manager.next(id,e.answer,{...e,played}));
   }
   const versions=m=>[m.transcript,m.originalTranscript,m.metadata?.llmConsumedTranscript].filter(x=>typeof x==='string');

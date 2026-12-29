@@ -84,7 +84,7 @@ function create(number){
     if(!label||!kind){
       const key=label?'jobKind':'equipment';
       if(!m.tryAgain(key))return callback(key);
-      return issue('TASK',job.question());
+      return issue('TASK',job.question(),{equipment:key==='equipment'});
     }
     work=label+' '+({repair:'repair',install:'installation',service:'service visit'})[kind];
     if(!city)return issue('TOWN','Which town is the work in?');
@@ -94,7 +94,7 @@ function create(number){
     if(key)return questions[key]?issue(key.toUpperCase(),questions[key],{field:key}):retry(key);
     return issue('RECAP',m.summary(work,city,fields));
   }
-  function next(id,raw,{played=false,fresh=false,conflict=false,split=false,ordinary=false,refusal=false,addressDisputed=false,questioned=false}={}){
+  function next(id,raw,{played=false,fresh=false,conflict=false,split=false,ordinary=false,refusal=false,addressDisputed=false,questioned=false,equipmentReply=false}={}){
     if(hazard(raw))return emergency();
     if(current.end||current.id!==id||seq>24)return;
     const {step,field,recorded}=current;
@@ -130,7 +130,12 @@ function create(number){
       return finish('NO_CALLBACK','I could not confirm a callback number. Please contact the business directly.');
     }
     if(step==='TASK'){
-      if(played&&(groupedAnswer||!conflict&&!/[?？]/.test(raw)))job.read(value,{},fresh);
+      // Only the parser's pending equipment question can consume this
+      // answer. It cannot confirm a job category or select a price.
+      const revised=current.equipment&&equipmentReply&&ordinary&&!split&&!declined&&
+        !questioned&&!/[?？]/.test(raw)&&/^(yes|yes it is|correct)$/.test(value);
+      if(played&&revised)job.read(value,{},true);
+      else if(played&&(groupedAnswer||!conflict&&!/[?？]/.test(raw)))job.read(value,{},fresh);
       else if((fresh&&!conflict||ordinary&&!declined)&&!/[?？]/.test(raw)){
         // Only accept a self-contained restatement with the same device.
         // Agreement to an unverified question never supplies a job type.
@@ -221,4 +226,4 @@ function create(number){
     snapshot:()=>({step:current.step,note:m.report(),noticePlayed,callbackVerified:m.verified(),
       safetyStatus:current.step==='DANGER'?'hazard':'unverified',paid,recapped,smsPreview:sms,sent:0})};
 }
-module.exports={create,hazard,greeting,detail,refuses};
+module.exports={create,hazard,greeting,notice,detail,refuses};

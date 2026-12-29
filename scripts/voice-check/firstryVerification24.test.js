@@ -106,3 +106,27 @@ test('the original packet clock can verify a complete delayed ordinary prompt or
   delete s.prompt.frames;
   assert.equal(playback(s,p,words),false);
 });
+test('a delayed stop webhook needs matching provider duration and current socket and packet timing',()=>{
+  const {p,s,events}=fixture();
+  s.prompt.orderedAt=0;s.prompt.offset=1200*32;
+  s.audio=Buffer.alloc(13000*32);
+  s.end=10200*32;s.voiced=10200;s.prompt.frames=[];
+  for(let i=0;i<450;i++){
+    const at=s.prompt.offset+640*i;
+    s.audio.fill(17,at,at+640);
+    s.prompt.frames.push([at,100+20*i,640,i]);
+  }
+  const [start,end]=events.filter(e=>e.src==='server'&&e.kind==='speech');
+  const socket=events.find(e=>e.src==='socket'&&e.status==='stopped');
+  socket.ms=9400;
+  start.at=100000;end.at=109300;end.ms=9601;
+  assert.ok(capture(s,p,events));
+  for(const stamp of [undefined,NaN,99999,108000,109601,110000]){
+    end.at=stamp;
+    assert.ok(!capture(s,p,events));
+  }
+  end.at=109300;end.ms=9901;
+  assert.ok(!capture(s,p,events));
+  end.ms=9601;socket.ms=9601;s.voiced=10600;
+  assert.ok(!capture(s,p,events));
+});

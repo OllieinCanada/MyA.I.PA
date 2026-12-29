@@ -17,8 +17,18 @@ function timed(s,p,events){
      !['NAME','STREETADDRESS','WORKTIME','CALLBACKTIME','CLARIFY_FIELD','RECAP'].includes(p.step)||
      !pairs.every(([,end])=>s.voiced>=end.ms))return false;
   const track=require('./firstryPackets22').playback(s.audio.subarray(prompt.offset,s.end),prompt.offset/32,prompt.frames);
-  return !!track&&pairs.every(([start,end])=>
-    Math.abs(track.first-start.ms)<=500&&Math.abs(track.last-end.ms)<=500);
+  if(!track||!pairs.every(([start])=>Math.abs(track.first-start.ms)<=500))return false;
+  const [[,socketEnd],[start,end]]=pairs;
+  if(Math.abs(track.last-socketEnd.ms)>500)return false;
+  if(Math.abs(track.last-end.ms)<=500)return true;
+  // A late stop webhook can overstate the speech duration. Anchor the
+  // provider interval at the received start, still requiring both clocks
+  // to agree with the packet end and rejecting stale or early events.
+  if(!Number.isFinite(start.at)||!Number.isFinite(end.at)||start.at>=end.at||
+     end.ms<=socketEnd.ms||end.ms-socketEnd.ms>500)return false;
+  const projected=start.ms+(end.at-start.at);
+  return projected<=end.ms&&end.ms-projected<=500&&
+    Math.abs(projected-socketEnd.ms)<=500&&Math.abs(track.last-projected)<=500;
 }
 
 function capture(s,p,events){
