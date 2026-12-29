@@ -405,6 +405,7 @@ module.exports={makeServer,operator};
 if(require.main===module)makeServer(pins,({config,host,directoryBytes})=>{
   if(pins.firstryHybrid===true){
     check(config.firstryHybrid===true && host==='https://'+process.env.RENDER_EXTERNAL_HOSTNAME,'lab-host');
+    if(config.compareAudio23===true&&!config.handset)return require('./firstryBenchmark23').create(config,host,voiceProvider(process.env));
     if(config.handset){
       const api=providers(process.env);
       api.checkInbound=c=>checkInbound(c,api.sid,api.twilio);
