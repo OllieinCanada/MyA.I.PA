@@ -22,22 +22,51 @@ function playback(s,p,events){
       spoken(words)===spoken(p.text);
   });
 }
+const maxPause=900;
+const ordinaryPrompt=p=>!!p.field||['OPEN','TASK','TOWN'].includes(p.step);
+// Either one transcript covers the entire answer or each burst supplies
+// its own final. Never append an unpaired, duplicated or stale fragment.
+function grouped(src,stop,edges,finals,issuedAt){
+  if(!stop||edges.length<2||edges.length>8||edges.length%2||
+     (finals.length!==1&&finals.length!==edges.length/2))return false;
+  const clock=e=>src==='server'?e.at:e.ms;
+  if(!Number.isFinite(clock(stop))||!Number.isFinite(stop.ms)||
+    [...edges,...finals].some(e=>!Number.isFinite(e.ms)||e.ms<=stop.ms||!Number.isFinite(clock(e))||
+      clock(e)<=clock(stop)||src==='server'&&(e.at<issuedAt||e.at>Date.now()+1000)))return false;
+  if(clock(edges.at(-1))-clock(edges[0])>15000)return false;
+  for(let i=0;i<edges.length;i+=2){
+    const start=edges[i],end=edges[i+1];
+    if(start.status!=='started'||end.status!=='stopped'||clock(start)>=clock(end))return false;
+    if(i){
+      const gap=clock(start)-clock(edges[i-1]);
+      if(gap<=0||gap>maxPause)return false;
+    }
+    const next=edges[i+2];
+    if(next&&finals.length===1)continue;
+    const final=finals.length===1?finals[0]:finals[i/2];
+    if(clock(final)<clock(start)||Math.abs(clock(final)-clock(end))>1800||
+      next&&clock(final)>=clock(next))return false;
+  }
+  return new Set(finals.map(e=>norm(e.words))).size===finals.length;
+}
 // Compare the two paths separately. Only one fresh, consistent final after
 // playback can approve a protected prompt. No caller fixture data here.
 function evidence(events,partials,issuedAt){
-  let conflict=false,fresh=true;
+  let conflict=false,fresh=true,split=false,aligned=true;
   const lines=channels.map(src=>{
     const rows=events.filter(e=>e.src===src&&e.role==='user');
     const finals=rows.filter(e=>e.kind==='transcript');
     const edges=rows.filter(e=>e.kind==='speech');
     const stop=events.findLast(e=>e.src===src&&e.kind==='speech'&&e.role==='assistant'&&e.status==='stopped');
+    if(edges.length>2||finals.length>1)split=true;
+    if(!grouped(src,stop,edges,finals,issuedAt))aligned=false;
     if(finals.length!==1||!stop||rows.some(e=>e.ms<=stop.ms)||edges.length!==2||
        edges[0].status!=='started'||edges[1].status!=='stopped'||edges[1].ms<=edges[0].ms||
        finals[0].ms<edges[0].ms||Math.abs(finals[0].ms-edges[1].ms)>1800)fresh=false;
     if(rows.some(e=>e.disputed)||finals.some(e=>!e.final||!e.words?.trim()||
        src==='server'&&(!Number.isFinite(e.at)||e.at<issuedAt||e.at>Date.now()+1000)))conflict=true;
     if(src==='server'&&stop&&(!Number.isFinite(stop.at)||!edges.every(e=>e.at>stop.at)))fresh=false;
-    return finals.map(e=>e.words).join(' ');
+    return finals.map((e,i)=>i===finals.length-1?e.words:e.words?.replace(/[.,!]+$/,'')).join(' ');
   });
   const answer=lines[1],value=norm(answer);
   const stable=!!value&&!conflict&&norm(lines[0])===value&&
@@ -46,11 +75,14 @@ function evidence(events,partials,issuedAt){
   // like “Could you inspect my panel?”. Never use that exception for yes/no.
   const questioned=lines.some(x=>/[?？]/.test(x));
   const changed=partials.some(w=>/[?？]/.test(w.text)||!value.startsWith(norm(w.text)));
-  conflict=!stable||questioned||changed;
-  const ordinary=stable&&fresh&&!partials.some(w=>!value.startsWith(norm(w.text))&&
-    /\b(?:no|not|dont|instead|wrong|actually|cancel|change|wait|stop|never|different)\b/.test(norm(w.text)));
+  const correction=/\b(?:no|not|dont|instead|wrong|actually|cancel|change|wait|stop|never|different)\b/;
+  const coherent=split?aligned&&!events.some(e=>e.kind==='interrupt'||e.disputed)&&
+    !denied.test(value)&&!correction.test(value.replace(/\b(?:will|does|did|is) not (?:spin|work|run|start)\b/g,'')):fresh;
+  conflict=split||!stable||questioned||changed;
+  const ordinary=stable&&coherent&&!partials.some(w=>!value.startsWith(norm(w.text))&&
+    correction.test(norm(w.text)));
   const refusal=[...lines,...partials.map(w=>w.text)].some(refuses);
-  return {answer,conflict,fresh:fresh&&!conflict,ordinary,questioned,changed,refusal};
+  return {answer,split,conflict,fresh:fresh&&!conflict,ordinary,questioned,changed,refusal};
 }
 function connect(s,number,library,send){
   const manager=create(number);
@@ -77,7 +109,7 @@ function connect(s,number,library,send){
     if(s.events.length>=470||s.play?.length)return;
     if(timeout||!e.answer){e.fresh=false;e.conflict=true;e.ordinary=false;}
     const played=playback(s,p,turn);
-    trace(s,'evidence',{step:p.step,id,played,fresh:e.fresh,conflict:e.conflict,changed:e.changed,questioned:e.questioned,ordinary:e.ordinary,timeout,refusal:e.refusal});
+    trace(s,'evidence',{step:p.step,id,played,split:e.split,fresh:e.fresh,conflict:e.conflict,changed:e.changed,questioned:e.questioned,ordinary:e.ordinary,timeout,refusal:e.refusal});
     issue(manager.next(id,e.answer,{...e,played}));
   }
   const versions=m=>[m.transcript,m.originalTranscript,m.metadata?.llmConsumedTranscript].filter(x=>typeof x==='string');
@@ -107,7 +139,9 @@ function connect(s,number,library,send){
     if(m.role!=='user'&&m.type!=='user-interrupted')return;
     if(m.type==='transcript'){
       const words=versions(m);
-      if(words.some(hazard)){
+      const prefix=s.events.slice(s.prompt.index).filter(e=>e.kind==='transcript'&&e.src===src&&e.role==='user');
+      if(m.transcriptType==='final')prefix.pop(); // observe already recorded this final
+      if(words.some(w=>hazard(w)||prefix.length&&hazard([...prefix.map(e=>e.words),w].join(' ')))){
         issue(manager.emergency());return;
       }
       if(words.some(refuses))manager.revoke();
@@ -134,7 +168,7 @@ function connect(s,number,library,send){
     clearTimeout(timer);
     timer=setTimeout(()=>{
       try{settle(id,timeout);}catch{stop();trace(s,'manager-error');}
-    },timeout?9000:800);
+    },timeout?9000:ordinaryPrompt(manager.current())?maxPause+300:800);
   }
   function stop(){stopped=true;clearTimeout(timer);}
   return {accept,server,stop,snapshot:manager.snapshot};

@@ -94,13 +94,14 @@ function create(number){
     if(key)return questions[key]?issue(key.toUpperCase(),questions[key],{field:key}):retry(key);
     return issue('RECAP',m.summary(work,city,fields));
   }
-  function next(id,raw,{played=false,fresh=false,conflict=false,ordinary=false,refusal=false}={}){
+  function next(id,raw,{played=false,fresh=false,conflict=false,split=false,ordinary=false,refusal=false}={}){
     if(hazard(raw))return emergency();
     if(current.end||current.id!==id||seq>24)return;
     const {step,field,recorded}=current;
     const value=norm(raw),yes=fresh&&played&&!conflict&&!/[?？]/.test(raw);
     const repeat=()=>issue(step,current.text,{recorded,field});
     const retryOnce=()=>m.tryAgain(step)&&repeat();
+    const groupedAnswer=split&&ordinary&&!/[?？]/.test(raw);
     const declined=refusal||refuses(raw);
     const repeatRequested=/^(please repeat that|please repeat|repeat|say that again|pardon)$/.test(value);
     if(/^(?:cancel|stop|never mind|forget it|end the call)$|\b(?:do not call|dont call|wrong number)\b/.test(value)){
@@ -129,7 +130,7 @@ function create(number){
       return finish('NO_CALLBACK','I could not confirm a callback number. Please contact the business directly.');
     }
     if(step==='TASK'){
-      if(played&&!conflict&&!/[?？]/.test(raw))job.read(value,{},fresh);
+      if(played&&(groupedAnswer||!conflict&&!/[?？]/.test(raw)))job.read(value,{},fresh);
       else if((fresh&&!conflict||ordinary&&!declined)&&!/[?？]/.test(raw)){
         // Only accept a self-contained restatement with the same device.
         // Agreement to an unverified question never supplies a job type.
@@ -157,9 +158,11 @@ function create(number){
         if(!played)return m.tryAgain(field)?repeat():hold();
         free=true;
       }
-      if(!played||conflict||job.needsHelp(value))return retry(field);
+      if(!played||(conflict&&!groupedAnswer)||job.needsHelp(value))return retry(field);
       // Separate labeled details, never infer which of two times is which.
-      const parts=raw.split(/(?:,\s*|\s+and\s+)(?=(?:my |the )?(?:address|work date|callback time) is )/i);
+      // Recognition may insert a full stop during a short pause.
+      const detailText=groupedAnswer?raw.replace(/([a-z0-9])\. +(?=[a-z])/ig,'$1 '):raw;
+      const parts=detailText.split(/(?:,\s*|\s+and\s+)(?=(?:my |the )?(?:address|work date|callback time) is )/i);
       const answer=detail(field,parts[0]);
       if(parts.length>1){
         const extra={};

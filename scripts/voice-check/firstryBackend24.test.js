@@ -289,7 +289,7 @@ test('timeout starts a clean window and late speech cannot approve contact or hi
   const q=connect(s,number,{issue:({result})=>({step:result,digest:'test'})},m=>out.push(m));
   const stopped=()=>q.server({role:'assistant',type:'speech-update',status:'stopped'});
   const say=(transcript,timestamp)=>q.server({role:'user',type:'transcript',transcriptType:'final',transcript,timestamp});
-  say(paid[0],1000);t.mock.timers.tick(800);
+  say(paid[0],1000);t.mock.timers.tick(1200);
   assert.equal(q.snapshot().step,'CONTACT');
   stopped();t.mock.timers.tick(9000);
   assert.equal(s.recordings.length,0);
@@ -320,7 +320,7 @@ test('hazard speech during the statement preempts the callback and any pending r
   const s={events:[],start:1000,end:0,recordings:[],telemetry:{}},out=[];
   const q=connect(s,number,{},m=>out.push(m));
   q.server({role:'user',type:'transcript',transcriptType:'final',transcript:paid[0],timestamp:1000});
-  t.mock.timers.tick(800);
+  t.mock.timers.tick(1200);
   assert.match(out[0].content,/call 911/);
   q.accept({role:'user',type:'transcript',transcriptType:'partial',transcript:'The outlet is sparking'},'socket');
   t.mock.timers.tick(10000);
