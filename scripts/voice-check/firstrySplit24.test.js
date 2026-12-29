@@ -38,7 +38,7 @@ test('two short bursts with one matching job final recover a clipped question',(
 });
 for(const separate of [true,false])test('ordinary answers share pause handling, separate finals = '+separate,()=>{
   const c=through();
-  assert.match(speak(c,['I need my','pool pump connected'],separate).text,/call 911/);
+  assert.match(speak(c,['I need my','pool pump connected'],separate).text,/best number for a callback\?$/);
   assert.equal(c.next(2,'Yes',valid).step,'TASK');
   assert.equal(speak(c,['My pool pump','stopped working'],separate).step,'TOWN');
   assert.equal(speak(c,['Fort','Erie'],separate).step,'RATES');

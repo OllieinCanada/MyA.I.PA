@@ -9,8 +9,6 @@ const {create:memory,contact}=require('./firstryManager23');
 const catalog=require('./firstryAudio22/manifest.json');
 const fixed=step=>catalog.find(x=>x.step===step).text;
 const greeting='Thank you for calling First Try Electrical. This test call is recorded. How can I help you?';
-const notice='If this is an emergency, please hang up and call 911.';
-const danger='That sounds dangerous. '+require('./firstryHybrid').emergency;
 const ordinaryPrompt=p=>!!p.field||['OPEN','TASK','TOWN'].includes(p.step);
 const highConfidence=({confidence,confidenceSource})=>
   ['provider','derived'].includes(confidenceSource)&&Number.isFinite(confidence)&&confidence>0.75&&confidence<=1;
@@ -70,7 +68,7 @@ function acknowledge({label,kind},value){
 }
 function create(number){
   const m=memory(number),job=understanding.create(),fields={};
-  let current,seq=0,noticePlayed=false,paid=false,free=false,city,work,recapped=false,sms=false;
+  let current,seq=0,paid=false,free=false,city,work,recapped=false,sms=false;
   function issue(step,text,extra={}){
     current=Object.freeze({id:++seq,step,text,...extra});
     return current;
@@ -79,12 +77,12 @@ function create(number){
   const finish=(step,text)=>issue(step,text,{end:true});
   const hold=()=>finish('HOLD','I could not verify that. No work has been booked and no texts were sent.');
   const refuse=()=>finish('NO_TEXTS',"I won't send any texts. Thank you for calling First Try Electrical.");
-  function emergency(){
+  function stopForHazard(){
     if(current.step==='DANGER')return;
-    m.cancel();sms=false;return finish('DANGER',danger);
+    m.cancel();sms=false;return finish('DANGER',"I can't continue this service request. No work has been booked.");
   }
   function callback(key){
-    if(!noticePlayed||!m.verified())return hold();
+    if(!m.verified())return hold();
     if(key)m.defer(key,fields);
     m.save(work||job.job().label,city,fields);
     return finish('CALLBACK_ONLY','The electrician can confirm the remaining details by phone. No work has been booked. Thank you for calling.');
@@ -108,7 +106,7 @@ function create(number){
     return issue('RECAP',m.summary(work,city,fields));
   }
   function advance(){
-    if(!noticePlayed||!m.verified())return hold();
+    if(!m.verified())return hold();
     const {label,kind}=job.job();
     if(m.skipped('workChange'))return collect();
     if((!label||!kind)&&!m.skipped('equipment')&&!m.skipped('jobKind')){
@@ -125,7 +123,7 @@ function create(number){
   }
   function next(id,raw,proof={}){
     const {played=false,fresh=false,conflict=false,split=false,ordinary=false,refusal=false,addressDisputed=false,questioned=false,equipmentReply=false}=proof;
-    if(hazard(raw))return emergency();
+    if(hazard(raw))return stopForHazard();
     if(current.end||current.id!==id||seq>24)return;
     const {step,field,recorded}=current;
     const direct=confident(current,proof)&&!!raw.trim();
@@ -145,21 +143,18 @@ function create(number){
         if(direct&&!job.job().label)fields.callerWords={opening:raw.trim().slice(0,500)};
         if(place&&town(place))city=title(town(place));
       }
-      // Say the notice in the same turn as the next question. There is
-      // no safety answer to collect, infer or reuse as permission.
       const intro=direct||ordinary||(fresh&&!conflict)?acknowledge(job.job(),value):'';
-      return issue('CONTACT',intro+notice+' '+m.contact());
+      return issue('CONTACT',intro+m.contact());
     }
     if(step==='CONTACT'){
-      if(played)noticePlayed=true;
       const confirmed=/^(?:yes|yes it is|yes you can|yes thats fine)$/.test(value)||
         highConfidence(proof)&&callbackYes(raw);
       if(!declined&&yes&&!split&&!questioned&&confirmed){
         m.verify();return advance();
       }
       if(!declined&&m.tryAgain('contact')){
-        // Never repeat the acknowledgement, even if the notice was interrupted.
-        return issue(step,noticePlayed?m.contact():notice+' '+contact);
+        // Repeat the question alone if the first playback was incomplete.
+        return issue(step,played?m.contact():contact);
       }
       return finish('NO_CALLBACK','I could not confirm a callback number. Please contact the business directly.');
     }
@@ -275,8 +270,8 @@ function create(number){
     return hold();
   }
   issue('OPEN',greeting);
-  return {current:()=>current,next,emergency,revoke:()=>{sms=false;},
-    snapshot:()=>({step:current.step,note:m.report(),noticePlayed,callbackVerified:m.verified(),
+  return {current:()=>current,next,stopForHazard,revoke:()=>{sms=false;},
+    snapshot:()=>({step:current.step,note:m.report(),callbackVerified:m.verified(),
       safetyStatus:current.step==='DANGER'?'hazard':'unverified',paid,recapped,smsPreview:sms,sent:0})};
 }
-module.exports={create,hazard,greeting,notice,detail,refuses,ordinaryPrompt,confident,highConfidence,callbackYes,cancelled};
+module.exports={create,hazard,greeting,detail,refuses,ordinaryPrompt,confident,highConfidence,callbackYes,cancelled};

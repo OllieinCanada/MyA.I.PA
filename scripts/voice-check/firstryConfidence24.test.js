@@ -198,7 +198,6 @@ test('ceiling fan callback accepts Yep immediately and Yeah on a clean retry',t=
     const r=q.snapshot();
     assert.equal(r.step,'TOWN');
     assert.equal(r.callbackVerified,true);
-    assert.equal(r.noticePlayed,true);
     assert.equal(q.decision().path,'callback-confidence');
     assert.equal(q.decision().confidence,score);
     assert.equal(r.paid||r.recapped||r.smsPreview,false);
