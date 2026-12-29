@@ -4,7 +4,7 @@ const {clean,corroborated,timed}=require('./firstryRecap24');
 const {corroborates}=require('./firstryPromptProof');
 const {denied}=require('./firstry');
 const understanding=require('./firstryUnderstanding23');
-const {create,hazard,refuses,detail,notice,ordinaryPrompt,confident,cancelled}=require('./firstryBackend24');
+const {create,hazard,refuses,detail,notice,ordinaryPrompt,confident,highConfidence,callbackYes,cancelled}=require('./firstryBackend24');
 const {trace,observe}=require('./labStream');
 const channels=['socket','server'];
 // A recognizer can drop words from the optional acknowledgement. Only
@@ -65,6 +65,27 @@ function directAnswer(p,finals){
     const answer=rows.map(({text},i)=>i===rows.length-1?text:text.replace(/[.,!]+$/,'')).join(' ');
     return {answer,confidence:weakest.confidence,confidenceSource:weakest.confidenceSource,src,split:rows.length>1};
   }
+}
+// A single scored final can confirm a callback after the question played.
+// The second feed may be absent or use another affirmative. Neither feed
+// may indicate a refusal, a question, an interruption or another answer.
+function callbackAnswer(finals,events,partials){
+  const scored=[...finals.server,...finals.socket].find(highConfidence);
+  if(!scored||!callbackYes(scored.text))return;
+  if(partials.some(w=>w.disputed||refuses(w.text)||/[?？]/.test(w.text)||
+    !(norm(scored.text).startsWith(norm(w.text))||callbackYes(w.text))))return;
+  for(const src of channels){
+    const rows=events.filter(e=>e.src===src&&e.role==='user');
+    const stop=events.findLast(e=>e.src===src&&e.role==='assistant'&&e.status==='stopped');
+    const replies=rows.filter(e=>e.kind==='transcript');
+    const edges=rows.filter(e=>e.kind==='speech');
+    if(!stop||replies.length>1||replies.length!==finals[src].length||
+       edges.length>2||edges.at(-1)?.status==='started'||
+       rows.some(e=>e.disputed||e.ms<=stop.ms||
+         src==='server'&&(!Number.isFinite(e.at)||!Number.isFinite(stop.at)||e.at<=stop.at||e.at>Date.now()+1000))||
+       replies.some(e=>!e.final||!callbackYes(e.words)))return;
+  }
+  return {answer:scored.text,confidence:scored.confidence,confidenceSource:scored.confidenceSource};
 }
 // Either one transcript covers the entire answer or each burst supplies
 // its own final. Never append an unpaired, duplicated or stale fragment.
@@ -174,9 +195,17 @@ function connect(s,number,library,send){
       issue(manager.next(id,answer,{...proof,played}));
       return;
     }
+    const played=playback(s,p,turn);
+    const callback=p.step==='CONTACT'&&played&&!timeout&&callbackAnswer(finals,turn,partial);
+    if(callback){
+      const {answer,...score}=callback;
+      const proof={...score,played,fresh:true,conflict:false,refusal:false,split:false};
+      trace(s,'evidence',{step:p.step,id,path:'callback-confidence',...proof});
+      issue(manager.next(id,answer,proof));
+      return;
+    }
     const e=evidence(turn,partial,s.prompt.issuedAt);
     if(timeout||!e.answer){e.fresh=false;e.conflict=true;e.ordinary=false;}
-    const played=playback(s,p,turn);
     if(['streetAddress','houseNumber','streetName'].includes(p.field)){
       e.addressDisputed=partial.some(w=>addressConflict(w.text,e.answer));
     }
@@ -216,9 +245,10 @@ function connect(s,number,library,send){
         issue(manager.emergency());return;
       }
       if(words.some(refuses))manager.revoke();
-      if(m.transcriptType==='final'&&ordinaryPrompt(manager.current())&&!manager.current().end){
+      const current=manager.current();
+      if(m.transcriptType==='final'&&(ordinaryPrompt(current)||current.step==='CONTACT')&&!current.end){
         const text=typeof m.transcript==='string'?m.transcript.trim():'';
-        if(cancelled(norm(text))){issue(manager.next(last,text));return;}
+        if(ordinaryPrompt(current)&&cancelled(norm(text))){issue(manager.next(last,text));return;}
         // A delayed copy of a previous answer cannot fill a new field.
         const stale=Number.isFinite(m.timestamp)&&m.timestamp<s.prompt.issuedAt;
         if(text&&!stale&&s.events.length<470){
@@ -233,7 +263,12 @@ function connect(s,number,library,send){
         }
       }
       if(m.transcriptType==='final'||m.transcriptType==='partial'){
-        for(const text of words)if(norm(text)!==norm(m.transcript))partial.push({text,disputed:true});
+        for(const text of words){
+          // Normalization removes punctuation, including a question mark on
+          // the original callback reply that a later transcript may omit.
+          if(norm(text)!==norm(m.transcript)||current.step==='CONTACT'&&/[?？]/.test(text))
+            partial.push({text,disputed:true});
+        }
       }
       if(m.transcriptType==='partial'){
         if(partial.length>100){stop();return;}
@@ -248,7 +283,8 @@ function connect(s,number,library,send){
     }
     if(directAnswer(p,finals)){schedule(p.id,false);return;}
     const turn=s.events.slice(s.prompt.index);
-    const pending=!turn.some(e=>e.src==='server'&&e.kind==='transcript'&&e.role==='user')||
+    const socketReply=p.step==='CONTACT'&&finals.socket.some(r=>highConfidence(r)&&callbackYes(r.text));
+    const pending=(!socketReply&&!turn.some(e=>e.src==='server'&&e.kind==='transcript'&&e.role==='user'))||
       channels.some(src=>turn.findLast(e=>e.src===src&&e.kind==='speech'&&e.role==='user')?.status==='started');
     schedule(p.id,pending);
   }

@@ -12,8 +12,20 @@ const greeting='Thank you for calling First Try Electrical. This test call is re
 const notice='If this is an emergency, please hang up and call 911.';
 const danger='That sounds dangerous. '+require('./firstryHybrid').emergency;
 const ordinaryPrompt=p=>!!p.field||['OPEN','TASK','TOWN'].includes(p.step);
-const confident=(p,{confidence,confidenceSource})=>ordinaryPrompt(p)&&
+const highConfidence=({confidence,confidenceSource})=>
   ['provider','derived'].includes(confidenceSource)&&Number.isFinite(confidence)&&confidence>0.75&&confidence<=1;
+const confident=(p,proof)=>ordinaryPrompt(p)&&highConfidence(proof);
+// A score measures recognition. Require the whole reply to mean yes to
+// this number, never just an affirmative prefix before a qualification.
+function callbackYes(raw){
+  if(!/^[a-z\s.,!'’]+$/i.test(raw))return false;
+  const value=norm(raw);
+  if(/^(correct|thats right|thats correct|that is correct|this is the best number|you can call me back on this number)$/.test(value))return true;
+  const yes=/^(?:yes|yeah|yep|yup|sure|absolutely|of course|definitely)\b/.exec(value);
+  if(!yes)return false;
+  const rest=value.slice(yes[0].length).trim();
+  return !rest||/^(it is|please|you can|you may|go ahead|thats fine|that is fine|thats right|thats correct|thats the best number)$/.test(rest);
+}
 const cancelled=value=>/^(?:cancel|stop|never mind|forget it|end the call)$|\b(?:do not call|dont call|wrong number)\b/.test(value);
 const questions={
   name:'May I have your name?',streetAddress:"What's the house number and street name?",
@@ -140,7 +152,9 @@ function create(number){
     }
     if(step==='CONTACT'){
       if(played)noticePlayed=true;
-      if(!declined&&yes&&/^(?:yes|yes it is|yes you can|yes thats fine)$/.test(value)){
+      const confirmed=/^(?:yes|yes it is|yes you can|yes thats fine)$/.test(value)||
+        highConfidence(proof)&&callbackYes(raw);
+      if(!declined&&yes&&!split&&!questioned&&confirmed){
         m.verify();return advance();
       }
       if(!declined&&m.tryAgain('contact')){
@@ -265,4 +279,4 @@ function create(number){
     snapshot:()=>({step:current.step,note:m.report(),noticePlayed,callbackVerified:m.verified(),
       safetyStatus:current.step==='DANGER'?'hazard':'unverified',paid,recapped,smsPreview:sms,sent:0})};
 }
-module.exports={create,hazard,greeting,notice,detail,refuses,ordinaryPrompt,confident,cancelled};
+module.exports={create,hazard,greeting,notice,detail,refuses,ordinaryPrompt,confident,highConfidence,callbackYes,cancelled};

@@ -17,7 +17,11 @@ The opening request, equipment, job type, town, name, address and time preferenc
 
 The manager continues with the next missing detail. It keeps unfamiliar wording in the simulated note for the electrician and omits unparsed details from spoken readback. A missing job classification or unsupported town allows callback intake only. The recorded installation offer has separate playback proof for its price disclosure. A name can pass even if that proof is missing, with the quote left unverified for callback.
 
-Hazards and cancellations still take priority. Callback confirmation, pricing, recap verification and SMS consent always use their existing checks. A score of exactly 0.75 or lower, an invalid or missing score, or a score without a trustworthy source uses the fallback below. Evidence events identify the decision path as `confidence` or `checks`. A null playback result means the manager skipped that check.
+Hazards and cancellations still take priority. Pricing, recap verification and SMS consent keep their separate checks. A score of exactly 0.75 or lower, an invalid or missing score, or a score without a trustworthy source uses the fallback below. Evidence events distinguish ordinary `confidence`, `callback-confidence` and fallback `checks` decisions. A null playback result means the manager skipped that check.
+
+### Callback confirmation
+
+A final answer above 75% can confirm the callback number when the full reply is affirmative, including “Yep”, “Yeah”, “Absolutely” and “Of course”. One scored final after verified playback is enough. If another feed reports a reply it must also be affirmative. A negative or conflicting answer, a different number, a question, or an interrupted or split turn cannot use this path. The trace records `callback-confidence` and the measured score. A lower or untrusted score uses the original callback checks. This decision only verifies the callback number.
 
 ### Fallback checks and retry policy
 

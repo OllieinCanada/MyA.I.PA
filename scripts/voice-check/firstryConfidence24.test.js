@@ -25,18 +25,23 @@ function session(t){
     emit(src,{type:'transcript',transcriptType:'final',transcript,...extra});
   }
   function both(m){for(const src of ['server','socket'])emit(src,m);}
-  function complete(transcript,extra={}){
+  function playQuestion(){
     const line=s.events.findLast(e=>e.kind==='order').text;
     const speech=(role,status)=>both({type:'speech-update',role,status});
     const tick=n=>t.mock.timers.tick(n);
     tick(100);speech('assistant','started');tick(500);s.voiced=Date.now()-s.start;
     speech('assistant','stopped');
     both({type:'transcript',role:'assistant',transcriptType:'final',transcript:line});
-    tick(200);speech('user','started');tick(300);speech('user','stopped');
+    tick(200);
+    return {tick,speech};
+  }
+  function complete(transcript,extra={}){
+    const {tick,speech}=playQuestion();
+    speech('user','started');tick(300);speech('user','stopped');
     both({type:'transcript',transcriptType:'final',transcript,...extra});
     tick(1200);
   }
-  return {emit,final,complete,snapshot:q.snapshot,decision:()=>s.events.findLast(e=>e.kind==='evidence')};
+  return {emit,final,complete,playQuestion,snapshot:q.snapshot,decision:()=>s.events.findLast(e=>e.kind==='evidence')};
 }
 function clock(t){t.mock.timers.enable({apis:['Date','setTimeout'],now:100000});}
 test('ceiling fan final clears TASK despite disagreement, changed words, missing speech edges and no playback proof',t=>{
@@ -45,7 +50,8 @@ test('ceiling fan final clears TASK despite disagreement, changed words, missing
   q.complete('I need an electrician.');
   q.complete('Yes.',{confidence:0.9970703,confidenceSource:'provider'});
   assert.equal(q.snapshot().step,'TASK');
-  assert.equal(q.decision().path,'checks');
+  assert.equal(q.decision().path,'callback-confidence');
+  assert.equal(q.decision().played,true);
   q.emit('socket',{type:'transcript',transcriptType:'partial',transcript:'Actually I need lights'});
   q.final('socket','Please inspect my outlet.',{confidence:0.88,confidenceSource:'provider'});
   q.final('server',fan,{confidence:0.97631836,confidenceSource:'provider'});
@@ -178,4 +184,92 @@ test('high-scoring answers to clarification prompts continue, including job chan
   assert.equal(answer(c,'After work',high).step,'CALLBACK_ONLY');
   assert.equal(c.snapshot().note.details.streetAddress,'12 Maple Street');
   assert.equal(c.snapshot().smsPreview,false);
+});
+
+const measured=confidence=>({confidence,confidenceSource:'provider'});
+test('ceiling fan callback accepts Yep immediately and Yeah on a clean retry',t=>{
+  clock(t);
+  for(const [reply,score,retry] of [['Yep.',.98535156,false],['Yeah.',.85668945,true]]){
+    const q=session(t);
+    q.complete("Yes. I'm looking to get a ceiling fan repair.",measured(.9941406));
+    if(retry)q.complete('Maybe.',measured(1));
+    assert.equal(q.snapshot().step,'CONTACT');
+    q.complete(reply,measured(score));
+    const r=q.snapshot();
+    assert.equal(r.step,'TOWN');
+    assert.equal(r.callbackVerified,true);
+    assert.equal(r.noticePlayed,true);
+    assert.equal(q.decision().path,'callback-confidence');
+    assert.equal(q.decision().confidence,score);
+    assert.equal(r.paid||r.recapped||r.smsPreview,false);
+    assert.equal(r.sent,0);
+  }
+});
+test('only a real score over 75% unlocks natural callback affirmatives',t=>{
+  clock(t);
+  for(const reply of ['Yep','Absolutely!','Of course.','Yup.','Yeah, it is.','Yes, that’s right.','Sure you can.']){
+    const q=session(t);
+    q.complete(fan);
+    q.complete(reply,{confidence:.75001,confidenceSource:'derived'});
+    assert.equal(q.snapshot().step,'TOWN',reply);
+  }
+  for(const score of [measured(.75),measured(.74),measured(1.1),{confidence:1},{},measured('0.9')]){
+    const q=session(t);
+    q.complete(fan);
+    q.complete('Yep.',score);
+    assert.equal(q.snapshot().callbackVerified,false);
+    q.complete('Yes it is.',score);
+    assert.equal(q.snapshot().callbackVerified,true);
+    assert.equal(q.decision().path,'checks');
+  }
+});
+test('one scored final suffices after playback, and both feeds can word their yes differently',t=>{
+  clock(t);
+  for(const src of ['socket','server','both']){
+    const q=session(t);
+    q.complete(fan);
+    q.playQuestion();
+    if(src!=='server')q.final('socket','Yep.',measured(.98));
+    if(src!=='socket')q.final('server','Yeah.',measured(.86));
+    t.mock.timers.tick(1200);
+    assert.equal(q.snapshot().step,'TOWN',src);
+    assert.equal(q.decision().played,true);
+  }
+});
+test('confidence cannot turn questions, changes, refusals or ambiguous words into a callback',t=>{
+  clock(t);
+  for(const reply of ['No.', 'Maybe','Yep?','Yeah, but call my office','Sure, use a different number',
+    'Yeah, no','I guess so','Okay','Absolutely not','Yep, 555-0100','Please do not call','Yep, text me']){
+    const q=session(t);
+    q.complete(fan);
+    q.complete(reply,measured(1));
+    assert.equal(q.snapshot().callbackVerified,false,reply);
+    assert.equal(q.snapshot().note,null);
+  }
+  for(const variant of ['no playback','refusal','question','early','partial','split','interrupted','stale','danger']){
+    const q=session(t);
+    q.complete(fan);
+    if(variant==='early')q.final('socket','Yep',measured(.99));
+    if(variant!=='no playback')q.playQuestion();
+    if(variant==='refusal')q.final('socket','No thanks.');
+    if(variant==='question')q.final('socket','Yeah?');
+    if(variant==='partial'||variant==='danger')q.emit('server',{type:'transcript',transcriptType:'partial',
+      transcript:variant==='danger'?'Sparks':'No, wait'});
+    if(variant==='split')q.final('server','Yep',measured(.98));
+    if(variant==='interrupted')q.emit('socket',{type:'user-interrupted'});
+    q.final('server','Yeah.',{...measured(.99),timestamp:variant==='stale'?1:Date.now()});
+    t.mock.timers.tick(1200);
+    assert.equal(q.snapshot().callbackVerified,false,variant);
+    if(variant==='danger')assert.equal(q.snapshot().step,'DANGER');
+  }
+});
+
+test('a question or refusal in the original transcript cannot be rewritten as callback approval',t=>{
+  clock(t);
+  for(const originalTranscript of ['Yep?', 'No, not this number', 'Yep, use the other number']){
+    const q=session(t);
+    q.complete(fan);
+    q.complete('Yep.',{...measured(.99),originalTranscript});
+    assert.equal(q.snapshot().callbackVerified,false);
+  }
 });
