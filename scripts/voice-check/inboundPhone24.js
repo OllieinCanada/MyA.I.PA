@@ -29,17 +29,17 @@ function create(c,host,{sid,twilio},token,until,start){
   let retry,phase='idle';
   // A signed follow-up lab test must prove both legs of the earlier
   // PIN timeout and recovery. No unrelated use of this line is allowed.
-  async function bindRetry(row,x,completed){
+  async function bindRetry(row,x,streams){
     const prior=c.retest;
     const priorUrl=prior?host+'/incoming24/'+prior.tag:url;
     // A new signed invitation can replace an unused window for the exact
-    // two-call history only. The PIN-only recovery still expires in one hour.
+    // signed call history only. The PIN-only recovery still expires in one hour.
     const age=Date.now()-c.retryAt;
     const renewed=prior?.renewedAt!==undefined;
     if(renewed){
       ensure(Number.isSafeInteger(prior.renewedAt)&&prior.renewedAt>prior.at&&
         prior.renewedAt<=Date.now()&&Date.now()-prior.renewedAt<lifetime&&
-        Date.parse(completed?.date_created)===prior.at,'expired-invitation');
+        Date.parse(streams[0]?.date_created)===prior.at,'expired-invitation');
     }
     ensure(row?.account_sid===sid&&row.to===x.phone_number&&row.direction==='inbound'&&
       /^CA[a-f0-9]{32}$/i.test(row.sid)&&row.status==='completed'&&
@@ -50,24 +50,29 @@ function create(c,host,{sid,twilio},token,until,start){
     ensure(data.events?.length===1&&!data.next_page_uri&&e.request?.url===priorUrl&&
       Number(e.response?.response_code)===200&&e.response.response_body?.includes('<Gather')&&
       !e.response.response_body.includes('<Stream'),'not-pin-only');
-    if(prior){
-      ensure(/^[a-f0-9]{32}$/.test(prior.tag)&&prior.tag!==c.tag&&Number.isSafeInteger(prior.at)&&
-        completed?.account_sid===sid&&completed.to===x.phone_number&&completed.direction==='inbound'&&
-        completed.from===row.from&&completed.status==='completed'&&completed.sid!==row.sid&&
-        /^CA[a-f0-9]{32}$/i.test(completed.sid)&&Date.parse(completed.date_created)>c.retryAt&&
-        Date.parse(completed.date_created)<=Date.now()&&
-        Math.abs(Date.parse(completed.date_created)-prior.at)<=15000,'retest-binding');
+    const ids=new Set([row.sid]),tags=new Set([c.tag]);
+    let previousAt=c.retryAt;
+    for(const [i,completed] of streams.entries()){
+      const entry=i===0?prior:prior.history[i-1];
+      const at=Date.parse(completed.date_created);
+      ensure(/^[a-f0-9]{32}$/.test(entry.tag)&&!tags.has(entry.tag)&&Number.isSafeInteger(entry.at)&&
+        completed.account_sid===sid&&completed.to===x.phone_number&&completed.direction==='inbound'&&
+        completed.from===row.from&&completed.status==='completed'&&!ids.has(completed.sid)&&
+        /^CA[a-f0-9]{32}$/i.test(completed.sid)&&at>previousAt&&at<=Date.now()&&
+        (renewed?at===entry.at&&at<prior.renewedAt:Math.abs(at-entry.at)<=15000),'retest-binding');
+      const route=host+'/incoming24/'+entry.tag;
       const log=await twilio('Calls/'+completed.sid+'/Events',{PageSize:12});
       const leg=log.events?.[0];
-      const media=priorUrl.replace('https:','wss:')+'/audio';
-      ensure(log.events?.length===1&&!log.next_page_uri&&leg.request?.url===priorUrl&&
+      const media=route.replace('https:','wss:')+'/audio';
+      ensure(log.events?.length===1&&!log.next_page_uri&&leg.request?.url===route&&
         Number(leg.response?.response_code)===200&&
         leg.response.response_body?.includes('<Connect><Stream url="'+media+'"'),'not-lab-stream');
+      ids.add(completed.sid);tags.add(entry.tag);previousAt=at;
     }
     const caller=fingerprint(row.from);
-    ensure(!retry||retry.id===row.sid&&retry.caller===caller,'changed-caller');
-    ensure(!retry||retry.completed===completed?.sid,'changed-call');
-    retry={id:row.sid,completed:completed?.sid,caller};
+    ensure(!retry||retry.caller===caller&&retry.ids.size===ids.size&&
+      [...ids].every(id=>retry.ids.has(id)),'changed-caller');
+    retry={ids,caller};
   }
   const allowed=x=>x.account_sid===sid&&/^PN[0-9a-f]{32}$/i.test(x.sid)&&
     /^myaipa-diagnostic-blams-/.test(x.friendly_name)&&
@@ -92,8 +97,11 @@ function create(c,host,{sid,twilio},token,until,start){
     await Promise.all(['Messages','Calls'].flatMap(r=>['From','To'].map(async key=>{
       const a=await twilio(r,{[key]:x.phone_number,PageSize:12});
       if(c.retryAt!==undefined&&r==='Calls'&&key==='To'){
-        ensure(a.calls?.length===(c.retest?2:1)&&!a.next_page_uri,'unexpected-history');
-        await bindRetry(a.calls.at(-1),x,c.retest?a.calls[0]:undefined);
+        const history=c.retest?.history??[];
+        ensure(Array.isArray(history)&&(!history.length||Number.isSafeInteger(c.retest.renewedAt))&&
+          a.calls?.length===(c.retest?2+history.length:1)&&!a.next_page_uri,'unexpected-history');
+        const [challenge,...streams]=[...a.calls].reverse();
+        await bindRetry(challenge,x,streams);
       }else ensure(a[r.toLowerCase()]?.length===0&&!a.next_page_uri,'nonempty-history');
     })));
     return {number:x.phone_number,limit:1,backend24:true,inboundOnly:true,sms:false,callerBound:!!retry};
@@ -191,7 +199,7 @@ function create(c,host,{sid,twilio},token,until,start){
       ensure(available()&&body.AccountSid===sid&&body.To===line.phone_number&&
         body.Direction==='inbound'&&/^CA[a-f0-9]{32}$/i.test(id));
       if(retry){
-        ensure(req.url===path&&id!==retry.id&&id!==retry.completed&&typeof body.From==='string'&&fingerprint(body.From)===retry.caller&&
+        ensure(req.url===path&&!retry.ids.has(id)&&typeof body.From==='string'&&fingerprint(body.From)===retry.caller&&
           !/fail/i.test(body.StirVerstat||'')&&!body.ForwardedFrom);
         return connect(id);
       }

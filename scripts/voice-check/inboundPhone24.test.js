@@ -14,6 +14,7 @@ function fixture(start=a.fail,history=[],retryAt,xml,retest,stream){
     if(r==='Calls'&&history.length&&p.To)return {calls:history.slice(0,p.PageSize),next_page_uri:history.length>=p.PageSize?'next':null};
     if(r==='Calls/'+id+'/Notifications')return {notifications:[{call_sid:id,account_sid:sid,error_code:'11200',message_text:'HTTP 403',request_url:host+path}]};
     if(r==='Calls/'+id+'/Events')return {events:[{request:{url:host+path,parameters:{Digits:'private'}},response:{response_code:xml?200:403,response_body:xml}}]};
+    if(typeof stream==='function'&&r.endsWith('/Events'))return stream(r.split('/')[1]);
     if(r==='Calls/'+history[0]?.sid+'/Events'&&retest)return {events:[{request:{url:host+path},
       response:{response_code:200,response_body:stream}}]};
     if(r==='Calls'||r==='Messages'){a.ok(!post);return {[r.toLowerCase()]:[]};}
@@ -215,4 +216,33 @@ test('renewing an unused slot requires a fresh invitation and both exact call ti
   await g.op({action:'preflight'});
   t.mock.timers.tick(720000);
   await a.rejects(g.op({action:'arm'}));a.equal(g.updates.length,0);
+});
+
+test('one new call requires exact proof of every earlier lab stream and the same caller',async()=>{
+  const now=Date.now(),firstAt=Math.floor(now/1000)*1000-1800000;
+  const prior={tag:c.tag,at:firstAt+60000,renewedAt:now,history:[{tag:'e'.repeat(32),at:firstAt+600000}]};
+  const first={sid:id,account_sid:sid,to:'+12895550101',direction:'inbound',from:'+14165550123',
+    status:'completed',date_created:new Date(firstAt).toUTCString()};
+  const second={...first,sid:'CA'+'b'.repeat(32),date_created:new Date(prior.at).toUTCString()};
+  const third={...first,sid:'CA'+'c'.repeat(32),date_created:new Date(prior.history[0].at).toUTCString()};
+  function make(changes={},tag=prior.history[0].tag,profile=prior){
+    return fixture(a.fail,[{...third,...changes},second,first],firstAt,'<Gather/>',profile,callId=>{
+      const url=host+'/incoming24/'+(callId===second.sid?c.tag:tag);
+      return {events:[{request:{url},response:{response_code:200,
+        response_body:'<Connect><Stream url="'+url.replace('https:','wss:')+'/audio"/></Connect>'}}]};
+    });
+  }
+  for(const f of [make({from:'+14165550124'}),make({date_created:second.date_created}),make({sid:second.sid}),
+    make({},c.tag),make({},undefined,{...prior,renewedAt:undefined}),make({},undefined,{...prior,history:[]})]){
+    await a.rejects(f.op({action:'preflight'}));a.equal(f.updates.length,0);
+  }
+  const {op,request,updates}=make();
+  a.ok((await op({action:'preflight'})).callerBound);
+  a.ok((await op({action:'arm'})).callerBound);
+  for(const old of [first,second,third])a.equal((await request('',{From:first.from,CallSid:old.sid})).status,403);
+  const next={From:first.from,CallSid:'CA'+'f'.repeat(32)};
+  a.equal((await request('',{...next,From:'+14165550124'})).status,403);
+  a.equal((await request('',next)).status,200);
+  a.equal((await request('',next)).status,403);
+  await op({action:'release'});a.equal(updates.at(-1),'');
 });
