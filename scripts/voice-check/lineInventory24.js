@@ -16,7 +16,7 @@ async function inspect({sid,twilio},p){
       const list=await twilio(r,{[k]:x.phone_number,PageSize:1});
       return list[r.toLowerCase()].length>0;
     })));
-    return {suffix:p.suffix,area:x.phone_number.slice(2,5),name:fn.replace(/\D/g,'').slice(-10)===x.phone_number.slice(-10)?'default':'custom',
+    return {suffix:p.suffix,area:x.phone_number.slice(2,5),name:fn.replace(/[a-f0-9]{8,}/gi,'#').replace(/[0-9]{4,}/g,'#').slice(0,48),
       created:x.date_created,modified:x.date_updated,usage,region:x.iso_country,
       defaultSMS:!x.sms_application_sid&&!x.sms_fallback_url&&(!x.sms_url||/^https?:\/\/demo.twilio.com\//.test(x.sms_url)),
       defaultGreeting:!!x.voice_url,customStatus:!!x.status_callback,active:x.status==='in-use'};
