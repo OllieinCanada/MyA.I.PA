@@ -178,3 +178,53 @@ test('the real ten-case driver matches the planned outcomes using spoken numbers
     if(scenario==='clarify')assert.equal(c.snapshot().note.followUp[0].field,'houseNumber');
   }
 });
+test('negative finals with conflicting interim evidence never clear safety or declare a confirmed emergency',()=>{
+  const c=through(paid[0]);
+  for(const expected of ['SAFETY','SAFETY','SAFETY_HOLD']){
+    const played=expected==='SAFETY'&&c.current().id===2?false:true;
+    const next=c.next(c.current().id,'No danger.',{fresh:false,played,conflict:played});
+    assert.equal(next.step,expected);
+    assert.equal(c.snapshot().safe,false);
+  }
+  assert.equal(c.snapshot().note,null);
+  assert.match(c.current().text,/emergency services/);
+});
+test('a fresh clear reply is necessary after a conflicting negative, and danger always interrupts',()=>{
+  for(const [answer,step] of [['No danger','CONTACT'],['There are sparks','DANGER'],['Yes','DANGER']]){
+    const c=through(paid[0]);
+    assert.equal(c.next(2,'No danger',{...valid,conflict:true}).step,'SAFETY');
+    assert.equal(c.next(3,answer,valid).step,step);
+  }
+});
+test('a request to repeat an incomplete recap can never confirm it',()=>{
+  const c=through(...recap);
+  const original=c.current();
+  const r=c.next(original.id,'Please repeat that.',{conflict:true,played:false,fresh:false});
+  assert.equal(r.step,'RECAP');assert.equal(r.text,original.text);
+  assert.equal(c.next(original.id,'Yes',valid),undefined);
+  assert.equal(c.snapshot().recapped,false);
+  assert.equal(c.next(r.id,'Yes',valid).step,'OFFER');
+});
+test('a standalone job description can recover a clipped ordinary prompt, never a bare yes',()=>{
+  for(const [reply,outcome] of [['I need a new pool pump installation.','TOWN'],['Yes','CALLBACK_ONLY'],['Install a light fixture','CALLBACK_ONLY']]){
+    const c=through('I need my swimming pool pump connected','No danger','Yes it is');
+    assert.equal(c.next(c.current().id,reply,{fresh:true,played:false}).step,outcome);
+    assert.equal(c.snapshot().paid,false);
+  }
+});
+test('a spoken request in question form is an ordinary job, never a protected approval',()=>{
+  const events=['server','socket'].flatMap(src=>[
+    {src,kind:'speech',status:'stopped',role:'assistant',ms:20,at:20},
+    {src,kind:'speech',status:'started',role:'user',ms:330,at:330},
+    {src,kind:'speech',status:'stopped',role:'user',ms:800,at:800},
+    {src,kind:'transcript',role:'user',ms:820,at:820,words:'Could you inspect my electrical panel, please?',final:true}
+  ]);
+  const e=evidence(events,[{text:'Could'}],1);
+  assert.equal(e.fresh,false);assert.equal(e.ordinary,true);
+  const c=create(number);
+  c.next(1,e.answer,e);
+  assert.equal(c.next(2,'No danger',{...e,played:true}).step,'SAFETY');
+  c.next(3,'No danger',valid);
+  assert.equal(c.next(4,'Yes it is',valid).step,'TOWN');
+  assert.equal(evidence(events,[{text:'No, actually'}],1).ordinary,false);
+});

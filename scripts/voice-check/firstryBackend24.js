@@ -76,7 +76,7 @@ function create(number){
     if(key)return questions[key]?issue(key.toUpperCase(),questions[key],{field:key}):retry(key);
     return issue('RECAP',m.summary(work,city,fields));
   }
-  function next(id,raw,{played=false,fresh=false,conflict=false}={}){
+  function next(id,raw,{played=false,fresh=false,conflict=false,ordinary=false}={}){
     if(hazard(raw))return emergency();
     if(current.end||current.id!==id||seq>24)return;
     const {step,field,recorded}=current;
@@ -86,7 +86,7 @@ function create(number){
       m.cancel();return finish('CANCELLED','I have stopped this test. No texts were sent.');
     }
     if(step==='OPEN'){
-      if(!conflict){
+      if(!conflict||ordinary){
         const [subject,place]=value.split(/ in (?=(?:fort erie|port colborne)$)/);
         job.read(subject);
         if(place&&town(place))city=title(town(place));
@@ -94,8 +94,15 @@ function create(number){
       return askFixed('SAFETY');
     }
     if(step==='SAFETY'){
-      if(!clear.test(value)||conflict||/[?？]/.test(raw))return emergency();
-      if(!yes)return m.tryAgain(step)?repeat():hold();
+      if(!clear.test(value)||/[?？]/.test(raw))return emergency();
+      // A failed recording and a disputed negative are independent faults.
+      // Neither proves danger nor establishes safety. At most one fresh
+      // prompt per fault, then stop with conditional emergency guidance.
+      if(!yes){
+        if(m.tryAgain(played?'safetyAnswer':'safetyPlayback'))return repeat();
+        return finish('SAFETY_HOLD','I could not confirm that it is safe. If there is any electrical danger, '+
+          require('./firstryHybrid').emergency);
+      }
       safe=true;return issue('CONTACT',m.contact());
     }
     if(step==='CONTACT'){
@@ -107,11 +114,20 @@ function create(number){
     }
     if(step==='TASK'){
       if(played&&!conflict&&!/[?？]/.test(raw))job.read(value,{},fresh);
+      else if(fresh&&!conflict&&!/[?？]/.test(raw)){
+        // Only accept a self-contained restatement with the same device.
+        // Agreement to an unverified question never supplies a job type.
+        const standalone=understanding.create();
+        standalone.read(value);
+        const device=x=>x?.replace(/^swimming pool /,'pool ');
+        const {label,kind}=standalone.job();
+        if(kind&&label&&device(label)===device(job.job().label))job.read(value);
+      }
       return advance();
     }
     if(job.workChanged(value)){m.cancel();return hold();}
     if(step==='TOWN'){
-      const place=played&&!conflict&&town(value);
+      const place=played&&(!conflict||ordinary&&!/[?？]/.test(raw))&&town(value);
       if(!place)return m.tryAgain('town')?issue(step,job.explain('town')):callback('town');
       city=title(place);return advance();
     }
@@ -159,7 +175,8 @@ function create(number){
         fields[key]=corrected[key];return advance();
       }
       if(!yes||!(recapApproval(raw)||value==='yes that is correct')){
-        if(!conflict&&/^(please repeat that|repeat|say that again)$/.test(value)&&m.tryAgain(step))return repeat();
+        if(!denied.test(value)&&/^(please repeat that|repeat|say that again)$/.test(value)&&m.tryAgain(step))
+          return repeat();
         return hold();
       }
       recapped=true;

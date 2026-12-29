@@ -37,9 +37,16 @@ function evidence(events,partials,issuedAt){
     return finals.map(e=>e.words).join(' ');
   });
   const answer=lines[1],value=norm(answer);
-  if(!value||norm(lines[0])!==value||lines.some(x=>/[?？]/.test(x))||
-    partials.some(w=>w.disputed||/[?？]/.test(w.text)||!value.startsWith(norm(w.text))))conflict=true;
-  return {answer,conflict,fresh:fresh&&!conflict};
+  const stable=!!value&&!conflict&&norm(lines[0])===value&&
+    !partials.some(w=>w.disputed||hazard(w.text)||denied.test(norm(w.text)));
+  // An evolving recognition hypothesis can differ from a valid question
+  // like “Could you inspect my panel?”. Never use that exception for yes/no.
+  const questioned=lines.some(x=>/[?？]/.test(x));
+  const changed=partials.some(w=>/[?？]/.test(w.text)||!value.startsWith(norm(w.text)));
+  conflict=!stable||questioned||changed;
+  const ordinary=stable&&fresh&&!partials.some(w=>!value.startsWith(norm(w.text))&&
+    /\b(?:no|not|dont|instead|wrong|actually|cancel|change|wait|stop|never|different)\b/.test(norm(w.text)));
+  return {answer,conflict,fresh:fresh&&!conflict,ordinary,questioned,changed};
 }
 function connect(s,number,library,send){
   const manager=create(number);
@@ -65,7 +72,7 @@ function connect(s,number,library,send){
     const e=evidence(turn,partial,s.prompt.issuedAt);
     if(!e.answer||s.events.length>=470||s.play?.length)return;
     const played=playback(s,p,turn);
-    trace(s,'evidence',{step:p.step,id,played,fresh:e.fresh,conflict:e.conflict});
+    trace(s,'evidence',{step:p.step,id,played,fresh:e.fresh,conflict:e.conflict,changed:e.changed,questioned:e.questioned,ordinary:e.ordinary});
     issue(manager.next(id,e.answer,{...e,played}));
   }
   function accept(m,src){

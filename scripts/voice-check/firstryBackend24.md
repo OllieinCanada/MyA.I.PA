@@ -1,0 +1,12 @@
+# Firstry V2.4 isolated audio lab
+
+Run `node --test *.test.js` from this folder. No network, model key or deployment is needed for the tests.
+
+The signed `backend24` profile creates transient Vapi WebSocket calls only. The custom endpoint emits an empty completion and accepts no state changes. Vapi starts with the manager's greeting. Every subsequent line comes from the per-call manager through a WebSocket say command. There is no independent model prompt, assistant tool, phone, booking or message delivery path in this profile. The language parser uses the electrical vocabulary and deterministic rules. It cannot cover arbitrary requests.
+
+1. The session compares server and WebSocket events for the current prompt. Hazards can preempt on partial speech. A pending turn is cancelled when the caller resumes speaking. The manager ignores an already consumed prompt ID.
+2. Safety, charges, free quote and SMS prompts use the existing reviewed audio library and playback verification. A matching transcript by itself cannot approve a recording. Uncertain safety never advances intake. A second unresolved safety check stops with conditional emergency guidance. Changing the job invalidates intake.
+3. Ordinary answers can fill several labeled fields. An unclear detail gets one targeted follow-up. The electrician's simulated note keeps partial facts and flags missing fields. An unconfirmed callback number cannot create a note. An incomplete job or town prevents selecting a price. Unknown address components are omitted from readback.
+4. A recap edit or repeat is a new question. Confirmation cannot grant text permission. Even explicit text permission only produces a simulated result with zero deliveries.
+
+The caller module is separate from the manager. Scenario names select synthetic test input and expected outcomes only. Signed operator actions load the exact hashed recordings before a run, reserve at most ten distinct scenarios, bind playback to the current turn, and retrieve evidence. Close the run and retire its temporary authorization when finished. Never include private signing material, audio captures or session headers in this repository.
