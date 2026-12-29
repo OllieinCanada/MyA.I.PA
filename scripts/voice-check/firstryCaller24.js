@@ -20,7 +20,7 @@ function response(k,step,line,history){
   const said=name=>history.includes(name);
   const heard=canonical(line).replace(/^swimming pool /,'pool ').replace(/\bsix\b/g,'6').replace('6 in the evening','6 pm');
   if(step==='OPEN')return ['danger','install','repair','service','unknown','clarify'].includes(k)?k:'repair';
-  if(step==='SAFETY')return 'clear';
+  if(step==='SAFETY')return k==='decline'&&!said('repeat')?'repeat':'clear';
   if(step==='CONTACT')return k==='noCallback'?'refuseContact':'contact';
   if(step==='TASK'){
     if(k==='unknown')return 'unsure';

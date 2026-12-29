@@ -2,7 +2,7 @@
 // A separate, signed WebSocket-only lab. The custom model emits no speech
 // or tool calls, even if a stale request is replayed. Only the manager can say.
 const crypto=require('node:crypto');
-const {trace,stream,finished,observe}=require('./labStream');
+const {trace,stream,finished}=require('./labStream');
 const {connect,playback}=require('./firstryQueue24');
 const {greeting}=require('./firstryBackend24');
 const cases=['danger','clarify','install','repair','service','decline','noCallback','unknown','unclear','interrupt'];
@@ -54,7 +54,7 @@ function create(c,host,vapi){
     check(!closed&&s&&!s.done&&key===s.key&&call.type==='vapi.websocketCall'&&!call.phoneNumberId&&
       !call.customer?.number&&!call.assistantId,'binding');
     check(['transcript','speech-update','user-interrupted','voice-input','status-update'].includes(m.type));
-    observe(s,m,'server');s.manager.accept(m,'server');
+    s.manager.server(m);
     return {};
   }
   function silent(key){

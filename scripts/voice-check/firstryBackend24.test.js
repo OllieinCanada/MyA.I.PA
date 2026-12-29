@@ -180,7 +180,7 @@ test('the real ten-case driver matches the planned outcomes using spoken numbers
 });
 test('negative finals with conflicting interim evidence never clear safety or declare a confirmed emergency',()=>{
   const c=through(paid[0]);
-  for(const expected of ['SAFETY','SAFETY','SAFETY_HOLD']){
+  for(const expected of ['SAFETY','SAFETY_HOLD']){
     const played=expected==='SAFETY'&&c.current().id===2?false:true;
     const next=c.next(c.current().id,'No danger.',{fresh:false,played,conflict:played});
     assert.equal(next.step,expected);
@@ -227,4 +227,95 @@ test('a spoken request in question form is an ordinary job, never a protected ap
   c.next(3,'No danger',valid);
   assert.equal(c.next(4,'Yes it is',valid).step,'TOWN');
   assert.equal(evidence(events,[{text:'No, actually'}],1).ordinary,false);
+});
+test('one safety retry across mixed failures, never carry a previous answer into it',()=>{
+  const failures=[['No danger',{played:false,fresh:true}],['No danger',{...valid,conflict:true}],
+    ['No danger?',valid],['No',{played:true,fresh:false}],['Please repeat that',valid],['',{}]];
+  for(const [first,a] of failures)for(const [second,b] of failures){
+    const c=through(paid[0]);
+    assert.equal(c.next(2,first,a).step,'SAFETY');
+    assert.equal(c.next(2,'No danger',valid),undefined);
+    assert.equal(c.next(3,second,b).step,'SAFETY_HOLD');
+    assert.equal(c.next(4,'No danger',valid),undefined);
+    assert.equal(c.snapshot().safetyStatus,'unverified');
+    assert.equal(c.snapshot().note,null);
+    assert.equal(c.snapshot().smsPreview,false);
+  }
+  const c=through(paid[0],'Please repeat that','No danger');
+  assert.equal(c.snapshot().safetyStatus,'verified');
+  assert.equal(c.next(2,'No danger but there are sparks',{}).step,'DANGER');
+  assert.equal(c.snapshot().safetyStatus,'hazard');
+  assert.equal(c.snapshot().safe,false);
+});
+test('retry requires an independent answer and cannot override a refusal on either channel',()=>{
+  for(const [lines,reply,field,failure,refused] of [
+    [paid,'Yes I agree','paid','HOLD','RATES_DECLINED'],
+    [recap,'Yes','recapped','HOLD','HOLD'],
+    [offer,'Yes you may','smsPreview','NO_TEXTS','NO_TEXTS']
+  ]){
+    for(const bad of [{...valid,conflict:true},{fresh:true,played:false},{fresh:false,played:true}]){
+      const c=through(...lines),p=c.current(),q=c.next(p.id,reply,bad);
+      assert.equal(q.step,p.step);
+      assert.equal(c.snapshot()[field],false);
+      assert.equal(c.next(p.id,reply,valid),undefined);
+      c.next(q.id,reply,valid);
+      assert.equal(c.snapshot()[field],true);
+      const failed=through(...lines);
+      for(let i=0;i<2;i++)failed.next(failed.current().id,reply,bad);
+      assert.equal(failed.current().step,failure);
+      assert.equal(failed.snapshot()[field],false);
+      const n=through(...lines);
+      const e=evidence([{kind:'transcript',role:'user',src:'socket',words:'No thanks',final:true},
+        {kind:'transcript',role:'user',src:'server',words:reply,final:true}],[],0);
+      assert.equal(n.next(n.current().id,reply,e).step,refused);
+      assert.equal(n.snapshot()[field],false);
+    }
+  }
+  assert.equal(through(...offer,'Maybe','Please repeat that').current().step,'NO_TEXTS');
+  assert.equal(through(...offer,'Please repeat that','Maybe').current().step,'NO_TEXTS');
+  const n=through(...paid,'No');assert.equal(n.next(n.current().id,'Yes',valid),undefined);assert.equal(n.snapshot().paid,false);
+});
+test('timeout starts a clean window and late speech cannot clear safety or hide a hazard',t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:1000});
+  const s={events:[],start:1000,end:0,recordings:[],telemetry:{}},out=[];
+  const q=connect(s,number,{issue:({result})=>({step:result,digest:'test'})},m=>out.push(m));
+  const stopped=()=>q.server({role:'assistant',type:'speech-update',status:'stopped'});
+  const say=(transcript,timestamp)=>q.server({role:'user',type:'transcript',transcriptType:'final',transcript,timestamp});
+  say(paid[0],1000);t.mock.timers.tick(800);
+  assert.equal(q.snapshot().step,'SAFETY');
+  stopped();t.mock.timers.tick(9000);
+  assert.equal(s.recordings.length,2);
+  assert.notEqual(s.recordings[0].frames,s.recordings[1].frames);
+  stopped();say('No danger',2000);t.mock.timers.tick(1000);
+  assert.equal(q.snapshot().step,'SAFETY');
+  assert.equal(s.events.at(-1).kind,'stale-input');
+  t.mock.timers.tick(8000);
+  assert.equal(q.snapshot().step,'SAFETY_HOLD');
+  assert.equal(q.snapshot().safe,false);
+  say('Sparks',2000);assert.equal(q.snapshot().step,'DANGER');
+  t.mock.timers.tick(15000);assert.equal(out.length,4);q.stop();
+});
+test('a hazard reported on one channel beats a disputed negative on the other',()=>{
+  const s={events:[],start:Date.now(),end:0,recordings:[],telemetry:{}};
+  const q=connect(s,number,{},()=>{});
+  q.server({role:'user',type:'transcript',transcriptType:'partial',transcript:'No danger',originalTranscript:'There are sparks'});
+  assert.equal(q.snapshot().safetyStatus,'hazard');
+  q.stop();
+  for(const answer of ['Yes','It is not safe','There is a hazard','No danger but there is smoke']){
+    const c=through(paid[0]);
+    assert.equal(c.next(2,answer,{conflict:true}).step,'DANGER');
+  }
+});
+test('a request to repeat safety uses a new recording and cannot imply pricing consent',()=>{
+  const {response,clip}=require('./firstryCaller24');
+  const c=through(paid[0]),p=c.current();
+  const k=response('decline',p.step,p.text,['repair']);
+  assert.equal(k,'repeat');
+  const second=c.next(p.id,clip[k],valid);
+  assert.equal(second.step,'SAFETY');assert.equal(second.recorded,true);
+  assert.equal(c.snapshot().safetyStatus,'unverified');
+  assert.equal(response('decline',second.step,second.text,['repair',k]),'clear');
+  c.next(second.id,clip.clear,valid);
+  assert.equal(c.snapshot().safe,true);
+  assert.equal(c.snapshot().paid,false);
 });

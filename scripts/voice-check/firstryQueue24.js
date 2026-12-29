@@ -3,8 +3,8 @@ const {norm}=require('./copyPolicy');
 const {canonical}=require('./firstryRecapAudio');
 const {corroborates}=require('./firstryPromptProof');
 const {denied}=require('./firstry');
-const {create,hazard}=require('./firstryBackend24');
-const {trace}=require('./labStream');
+const {create,hazard,refuses,reportsDanger}=require('./firstryBackend24');
+const {trace,observe}=require('./labStream');
 const clean=s=>canonical(s).replace(/\bsix\b/g,'6').replace(/\b6 in the evening\b/g,'6 pm');
 const channels=['socket','server'];
 function playback(s,p,events){
@@ -46,14 +46,15 @@ function evidence(events,partials,issuedAt){
   conflict=!stable||questioned||changed;
   const ordinary=stable&&fresh&&!partials.some(w=>!value.startsWith(norm(w.text))&&
     /\b(?:no|not|dont|instead|wrong|actually|cancel|change|wait|stop|never|different)\b/.test(norm(w.text)));
-  return {answer,conflict,fresh:fresh&&!conflict,ordinary,questioned,changed};
+  const refusal=[...lines,...partials.map(w=>w.text)].some(refuses);
+  return {answer,conflict,fresh:fresh&&!conflict,ordinary,questioned,changed,refusal};
 }
 function connect(s,number,library,send){
   const manager=create(number);
   let timer,stopped=false,partial=[],last=0;
   function issue(p){
     if(stopped||!p||p.id<=last)return;
-    clearTimeout(timer);last=p.id;partial=[];
+    clearTimeout(timer);timer=undefined;last=p.id;partial=[];
     const message={type:'request-complete',role:'assistant',content:p.text,endCallAfterSpokenEnabled:false};
     const fixed=p.recorded?library.issue({result:p.step,message}):null;
     if(p.recorded&&!fixed)throw Error('missing recording');
@@ -65,27 +66,54 @@ function connect(s,number,library,send){
       endCallAfterSpoken:!!p.end,interruptionsEnabled:p.step!=='DANGER'});
   }
   issue(manager.current());
-  function settle(id){
+  function settle(id,timeout){
     const p=manager.current();
     if(stopped||id!==p.id||p.end)return;
     const turn=s.events.slice(s.prompt.index);
     const e=evidence(turn,partial,s.prompt.issuedAt);
-    if(!e.answer||s.events.length>=470||s.play?.length)return;
+    if(s.events.length>=470||s.play?.length)return;
+    if(timeout||!e.answer){e.fresh=false;e.conflict=true;e.ordinary=false;}
     const played=playback(s,p,turn);
-    trace(s,'evidence',{step:p.step,id,played,fresh:e.fresh,conflict:e.conflict,changed:e.changed,questioned:e.questioned,ordinary:e.ordinary});
+    trace(s,'evidence',{step:p.step,id,played,fresh:e.fresh,conflict:e.conflict,changed:e.changed,questioned:e.questioned,ordinary:e.ordinary,timeout,refusal:e.refusal});
     issue(manager.next(id,e.answer,{...e,played}));
   }
+  const versions=m=>[m.transcript,m.originalTranscript,m.metadata?.llmConsumedTranscript].filter(x=>typeof x==='string');
+  function server(m){
+    if(stopped)return;
+    // Late webhooks for an earlier attempt cannot populate or invalidate
+    // the new window. Still act on a reported hazard or withdrawn consent.
+    if(m.role==='user'&&Number.isFinite(m.timestamp)&&m.timestamp<s.prompt.issuedAt){
+      const words=versions(m);
+      if(words.some(hazard))issue(manager.emergency());
+      if(words.some(refuses)){
+        manager.revoke();
+        if(['CONTACT','RATES','OFFER','CLARIFY_SMS','RECAP'].includes(manager.current().step))
+          partial.push({text:words.find(refuses),disputed:true});
+      }
+      trace(s,'stale-input',{id:last});
+      return;
+    }
+    observe(s,m,'server');accept(m,'server');
+  }
   function accept(m,src){
-    if(stopped||m.role!=='user'&&m.type!=='user-interrupted')return;
+    if(stopped)return;
+    if(m.role==='assistant'&&m.type==='speech-update'&&m.status==='stopped'){
+      if(!timer&&!manager.current().end)schedule(last,true);
+      return;
+    }
+    if(m.role!=='user'&&m.type!=='user-interrupted')return;
     if(m.type==='transcript'){
-      const words=[m.transcript,m.originalTranscript,m.metadata?.llmConsumedTranscript].filter(x=>typeof x==='string');
-      if(words.some(hazard)){issue(manager.emergency());return;}
-      if(words.some(x=>denied.test(norm(x))||/^no(pe)?$/.test(norm(x))))manager.revoke();
-      if(src==='server'&&m.transcriptType==='final'&&words.some(x=>norm(x)!==norm(m.transcript)))
-        partial.push({text:'',disputed:true});
-      if(src==='server'&&m.transcriptType==='partial'){
+      const words=versions(m);
+      if(words.some(hazard)||manager.current().step==='SAFETY'&&m.transcriptType==='final'&&words.some(reportsDanger)){
+        issue(manager.emergency());return;
+      }
+      if(words.some(refuses))manager.revoke();
+      if(m.transcriptType==='final'||m.transcriptType==='partial'){
+        for(const text of words)if(norm(text)!==norm(m.transcript))partial.push({text,disputed:true});
+      }
+      if(m.transcriptType==='partial'){
         if(partial.length>100){stop();return;}
-        partial.push({text:m.transcript,disputed:!!(m.interrupted||m.isFiltered||m.detectedThreats?.length||
+        partial.push({text:m.transcript||'',disputed:!!(m.interrupted||m.isFiltered||m.detectedThreats?.length||
           words.some(x=>norm(x)!==norm(m.transcript)))});
       }
     }
@@ -94,13 +122,18 @@ function connect(s,number,library,send){
       if(m.type==='speech-update'&&m.status==='started')manager.revoke();
       return;
     }
-    clearTimeout(timer);
     const turn=s.events.slice(s.prompt.index);
-    if(!turn.some(e=>e.src==='server'&&e.kind==='transcript'&&e.role==='user'))return;
-    if(channels.some(src=>turn.findLast(e=>e.src===src&&e.kind==='speech'&&e.role==='user')?.status==='started'))return;
-    timer=setTimeout(()=>{try{settle(p.id);}catch{stop();trace(s,'manager-error');}},800);
+    const pending=!turn.some(e=>e.src==='server'&&e.kind==='transcript'&&e.role==='user')||
+      channels.some(src=>turn.findLast(e=>e.src===src&&e.kind==='speech'&&e.role==='user')?.status==='started');
+    schedule(p.id,pending);
+  }
+  function schedule(id,timeout){
+    clearTimeout(timer);
+    timer=setTimeout(()=>{
+      try{settle(id,timeout);}catch{stop();trace(s,'manager-error');}
+    },timeout?9000:800);
   }
   function stop(){stopped=true;clearTimeout(timer);}
-  return {accept,stop,snapshot:manager.snapshot};
+  return {accept,server,stop,snapshot:manager.snapshot};
 }
 module.exports={connect,playback,evidence};

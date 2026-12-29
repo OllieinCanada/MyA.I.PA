@@ -10,3 +10,9 @@ The signed `backend24` profile creates transient Vapi WebSocket calls only. The 
 4. A recap edit or repeat is a new question. Confirmation cannot grant text permission. Even explicit text permission only produces a simulated result with zero deliveries.
 
 The caller module is separate from the manager. Scenario names select synthetic test input and expected outcomes only. Signed operator actions load the exact hashed recordings before a run, reserve at most ten distinct scenarios, bind playback to the current turn, and retrieve evidence. Close the run and retire its temporary authorization when finished. Never include private signing material, audio captures or session headers in this repository.
+
+### Retry policy
+
+Each question has one retry, shared across missing playback proof, recognition conflicts and missing answers. A retry creates a new prompt, audio buffer window, timer and transcript history. After nine seconds without a complete answer the pending turn fails without authorizing anything. Old responses cannot approve a new question. Hazard reports and refusals take priority.
+
+A second failed safety check ends intake with conditional guidance and an unverified status. A confirmed hazard interrupts immediately. A failed price or recap check stops progression. Refusing texts ends the offer, and ambiguous permission can never create a preview. Only a verified offer can lead to the shorter clarification. A missing ordinary detail is marked for follow-up and omitted from readback.

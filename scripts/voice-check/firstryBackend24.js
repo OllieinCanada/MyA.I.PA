@@ -14,7 +14,13 @@ const questions={
   name:'May I have your name?',streetAddress:"What's the house number and street name?",
   workTime:'When would you prefer the work to start?',callbackTime:'What time is best for the team to call you back?'
 };
+const refuses=s=>denied.test(norm(s))||/\b(no|nope|never|dont|not|decline|different|refuse|withdraw|disagree)\b/.test(norm(s));
 const hazard=s=>understanding.risk(s)||/\b(?:electric(al)? fire|flames|wire is hot|outlet is hot|smell gas|smells like gas|getting zapped|power line down|wires? down|electricity in water)\b/.test(norm(s));
+const reportsDanger=s=>{
+  const value=norm(s);
+  return /\b(yes|yeah|yep|yup|unsafe|not safe|there is one|there is a problem|there is a risk)\b/.test(value)||
+    /\b(danger|dangerous|concern|hazard)\b/.test(value.replace(/\bno (?:electrical |safety )?(?:danger|concern|hazard)\b/g,''));
+};
 const town=s=>/^(?:in |its in |the job is in )?(fort erie|port colborne)(?: ontario)?$/.exec(norm(s))?.[1];
 const title=s=>s.replace(/\b[a-z]/g,c=>c.toUpperCase());
 const time=/^(?:(?:next|this|on) )?(?:(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow|week|weekend)(?: morning| afternoon| evening)?|as soon as possible|anytime|mornings?|afternoons?|evenings?|after work|(?:after |before |at )?(?:[1-9]|1[0-2]|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?: [0-5]\d)? ?(?:am|pm|in the evening|in the morning))$/;
@@ -47,7 +53,7 @@ function create(number){
   const refuse=()=>finish('NO_TEXTS',"I won't send any texts. Thank you for calling First Try Electrical.");
   function emergency(){
     if(current.step==='DANGER')return;
-    m.cancel();sms=false;return finish('DANGER',danger);
+    m.cancel();sms=false;safe=false;return finish('DANGER',danger);
   }
   function callback(key){
     if(!safe||!m.verified())return hold();
@@ -76,12 +82,15 @@ function create(number){
     if(key)return questions[key]?issue(key.toUpperCase(),questions[key],{field:key}):retry(key);
     return issue('RECAP',m.summary(work,city,fields));
   }
-  function next(id,raw,{played=false,fresh=false,conflict=false,ordinary=false}={}){
+  function next(id,raw,{played=false,fresh=false,conflict=false,ordinary=false,refusal=false}={}){
     if(hazard(raw))return emergency();
     if(current.end||current.id!==id||seq>24)return;
     const {step,field,recorded}=current;
     const value=norm(raw),yes=fresh&&played&&!conflict&&!/[?？]/.test(raw);
     const repeat=()=>issue(step,current.text,{recorded,field});
+    const retryOnce=()=>m.tryAgain(step)&&repeat();
+    const declined=refusal||refuses(raw);
+    const repeatRequested=/^(please repeat that|please repeat|repeat|say that again|pardon)$/.test(value);
     if(/^(?:cancel|stop|never mind|forget it|end the call)$|\b(?:do not call|dont call|wrong number)\b/.test(value)){
       m.cancel();return finish('CANCELLED','I have stopped this test. No texts were sent.');
     }
@@ -94,22 +103,20 @@ function create(number){
       return askFixed('SAFETY');
     }
     if(step==='SAFETY'){
-      if(!clear.test(value)||/[?？]/.test(raw))return emergency();
-      // A failed recording and a disputed negative are independent faults.
-      // Neither proves danger nor establishes safety. At most one fresh
-      // prompt per fault, then stop with conditional emergency guidance.
-      if(!yes){
-        if(m.tryAgain(played?'safetyAnswer':'safetyPlayback'))return repeat();
-        return finish('SAFETY_HOLD','I could not confirm that it is safe. If there is any electrical danger, '+
+      // A positive report always wins. A recognition failure cannot prove
+      // either outcome. Spend one retry across ALL failure modes.
+      if(reportsDanger(raw))return emergency();
+      if(!yes||!clear.test(value)){
+        return retryOnce()||finish('SAFETY_HOLD','I could not confirm that it is safe. If there is any electrical danger, '+
           require('./firstryHybrid').emergency);
       }
       safe=true;return issue('CONTACT',m.contact());
     }
     if(step==='CONTACT'){
-      if(yes&&/^(?:yes|yes it is|yes you can|yes thats fine)$/.test(value)){
+      if(!declined&&yes&&/^(?:yes|yes it is|yes you can|yes thats fine)$/.test(value)){
         m.verify();return advance();
       }
-      if(!/\b(?:no|nope|dont|never|different)\b/.test(value)&&m.tryAgain('contact'))return issue(step,m.contact());
+      if(!declined&&m.tryAgain('contact'))return issue(step,m.contact());
       return finish('NO_CALLBACK','I could not confirm a callback number. Please contact the business directly.');
     }
     if(step==='TASK'){
@@ -132,13 +139,13 @@ function create(number){
       city=title(place);return advance();
     }
     if(step==='RATES'){
-      if(!priceApproval(raw)||conflict||denied.test(value))return finish('RATES_DECLINED','I will leave it there. No work has been booked.');
-      if(!yes)return m.tryAgain(step)?repeat():hold();
+      if(declined)return finish('RATES_DECLINED','I will leave it there. No work has been booked.');
+      if(!yes||!priceApproval(raw))return retryOnce()||hold();
       paid=true;return advance();
     }
     if(field){
       if(recorded){
-        if(!played)return m.tryAgain('free')?repeat():hold();
+        if(!played)return m.tryAgain(field)?repeat():hold();
         free=true;
       }
       if(!played||conflict||job.needsHelp(value))return retry(field);
@@ -175,23 +182,27 @@ function create(number){
         fields[key]=corrected[key];return advance();
       }
       if(!yes||!(recapApproval(raw)||value==='yes that is correct')){
-        if(!denied.test(value)&&/^(please repeat that|repeat|say that again)$/.test(value)&&m.tryAgain(step))
-          return repeat();
-        return hold();
+        return !declined&&(repeatRequested||!yes||unclear(raw))&&retryOnce()||hold();
       }
       recapped=true;
       if(m.incomplete())return callback();
       m.save(work,city,fields);return askFixed('OFFER');
     }
     if(step==='OFFER'||step==='CLARIFY_SMS'){
-      if(!recapped||!yes||denied.test(value))return refuse();
-      if(!permission(raw))return step==='OFFER'&&unclear(raw)?askFixed('CLARIFY_SMS'):refuse();
+      if(!recapped||declined)return refuse();
+      // A shorter clarification is only valid after the complete offer.
+      if(!yes||!permission(raw)){
+        if(step!=='OFFER'||!m.tryAgain('sms'))return refuse();
+        if(!yes||repeatRequested)return repeat();
+        return unclear(raw)?askFixed('CLARIFY_SMS'):refuse();
+      }
       sms=true;return finish('PREVIEW_ONLY','The test is complete. No real texts were sent. Thank you for calling First Try Electrical.');
     }
     return hold();
   }
   issue('OPEN',greeting);
   return {current:()=>current,next,emergency,revoke:()=>{sms=false;},
-    snapshot:()=>({step:current.step,note:m.report(),safe,paid,recapped,smsPreview:sms,sent:0})};
+    snapshot:()=>({step:current.step,note:m.report(),safe,
+      safetyStatus:current.step==='DANGER'?'hazard':safe?'verified':'unverified',paid,recapped,smsPreview:sms,sent:0})};
 }
-module.exports={create,hazard,greeting,detail};
+module.exports={create,hazard,greeting,detail,refuses,reportsDanger};
