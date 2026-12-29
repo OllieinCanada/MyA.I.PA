@@ -5,21 +5,21 @@ const WS=require('./vendor/ws');
 const {create}=require('./inboundPhone24');
 const sid='AC'+'1'.repeat(32),host='https://example.onrender.com',token='fixture',
   id='CA'+'a'.repeat(32),streamSid='MZ'+'b'.repeat(32),c={suffix:'0101',tag:'c'.repeat(32)};
-function fixture(start=a.fail,history=[]){
+function fixture(start=a.fail,history=[],retryAt,xml){
   const n={account_sid:sid,sid:'PN'+'a'.repeat(32),phone_number:'+12895550101',
     friendly_name:'myaipa-diagnostic-blams-fixture',capabilities:{voice:true},status:'in-use',voice_method:'POST',voice_url:''};
   const updates=[];
   const twilio=async(r,p,post)=>{
     if(r==='IncomingPhoneNumbers')return {incoming_phone_numbers:[n]};
-    if(r==='Calls'&&history.length)return {calls:history};
+    if(r==='Calls'&&history.length&&p.To)return {calls:history};
     if(r==='Calls/'+id+'/Notifications')return {notifications:[{call_sid:id,account_sid:sid,error_code:'11200',message_text:'HTTP 403',request_url:host+path}]};
-    if(r==='Calls/'+id+'/Events')return {events:[{request:{url:host+path,parameters:{Digits:'private'}},response:{response_code:403}}]};
+    if(r==='Calls/'+id+'/Events')return {events:[{request:{url:host+path,parameters:{Digits:'private'}},response:{response_code:xml?200:403,response_body:xml}}]};
     if(r==='Calls'||r==='Messages'){a.ok(!post);return {[r.toLowerCase()]:[]};}
     a.equal(r,'IncomingPhoneNumbers/'+n.sid);
     if(post){a.deepEqual(Object.keys(p),['VoiceUrl']);updates.push(p.VoiceUrl);n.voice_url=p.VoiceUrl;}
     return {...n};
   };
-  const op=create(c,host,{sid,twilio},token,Date.now()+3600000,start);
+  const op=create({...c,retryAt},host,{sid,twilio},token,Date.now()+3600000,start);
   function sign(url,form={}){
     const raw=url+Object.keys(form).sort().map(k=>k+form[k]).join('');
     return crypto.createHmac('sha1',token).update(raw).digest('base64');
@@ -135,4 +135,24 @@ test('read-only history is scoped to the lab line and excludes PII and PIN data'
   a.doesNotMatch(JSON.stringify(d),/private|Digits|50101/);
   row.to='+12895550102';await a.rejects(op({action:'diagnose'}));
   a.deepEqual(updates,[]);
+});
+test('PIN timeout recovery accepts the same incoming caller exactly once without a keypad step',async()=>{
+  const from='+14165550123',date_created=new Date().toUTCString();
+  const history=[{sid:id,account_sid:sid,to:'+12895550101',direction:'inbound',from,status:'completed',date_created}];
+  const when=Date.parse(date_created);
+  const {op,request,updates}=fixture(a.fail,history,when,'<Response><Gather/></Response>');
+  a.equal((await op({action:'preflight'})).callerBound,true);
+  const armed=await op({action:'arm'});a.equal(armed.pin,undefined);a.ok(armed.callerBound);
+  const attempt={From:from,CallSid:'CA'+'1'.repeat(32)};
+  for(const bad of [{From:'+14165550124'},{CallSid:id},{StirVerstat:'TN-Validation-Failed'},{ForwardedFrom:from},{From:''}]){
+    a.equal((await request('',{...attempt,...bad})).status,403);
+  }
+  a.equal((await request('',attempt,true)).status,403);
+  a.equal((await request('/pin',attempt)).status,403);
+  const result=await request('',attempt);
+  a.equal(result.status,200);a.match(result.text,/<Connect><Stream/);a.doesNotMatch(result.text,/Gather|5550123/);
+  a.equal((await request('',attempt)).status,403);
+  await op({action:'release'});a.equal(updates.at(-1),'');
+  await a.rejects(fixture(a.fail,history,when,'<Stream/>').op({action:'preflight'}));
+  await a.rejects(fixture(a.fail,history,when-1000,'<Gather/>').op({action:'preflight'}));
 });

@@ -1,7 +1,7 @@
 {
   "firstryHybrid": true,
   "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAYP445jpbsJ6N5Op8FVjpjHHldT7Kw0z7mMCDxlIwQQI=\n-----END PUBLIC KEY-----\n",
-  "config": "85ac5511e38401a57001a980cd7252243c126281c699664636746a9535c14c8e",
+  "config": "19584b913767740f00d49e1309de0ec2157a137ddb6a432ba8c743daa47afe39",
   "until": 1798584770783,
   "inboundRestore": {
     "hostDigest": "31fbaf220fdf53681d0377e426a39109b9c00d78d99335c6e6700247f5ef677c",

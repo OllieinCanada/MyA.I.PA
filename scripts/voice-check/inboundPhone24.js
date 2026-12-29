@@ -22,6 +22,25 @@ function create(c,host,{sid,twilio},token,until,start){
   const wss=new WebSocketServer({noServer:true,maxPayload:16384,perMessageDeflate:false});
   let line,attempted=false,closed=false,active=false,expires=0,pin,tries=0,session,stream,call,restoreTimer,restoring;
   const prompts=new Map();
+  // A signed operator may select the single unanswered PIN challenge.
+  // Keep only a process-local comparison value, never the caller ID itself.
+  const salt=nonce();
+  const fingerprint=number=>crypto.createHmac('sha256',salt).update(number).digest('hex');
+  let retry,phase='idle';
+  async function bindRetry(row,x){
+    ensure(row?.account_sid===sid&&row.to===x.phone_number&&row.direction==='inbound'&&
+      /^CA[a-f0-9]{32}$/i.test(row.sid)&&row.status==='completed'&&
+      Date.parse(row.date_created)===c.retryAt&&Date.now()>=c.retryAt&&Date.now()-c.retryAt<3600000&&
+      /^\+1[2-9]\d{2}[2-9]\d{6}$/.test(row.from)&&row.from!==row.to,'retry-binding');
+    const data=await twilio('Calls/'+row.sid+'/Events',{PageSize:12});
+    const e=data.events?.[0];
+    ensure(data.events?.length===1&&!data.next_page_uri&&e.request?.url===url&&
+      Number(e.response?.response_code)===200&&e.response.response_body?.includes('<Gather')&&
+      !e.response.response_body.includes('<Stream'),'not-pin-only');
+    const caller=fingerprint(row.from);
+    ensure(!retry||retry.id===row.sid&&retry.caller===caller,'changed-caller');
+    retry={id:row.sid,caller};
+  }
   const allowed=x=>x.account_sid===sid&&/^PN[0-9a-f]{32}$/i.test(x.sid)&&
     /^myaipa-diagnostic-blams-/.test(x.friendly_name)&&
     (start?x.phone_number.endsWith(c.suffix):crypto.createHash('sha256').update(c.tag+x.phone_number.slice(-4)).digest('hex')===c.lineDigest)&&
@@ -43,9 +62,12 @@ function create(c,host,{sid,twilio},token,until,start){
     ensure(!x.voice_url,'route-in-use');
     await Promise.all(['Messages','Calls'].flatMap(r=>['From','To'].map(async key=>{
       const a=await twilio(r,{[key]:x.phone_number,PageSize:1});
-      ensure(a[r.toLowerCase()]?.length===0&&!a.next_page_uri,'nonempty-history');
+      if(c.retryAt!==undefined&&r==='Calls'&&key==='To'){
+        ensure(a.calls?.length===1&&!a.next_page_uri,'unexpected-history');
+        await bindRetry(a.calls[0],x);
+      }else ensure(a[r.toLowerCase()]?.length===0&&!a.next_page_uri,'nonempty-history');
     })));
-    return {number:x.phone_number,limit:1,backend24:true,inboundOnly:true,sms:false};
+    return {number:x.phone_number,limit:1,backend24:true,inboundOnly:true,sms:false,callerBound:!!retry};
   }
   async function current(){
     const x=await twilio(resource());
@@ -107,7 +129,7 @@ function create(c,host,{sid,twilio},token,until,start){
     if(p.action==='diagnose')return diagnostics();
     if(p.action==='preflight'&&!attempted)return inspect();
     if(p.action==='status'&&line)return {routed:(await current())===url,active,expires,
-      accepted:!!session,connected:!!stream,done:call?.done,step:call?.manager.snapshot().step};
+      phase,tries,accepted:!!session,connected:!!stream,done:call?.done,step:call?.manager.snapshot().step};
     if(p.action==='release'){await restore();return {released:true};}
     ensure(p.action==='arm'&&line&&!attempted&&!closed&&Date.now()+lifetime+240000<until,'not-armed');
     await inspect();
@@ -117,10 +139,10 @@ function create(c,host,{sid,twilio},token,until,start){
       await twilio(resource(),{VoiceUrl:url},true);
       ensure(await current()===url,'verify-route');
       expires=Date.now()+lifetime;
-      pin=String(crypto.randomInt(100000,1000000));
+      pin=retry?undefined:String(crypto.randomInt(100000,1000000));phase='armed';
       active=true;
       restoreTimer=setTimeout(()=>restore().catch(()=>{}),lifetime).unref();
-      return {number:line.phone_number,pin,expires};
+      return {number:line.phone_number,callerBound:!!retry,pin,expires};
     }catch(e){await restore();throw e;}
   }
   const available=()=>active&&!session&&!closed&&Date.now()<expires&&tries<4;
@@ -139,10 +161,15 @@ function create(c,host,{sid,twilio},token,until,start){
       const id=body.CallSid;
       ensure(available()&&body.AccountSid===sid&&body.To===line.phone_number&&
         body.Direction==='inbound'&&/^CA[a-f0-9]{32}$/i.test(id));
-      const gather='<Gather numDigits="6" timeout="12" method="POST" action="'+url+'/pin"><Say>First Try test line. Enter your six digit code.</Say></Gather><Hangup/>';
+      if(retry){
+        ensure(req.url===path&&id!==retry.id&&typeof body.From==='string'&&fingerprint(body.From)===retry.caller&&
+          !/fail/i.test(body.StirVerstat||'')&&!body.ForwardedFrom);
+        return connect(id);
+      }
+      const gather='<Gather numDigits="6" timeout="35" actionOnEmptyResult="true" method="POST" action="'+url+'/pin"><Say>First Try test line. Enter your six digit code.</Say></Gather><Hangup/>';
       if(req.url===path){
         ensure(prompts.size<12);
-        prompts.set(id,Date.now()+60000);
+        phase='challenge';prompts.set(id,Date.now()+180000);
         return reply(gather);
       }
       ensure(prompts.get(id)>Date.now());
@@ -150,15 +177,20 @@ function create(c,host,{sid,twilio},token,until,start){
         if(++tries>=4){void restore().catch(()=>{});return reply('<Hangup/>');}
         return reply(gather);
       }
+      return connect(id);
+    }catch{reply('<Hangup/>',403);}
+    function connect(id){
+      phase='accepted';
       session={id,key:nonce(),until:Date.now()+30000};
       void restore().catch(()=>{});
       return reply('<Connect><Stream url="'+wsUrl+'"><Parameter name="session" value="'+session.key+'"/></Stream></Connect><Hangup/>');
-    }catch{reply('<Hangup/>',403);}
+    }
   }
   function upgrade(req,socket,head){
     const sig=req.headers['x-twilio-signature'];
     if(closed||!session||stream||session.until<Date.now()||req.url!==mediaPath||
       ![host+mediaPath,wsUrl].some(u=>[u,u+'/'].some(x=>verify(x,{},token,sig))))return socket.destroy();
+    phase='upgrade';
     wss.handleUpgrade(req,socket,head,accept);
   }
   function accept(ws){
@@ -195,7 +227,8 @@ function create(c,host,{sid,twilio},token,until,start){
             m.start.customParameters?.session===session.key&&/^MZ[a-f0-9]{32}$/i.test(m.streamSid)&&
             f.encoding==='audio/x-mulaw'&&f.sampleRate===8000&&f.channels===1);
           clearTimeout(timer);stream=ws;media=m.streamSid;
-          start(bridge).catch(()=>ws.close());return;
+          phase='stream';
+          start(bridge).then(()=>{phase='voice';}).catch(()=>{phase='voice-failed';ws.close();});return;
         }
         ensure(media&&m.streamSid===media);
         if(m.event==='stop'||finished&&m.event==='mark'&&m.mark?.name==='end')return ws.close();
