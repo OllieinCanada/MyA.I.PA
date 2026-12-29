@@ -1,6 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
 const {create}=require('./firstryBackend24');
+const {contact}=require('./firstryManager23');
 const {cases}=require('./firstryPhrases23');
 const {norm}=require('./copyPolicy');
 const {evidence,connect,playback}=require('./firstryQueue24');
@@ -128,7 +129,7 @@ test('manager interrupts the greeting immediately on a partial hazard and never 
   const q=connect(s,number,{},m=>out.push(m));
   for(const src of ['server','socket'])q.accept({type:'transcript',role:'user',transcriptType:'partial',transcript:'sparks'},src);
   assert.equal(out.length,1);assert.equal(out[0].interruptAssistantEnabled,true);
-  assert.match(out[0].content,/emergency services/);assert.equal(q.snapshot().step,'DANGER');q.stop();
+  assert.doesNotMatch(out[0].content,/emergency|911|nine one one/i);assert.equal(q.snapshot().step,'DANGER');q.stop();
 });
 test('volunteered fields are skipped and a recap correction needs another confirmation',()=>{
   const c=through(...paid,'Yes','Sam Green, my address is 12 Maple Street and my work date is Tuesday');
@@ -173,28 +174,29 @@ test('the real ten-case driver matches the planned outcomes using spoken numbers
     for(let i=0;!c.current().end&&i<23;i++){
       const {id,step,text}=c.current(),reply=response(scenario,step,text,history);
       assert.notEqual(step,'SAFETY');
+      assert.doesNotMatch(text,/emergency|9[ -]?1[ -]?1|nine[ ,]+one[ ,]+one/i);
       assert.ok(clip[reply],step);
       history.push(reply);c.next(id,clip[reply],valid);
     }
     assert.equal(c.current().step,expected[scenario],scenario);
+    assert.doesNotMatch(c.current().text,/emergency|9[ -]?1[ -]?1|nine[ ,]+one[ ,]+one/i);
     if(scenario==='clarify')assert.equal(c.snapshot().note.followUp[0].field,'houseNumber');
   }
 });
-test('original greeting, job, 911 statement and callback question without a safety turn',()=>{
+test('original greeting and job acknowledgement go straight to the callback question',()=>{
   const c=create(number);
   assert.equal(c.current().text,'Thank you for calling First Try Electrical. This test call is recorded. How can I help you?');
   const p=c.next(1,paid[0],valid);
   assert.equal(p.step,'CONTACT');
-  assert.equal(p.text,'Got it, you need help with your ceiling fan. If this is an emergency, please hang up and call 911. Is the number you called from the best number for a callback?');
+  assert.equal(p.text,'Got it, you need help with your ceiling fan. Is the number you called from the best number for a callback?');
   assert.equal(c.next(p.id,'Yes',valid).step,'TOWN');
   const r=c.snapshot();
-  assert.equal(r.noticePlayed,true);
   assert.equal(r.safetyStatus,'unverified');
   assert.equal(r.callbackVerified,true);
   assert.equal(r.paid,false);
   assert.equal(r.smsPreview,false);
 });
-test('an interrupted or incomplete notice never verifies a callback',()=>{
+test('an interrupted or incomplete callback question never verifies the number',()=>{
   const p=through(paid[0]).current();
   const played=(text,interrupt=false)=>{
     const events=['socket','server'].flatMap(src=>[
@@ -205,14 +207,14 @@ test('an interrupted or incomplete notice never verifies a callback',()=>{
     if(interrupt)events.push({kind:'interrupt'});
     return playback({voiced:490,telemetry:{}},p,events);
   };
-  for(const digits of ['911','nine one one','9-1-1'])assert.ok(played(p.text.replace('911',digits)));
+  assert.ok(played(p.text));
+  assert.ok(played(p.text.replace('callback','call back')));
   assert.equal(played(p.text,true),false);
-  assert.equal(played(p.text.replace('911','811')),false);
-  assert.equal(played(p.text.split('911. ')[1]),false);
+  assert.equal(played(p.text.replace('best number','wrong number')),false);
+  assert.equal(played(p.text.replace(contact,'')),false);
   const c=through(paid[0]);
-  assert.equal(c.next(2,'Yes',{fresh:true}).text,'If this is an emergency, please hang up and call 911. Is the number you called from the best number for a callback?');
+  assert.equal(c.next(2,'Yes',{fresh:true}).text,'Is the number you called from the best number for a callback?');
   assert.equal(c.next(3,'Yes',{fresh:true}).step,'NO_CALLBACK');
-  assert.equal(c.snapshot().noticePlayed,false);
   assert.equal(c.snapshot().callbackVerified,false);
 });
 test('a request to repeat an incomplete recap can never confirm it',()=>{
@@ -246,7 +248,7 @@ test('a spoken request in question form is an ordinary job, never a protected ap
   assert.equal(c.next(3,'Yes it is',valid).step,'TOWN');
   assert.equal(evidence(events,[{text:'No, actually'}],1).ordinary,false);
 });
-test('only the callback question repeats after a complete notice and an unclear response',()=>{
+test('only the callback question repeats after an unclear response',()=>{
   const c=through(paid[0],'Please repeat that');
   assert.equal(c.current().text,'May the electrician call you back on this number?');
   assert.equal(c.next(2,'Yes',valid),undefined);
@@ -294,7 +296,7 @@ test('timeout starts a clean window and late speech cannot approve contact or hi
   stopped();t.mock.timers.tick(9000);
   assert.equal(s.recordings.length,0);
   assert.equal(out.length,2);
-  assert.match(out[1].content,/call 911/);
+  assert.equal(out[1].content,contact);
   stopped();say('Yes',2000);t.mock.timers.tick(1000);
   assert.equal(q.snapshot().step,'CONTACT');
   assert.equal(s.events.at(-1).kind,'stale-input');
@@ -315,13 +317,13 @@ test('a hazard reported on one channel beats a disputed negative on the other',(
     assert.equal(c.next(2,answer,{conflict:true}).step,'DANGER');
   }
 });
-test('hazard speech during the statement preempts the callback and any pending retry',t=>{
+test('hazard speech during the callback question preempts the callback and any pending retry',t=>{
   t.mock.timers.enable({apis:['setTimeout','Date'],now:1000});
   const s={events:[],start:1000,end:0,recordings:[],telemetry:{}},out=[];
   const q=connect(s,number,{},m=>out.push(m));
   q.server({role:'user',type:'transcript',transcriptType:'final',transcript:paid[0],timestamp:1000});
   t.mock.timers.tick(1200);
-  assert.match(out[0].content,/call 911/);
+  assert.ok(out[0].content.endsWith(contact));
   q.accept({role:'user',type:'transcript',transcriptType:'partial',transcript:'The outlet is sparking'},'socket');
   t.mock.timers.tick(10000);
   assert.equal(out.length,2);
@@ -363,7 +365,7 @@ test('an independent job restatement survives an evolving interim only for a mat
   }
 });
 
-test('acknowledge the job once without changing the original notice or callback question',()=>{
+test('acknowledge the job once without changing the callback question',()=>{
   for(const [words,intro] of [
     ['My pool pump stopped working.', 'Got it, your pool pump stopped working.'],
     ['I need a ceiling fan installed.', "Got it, you'd like the ceiling fan installed."],
@@ -372,7 +374,7 @@ test('acknowledge the job once without changing the original notice or callback 
   ]){
     const c=create(number);
     const p=c.next(1,words,{...valid,ordinary:true,conflict:words.endsWith('?')});
-    assert.equal(p.text,intro+' If this is an emergency, please hang up and call 911. Is the number you called from the best number for a callback?');
+    assert.equal(p.text,intro+' Is the number you called from the best number for a callback?');
     assert.equal(c.next(p.id,'Yes',valid).step,'TOWN');
     assert.equal(c.snapshot().paid,false);
     assert.equal(c.snapshot().smsPreview,false);
@@ -381,11 +383,11 @@ test('acknowledge the job once without changing the original notice or callback 
 test('unclear or unsupported requests never get a guessed acknowledgement',()=>{
   for(const words of ['I need an electrician','Repair the fan or outlet','My full pump needs to be hooked up',
     'I might install a light or repair it','Install an electrical widget','Do not install my fan']){
-    assert.match(through(words).current().text,/^If this is an emergency/,words);
+    assert.equal(through(words).current().text,contact,words);
   }
   for(const flags of [{fresh:false},{...valid,conflict:true}]){
     const c=create(number);
-    assert.match(c.next(1,'My pool pump stopped working',flags).text,/^If this is an emergency/);
+    assert.equal(c.next(1,'My pool pump stopped working',flags).text,contact);
   }
   const c=through('My pool pump stopped working and there are sparks');
   assert.equal(c.current().step,'DANGER');

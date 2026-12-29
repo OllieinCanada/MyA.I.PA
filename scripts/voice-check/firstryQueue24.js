@@ -4,20 +4,20 @@ const {clean,corroborated,timed}=require('./firstryRecap24');
 const {corroborates}=require('./firstryPromptProof');
 const {denied}=require('./firstry');
 const understanding=require('./firstryUnderstanding23');
-const {create,hazard,refuses,detail,notice,ordinaryPrompt,confident,highConfidence,callbackYes,cancelled}=require('./firstryBackend24');
+const {create,hazard,refuses,detail,ordinaryPrompt,confident,highConfidence,callbackYes,cancelled}=require('./firstryBackend24');
+const {contact}=require('./firstryManager23');
 const {trace,observe}=require('./labStream');
 const channels=['socket','server'];
 // A recognizer can drop words from the optional acknowledgement. Only
 // allow omissions from that issued prefix, never additions or substitutions.
 function contactPlayback(issued,heard){
-  const spoken=text=>norm(text).replace(/\bcall back\b/g,'callback')
-    .replace(/\bcall (?:nine one one|9 1 1)\b/g,'call 911');
-  const start=issued.indexOf(notice);
-  if(start<=0)return spoken(heard)===spoken(issued);
-  const required=spoken(issued.slice(start)),actual=spoken(heard);
+  const spoken=text=>norm(text).replace(/\bcall back\b/g,'callback');
+  const actual=spoken(heard);
+  if(!issued.endsWith(contact)||issued===contact)return actual===spoken(issued);
+  const required=spoken(contact);
   if(actual===required)return true;
   if(!actual.endsWith(' '+required))return false;
-  const intro=spoken(issued.slice(0,start)).split(' ');
+  const intro=spoken(issued.slice(0,-contact.length)).split(' ');
   const prefix=actual.slice(0,-required.length-1).split(' ');
   let i=0;
   for(const word of prefix){
@@ -219,7 +219,7 @@ function connect(s,number,library,send){
     // the new window. Still act on a reported hazard or withdrawn consent.
     if(m.role==='user'&&Number.isFinite(m.timestamp)&&m.timestamp<s.prompt.issuedAt){
       const words=versions(m);
-      if(words.some(hazard))issue(manager.emergency());
+      if(words.some(hazard))issue(manager.stopForHazard());
       if(words.some(refuses)){
         manager.revoke();
         if(['CONTACT','RATES','OFFER','CLARIFY_SMS','RECAP'].includes(manager.current().step))
@@ -242,7 +242,7 @@ function connect(s,number,library,send){
       const prefix=s.events.slice(s.prompt.index).filter(e=>e.kind==='transcript'&&e.src===src&&e.role==='user');
       if(m.transcriptType==='final')prefix.pop(); // observe already recorded this final
       if(words.some(w=>hazard(w)||prefix.length&&hazard([...prefix.map(e=>e.words),w].join(' ')))){
-        issue(manager.emergency());return;
+        issue(manager.stopForHazard());return;
       }
       if(words.some(refuses))manager.revoke();
       const current=manager.current();

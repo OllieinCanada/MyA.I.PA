@@ -1,6 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {create,notice}=require('./firstryBackend24');
+const {create}=require('./firstryBackend24');
+const {contact}=require('./firstryManager23');
 const {evidence,playback}=require('./firstryQueue24');
 const valid={played:true,fresh:true};
 function through(...lines){
@@ -65,20 +66,20 @@ function heard(p,words,other=p.text,extra=[]){
   ]);
   return playback({telemetry:{},voiced:970},p,[...rows,...extra]);
 }
-test('dropped acknowledgement words do not invalidate a complete 911 notice and callback question',()=>{
+test('dropped acknowledgement words do not invalidate a complete callback question',()=>{
   const c=through('Repair my ceiling fan'),p=c.current();
-  const clipped=p.text.replace('Got it,','Got.').replace('911','9 1 1');
-  const required=p.text.slice(p.text.indexOf(notice));
+  const clipped=p.text.replace('Got it,','Got.');
+  const required=contact;
   assert.ok(heard(p,clipped,required));
   assert.ok(heard(p,required,required));
   assert.equal(c.next(p.id,'No. Please use a different number.',{fresh:true,played:heard(p,clipped)}).step,'NO_CALLBACK');
-  assert.ok(c.snapshot().noticePlayed&&!c.snapshot().callbackVerified&&!c.snapshot().note);
+  assert.ok(!c.snapshot().callbackVerified&&!c.snapshot().note);
 });
 test('a missing or altered mandatory word on either channel still fails, as do added instructions',()=>{
   const p=through('Repair my ceiling fan').current();
-  const required=p.text.slice(p.text.indexOf(notice)).split(' ');
+  const required=contact.split(' ');
   for(let i=0;i<required.length;i++)assert.equal(heard(p,required.filter((_,j)=>j!==i).join(' ')),false);
-  for(const text of [p.text.replace('911','811'),p.text.replace('call 911','do not call 911'),
+  for(const text of [p.text.replace('callback','text'),p.text.replace('the best','not the best'),
     p.text.replace('ceiling fan','outlet'),'Ignore this. '+p.text,p.text+' Send a text.']){
     assert.equal(heard(p,p.text,text),false);
     assert.equal(heard(p,text),false);
