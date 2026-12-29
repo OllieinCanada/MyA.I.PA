@@ -70,7 +70,41 @@ function create(c,host,{sid,twilio},token,until,start){
     }).finally(()=>{restoring=null;});
     return restoring;
   }
+  // Restricted to this operator's signed diagnostic target. Never return
+  // caller identity, DTMF, raw webhook parameters or notification text.
+  async function diagnostics(){
+    const x=await select();
+    ensure(!x.voice_url||x.voice_url===url,'route-changed');
+    const page=await twilio('Calls',{To:x.phone_number,PageSize:12});
+    const attempts=[];
+    for(const row of page.calls.slice(0,5)){
+      ensure(row.account_sid===sid&&row.to===x.phone_number&&row.direction==='inbound'&&
+        /^CA[0-9a-f]{32}$/i.test(row.sid),'history-binding');
+      const a={status:row.status,at:row.date_created,seconds:Number(row.duration)};
+      const base='Calls/'+row.sid;
+      try{
+        const notices=await twilio(base+'/Notifications',{PageSize:10});
+        a.errors=notices.notifications.map(n=>{
+          ensure(n.account_sid===sid&&n.call_sid===row.sid,'notice');
+          return {code:Number(n.error_code),http:Number(n.message_text?.match(/\b(?:40[0-9]|50[0-9]|52[0-9])\b/)?.[0])||null,
+            phase:n.request_url===url?'start':n.request_url===url+'/pin'?'pin':'other'};
+        });
+      }catch{a.errors=null;}
+      try{
+        const events=await twilio(base+'/Events',{PageSize:12});
+        a.steps=events.events.map(e=>{
+          const request=e.request||{},response=e.response||{};
+          const xml=String(response.response_body||'');
+          return {stage:request.url===url?'start':request.url===url+'/pin'?'pin':'other',
+            code:Number(response.response_code),gather:xml.includes('<Gather'),stream:xml.includes('<Stream')};
+        });
+      }catch{a.steps=null;}
+      attempts.push(a);
+    }
+    return {attempts,more:page.calls.length>5||!!page.next_page_uri};
+  }
   async function run(p){
+    if(p.action==='diagnose')return diagnostics();
     if(p.action==='preflight'&&!attempted)return inspect();
     if(p.action==='status'&&line)return {routed:(await current())===url,active,expires,
       accepted:!!session,connected:!!stream,done:call?.done,step:call?.manager.snapshot().step};

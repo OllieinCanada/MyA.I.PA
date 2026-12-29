@@ -5,12 +5,15 @@ const WS=require('./vendor/ws');
 const {create}=require('./inboundPhone24');
 const sid='AC'+'1'.repeat(32),host='https://example.onrender.com',token='fixture',
   id='CA'+'a'.repeat(32),streamSid='MZ'+'b'.repeat(32),c={suffix:'0101',tag:'c'.repeat(32)};
-function fixture(start=a.fail){
+function fixture(start=a.fail,history=[]){
   const n={account_sid:sid,sid:'PN'+'a'.repeat(32),phone_number:'+12895550101',
     friendly_name:'myaipa-diagnostic-blams-fixture',capabilities:{voice:true},status:'in-use',voice_method:'POST',voice_url:''};
   const updates=[];
   const twilio=async(r,p,post)=>{
     if(r==='IncomingPhoneNumbers')return {incoming_phone_numbers:[n]};
+    if(r==='Calls'&&history.length)return {calls:history};
+    if(r==='Calls/'+id+'/Notifications')return {notifications:[{call_sid:id,account_sid:sid,error_code:'11200',message_text:'HTTP 403',request_url:host+path}]};
+    if(r==='Calls/'+id+'/Events')return {events:[{request:{url:host+path,parameters:{Digits:'private'}},response:{response_code:403}}]};
     if(r==='Calls'||r==='Messages'){a.ok(!post);return {[r.toLowerCase()]:[]};}
     a.equal(r,'IncomingPhoneNumbers/'+n.sid);
     if(post){a.deepEqual(Object.keys(p),['VoiceUrl']);updates.push(p.VoiceUrl);n.voice_url=p.VoiceUrl;}
@@ -122,4 +125,14 @@ test('recovery after restart only resets an exact matching route',async()=>{
   n.voice_url=host+path;
   await op.recover();a.deepEqual(updates,['']);
   await a.rejects(op({action:'arm'}));
+});
+test('read-only history is scoped to the lab line and excludes PII and PIN data',async()=>{
+  const row={account_sid:sid,sid:id,direction:'inbound',to:'+12895550101',from:'private',status:'failed'};
+  const {op,updates}=fixture(a.fail,[row]);
+  const d=await op({action:'diagnose'});
+  a.equal(d.attempts[0].errors[0].http,403);
+  a.equal(d.attempts[0].steps[0].stage,'start');
+  a.doesNotMatch(JSON.stringify(d),/private|Digits|50101/);
+  row.to='+12895550102';await a.rejects(op({action:'diagnose'}));
+  a.deepEqual(updates,[]);
 });
