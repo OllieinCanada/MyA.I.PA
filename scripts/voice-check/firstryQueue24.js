@@ -4,7 +4,7 @@ const {clean,corroborated,timed}=require('./firstryRecap24');
 const {corroborates}=require('./firstryPromptProof');
 const {denied}=require('./firstry');
 const understanding=require('./firstryUnderstanding23');
-const {create,hazard,refuses,detail,notice}=require('./firstryBackend24');
+const {create,hazard,refuses,detail,notice,ordinaryPrompt,confident,cancelled}=require('./firstryBackend24');
 const {trace,observe}=require('./labStream');
 const channels=['socket','server'];
 // A recognizer can drop words from the optional acknowledgement. Only
@@ -55,7 +55,17 @@ function addressConflict(partial,answer){
   return !!(a.number&&b.number&&a.number!==b.number||a.street&&b.street&&a.street!==b.street);
 }
 const maxPause=900;
-const ordinaryPrompt=p=>!!p.field||['OPEN','TASK','TOWN'].includes(p.step);
+// Keep each feed independent. Prefer a qualifying server answer, then socket.
+// A split answer is only as confident as its lowest-scoring fragment.
+function directAnswer(p,finals){
+  for(const src of ['server','socket']){
+    const rows=finals[src];
+    if(!rows.length||!rows.every(row=>confident(p,row)))continue;
+    const weakest=rows.reduce((a,b)=>a.confidence<=b.confidence?a:b);
+    const answer=rows.map(({text},i)=>i===rows.length-1?text:text.replace(/[.,!]+$/,'')).join(' ');
+    return {answer,confidence:weakest.confidence,confidenceSource:weakest.confidenceSource,src,split:rows.length>1};
+  }
+}
 // Either one transcript covers the entire answer or each burst supplies
 // its own final. Never append an unpaired, duplicated or stale fragment.
 function grouped(src,stop,edges,finals,issuedAt){
@@ -129,10 +139,10 @@ function evidence(events,partials,issuedAt){
 }
 function connect(s,number,library,send){
   const manager=create(number);
-  let timer,stopped=false,partial=[],last=0;
+  let timer,stopped=false,partial=[],last=0,finals;
   function issue(p){
     if(stopped||!p||p.id<=last)return;
-    clearTimeout(timer);timer=undefined;last=p.id;partial=[];
+    clearTimeout(timer);timer=undefined;last=p.id;partial=[];finals={server:[],socket:[]};
     const message={type:'request-complete',role:'assistant',content:p.text,endCallAfterSpokenEnabled:false};
     const fixed=p.recorded?library.issue({result:p.step,message}):null;
     if(p.recorded&&!fixed)throw Error('missing recording');
@@ -148,14 +158,29 @@ function connect(s,number,library,send){
     const p=manager.current();
     if(stopped||id!==p.id||p.end)return;
     const turn=s.events.slice(s.prompt.index);
+    if(s.events.length>=470)return;
+    const direct=directAnswer(p,finals);
+    if(s.play?.length){
+      // A synthetic caller clip may still be draining after its final arrived.
+      if(direct)schedule(id,false);
+      return;
+    }
+    if(direct){
+      // The installation name prompt also contains a recorded price disclosure.
+      // Check that separately without rejecting or repeating the name.
+      const played=p.recorded?playback(s,p,turn):null;
+      const {answer,...proof}=direct;
+      trace(s,'evidence',{step:p.step,id,path:'confidence',played,...proof});
+      issue(manager.next(id,answer,{...proof,played}));
+      return;
+    }
     const e=evidence(turn,partial,s.prompt.issuedAt);
-    if(s.events.length>=470||s.play?.length)return;
     if(timeout||!e.answer){e.fresh=false;e.conflict=true;e.ordinary=false;}
     const played=playback(s,p,turn);
     if(['streetAddress','houseNumber','streetName'].includes(p.field)){
       e.addressDisputed=partial.some(w=>addressConflict(w.text,e.answer));
     }
-    trace(s,'evidence',{step:p.step,id,played,equipmentReply:!!p.equipment&&e.equipmentReply,audioReview:!!s.prompt.review,addressDisputed:e.addressDisputed,split:e.split,fresh:e.fresh,conflict:e.conflict,changed:e.changed,questioned:e.questioned,ordinary:e.ordinary,timeout,refusal:e.refusal});
+    trace(s,'evidence',{step:p.step,id,path:'checks',played,equipmentReply:!!p.equipment&&e.equipmentReply,audioReview:!!s.prompt.review,addressDisputed:e.addressDisputed,split:e.split,fresh:e.fresh,conflict:e.conflict,changed:e.changed,questioned:e.questioned,ordinary:e.ordinary,timeout,refusal:e.refusal});
     issue(manager.next(id,e.answer,{...e,played}));
   }
   const versions=m=>[m.transcript,m.originalTranscript,m.metadata?.llmConsumedTranscript].filter(x=>typeof x==='string');
@@ -191,6 +216,22 @@ function connect(s,number,library,send){
         issue(manager.emergency());return;
       }
       if(words.some(refuses))manager.revoke();
+      if(m.transcriptType==='final'&&ordinaryPrompt(manager.current())&&!manager.current().end){
+        const text=typeof m.transcript==='string'?m.transcript.trim():'';
+        if(cancelled(norm(text))){issue(manager.next(last,text));return;}
+        // A delayed copy of a previous answer cannot fill a new field.
+        const stale=Number.isFinite(m.timestamp)&&m.timestamp<s.prompt.issuedAt;
+        if(text&&!stale&&s.events.length<470){
+          const rows=finals[src];
+          const score=!m.isFiltered&&!m.detectedThreats?.length&&text.length<=500?m.confidence:undefined;
+          const row={text:text.slice(0,500),confidence:score,confidenceSource:m.confidenceSource};
+          // A cumulative revision replaces the same words, it isn't another burst.
+          const previous=rows.at(-1);
+          if(previous&&confident(manager.current(),row)&&
+             (norm(text)+' ').startsWith(norm(previous.text)+' '))rows.pop();
+          rows.push(row);
+        }
+      }
       if(m.transcriptType==='final'||m.transcriptType==='partial'){
         for(const text of words)if(norm(text)!==norm(m.transcript))partial.push({text,disputed:true});
       }
@@ -205,6 +246,7 @@ function connect(s,number,library,send){
       if(m.type==='speech-update'&&m.status==='started')manager.revoke();
       return;
     }
+    if(directAnswer(p,finals)){schedule(p.id,false);return;}
     const turn=s.events.slice(s.prompt.index);
     const pending=!turn.some(e=>e.src==='server'&&e.kind==='transcript'&&e.role==='user')||
       channels.some(src=>turn.findLast(e=>e.src===src&&e.kind==='speech'&&e.role==='user')?.status==='started');
