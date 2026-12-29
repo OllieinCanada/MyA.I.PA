@@ -1,6 +1,6 @@
 'use strict';
 const {norm}=require('./copyPolicy');
-const {clean,corroborated}=require('./firstryRecap24');
+const {clean,corroborated,timed}=require('./firstryRecap24');
 const {corroborates}=require('./firstryPromptProof');
 const {denied}=require('./firstry');
 const {create,hazard,refuses,detail}=require('./firstryBackend24');
@@ -13,13 +13,11 @@ function playback(s,p,events){
   // Normalize the spoken emergency number only in the assistant's
   // callback prompt, never in the caller's answer or a price or recap.
   const spoken=text=>p.step==='CONTACT'?clean(text).replace(/\bcall (?:nine one one|9 1 1)\b/g,'call 911'):clean(text);
+  if(!timed(s,p,events))return false;
   return channels.every(src=>{
     const r=events.filter(e=>e.src===src&&e.role==='assistant');
-    const edges=r.filter(e=>e.kind==='speech');
     const words=r.filter(e=>e.kind==='transcript'&&e.final).map(e=>e.words).join(' ');
-    return edges.length===2&&edges[0].status==='started'&&edges[1].status==='stopped'&&
-      edges[0].ms<edges[1].ms&&s.voiced>edges[0].ms-500&&Math.abs(s.voiced-edges[1].ms)<800&&
-      spoken(words)===spoken(p.text);
+    return spoken(words)===spoken(p.text);
   });
 }
 // A partial can evolve from words to digits. Keep an actual competing
@@ -109,8 +107,8 @@ function connect(s,number,library,send){
     const fixed=p.recorded?library.issue({result:p.step,message}):null;
     if(p.recorded&&!fixed)throw Error('missing recording');
     trace(s,'order',{step:p.step,id:p.id,text:p.text,terminal:!!p.end});
-    s.prompt={id:p.id,index:s.events.length,issuedAt:Date.now(),offset:Math.max(s.end,32*(Date.now()-s.start)),
-      ...(fixed?{...fixed,frames:[]}:{})};
+    s.prompt={id:p.id,orderedAt:s.events.at(-1).ms,index:s.events.length,issuedAt:Date.now(),offset:Math.max(s.end,32*(Date.now()-s.start)),
+      ...fixed,...(fixed||p.field||p.step==='RECAP'?{frames:[]}:{})};
     if(fixed)s.recordings.push(s.prompt);
     if(p.step!=='OPEN')send({type:'say',content:message.content,interruptAssistantEnabled:p.step==='DANGER',
       endCallAfterSpoken:!!p.end,interruptionsEnabled:p.step!=='DANGER'});

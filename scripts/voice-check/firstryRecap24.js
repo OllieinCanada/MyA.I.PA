@@ -5,16 +5,31 @@ const {createHash}=require('node:crypto');
 const {canonical}=require('./firstryRecapAudio');
 const clean=s=>canonical(s).replace(/\bsix\b/g,'6').replace(/\b6 in the evening\b/g,'6 pm');
 
+// The recording cursor can run ahead of real time when packets arrive
+// in bursts. Use the original receipt times for this turn only. Never
+// extend a deadline or change the checks on any recorded approval.
+function timed(s,p,events){
+  const pairs=['socket','server'].map(src=>events.filter(e=>e.src===src&&e.kind==='speech'&&e.role==='assistant'));
+  if(!pairs.every(a=>a.length===2&&a[0].status==='started'&&a[1].status==='stopped'&&a[0].ms<a[1].ms))return false;
+  if(pairs.every(([start,end])=>s.voiced>start.ms-500&&Math.abs(s.voiced-end.ms)<800))return true;
+  const prompt=s.prompt;
+  if(p.recorded||!prompt?.frames||p.id!==prompt.id||!Buffer.isBuffer(s.audio)||
+     !['NAME','STREETADDRESS','WORKTIME','CALLBACKTIME','CLARIFY_FIELD','RECAP'].includes(p.step)||
+     !pairs.every(([,end])=>s.voiced>=end.ms))return false;
+  const track=require('./firstryPackets22').playback(s.audio.subarray(prompt.offset,s.end),prompt.offset/32,prompt.frames);
+  return !!track&&pairs.every(([start,end])=>
+    Math.abs(track.first-start.ms)<=500&&Math.abs(track.last-end.ms)<=500);
+}
+
 function capture(s,p,events){
   if(p.step!=='RECAP'||p.id!==s.prompt.id||s.telemetry.parseErrors||
     events.some(e=>e.disputed||e.kind==='interrupt')||!Buffer.isBuffer(s.audio))return;
   const edges=src=>events.filter(e=>e.src===src&&e.kind==='speech'&&e.role==='assistant');
   const socket=edges('socket'),server=edges('server');
-  if(![socket,server].every(a=>a.length===2&&a[0].status==='started'&&a[1].status==='stopped'&&
-    a[0].ms<a[1].ms&&Math.abs(s.voiced-a[1].ms)<800)||
+  if(!timed(s,p,events)||
     !socket.every((e,i)=>Math.abs(server[i].ms-e.ms)<=500))return;
   const start=s.prompt.offset,end=(Math.max(socket[1].ms,s.voiced)+450)*32;
-  if(!Number.isSafeInteger(start)||start<0||start>socket[0].ms*32||
+  if(!Number.isSafeInteger(start)||start<0||(s.prompt.orderedAt??start/32)>socket[0].ms||
      end>s.audio.length||end-start>640000||end-start<32000)return;
   const pcm=s.audio.subarray(start,end);
   if(!pcm.some(b=>b))return;
@@ -55,4 +70,4 @@ function corroborated(s,p,events,reading){
   });
   return !!lines[0]&&lines[0]===lines[1];
 }
-module.exports={clean,capture,compatible,corroborated};
+module.exports={timed,clean,capture,compatible,corroborated};

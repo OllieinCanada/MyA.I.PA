@@ -82,3 +82,27 @@ test('never borrow a recap reading from another call, attempt, or approval',()=>
     assert.equal(corroborated(f.s,f.p,f.events,f.review),false,String(change));
   }
 });
+test('the original packet clock can verify a complete delayed ordinary prompt or recap only',()=>{
+  const {p,s,events,review}=fixture();
+  s.prompt.orderedAt=0;s.prompt.offset=1200*32;
+  s.audio=Buffer.alloc(13000*32);
+  s.end=10200*32;s.voiced=10200;
+  s.prompt.frames=[];
+  for(let i=0;i<450;i++){
+    const at=s.prompt.offset+640*i;
+    s.audio.fill(17,at,at+640);
+    s.prompt.frames.push([at,100+20*i,640,i]);
+  }
+  const clip=capture(s,p,events);
+  assert.ok(clip);
+  assert.ok(corroborated(s,p,events,{...review,digest:clip.digest}));
+  const words=events.map(e=>e.kind==='transcript'?{...e,words:e.words===fragments[0]?text:''}:e);
+  assert.ok(playback(s,p,words));
+  assert.ok(playback(s,{...p,step:'STREETADDRESS'},words));
+  for(const step of ['CONTACT','RATES','OFFER','CLARIFY_SMS'])assert.equal(playback(s,{...p,step},words),false);
+  assert.equal(playback(s,p,[...words,{kind:'interrupt'}]),false);
+  s.prompt.frames.at(-1)[1]-=600;
+  assert.equal(playback(s,p,words),false);
+  delete s.prompt.frames;
+  assert.equal(playback(s,p,words),false);
+});
