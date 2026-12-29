@@ -19,6 +19,9 @@ const suggestions = {
 };
 function configure(a) {
   a.name = 'Firstry V2.3 isolated voice QA';
+  const t=a.transcriber;
+  if(t?.provider==='deepgram' && t.model==='nova-3')
+    a.transcriber={...t,keyterm:[...new Set([...(t.keyterm||[]),...require('./firstryVocabulary23')])]};
   const tool = a.model.tools[0].function;
   Object.assign(tool.parameters.properties, structuredClone(suggestions));
   tool.description = 'Report only new caller facts or a request for clarification. Never make decisions or speak.';

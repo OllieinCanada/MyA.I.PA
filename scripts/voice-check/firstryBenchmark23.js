@@ -3,9 +3,7 @@
 const {stream,finished,trace}=require('./labStream');
 const crypto=require('node:crypto');
 const arms=['base','terms','flux'];
-const electrical=['pool pump','swimming pool pump','sump pump','heat pump','pool heater',
-  'GFCI outlet','junction box','disconnect switch','breaker panel','outdoor receptacle',
-  'dedicated circuit','service upgrade','panel inspection','electrical installation'];
+const electrical=require('./firstryVocabulary23');
 function plan(arm,host){
   if(!arms.includes(arm))throw Error('arm');
   const guard=require('./firstryLive').create({simulationOnly:true,ordered:true,balanced:true,
@@ -13,7 +11,7 @@ function plan(arm,host){
   const {assistant:a,transport}=require('./firstryLab').plan(guard,true,false,true,false,false,true,true);
   const t=a.transcriber;
   const keyterm=[...new Set([...t.keyterm,...electrical])];
-  const transcriber=arm==='base'?t:arm==='terms'?{...t,keyterm}:
+  const transcriber=arm==='base'?{...t,keyterm:t.keyterm.filter(k=>!electrical.includes(k))}:arm==='terms'?{...t,keyterm}:
     {provider:'deepgram',model:'flux-general-en',keyterm};
   return {transport,assistant:{name:'Firstry V2.3 audio QA '+arm,voice:a.voice,transcriber,
     firstMessage:'Ready.',backgroundSound:'off',maxDurationSeconds:185,silenceTimeoutSeconds:25,
