@@ -11,7 +11,7 @@ function fixture(start=a.fail,history=[],retryAt,xml){
   const updates=[];
   const twilio=async(r,p,post)=>{
     if(r==='IncomingPhoneNumbers')return {incoming_phone_numbers:[n]};
-    if(r==='Calls'&&history.length&&p.To)return {calls:history};
+    if(r==='Calls'&&history.length&&p.To)return {calls:history.slice(0,p.PageSize),next_page_uri:history.length>=p.PageSize?'next':null};
     if(r==='Calls/'+id+'/Notifications')return {notifications:[{call_sid:id,account_sid:sid,error_code:'11200',message_text:'HTTP 403',request_url:host+path}]};
     if(r==='Calls/'+id+'/Events')return {events:[{request:{url:host+path,parameters:{Digits:'private'}},response:{response_code:xml?200:403,response_body:xml}}]};
     if(r==='Calls'||r==='Messages'){a.ok(!post);return {[r.toLowerCase()]:[]};}
@@ -155,4 +155,5 @@ test('PIN timeout recovery accepts the same incoming caller exactly once without
   await op({action:'release'});a.equal(updates.at(-1),'');
   await a.rejects(fixture(a.fail,history,when,'<Stream/>').op({action:'preflight'}));
   await a.rejects(fixture(a.fail,history,when-1000,'<Gather/>').op({action:'preflight'}));
+  await a.rejects(fixture(a.fail,[...history,...history],when,'<Gather/>').op({action:'preflight'}));
 });

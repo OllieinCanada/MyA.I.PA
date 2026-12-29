@@ -61,7 +61,7 @@ function create(c,host,{sid,twilio},token,until,start){
     const x=await select();
     ensure(!x.voice_url,'route-in-use');
     await Promise.all(['Messages','Calls'].flatMap(r=>['From','To'].map(async key=>{
-      const a=await twilio(r,{[key]:x.phone_number,PageSize:1});
+      const a=await twilio(r,{[key]:x.phone_number,PageSize:12});
       if(c.retryAt!==undefined&&r==='Calls'&&key==='To'){
         ensure(a.calls?.length===1&&!a.next_page_uri,'unexpected-history');
         await bindRetry(a.calls[0],x);
