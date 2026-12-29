@@ -319,3 +319,35 @@ test('a request to repeat safety uses a new recording and cannot imply pricing c
   assert.equal(c.snapshot().safe,true);
   assert.equal(c.snapshot().paid,false);
 });
+test('an independent job restatement survives an evolving interim only for a matching device',()=>{
+  const events=words=>['server','socket'].flatMap(src=>[
+    {src,kind:'speech',status:'stopped',role:'assistant',ms:20,at:20},
+    {src,kind:'speech',status:'started',role:'user',ms:330,at:330},
+    {src,kind:'speech',status:'stopped',role:'user',ms:800,at:800},
+    {src,kind:'transcript',role:'user',ms:820,at:820,words,final:true}
+  ]);
+  for(const [line,expected] of [['My pool pump stopped working.','RATES'],['I need a new pool pump installation.','NAME']]){
+    for(const played of [false,true]){
+      const c=through('I need my swimming pool pump connected','No danger','Yes it is');
+      const e=evidence(events(line),[{text:'Pool'}],1);
+      assert.ok(e.ordinary&&e.conflict&&!e.fresh);
+      assert.equal(c.next(c.current().id,line,{...e,played}).step,'TOWN');
+      assert.equal(c.next(c.current().id,'Fort Erie',valid).step,expected);
+      assert.equal(c.snapshot().paid,false);
+      assert.equal(c.snapshot().smsPreview,false);
+    }
+  }
+  for(const [line,partial] of [['Yes','Yeah'],['Install my pool pump','No'],['Install my pool pump','Actually'],
+    ['Install my pool pump?','Pool'],['Install a fan','Fan'],['Install my pool pump','Never']]){
+    const c=through('I need my swimming pool pump connected','No danger','Yes it is');
+    const e=evidence(events(line),[{text:partial}],1);
+    assert.equal(c.next(c.current().id,line,{...e,played:false}).step,'CALLBACK_ONLY',line);
+  }
+  for(const [lines,field] of [[paid.slice(0,1),'safe'],[paid,'paid'],[recap,'recapped'],[offer,'smsPreview']]){
+    const c=through(...lines),line=field==='safe'?'No danger':'Yes';
+    const e=evidence(events(line),[{text:'Uh'}],1);
+    assert.equal(e.ordinary,true);
+    c.next(c.current().id,line,{...e,played:true});
+    assert.equal(c.snapshot()[field],false);
+  }
+});

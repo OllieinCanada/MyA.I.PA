@@ -121,7 +121,7 @@ function create(number){
     }
     if(step==='TASK'){
       if(played&&!conflict&&!/[?？]/.test(raw))job.read(value,{},fresh);
-      else if(fresh&&!conflict&&!/[?？]/.test(raw)){
+      else if((fresh&&!conflict||ordinary&&!declined)&&!/[?？]/.test(raw)){
         // Only accept a self-contained restatement with the same device.
         // Agreement to an unverified question never supplies a job type.
         const standalone=understanding.create();
