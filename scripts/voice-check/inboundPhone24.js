@@ -27,19 +27,38 @@ function create(c,host,{sid,twilio},token,until,start){
   const salt=nonce();
   const fingerprint=number=>crypto.createHmac('sha256',salt).update(number).digest('hex');
   let retry,phase='idle';
-  async function bindRetry(row,x){
+  // A signed follow-up lab test must prove both legs of the earlier
+  // PIN timeout and recovery. No unrelated use of this line is allowed.
+  async function bindRetry(row,x,completed){
+    const prior=c.retest;
+    const priorUrl=prior?host+'/incoming24/'+prior.tag:url;
     ensure(row?.account_sid===sid&&row.to===x.phone_number&&row.direction==='inbound'&&
       /^CA[a-f0-9]{32}$/i.test(row.sid)&&row.status==='completed'&&
       Date.parse(row.date_created)===c.retryAt&&Date.now()>=c.retryAt&&Date.now()-c.retryAt<3600000&&
       /^\+1[2-9]\d{2}[2-9]\d{6}$/.test(row.from)&&row.from!==row.to,'retry-binding');
     const data=await twilio('Calls/'+row.sid+'/Events',{PageSize:12});
     const e=data.events?.[0];
-    ensure(data.events?.length===1&&!data.next_page_uri&&e.request?.url===url&&
+    ensure(data.events?.length===1&&!data.next_page_uri&&e.request?.url===priorUrl&&
       Number(e.response?.response_code)===200&&e.response.response_body?.includes('<Gather')&&
       !e.response.response_body.includes('<Stream'),'not-pin-only');
+    if(prior){
+      ensure(/^[a-f0-9]{32}$/.test(prior.tag)&&prior.tag!==c.tag&&Number.isSafeInteger(prior.at)&&
+        completed?.account_sid===sid&&completed.to===x.phone_number&&completed.direction==='inbound'&&
+        completed.from===row.from&&completed.status==='completed'&&completed.sid!==row.sid&&
+        /^CA[a-f0-9]{32}$/i.test(completed.sid)&&Date.parse(completed.date_created)>c.retryAt&&
+        Date.parse(completed.date_created)<=Date.now()&&
+        Math.abs(Date.parse(completed.date_created)-prior.at)<=15000,'retest-binding');
+      const log=await twilio('Calls/'+completed.sid+'/Events',{PageSize:12});
+      const leg=log.events?.[0];
+      const media=priorUrl.replace('https:','wss:')+'/audio';
+      ensure(log.events?.length===1&&!log.next_page_uri&&leg.request?.url===priorUrl&&
+        Number(leg.response?.response_code)===200&&
+        leg.response.response_body?.includes('<Connect><Stream url="'+media+'"'),'not-lab-stream');
+    }
     const caller=fingerprint(row.from);
     ensure(!retry||retry.id===row.sid&&retry.caller===caller,'changed-caller');
-    retry={id:row.sid,caller};
+    ensure(!retry||retry.completed===completed?.sid,'changed-call');
+    retry={id:row.sid,completed:completed?.sid,caller};
   }
   const allowed=x=>x.account_sid===sid&&/^PN[0-9a-f]{32}$/i.test(x.sid)&&
     /^myaipa-diagnostic-blams-/.test(x.friendly_name)&&
@@ -60,11 +79,12 @@ function create(c,host,{sid,twilio},token,until,start){
   async function inspect(){
     const x=await select();
     ensure(!x.voice_url,'route-in-use');
+    ensure(!c.retest||Number.isFinite(c.retryAt),'retest-binding');
     await Promise.all(['Messages','Calls'].flatMap(r=>['From','To'].map(async key=>{
       const a=await twilio(r,{[key]:x.phone_number,PageSize:12});
       if(c.retryAt!==undefined&&r==='Calls'&&key==='To'){
-        ensure(a.calls?.length===1&&!a.next_page_uri,'unexpected-history');
-        await bindRetry(a.calls[0],x);
+        ensure(a.calls?.length===(c.retest?2:1)&&!a.next_page_uri,'unexpected-history');
+        await bindRetry(a.calls.at(-1),x,c.retest?a.calls[0]:undefined);
       }else ensure(a[r.toLowerCase()]?.length===0&&!a.next_page_uri,'nonempty-history');
     })));
     return {number:x.phone_number,limit:1,backend24:true,inboundOnly:true,sms:false,callerBound:!!retry};
@@ -162,7 +182,7 @@ function create(c,host,{sid,twilio},token,until,start){
       ensure(available()&&body.AccountSid===sid&&body.To===line.phone_number&&
         body.Direction==='inbound'&&/^CA[a-f0-9]{32}$/i.test(id));
       if(retry){
-        ensure(req.url===path&&id!==retry.id&&typeof body.From==='string'&&fingerprint(body.From)===retry.caller&&
+        ensure(req.url===path&&id!==retry.id&&id!==retry.completed&&typeof body.From==='string'&&fingerprint(body.From)===retry.caller&&
           !/fail/i.test(body.StirVerstat||'')&&!body.ForwardedFrom);
         return connect(id);
       }

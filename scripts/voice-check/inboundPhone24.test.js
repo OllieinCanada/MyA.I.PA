@@ -5,7 +5,7 @@ const WS=require('./vendor/ws');
 const {create}=require('./inboundPhone24');
 const sid='AC'+'1'.repeat(32),host='https://example.onrender.com',token='fixture',
   id='CA'+'a'.repeat(32),streamSid='MZ'+'b'.repeat(32),c={suffix:'0101',tag:'c'.repeat(32)};
-function fixture(start=a.fail,history=[],retryAt,xml){
+function fixture(start=a.fail,history=[],retryAt,xml,retest,stream){
   const n={account_sid:sid,sid:'PN'+'a'.repeat(32),phone_number:'+12895550101',
     friendly_name:'myaipa-diagnostic-blams-fixture',capabilities:{voice:true},status:'in-use',voice_method:'POST',voice_url:''};
   const updates=[];
@@ -14,21 +14,24 @@ function fixture(start=a.fail,history=[],retryAt,xml){
     if(r==='Calls'&&history.length&&p.To)return {calls:history.slice(0,p.PageSize),next_page_uri:history.length>=p.PageSize?'next':null};
     if(r==='Calls/'+id+'/Notifications')return {notifications:[{call_sid:id,account_sid:sid,error_code:'11200',message_text:'HTTP 403',request_url:host+path}]};
     if(r==='Calls/'+id+'/Events')return {events:[{request:{url:host+path,parameters:{Digits:'private'}},response:{response_code:xml?200:403,response_body:xml}}]};
+    if(r==='Calls/'+history[0]?.sid+'/Events'&&retest)return {events:[{request:{url:host+path},
+      response:{response_code:200,response_body:stream}}]};
     if(r==='Calls'||r==='Messages'){a.ok(!post);return {[r.toLowerCase()]:[]};}
     a.equal(r,'IncomingPhoneNumbers/'+n.sid);
     if(post){a.deepEqual(Object.keys(p),['VoiceUrl']);updates.push(p.VoiceUrl);n.voice_url=p.VoiceUrl;}
     return {...n};
   };
-  const op=create({...c,retryAt},host,{sid,twilio},token,Date.now()+3600000,start);
+  const op=create({...c,retryAt,retest,...(retest?{tag:'d'.repeat(32)}:{})},host,{sid,twilio},token,Date.now()+3600000,start);
   function sign(url,form={}){
     const raw=url+Object.keys(form).sort().map(k=>k+form[k]).join('');
     return crypto.createHmac('sha1',token).update(raw).digest('base64');
   }
   const path='/incoming24/'+c.tag;
+  const activePath=retest?'/incoming24/'+'d'.repeat(32):path;
   async function request(suffix='',more={},invalid=false){
     const form={AccountSid:sid,To:n.phone_number,CallSid:id,Direction:'inbound',...more};
     const req=Readable.from([Buffer.from(new URLSearchParams(form).toString())]);
-    req.method='POST';req.url=path+suffix;
+    req.method='POST';req.url=activePath+suffix;
     req.headers={'x-twilio-signature':invalid?'invalid':sign(host+req.url,form)};
     let status,text;
     await op.inbound(req,{writeHead(x){status=x;},end(x){text=x;}});
@@ -156,4 +159,36 @@ test('PIN timeout recovery accepts the same incoming caller exactly once without
   await a.rejects(fixture(a.fail,history,when,'<Stream/>').op({action:'preflight'}));
   await a.rejects(fixture(a.fail,history,when-1000,'<Gather/>').op({action:'preflight'}));
   await a.rejects(fixture(a.fail,[...history,...history],when,'<Gather/>').op({action:'preflight'}));
+});
+
+test('a signed follow-up requires exactly the known lab challenge and matching media call',async()=>{
+  const at=Math.floor(Date.now()/1000)*1000-60000,retest={tag:c.tag,at};
+  const from='+14165550123',when=at-120000;
+  const first={sid:id,account_sid:sid,to:'+12895550101',direction:'inbound',from,status:'completed',
+    date_created:new Date(when).toUTCString()};
+  const second={...first,sid:'CA'+'b'.repeat(32),date_created:new Date(at).toUTCString()};
+  const challenge='<Response><Gather/></Response>';
+  const stream='<Response><Connect><Stream url="wss://example.onrender.com/incoming24/'+c.tag+'/audio"/></Connect></Response>';
+  const make=(rows=[second,first],media=stream,prior=retest)=>fixture(a.fail,rows,when,challenge,prior,media);
+  for(const f of [make([first]),make([second,second,first]),make([first,second]),make(undefined,'<Stream/>'),
+    make(undefined,stream,{...retest,at:at-40000}),make([{...second,from:'+14165550124'},first]),
+    make([{...second,status:'failed'},first]),make([{...second,direction:'outbound-api'},first]),
+    make(undefined,stream.replace(c.tag,'a'.repeat(32)))]){
+    await a.rejects(f.op({action:'preflight'}));
+    a.equal(f.updates.length,0);
+  }
+  const rows=[second,first],changed=make(rows);
+  await changed.op({action:'preflight'});
+  rows.unshift(second);
+  await a.rejects(changed.op({action:'arm'}));a.equal(changed.updates.length,0);
+  const {op,request,updates}=make();
+  a.equal((await op({action:'preflight'})).callerBound,true);
+  a.equal((await op({action:'arm'})).callerBound,true);
+  const caller={From:from,CallSid:'CA'+'f'.repeat(32)};
+  for(const bad of [{From:'+14165550124'},{CallSid:id},{CallSid:second.sid},{ForwardedFrom:from},{StirVerstat:'failed'}])
+    a.equal((await request('',{...caller,...bad})).status,403);
+  a.equal((await request('',caller,true)).status,403);
+  a.equal((await request('',caller)).status,200);
+  a.equal((await request('',caller)).status,403);
+  await op({action:'release'});a.equal(updates.at(-1),'');
 });
