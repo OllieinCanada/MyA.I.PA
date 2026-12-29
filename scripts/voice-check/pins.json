@@ -1,6 +1,11 @@
 {
   "firstryHybrid": true,
-  "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAgspH4olKlQTk+mdBBpd2MnGMlvYuvvXoQzIirtRJrlU=\n-----END PUBLIC KEY-----\n",
-  "config": "e57f8d89300794e4272e3510a594de66ae8aeed356d0100d67495617c08f92e4",
-  "until": 1798587271108
+  "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA0yU+HT6g4peVWNjqUPZ/HhG0XPWxB/Dok9YPt7cV+O8=\n-----END PUBLIC KEY-----\n",
+  "config": "543142b5f525454eb77f6f1c79345b870c7831c313752fe67a34834b154fde83",
+  "until": 1798585899208,
+  "inboundRestore": {
+    "hostDigest": "31fbaf220fdf53681d0377e426a39109b9c00d78d99335c6e6700247f5ef677c",
+    "tag": "4c3f8ea30029c0eb54663737073cb700",
+    "lineDigest": "2393249b1c29c6a6f7e743306872484ddbaabe90a1629e021f25969baecd28dd"
+  }
 }
