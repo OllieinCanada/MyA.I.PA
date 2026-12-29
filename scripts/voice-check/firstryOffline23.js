@@ -50,6 +50,8 @@ function sessions(t) {
       }
       if (opts.interim) send({type:'transcript',role:'user',transcript:opts.interim,transcriptType:'partial',timestamp:reply.endTime-50});
       if (!opts.skipFinal&&!opts.fragments) words('user',opts.final??value,reply.endTime+20);
+      if(opts.lateInterim)send({type:'transcript',role:'user',transcript:opts.lateInterim,
+        transcriptType:'partial',timestamp:reply.endTime-5});
       const toolCallList = [args,...(opts.batch||[])].map(data=>({
         id:'test-'+(++seq),function:{name,arguments:JSON.stringify(data)}
       }));

@@ -181,3 +181,42 @@ for(const [label,first] of Object.entries(scenarios))test('callback lab continua
   }
   assert.equal(s.claims.length,0);
 });
+test('a delayed interim from a finished job answer does not strand the caller',async t=>{
+  const session=sessions(t);
+  const line='My pool pump stopped working.';
+  for(const [partial,expected] of [[line,'TOWN'],['My pool pump','TOWN'],['My pool pump is new','WAIT_FOR_REPLY'],['There are sparks','DANGER']]){
+    const s=session(true,number);
+    await steps(s,['SAFETY','I need my full pump hooked up.'],['CONTACT','No'],['TASK','Yes it is.'],
+      ['TASK','Yes',{equipment:'pool pump'}],[expected,line,{},{interim:'My pool pump',lateInterim:partial}]);
+    assert.equal(s.note(),null);
+  }
+});
+test('equivalent evening times are grounded, while changed times require clarification',async t=>{
+  const session=sessions(t);
+  for(const [v,expected] of [['After 6 PM','RECAP'],['After 6:00 PM','RECAP'],['After 6 AM','CLARIFY_FIELD'],['After 7 PM','CLARIFY_FIELD'],['After 6:30 PM','CLARIFY_FIELD']]){
+    const s=session(true,number);
+    await begin(s);
+    await steps(s,['NAME','Yes'],name,address,date,[expected,'After 6 in the evening,',{callbackTime:v}]);
+  }
+});
+test('a clipped callback question gets a new question, never an inferred yes',async t=>{
+  const s=start(t);
+  await steps(s,['SAFETY',fan],['CONTACT','No']);
+  const prompt='Is the number you called from the best number a callback?';
+  assert.equal(callbackResponse('repair','CONTACT',prompt,[]),'repeat');
+  const retry=await s.turn('Please repeat that.',{},{prompt});
+  assert.equal(retry.step,'CONTACT');
+  assert.equal(s.note(),null);
+  assert.equal(callbackResponse('repair',retry.step,retry.text,['repeat']),'contact');
+  await steps(s,['TOWN','Yes it is.']);
+});
+test('the caller can restate its preferred callback time once',async t=>{
+  const s=start(t);
+  await begin(s);
+  await steps(s,['NAME','Yes'],name,address,date);
+  const retry=await s.turn('After 6 in the evening.',{callbackTime:'After 7 PM'});
+  assert.equal(retry.step,'CLARIFY_FIELD');
+  assert.equal(callbackResponse('install',retry.step,retry.text,['callback']),'callbackAgain');
+  assert.equal(callbackResponse('install',retry.step,retry.text,['callback','callbackAgain']),undefined);
+  await steps(s,callback,confirm);
+});

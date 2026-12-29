@@ -9,6 +9,28 @@ const address=['streetAddress','streetName','houseNumber'];
 const group=k=>address.includes(k)?'streetAddress':k;
 const valid=n=>typeof n==='string'&&/^\+190555501\d\d$/.test(n);
 const unknown=/^(?:yes|no|nope|maybe|yes please|some time|i dont know|i do not know|i have no idea|not sure|im not sure|unknown|unsure|skip(?: it)?|i just told you|i already told you|whatever)$/;
+// Only an ordinary answer can use this. A partial delivered after the
+// final may still belong to the same, already completed speech interval.
+function settled(words,edges,row,now){
+  const finals=words.filter(x=>x.final);
+  const [start,stop]=edges;
+  if(!row||finals.length!==1||edges.length!==2||start.status!=='started'||
+     stop.status!=='stopped'||stop.time<=start.time||stop.time>now||
+     start.disputed||stop.disputed)return false;
+  const answer=finals[0],line=norm(answer.text);
+  return !!line&&norm(row.message??row.content)===line&&answer.time<=Math.min(stop.time+500,now)&&
+    words.every(x=>!x.disputed&&x.time>=start.time&&x.time<=answer.time&&(x.final||x.time<=stop.time)&&
+      !/[?？]/.test(x.text)&&norm(x.text)&&line.startsWith(norm(x.text)));
+}
+function grounded(field,a,b){
+  if(sameDetail(a,b))return true;
+  if(!['callbackTime','workTime'].includes(field))return false;
+  // Preserve the hour, qualifier and any minutes. Only compare two
+  // unambiguous ways of saying the same time of day.
+  const format=v=>String(v).replace(/\b([1-9]|1[0-2]):00\s*(?=[ap]\.?m\b)/ig,'$1 ')
+    .replace(/\bin the evening\b/ig,'pm').replace(/\bin the morning\b/ig,'am');
+  return sameDetail(format(a),format(b));
+}
 function create(number){
   if(!valid(number))throw Error('lab callback number');
   const retry=new Set(), missing=new Set();
@@ -48,10 +70,10 @@ function create(number){
     // acknowledgement alone cannot fill a contact field.
     const heard=norm(final);
     const ask=editing?interpretation.field:current;
-    if(!heard||unknown.test(heard)||!sameDetail(value,final)&&norm(value)!==heard)
+    if(!heard||unknown.test(heard)||!grounded(ask,value,final)&&norm(value)!==heard)
       return {ask};
     const present=x=>!x.value||!unknown.test(norm(x.value))&&(
-      sameDetail(x.value,final)||(' '+heard+' ').includes(' '+norm(x.value)+' '));
+      grounded(x.field,x.value,final)||(' '+heard+' ').includes(' '+norm(x.value)+' '));
     if(![interpretation,...(interpretation.additional||[])].every(present))return {ask};
     const result=apply(fields,interpretation,current,editing,resolving);
     for(const k of missing)if(fields[k]||address.includes(k)&&fields.streetAddress)missing.delete(k);
@@ -70,7 +92,7 @@ function create(number){
     report={status:missing.size?'callback only':'confirmed intake',number,work,city,details:{...fields},
       followUp:[...missing].map(field=>({field,status:'To be confirmed'}))};
   }
-  return {claim,tryAgain,defer,skipped,next,record,summary,save,
+  return {settled,claim,tryAgain,defer,skipped,next,record,summary,save,
     contact:()=>retry.has('contact')?checkContact:contact,
     verify:()=>{verified=true;},verified:()=>verified,
     report:()=>structuredClone(report),cancel:()=>{report=null;},

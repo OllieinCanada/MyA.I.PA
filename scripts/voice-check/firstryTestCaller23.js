@@ -32,7 +32,7 @@ function response(label,step,words,played){
     WORKTIME:'work',CALLBACKTIME:'callback',OFFER:label==='service'?'refuse':label==='clarify'?'unclear':'approve',
     CLARIFY_SMS:'approve',PREVIEWS:'courtesy',NO_TEXTS:'courtesy',VETO:'courtesy'}[step];
 }
-const clips={equipmentAgain:'Yes it is.',equipmentYes:'Yes.',newJob:'This is a new installation.',fault:'It stopped working.',
+const clips={callbackAgain:'After six PM.',equipmentAgain:'Yes it is.',equipmentYes:'Yes.',newJob:'This is a new installation.',fault:'It stopped working.',
   inspect:'Please inspect my electrical panel.',safeAgain:'No danger.',repeat:'Please repeat that.'};
 module.exports={response,clips};
 
@@ -44,7 +44,11 @@ function callbackResponse(label,step,words,played){
   if(step==='CONTACT'){
     const prompt=canonical(words);
     if(!['is the number you called from the best number for a callback',
-         'may the electrician call you back on this number'].includes(prompt))return;
+         'may the electrician call you back on this number'].includes(prompt)){
+      if(!previous('repeat')&&/\b(?:callback|call you back|number you called from)\b/.test(prompt))
+        return 'repeat';
+      return;
+    }
     return previous('contact')?'contactAgain':'contact';
   }
   if(step==='TASK'&&label==='clarify'){
@@ -52,6 +56,8 @@ function callbackResponse(label,step,words,played){
       return previous('equipmentYes')?'equipmentAgain':'equipmentYes';
     return 'fault';
   }
+  if(step==='CLARIFY_FIELD'&&previous('callback')&&!previous('callbackAgain')&&
+    /when can the team reach you|what time suits you for a call/i.test(words))return 'callbackAgain';
   if(step==='STREETADDRESS'&&label==='clarify')return 'streetOnly';
   if(['HOUSENUMBER','CLARIFY_FIELD'].includes(step)&&previous('streetOnly')&&!previous('work'))
     return 'unknownNumber';

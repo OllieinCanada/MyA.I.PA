@@ -237,7 +237,8 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
       if(manager.duplicate(q,last)&&!alters(rows,true))return {toolCallId:id,result:'SAME_TURN'};
       if((slot||state==='task'||state==='town')&&q&&q.time>=priorEnd&&
          (edges.at(-1)?.status==='started'&&edges.at(-1).time>=q.endTime||
-          fresh.length&&!fresh.at(-1).final&&now-fresh.at(-1).time<2000))
+          fresh.length&&!fresh.at(-1).final&&now-fresh.at(-1).time<2000&&
+          !(replies.length===1&&manager.settled(fresh,edges.filter(e=>e.time>=q.endTime),last,now))))
         return {toolCallId:id,result:'WAIT_FOR_REPLY'};
     }
     // Consume the ID, but do not speak, fill a field or advance on an
@@ -478,6 +479,11 @@ function create(spoken,sameAnswer=null,conversation=false,combined=false,memory2
     }else if(state==='recap'&&expected===prompts.recapCheck){
       if(!same(said(q),expected)||!rows.some(r=>bot(r)&&r.time===retrySummary.time&&
          validQuestion('recap',said(r),retrySummary.text,null,recapFacts)))return hold('CHANGED_DECISION');
+    }else if(manager&&state==='contact'&&!same(said(q),expected)&&
+       value==='please repeat that'&&final===value&&replies.length===1&&
+       !turn.some(x=>x.disputed)&&interrupt<q.time&&manager.tryAgain('contact')){
+      // A clipped question can request a new one. It never proves permission.
+      return tell('contact',manager.contact(),'CONTACT');
     }else if(!['rates','priceTiming','priceAgreement'].includes(state)&&
        !(ordinary&&!expected.startsWith(free))&&!fixedStep&&!recovered&&!verifiedRecap&&
        !validQuestion(state,said(q),expected,clarifying,recapFacts))return hold('UNEXPECTED_PROMPT');
