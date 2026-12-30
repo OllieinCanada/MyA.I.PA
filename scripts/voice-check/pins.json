@@ -1,11 +1,11 @@
 {
   "firstryHybrid": true,
-  "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAQ6SlGLOQE5xB4DdRsaGq0oeWf7nPddKm24Kl6olN0iA=\n-----END PUBLIC KEY-----\n",
-  "config": "ef8efd31197f726b03983ae3f069510b6042a5dca1fcc0dbe438f4956cf85c42",
-  "until": 1798590767952,
-  "inboundRestore": {
+  "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA9yM08Yp795yERiVCR/aEBhMIHiCwPE9SwuyZMoCnm0k=\n-----END PUBLIC KEY-----\n",
+  "config": "63de63771f7e8fdc08de62df3d2ec2f1a1afcfa479ce93691a6fbbd4bc8654f4",
+  "until": 1798591306015,
+  "repeat24": {
     "hostDigest": "31fbaf220fdf53681d0377e426a39109b9c00d78d99335c6e6700247f5ef677c",
-    "tag": "42d96087e4f6a30658f066fe0a12a2e2",
-    "lineDigest": "af9c706f4a6705211147ec570356f8c7efa008b7897170a37d035bc25a7d8f9b"
+    "tag": "aef791983bbd517e5d4d3b8e0db03d84",
+    "lineDigest": "a6c5e0bfa025fe8ee09c2e7cf6a73f9eaca8b8b14d868f36c2718301b8e72b9c"
   }
 }

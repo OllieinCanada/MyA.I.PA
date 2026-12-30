@@ -79,12 +79,8 @@ function create(c,host,{sid,twilio},token,until,start){
       [...ids].every(id=>retry.ids.has(id)),'changed-caller');
     retry={ids,caller,challengeAgain};
   }
-  const allowed=x=>x.account_sid===sid&&/^PN[0-9a-f]{32}$/i.test(x.sid)&&
-    /^myaipa-diagnostic-blams-/.test(x.friendly_name)&&
-    (start?x.phone_number.endsWith(c.suffix):crypto.createHash('sha256').update(c.tag+x.phone_number.slice(-4)).digest('hex')===c.lineDigest)&&
-    /^\+1289\d{7}$/.test(x.phone_number)&&x.capabilities?.voice===true&&x.status==='in-use'&&
-    !x.voice_application_sid&&!x.trunk_sid&&!x.voice_fallback_url&&!x.status_callback&&
-    !x.sms_application_sid&&!x.sms_fallback_url&&!x.sms_url&&!x.messaging_service_sid&&x.voice_method==='POST';
+  const allowed=x=>diagnosticLine(x,sid,n=>start?n.endsWith(c.suffix):
+    crypto.createHash('sha256').update(c.tag+n.slice(-4)).digest('hex')===c.lineDigest);
   const resource=()=> 'IncomingPhoneNumbers/'+line.sid;
   async function select(){
     const page=await twilio('IncomingPhoneNumbers',{PageSize:1000});
@@ -239,51 +235,10 @@ function create(c,host,{sid,twilio},token,until,start){
     wss.handleUpgrade(req,socket,head,accept);
   }
   function accept(ws){
-    let media,hangup,queue=Buffer.alloc(0),finished=false;
-    const timer=setTimeout(()=>ws.terminate(),5000).unref();
-    const send=event=>{if(ws.readyState===1)ws.send(JSON.stringify({...event,streamSid:media}));};
-    const bridge={
-      attach(s,stop){call=s;hangup=stop;if(ws.readyState!==1)stop();},
-      take(){
-        const frame=Buffer.alloc(640);queue.copy(frame,0,0,640);
-        queue=queue.subarray(640);return frame;
-      },
-      send(b){
-        if(ws.bufferedAmount>128000)return ws.terminate();
-        send({event:'media',media:{payload:down(b).toString('base64')}});
-      },
-      interrupt(){send({event:'clear'});},
-      end(){
-        if(ws.readyState!==1)return;
-        finished=true;send({event:'mark',mark:{name:'end'}});
-        setTimeout(()=>ws.close(),3500).unref();
-      }
-    };
-    ws.on('error',()=>ws.terminate());
-    ws.once('close',()=>{clearTimeout(timer);hangup?.();});
-    ws.on('message',(raw,binary)=>{
-      try{
-        ensure(!closed&&!binary);
-        const m=JSON.parse(raw);
-        if(m.event==='connected'&&!media)return;
-        if(m.event==='start'){
-          const f=m.start.mediaFormat;
-          ensure(!stream&&session.until>Date.now()&&m.start.callSid===session.id&&m.start.accountSid===sid&&
-            m.start.customParameters?.session===session.key&&/^MZ[a-f0-9]{32}$/i.test(m.streamSid)&&
-            f.encoding==='audio/x-mulaw'&&f.sampleRate===8000&&f.channels===1);
-          clearTimeout(timer);stream=ws;media=m.streamSid;
-          phase='stream';
-          start(bridge).then(()=>{phase='voice';}).catch(()=>{phase='voice-failed';ws.close();});return;
-        }
-        ensure(media&&m.streamSid===media);
-        if(m.event==='stop'||finished&&m.event==='mark'&&m.mark?.name==='end')return ws.close();
-        if(m.event==='media'&&call?.socket?.readyState===1&&!finished){
-          ensure(m.media.track==='inbound');
-          queue=Buffer.concat([queue,up(Buffer.from(m.media.payload,'base64'))]);
-          if(queue.length>32000)queue=queue.subarray(-16000);
-        }
-      }catch{ws.terminate();}
-    });
+    attachMedia(ws,session,sid,async bridge=>{
+      try{await start(bridge);phase='voice';}
+      catch(e){phase='voice-failed';throw e;}
+    },()=>!closed&&(!stream||stream===ws),socket=>{stream=socket;phase='stream';},s=>{call=s;});
   }
   // A Render restart loses the temporary PIN and timer. Only remove this
   // build's exact URL, never adopt or rearm a route from another process.
@@ -297,4 +252,58 @@ function create(c,host,{sid,twilio},token,until,start){
     closed=true;stream?.close();void restore().catch(()=>{});
   }});
 }
-module.exports={create};
+function diagnosticLine(x,sid,matches){
+  return x.account_sid===sid&&/^PN[0-9a-f]{32}$/i.test(x.sid)&&
+    /^myaipa-diagnostic-blams-/.test(x.friendly_name)&&
+    typeof x.phone_number==='string'&&matches(x.phone_number)&&
+    /^\+1289\d{7}$/.test(x.phone_number)&&x.capabilities?.voice===true&&x.status==='in-use'&&
+    !x.voice_application_sid&&!x.trunk_sid&&!x.voice_fallback_url&&!x.status_callback&&
+    !x.sms_application_sid&&!x.sms_fallback_url&&!x.sms_url&&!x.messaging_service_sid&&x.voice_method==='POST';
+}
+function attachMedia(ws,session,sid,start,valid,onStream,onCall){
+  let media,hangup,call,queue=Buffer.alloc(0),finished=false;
+  const timer=setTimeout(()=>ws.terminate(),5000).unref();
+  const send=event=>{if(ws.readyState===1)ws.send(JSON.stringify({...event,streamSid:media}));};
+  const bridge={
+    attach(s,stop){call=s;onCall(s);hangup=stop;if(ws.readyState!==1)stop();},
+    take(){
+      const frame=Buffer.alloc(640);queue.copy(frame,0,0,640);
+      queue=queue.subarray(640);return frame;
+    },
+    send(b){
+      if(ws.bufferedAmount>128000)return ws.terminate();
+      send({event:'media',media:{payload:down(b).toString('base64')}});
+    },
+    interrupt(){send({event:'clear'});},
+    end(){
+      if(ws.readyState!==1)return;
+      finished=true;send({event:'mark',mark:{name:'end'}});
+      setTimeout(()=>ws.close(),3500).unref();
+    }
+  };
+  ws.on('error',()=>ws.terminate());
+  ws.once('close',()=>{clearTimeout(timer);hangup?.();});
+  ws.on('message',(raw,binary)=>{
+    try{
+      ensure(valid()&&!binary);
+      const m=JSON.parse(raw);
+      if(m.event==='connected'&&!media)return;
+      if(m.event==='start'){
+        const f=m.start.mediaFormat;
+        ensure(!media&&session.until>Date.now()&&m.start.callSid===session.id&&m.start.accountSid===sid&&
+          m.start.customParameters?.session===session.key&&/^MZ[a-f0-9]{32}$/i.test(m.streamSid)&&
+          f.encoding==='audio/x-mulaw'&&f.sampleRate===8000&&f.channels===1);
+        clearTimeout(timer);onStream(ws);media=m.streamSid;
+        start(bridge).catch(()=>ws.close());return;
+      }
+      ensure(media&&m.streamSid===media);
+      if(m.event==='stop'||finished&&m.event==='mark'&&m.mark?.name==='end')return ws.close();
+      if(m.event==='media'&&call?.socket?.readyState===1&&!finished){
+        ensure(m.media.track==='inbound');
+        queue=Buffer.concat([queue,up(Buffer.from(m.media.payload,'base64'))]);
+        if(queue.length>32000)queue=queue.subarray(-16000);
+      }
+    }catch{ws.terminate();}
+  });
+}
+module.exports={create,verify,diagnosticLine,attachMedia};

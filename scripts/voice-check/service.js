@@ -343,33 +343,40 @@ function operator(c,host,{sid,twilio,vapi},directoryBytes) {
   }});
 }
 
-function makeServer(keys=pins,create=cfg=>operator(cfg.config,cfg.host,providers(process.env),cfg.directoryBytes)){
+function makeServer(keys=pins,create=cfg=>operator(cfg.config,cfg.host,providers(process.env),cfg.directoryBytes),persistent){
   const boot=crypto.randomUUID(),seen=new Set();
-  let inUse=false,run,closed=false;
+  let inUse=false,run=persistent,closed=false;
+  // Only a separately pinned, boot-created inbound lab may keep taking
+  // calls after its operator key expires. Control requests still expire.
+  const serving=()=>!closed&&(Date.now()<keys.until||!!persistent);
   const server=http.createServer(async(req,res)=>{
     const finish=(code,record)=>{
       res.writeHead(code,{'content-type':'application/json','cache-control':'private,no-store','x-content-type-options':'nosniff'});
       res.end(JSON.stringify(record));
     };
     if(run?.unavailable?.(req.url)){req.resume();return finish(503,{error:'unavailable'});}
-    if(keys.firstryHybrid===true && !closed && Date.now()<keys.until &&
+    if(keys.firstryHybrid===true && serving() &&
        (req.method==='GET'||req.method==='HEAD') && run?.prompts?.serve(req.url,res,req.method==='HEAD'))return;
-    if(keys.firstryHybrid===true && !closed && Date.now()<keys.until && run?.thanks &&
+    if(keys.firstryHybrid===true && serving() && run?.thanks &&
        (req.method==='GET'||req.method==='HEAD') && req.url===run.thanks.path)
       return run.thanks.serve(res,req.method==='HEAD');
+    if(req.method==='GET'&&req.url==='/wake'&&persistent&&serving()){
+      res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store'});
+      return res.end('The Firstry test server is awake. You can dial the lab number from your registered phone.');
+    }
     if(req.method==='GET' && req.url==='/health')return finish(200,{boot,now:Date.now()});
     if(req.method==='POST'&&req.url==='/silent24/chat/completions'&&keys.firstryHybrid===true&&
-       !closed&&run?.silent&&Date.now()<keys.until){
+       serving()&&run?.silent){
       req.resume();
       const stream=run.silent(req.headers['x-lab-session']);
       if(!stream)return finish(403,{});
       res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-store'});
       return res.end(stream);
     }
-    if(req.url.startsWith('/incoming24/')&&run?.inbound&&!closed&&Date.now()<keys.until)
+    if(req.url.startsWith('/incoming24/')&&run?.inbound&&serving())
       return run.inbound(req,res);
     if(req.method==='POST' && req.url==='/events'){req.resume();return finish(200,{});}
-    if(req.method==='POST' && ['/intake','/private-live'].includes(req.url) && !closed && run?.intake && Date.now()<keys.until){
+    if(req.method==='POST' && ['/intake','/private-live'].includes(req.url) && serving() && run?.intake){
       try {
         const chunks=[];let size=0;
         for await (const chunk of req){size+=chunk.length;check(size<=512000,'size');chunks.push(chunk);}
@@ -395,9 +402,9 @@ function makeServer(keys=pins,create=cfg=>operator(cfg.config,cfg.host,providers
       inUse=locked=true;
       seen.add(p.nonce);
       if(p.action==='close'){closed=true;run?.close?.();run=null;return finish(200,{closed:true});}
-      if(p.action==='preflight' && !run) {
+      if(p.action==='preflight' && (persistent||!run)) {
         check(hash(JSON.stringify(p.config))===keys.config,'invalid-target');
-        run=create(p);
+        if(!persistent)run=create(p);
       }
       check(run,'uninitialized');
       finish(200,await run(p));
@@ -406,12 +413,18 @@ function makeServer(keys=pins,create=cfg=>operator(cfg.config,cfg.host,providers
     } finally { if(locked)inUse=false; }
   });
   server.on('upgrade',(req,socket,head)=>{
-    if(closed||Date.now()>=keys.until||!run?.upgrade)return socket.destroy();
+    if(!serving()||!run?.upgrade)return socket.destroy();
     run.upgrade(req,socket,head);
   });
   return server;
 }
 module.exports={makeServer,operator};
+function repeatLab(){
+  if(!pins.repeat24)return;
+  check(pins.firstryHybrid===true&&!pins.inboundRestore,'lab-profile');
+  const host='https://'+process.env.RENDER_EXTERNAL_HOSTNAME;
+  return require('./repeatPhone24').create(pins.repeat24,host,providers(process.env),process.env.TWILIO_AUTH_TOKEN);
+}
 if(require.main===module&&pins.inboundRestore&&Date.now()<pins.until+3600000){
   const host='https://'+process.env.RENDER_EXTERNAL_HOSTNAME;
   if(hash(host)===pins.inboundRestore.hostDigest){
@@ -448,4 +461,4 @@ if(require.main===module)makeServer(pins,({config,host,directoryBytes})=>{
   if(pins.voiceLab===true)return require('./voiceLab').voiceLab({config,host,directoryBytes},voiceProvider(process.env));
   const api=providers(process.env);
   return config.review?reviewOnly(config,api.vapi,fetch,host):operator(config,host,api,directoryBytes);
-}).listen(Number(process.env.PORT||10000),'0.0.0.0');
+},repeatLab()).listen(Number(process.env.PORT||10000),'0.0.0.0');

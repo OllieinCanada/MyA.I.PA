@@ -1,5 +1,17 @@
 # Firstry V2.4 isolated audio lab
 
+## Repeat inbound phone testing
+
+The separate `repeat24` profile keeps one diagnostic line open for sequential calls from one registered caller ID. There is no keypad prompt, expiry of the phone route, or automatic redial. Each call is recorded and uses a new V2.4 manager and media session. Callback details are simulated. The assistant cannot place phone calls or send texts. Voice and carrier usage can incur charges.
+
+Enrollment requires a signed, time-limited operator request for this deployment. It verifies two specified completed lab streams from the same number against carrier records before setting the diagnostic voice URL. The carrier retains a keyed digest in that URL. The phone number and carrier credentials stay out of the repository. The running server checks carrier signatures, caller and line binding, forwarding and failed attestation flags, live call status and age, and a one-time media session. Caller ID can be spoofed, so use fictional details only.
+
+Restarting the server never writes a route. The same profile and carrier credentials allow new calls after a restart or operator key expiry. A free instance can sleep. Open `/wake` before calling after a long idle period. This page wakes the server without activating a route or initiating a call.
+
+Use signed `release` while the operator session is valid to disconnect this exact route. After expiry, remove only the registered diagnostic number’s matching incoming voice URL in the carrier console. Do this before retiring the profile or rotating its binding. A control session closing or expiring does not clear a persistent route.
+
+## Scripted and single-use profiles
+
 Run `node --test *.test.js` from this folder. No network, model key or deployment is needed for the tests.
 
 The signed `backend24` profile creates transient Vapi WebSocket calls only. The custom endpoint emits an empty completion and accepts no state changes. Vapi starts with the manager's greeting, with automatic first-message interruptions disabled. Silence or a line check such as “Hello?” keeps the opening question active. The manager allows one recovery for silence and one for a line check before ending without a callback. Every subsequent line comes from the per-call manager through a WebSocket say command. There is no independent model prompt, assistant tool, phone, booking or message delivery path in this profile. The language parser uses the electrical vocabulary and deterministic rules. It cannot cover arbitrary requests.
