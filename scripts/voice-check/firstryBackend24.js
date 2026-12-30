@@ -9,6 +9,7 @@ const {create:memory,contact}=require('./firstryManager23');
 const interpret=require('./firstryOrdinary24');
 const region=require('./firstryLocation25');
 const prompts=require('./firstryPrompts25');
+const conversation=require('./firstryConversation25');
 const replies=require('./firstryReplies25');
 const retry25=require('./firstryRetry25');
 const catalog=require('./firstryAudio22/manifest.json');
@@ -122,7 +123,8 @@ function create(number,options={}){
   let consent,fanApproval,recapDeferred,townChecked=false;
   const m=memory(number),job=understanding.create(),fields={};
   let current,seq=0,paid=false,free=false,city,work,recapped=false,sms=false;
-  const covered=()=>eligible(city)||grimsby();
+  const conflictAtAddress=()=>book&&region.checkAddress(book,fields.streetAddress,city)==='conflict';
+  const covered=()=>(eligible(city)||grimsby())&&!conflictAtAddress();
   function issue(step,text,extra={}){
     current=Object.freeze({id:++seq,step,text,...extra});
     return current;
@@ -159,7 +161,7 @@ function create(number,options={}){
       note.addressCheck=region.checkAddress(book,note.details.streetAddress,note.city);
       // Preserve the caller's street for readback. Flag the independent
       // directory check separately from a missing or disputed answer.
-      if(['unlisted','unavailable'].includes(note.addressCheck)){
+      if(['unlisted','unavailable','conflict'].includes(note.addressCheck)){
         note.unverified.addressCheck='Unverified';
         note.followUp.push({field:'streetAddress',status:'Unverified'});
       }
@@ -222,7 +224,7 @@ function create(number,options={}){
     const key=m.next(fields);
     if(key){
       if(!questions[key])return retry(key);
-      const intro=book?prompts.response(current,fields):'';
+      const intro=book?conversation.intro(current,fields,city):'';
       return issue(key.toUpperCase(),intro+questions[key],{field:key});
     }
     // Never downgrade a failed disclosure or a changed quote to unpriced.
@@ -253,7 +255,8 @@ function create(number,options={}){
     if(!fields.streetAddress&&!m.skipped('streetAddress')){
       if(fields.streetName)return retry('houseNumber');
       if(fields.houseNumber)return retry('streetName');
-      const intro=proposed.exact||proposed.explicit?'Thanks! ':"Let's check the address. ";
+      const intro=proposed.confident&&proposed.exact?'Got it, '+proposed.name+'. ':
+        proposed.explicit?'Thanks! ':"Let's check the address. ";
       return issue('STREETADDRESS',intro+questions.streetAddress,{field:'streetAddress'});
     }
     const decision=region.resolve(proposed,book,fields.streetAddress);
@@ -284,7 +287,8 @@ function create(number,options={}){
     if(!city&&!m.skipped('town'))return issue('TOWN','Which town is the work in?');
     if(city&&!covered()&&!m.skipped('serviceArea')){
       m.defer('serviceArea',fields);
-      return issue('NAME',"I've got "+city+". The team will need to confirm whether they can serve that area. "+questions.name,{field:'name'});
+      const question=fields.name?'workTime':'name';
+      return issue(question.toUpperCase(),"I've got "+city+". The team will need to confirm whether they can serve that area. "+questions[question],{field:question});
     }
     if(!work||!covered()||m.skipped('freeQuote'))return collect();
     if(fanApproval)paid=true;
@@ -326,6 +330,19 @@ function create(number,options={}){
     if(cancelled(value)){
       m.cancel();return finish('CANCELLED','I have stopped this test. No texts were sent.');
     }
+    if(book&&!recorded&&!current.prior&&!current.townRetry&&
+       ['NAME','TOWN','STREETADDRESS','WORKTIME','CALLBACKTIME'].includes(step)){
+      const reply=conversation.aside(raw,current,{city,job:job.job(),fields,paid,free});
+      if(reply){
+        if(m.tryAgain('aside-'+step)){
+          const question=field?questions[field]:'Which town is the work in?';
+          return issue(step,reply+' '+question,field?{field}:{});
+        }
+        // Never interpret a second question as a caller detail.
+        if(field)return retry(field);
+        proposed={disputed:true};return advance();
+      }
+    }
     if(step==='OPEN'){
       const request=current.equipmentPrompt||(book?prompts.opening:'What electrical work do you need?');
       const retryOpening=prefix=>issue('OPEN',prefix+request,current.equipmentPrompt?{equipmentPrompt:request}:{});
@@ -355,11 +372,16 @@ function create(number,options={}){
           const prompt=prompts.equipment[job.categoryOnly()];
           if(prompt)return issue('OPEN',prompt.intro+prompt.question,{equipmentPrompt:prompt.question});
         }
+        if(book&&direct&&!declined&&!conflict&&!split&&!proof.disputedIntro&&
+           ['repair','service'].includes(job.job().kind)&&understanding.knownEquipment(job.job().label)){
+          const name=conversation.introduction(raw);
+          if(name)fields.name=name;
+        }
         if(direct&&!job.job().label)remember('opening',raw);
       }
       if(fanRatesDue())return fanRates();
       const intro=direct||ordinary||(fresh&&!conflict)?acknowledge(job.job(),value,!!current.equipmentPrompt):'';
-      return issue('CONTACT',intro+m.contact());
+      return issue('CONTACT',(book&&fields.name?'Thanks, '+fields.name+'! ':'')+intro+m.contact());
     }
     if(step==='CONTACT'){
       const confirmed=/^(?:yes|yes it is|yes you can|yes thats fine)$/.test(value)||
@@ -414,6 +436,15 @@ function create(number,options={}){
       paid=free=false;work=undefined;
       retain('workChange',raw);
     }
+    if(book&&direct&&!proof.townConflict&&!proof.locationConflict&&!declined&&!questioned&&
+       ((step==='TOWN'&&!current.townRetry)||step==='STREETADDRESS')){
+      const both=region.fullLocation(raw,readDetail);
+      if(both&&(!proposed?.name||proposed.name===both.town.name)&&!proposed?.disputed){
+        proposed=both.town;
+        fields.streetAddress=both.street;
+        return advance();
+      }
+    }
     if(step==='TOWN'){
       const usable=!low&&(direct||played&&(!conflict||ordinary&&!/[?？]/.test(raw)));
       if(book){
@@ -424,7 +455,8 @@ function create(number,options={}){
         }
         const answer=usable&&!proof.townConflict&&region.clarify(current,raw,direct);
         townChecked=true;
-        if(answer&&region.checkAddress(book,fields.streetAddress,answer)!=='conflict')city=answer;
+        const named=direct&&region.matchTown(raw,true)?.exact;
+        if(answer&&(named||region.checkAddress(book,fields.streetAddress,answer)!=='conflict'))city=answer;
         else m.defer('town',fields);
         return advance();
       }
@@ -450,7 +482,8 @@ function create(number,options={}){
       if(!yes||split||questioned||!priceApproval(raw))return retryOnce()||hold();
       if(current.beforeCoverage){
         fanApproval=current.id;
-        return m.verified()?advance():issue('CONTACT',m.contact());
+        const intro=book?(fields.name?'Thanks, '+fields.name+'! ':'')+"I've got your "+job.job().label+" repair. ":'';
+        return m.verified()?advance():issue('CONTACT',intro+m.contact());
       }
       paid=true;return advance();
     }
@@ -473,6 +506,14 @@ function create(number,options={}){
       const revisedAddress=address&&ordinary&&!declined&&!questioned&&!/[?？]/.test(raw);
       if(!direct&&(!played||addressDisputed||job.needsHelp(value)||
          (conflict&&!(address?revisedAddress:groupedAnswer))))return retry(field);
+      if(book&&direct&&!retrying&&!questioned&&!declined&&!/[?？]/.test(raw)){
+        const batch=conversation.preferences(field,raw,readDetail);
+        if(batch&&(!batch.name||retry25.plausibleName(batch.name))&&
+          Object.keys(batch).every(k=>!fields[k]&&!m.skipped(k))){
+          Object.assign(fields,batch);
+          return advance();
+        }
+      }
       // Separate labeled details, never infer which of two times is which.
       // Recognition may insert a full stop during a short pause.
       const detailText=direct||groupedAnswer?raw.replace(/([a-z0-9])\. +(?=[a-z])/ig,'$1 '):raw;
@@ -565,7 +606,11 @@ function create(number,options={}){
         }
         consent={answer:value,offer:id,scored,free,unpriced:!work||!covered(),fanApproval};
         sms=true;
-        // Script preview on the registered lab line. No real team handoff or callback.
+        if(book){
+          const name=fields.name&&prompts.firstName(fields.name);
+          return finish('SMS_PENDING',"Thanks"+(name?', '+name:'')+"! I'll try to send your test summary now. No visit or callback was booked. Have a great day!");
+        }
+        // Older V2.4 script preview.
         return finish('SMS_PENDING',"Thank you for calling First Try Electrical. We've forwarded your request to our team, and we'll get back to you as soon as possible. Have a great day!");
       }
       // A shorter clarification is only valid after the complete offer.
@@ -588,6 +633,6 @@ function create(number,options={}){
     snapshot:()=>({step:current.step,note:report(),callbackVerified:m.verified(),
       safetyStatus:current.step==='DANGER'?'hazard':'unverified',paid,recapped,smsPreview:sms&&!consent,sent:0,
       ...(recapDeferred?{deferredRecapId:recapDeferred.id}:{}),
-      ...(sms&&current.step==='SMS_PENDING'?{testConsent:{...consent}}:{})})};
+      ...(sms&&current.step==='SMS_PENDING'?{testConsent:{...consent,...(book?{v25:true}:{})}}:{})})};
 }
 module.exports={create,hazard,greeting,greeting25,detail,refuses,openingCheck,ordinaryPrompt,confident,measured,highConfidence,smsConfidence,callbackYes,confirmationYes,cancelled};

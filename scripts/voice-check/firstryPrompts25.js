@@ -17,14 +17,4 @@ function firstName(name){
     return;
   return first[0].toUpperCase()+first.slice(1);
 }
-function welcome(name){
-  const first=firstName(name);
-  return first?'Nice to meet you, '+first+'! ':'Thank you! ';
-}
-
-function response(previous,fields){
-  if(previous.field==='name'&&fields.name)return welcome(fields.name);
-  if(previous.field==='workTime'&&fields.workTime)return "Great, I've noted your preference! ";
-  return '';
-}
-module.exports={opening,equipment,response,firstName};
+module.exports={opening,equipment,firstName};

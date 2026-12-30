@@ -373,6 +373,10 @@ function makeServer(keys=pins,create=cfg=>operator(cfg.config,cfg.host,providers
       res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-store'});
       return res.end(stream);
     }
+    // Read-only receipt events survive a cold start and cannot dispatch
+    // operator commands, call a handset, or send another message.
+    if(req.url.startsWith('/delivery25/')&&persistent?.delivery25&&serving())
+      return persistent.delivery25(req,res);
     if(req.url.startsWith('/incoming24/')&&run?.inbound&&serving())
       return run.inbound(req,res);
     if(req.method==='POST' && req.url==='/events'){req.resume();return finish(200,{});}

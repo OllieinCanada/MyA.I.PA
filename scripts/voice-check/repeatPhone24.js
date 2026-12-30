@@ -37,12 +37,13 @@ function create(profile,host,{sid,twilio,vapi,checkInbound,region},token){
       return true;
     }catch{return false;}
   }
+  const tracking=grimsbyTest&&region?require('./firstryDelivery25').tracker({host,sid,token,twilio,matches}):undefined;
   const deliver=require('./grimsbyText24').sender({sid,twilio,vapi},async s=>{
     if(closed||!s.receipt)return;
     const line=await select();
     if(line.sid!==s.receipt.line||!await allowed(line,s.receipt.recipient)||closed)return;
     return {From:line.phone_number,To:s.receipt.recipient};
-  });
+  },tracking);
   async function current(){
     const x=await twilio('IncomingPhoneNumbers/'+target.id);
     check(diagnosticLine(x,sid,matches)&&x.sid===target.id,'line-changed');
@@ -107,8 +108,11 @@ function create(profile,host,{sid,twilio,vapi,checkInbound,region},token){
     if(!closed&&s.receipt&&last.step==='SMS_PENDING'){
       const result=last;
       result.sms='checking';
-      deliver(s).then(status=>{result.sms=status;},()=>{result.sms='unconfirmed';});
-    }
+      deliver(s).catch(()=>'unconfirmed').then(status=>{
+        result.sms=status;
+        tracking?.completed(s,status);
+      });
+    }else tracking?.completed(s,'no-submission');
     s.lab?.close();
     s.ws?.terminate();
   }
@@ -168,7 +172,7 @@ function create(profile,host,{sid,twilio,vapi,checkInbound,region},token){
       },()=>active===s&&!closed,()=>{},call=>{s.call=call;});
     });
   }
-  return Object.assign(run,{inbound,upgrade,
+  return Object.assign(run,{inbound,upgrade,delivery25:tracking?.callback,
     regionStatus(){
       const book=region?.();
       return book?{version:'2.5',directory:book.status,records:book.count}:{};

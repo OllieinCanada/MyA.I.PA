@@ -43,6 +43,19 @@ function matchTown(raw,scored=false){
 function jobTown(raw){
   return jobLocation(norm(raw),words=>matchTown(words));
 }
+// A caller may give town and full civic address in either order. Only
+// take the shortcut for one exact town and one independently parsed street.
+function fullLocation(raw,parse){
+  if(typeof raw!=='string'||raw.length>160||uncertain(raw))return;
+  const line=raw.trim().replace(/[.!]+$/,'');
+  const first=/^(.+?)(?:, +| +at +)(\d.+)$/i.exec(line);
+  const last=/^(\d.+?)(?:, +| +in +)([a-z .'-]+)$/i.exec(line);
+  if(!!first===!!last)return;
+  const town=matchTown(first?first[1]:last[2],true);
+  if(!town?.exact)return;
+  const street=parse('streetAddress',first?first[2]:last[1]);
+  if(street?.streetAddress)return {town,street:street.streetAddress};
+}
 function checkAddress(book,address,city){
   if(!address)return 'missing';
   if(!book?.lookup)return 'unavailable';
@@ -56,11 +69,11 @@ function resolve(input,book,address){
   const name=input?.name;
   const status=checkAddress(book,address,name);
   if(!name||input.disputed)return {question:'Please tell me just the town where the work is needed.'};
-  if(status==='conflict')return {question:'That address appears in a different municipality. Which town is the job in?'};
-  // A missing or non-unique street entry cannot overturn a clear town.
-  // Keep the explicit conflict check above and never promote a sound-alike.
+  // Record the town spoken by the caller. A contradictory directory entry
+  // still prevents automatic service eligibility in the manager.
   if(input.exact&&input.confident)return {city:name};
   const pair=name==='Beamsville'||name==='Grimsby';
+  if(status==='conflict')return {question:'That address appears in a different municipality. Which town is the job in?'};
   // An exact civic match can disambiguate the municipality of Grimsby.
   // A Lincoln address alone cannot distinguish Beamsville from Vineland.
   if(input.explicit||input.exact&&(!pair||name==='Grimsby'&&status==='matched'))return {city:name};
@@ -108,4 +121,4 @@ function clarify(prompt,raw,scored=false){
   }
   return townChoice(corrected,prompt.offerCues)||place(corrected,false);
 }
-module.exports={matchTown,jobTown,resolve,clarify,checkAddress,directionalDetail};
+module.exports={fullLocation,matchTown,jobTown,resolve,clarify,checkAddress,directionalDetail};

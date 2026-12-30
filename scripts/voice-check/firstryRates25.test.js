@@ -22,7 +22,7 @@ function session(t,v25=true){
     if(only!=='server'){observe(s,m,'socket');manager.accept(m,'socket');}
   }
   const speech=(role,status)=>send(role,{type:'speech-update',status});
-  function turn(answer,{read,mutate,confidence=.99,other,extra}={}){
+  function turn(answer,{read,mutate,confidence=.99,other,extra,wait=1220}={}){
     const prompt=s.prompt;
     tick(100);speech('assistant','started');
     if(prompt.digest){
@@ -45,11 +45,11 @@ function session(t,v25=true){
     const reply={type:'transcript',transcriptType:'final',confidence,confidenceSource:'provider'};
     send('user',{...reply,transcript:answer},'server');
     send('user',{...reply,transcript:other??answer},'socket');
-    tick(1220);
+    tick(wait);
     return manager.snapshot().step;
   }
   s.manager=manager;s.v25=v25;
-  return {turn,proof:()=>s.events.findLast(e=>e.kind==='evidence'),snapshot:manager.snapshot,s};
+  return {turn,send,speech,proof:()=>s.events.findLast(e=>e.kind==='evidence'),snapshot:manager.snapshot,s};
 }
 function clock(t){t.mock.timers.enable({apis:['Date','setTimeout'],now:100000});}
 
@@ -167,10 +167,16 @@ test('the paired town choice flows through recap to one independent SMS decision
     const final={id:s.id,type:'vapi.websocketCall',status:'ended',endedReason:'assistant-ended-call-after-message-spoken',
       artifact:{messages:rows}};
     const route={From:'+19055550100',To:'+19055550101'},sid='AC'+'1'.repeat(32),bodies=[];
-    const deliver=sender({sid,vapi:async()=>final,twilio:async(_,p)=>{
+    const {tracker,ref}=require('./firstryDelivery25');
+    const logs=[],host='https://fixture.onrender.com';
+    const tracking=tracker({host,sid,write:e=>logs.push(e)});
+    const deliver=sender({sid,vapi:async()=>final,twilio:async(resource,p,post)=>{
+      assert.equal(resource,'Messages');
+      assert.equal(post,true);
+      assert.equal(p.StatusCallback,host+'/delivery25/'+ref(s.id));
       bodies.push(p.Body);
       return {account_sid:sid,from:p.From,to:p.To,sid:'SM'+'1'.repeat(32),status:'queued'};
-    }},async()=>route);
+    }},async()=>route,tracking);
     const sessionRef={call:s};
     if(!confirmed){
       const ev=s.events.find(e=>e.kind==='evidence'&&e.step==='RECAP');
@@ -188,6 +194,7 @@ test('the paired town choice flows through recap to one independent SMS decision
     assert.equal(await deliver(sessionRef),'queued');
     assert.equal(await deliver(sessionRef),'duplicate');
     assert.equal(bodies.length,1);
+    assert.deepEqual(logs.map(e=>e.status),['queued']);
     assert.match(bodies[0],/99 Cedar Street, Beamsville/);
     assert.doesNotMatch(bodies[0],/Pricing:/);
   }
@@ -298,8 +305,8 @@ test('only an answer to a played confirmation can reuse the proposed first name'
     const c=atName(t);
     c.turn('Morgan',{confidence:.74});
     assert.equal(c.turn(line,opts),'WORKTIME',line);
-    if(expected)assert.ok(c.question().includes('Nice to meet you, '+expected+'!'),line+' '+c.question());
-    else assert.doesNotMatch(c.question(),/Nice to meet/,line);
+    if(expected)assert.ok(c.question().includes('Thanks for clearing that up, '+expected+'!'),line+' '+c.question());
+    else assert.doesNotMatch(c.question(),/Nice to meet|clearing that up|Morgan|Taylor|Robin/,line);
   }
 });
 test('ordinary retry memory stays in the same call, field and prompt',t=>{
@@ -401,4 +408,27 @@ test('a street retry respects abbreviations, partial numbers, changed numbers an
     assert.equal(note.city,'Grimsby');
     c.s.manager.stop();
   }
+});
+
+test('faster ordinary replies keep the entire pause window and wait on conflicting feeds',t=>{
+  clock(t);
+  const c=atName(t);
+  assert.equal(c.turn('Pat',{wait:949}),'NAME');
+  t.mock.timers.tick(1);
+  assert.equal(c.snapshot().step,'WORKTIME');
+  assert.equal(c.turn('Tuesday',{other:'Thursday',wait:950}),'WORKTIME');
+  t.mock.timers.tick(250);
+  assert.equal(c.snapshot().step,'CALLBACKTIME');
+  const b=atName(t);
+  assert.equal(b.turn('Pat',{wait:899}),'NAME');
+  b.speech('user','started');
+  t.mock.timers.tick(1450);
+  assert.equal(b.snapshot().step,'NAME');
+  b.speech('user','stopped');
+  b.send('user',{type:'transcript',transcriptType:'final',transcript:'Taylor',confidence:.991,confidenceSource:'provider'});
+  t.mock.timers.tick(1220);
+  assert.equal(b.snapshot().step,'WORKTIME');
+  b.turn('Next week');b.turn('4 PM');b.turn('Yep');
+  assert.equal(b.snapshot().note.details.name,'Pat Taylor');
+  assert.equal(b.snapshot().testConsent,undefined);
 });

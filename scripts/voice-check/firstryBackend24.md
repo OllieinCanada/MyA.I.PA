@@ -1,5 +1,7 @@
 # Firstry V2.4 isolated audio lab
 
+For the registered V2.5 line, see [Niagara lab changes](firstryLocation25.md) for the current caller summary, test closing, internal review and delivery tracking. The V2.4 defaults below still apply to earlier profiles.
+
 ## Repeat inbound phone testing
 
 The separate `repeat24` profile keeps one diagnostic line open for sequential calls from one registered caller ID. There is no keypad prompt, expiry of the phone route, or automatic redial. Each call is recorded and uses a new V2.4 manager and media session. Callback details are simulated. The assistant cannot place phone calls. Voice and messaging usage can incur charges.

@@ -252,8 +252,12 @@ function connect(s,number,library,send,options){
         proof.refusal=e.refusal;
         proof.conflict=e.conflict;
       }
+      if(v25&&['TOWN','STREETADDRESS'].includes(p.step)){
+        proof.locationConflict=channels.some(src=>finals[src].some(r=>r.versions.some(v=>norm(v)!==norm(answer))));
+      }
       if(options?.grimsbyTest&&(p.step==='TOWN'||jobTurn(p))){
         const readings=channels.flatMap(src=>finals[src].flatMap(row=>row.versions));
+        if(v25&&p.step==='OPEN'&&readings.some(line=>norm(line)!==norm(answer)))proof.disputedIntro=true;
         const towns=readings.map(line=>{
           if(!options.niagara)return townChoice(line,p.offerCues)||place(line,true);
           if(jobTurn(p))return region.jobTown(line)?.city.name;
@@ -341,7 +345,7 @@ function connect(s,number,library,send,options){
           const rows=finals[src];
           const score=!m.isFiltered&&!m.detectedThreats?.length&&text.length<=500?m.confidence:undefined;
           const row={text:text.slice(0,500),confidence:score,confidenceSource:m.confidenceSource};
-          if(current.step==='TOWN'||jobTurn(current))row.versions=words.filter(w=>w.length<=500);
+          if(current.step==='TOWN'||jobTurn(current)||v25&&current.step==='STREETADDRESS')row.versions=words.filter(w=>w.length<=500);
           // A cumulative revision replaces the same words, it isn't another burst.
           const previous=rows.at(-1);
           if(previous&&confident(manager.current(),row)&&
@@ -375,8 +379,20 @@ function connect(s,number,library,send,options){
       if(m.type==='speech-update'&&m.status==='started')manager.revoke();
       return;
     }
-    if(directAnswer(p,finals)){schedule(p.id,false);return;}
     const turn=s.events.slice(s.prompt.index);
+    if(directAnswer(p,finals)){
+      // A new burst after a final means the caller is still answering.
+      // Don't commit the first fragment while the second is in progress.
+      // Keep the independent deadline armed if its final never arrives.
+      if(v25&&channels.some(src=>{
+        const rows=turn.filter(e=>e.src===src&&e.role==='user');
+        const final=rows.findLastIndex(e=>e.kind==='transcript'&&e.final);
+        return final>=0&&rows.slice(final+1).some(e=>e.kind==='speech'&&e.status==='started');
+      })){
+        clearTimeout(timer);timer=undefined;return;
+      }
+      schedule(p.id,false);return;
+    }
     const socketReply=finals.socket.some(r=>threshold(p)(r)&&
       (p.step==='CONTACT'&&callbackYes(r.text)||confirmation(p)&&scoredYes(p,r.text)));
     const pending=(!socketReply&&!turn.some(e=>e.src==='server'&&e.kind==='transcript'&&e.role==='user'))||
@@ -385,9 +401,19 @@ function connect(s,number,library,send,options){
   }
   function schedule(id,timeout,wait=9000){
     clearTimeout(timer);
+    const p=manager.current();
+    let delay=ordinaryPrompt(p)?maxPause+300:800;
+    // Keep the whole 900 ms split-speech window. Skip only the extra
+    // channel grace period when both feeds have already finished cleanly.
+    if(!timeout&&v25&&ordinaryPrompt(p)&&!p.recorded&&!p.confirmName&&
+       channels.every(src=>finals[src].length===1&&highConfidence(finals[src][0]))&&
+       norm(finals.server[0].text)===norm(finals.socket[0].text)){
+      const e=evidence(s.events.slice(s.prompt.index),partial,s.prompt.issuedAt);
+      if(e.fresh&&!e.conflict&&!e.split&&!e.questioned&&!e.refusal)delay=maxPause+50;
+    }
     timer=setTimeout(()=>{
       try{settle(id,timeout);}catch{failClosed('manager-error');}
-    },timeout?wait:ordinaryPrompt(manager.current())?maxPause+300:800);
+    },timeout?wait:delay);
   }
   function stop(){stopped=true;clearTurn();}
   return {accept,server,stop,snapshot:manager.snapshot};

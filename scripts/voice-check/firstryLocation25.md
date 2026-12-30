@@ -4,8 +4,8 @@ The registered inbound repeat line uses the V2.4 manager and voice transport wit
 
 1. The manager asks which town the work is in, then collects the street before asking for a name. A town volunteered with the job can fill the first step. A clear, exact town with a trusted score above 75% carries forward with its own score. A later street answer cannot supply that score.
 2. It compares the name with the 24 supported Niagara place names using normalized spelling, edit distance and English consonant groups. Similarity can propose a question only.
-3. The manager checks the exact civic number and normalized street, including type and direction. An unlisted street, a directory outage or multiple compatible entries leave a confident town in place. An entry only in another municipality prompts one clarification. For an unscored answer a unique Grimsby match can corroborate Grimsby. A Lincoln match alone cannot establish Beamsville.
-4. An uncertain town gets one clarification. A single proposed town permits an affirmative. When Firstry asks about Beamsville and Grimsby, a caller can name the town, use the previous Bravo or Golf cue, or refer to its position. A trusted score above 75% lets “the first one” and “the second one” follow the order in that question. Conflicting civic evidence cannot grant coverage. An unresolved town alone stays unverified. If the directory is unavailable or the address is unlisted, the manager retains the caller’s street for readback and flags it for follow-up. The lab receipt shows the supplied location and marks the street address separately as unverified.
+3. The manager checks the exact civic number and normalized street, including type and direction. An unlisted street, a directory outage or multiple compatible entries leave a confident town in place. An entry only in another municipality goes to internal review. An exact, confident spoken town is kept, and automatic pricing for the disputed location stays off. An uncertain town still gets one clarification. For an unscored answer a unique Grimsby match can corroborate Grimsby. A Lincoln match alone cannot establish Beamsville.
+4. An uncertain town gets one clarification. A single proposed town permits an affirmative. When Firstry asks about Beamsville and Grimsby, a caller can name the town, use the previous Bravo or Golf cue, or refer to its position. A trusted score above 75% lets “the first one” and “the second one” follow the order in that question. Conflicting civic evidence cannot grant coverage. An unresolved town alone stays unverified. If the directory is unavailable or the address is unlisted, the manager retains the caller’s street for readback and flags it for follow-up. The caller sees the supplied street without the directory warning. Missing or disputed details use `To confirm`.
 5. Service eligibility remains separate. The lookup never approves pricing, authorizes texts, schedules work or verifies a unit.
 
 ## Recap and speech
@@ -13,6 +13,26 @@ The registered inbound repeat line uses the V2.4 manager and voice transport wit
 Above 75% confidence, a fresh answer to the recap can advance without matching a script. “Yes, it is” confirms the recap. An unfamiliar reply without clear agreement leaves the recap unverified and allows the separate SMS question. A correction, refusal or conflicting answers cannot confirm the recap. Firstry still needs a separate opt-in before sending a text. At or below 75%, or without a trusted score, the original rules apply.
 
 V2.5 plays the standard service rate recording immediately after a ceiling fan repair request, starting with the minimum visit fee. Accepting these rates still requires a separate callback number check and service area decision before they apply. The single-text question and earlier lab profiles keep their original audio.
+
+## Context during intake
+
+The manager generates replies from the current question and parsed facts on this call. It can recognize a clear first-name introduction with a repair or maintenance request, take the town and street together, and separate a preferred work date from an explicitly labelled callback time. It can answer one relevant question at an ordinary step and resume that step. It never treats this exchange as agreement. A price reminder uses the completed disclosure only. A recorded installation quote, price approval, callback verification, recap and the single-text offer retain their own checks.
+
+After both feeds finish a clean ordinary answer above 75%, the manager waits 950 ms, including the full 900 ms pause allowance. Other ordinary answers retain the 1,200 ms wait. Speech resuming after a final suspends advancement until the new fragment arrives or the turn deadline expires.
+
+## Customer receipt and internal review
+
+The V2.5 caller can receive one test summary after explicit permission and the final checks. It uses a first name when available. With confirmed service pricing and recap it includes the $500 minimum visit charge and $50 hourly rate. Installation quotes and unpriced requests stay separate. The goodbye describes a test summary and makes no promise of delivery, forwarding, booking or callback.
+
+The structured lab note retains job details, preferences and outstanding checks. A restricted log entry exposes only a hashed call reference, field labels, directory result and submission status. No separate owner text is sent. Customer values, credentials and raw call or message IDs must stay out of the log.
+
+## Delivery lookup
+
+Each new authorized V2.5 submission includes a Twilio status callback on this lab host. The endpoint checks the provider signature, account and diagnostic sender. It works after a restart independently of expired operator controls. If the carrier has not provided a terminal state yet, the running process makes up to three GET requests for that message. It never submits the message again.
+
+For a Vapi call, compute the log filter with `node -e "console.log(require('./firstryDelivery25').ref(process.argv[1]))" "$CALL_ID"` from this directory. Search the isolated Render service's private application logs over the call and delivery window for that reference. Pass the parsed JSON event objects to `require('./firstryDelivery25').report(callId, events)`. Use only the authenticated service's application logs. No public phone or receipt lookup is provided.
+
+`queued` and `sent` leave delivery open. Only `delivered` confirms a carrier delivery report. `undelivered`, `failed` and `canceled` indicate unsuccessful delivery. Missing or inconsistent records require review. A delivery report cannot prove a person read the text. The carrier record and service logs are subject to their respective retention periods. Calls before this update have no reference in these logs.
 
 ## One retry for an unclear detail
 

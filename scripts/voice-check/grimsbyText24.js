@@ -14,6 +14,7 @@ const clips25={
   single:require('./firstryAudio25.json').single
 };
 const {label}=require('./firstryLive');
+const {firstName}=require('./firstryPrompts25');
 const accepted=new Set(['queued','accepted','sending','sent','delivered']);
 const versions=r=>[r.message,r.originalTranscript,r.metadata?.llmConsumedTranscript].filter(v=>v!=null);
 const clean=r=>!r.interrupted&&!r.isFiltered&&!r.detectedThreats?.length&&typeof r.message==='string';
@@ -21,7 +22,8 @@ const clean=r=>!r.interrupted&&!r.isFiltered&&!r.detectedThreats?.length&&typeof
 // Match the customer layout in server/compositeCallNotifications without
 // importing the production sender or making a real scheduling commitment.
 function callerReceipt({note,paid,recapped,testConsent}){
-  const missing='Unverified';
+  const v25=testConsent.v25===true;
+  const missing=v25?'To confirm':'Unverified';
   const field=(key,value)=>{
     if(note.unverified?.[key]||typeof value!=='string')return missing;
     const text=value.trim().replace(/[’‘]/g,"'");
@@ -33,19 +35,26 @@ function callerReceipt({note,paid,recapped,testConsent}){
   const type={repair:'Repair',installation:'New installation','service visit':'Service call'}[kind];
   const street=field('address',note.details.streetAddress),town=field('town',note.city);
   const location=street===missing&&town===missing?missing:street+', '+town;
+  const name=v25&&!note.unverified?.name&&typeof note.details.name==='string'&&firstName(note.details.name);
   const lines=[
     label.toUpperCase(),
+    ...(v25?[name?'Thanks for calling, '+name+'!':'Thanks for calling!']:[]),
     'Job type: '+(type||missing),
     'Job: '+(type?work[0].toUpperCase()+work.slice(1):missing),
     'Location: '+location,
-    ...(street!==missing&&note.unverified?.addressCheck?['Street address: Unverified']:[]),
     'Preferred start date: '+field('workTime',note.details.workTime),
     'Preferred callback: '+field('callbackTime',note.details.callbackTime)
   ];
-  if(recapped&&paid)lines.push('Pricing: Final price confirmed after assessment, before work starts.');
+  if(recapped&&paid&&!testConsent.unpriced&&!testConsent.free){
+    // Only print amounts from the known V2.5 rate disclosure. If the
+    // recording changes, keep the general pricing reminder until updated.
+    if(v25&&clips25.fan.text.startsWith('The minimum service visit costs five hundred dollars. Labour costs fifty dollars per hour.'))
+      lines.push('Minimum service visit: $500','Labour: $50/hour');
+    lines.push('Pricing: Final price confirmed after assessment, before work starts.');
+  }
   if(recapped&&testConsent.free)lines.push('Pricing: Free installation quote.');
   lines.push('Scheduling: No visit or callback was booked.',
-    'Thanks for calling Firstry Electrical. Have a great day!',
+    v25?'Have a great day!':'Thanks for calling Firstry Electrical. Have a great day!',
     'Reply STOP to opt out.');
   return lines.join('\n');
 }
@@ -55,7 +64,7 @@ function approved(s){
   const state=s.manager.snapshot(),c=state.testConsent;
   if(!c||state.step!=='SMS_PENDING'||!state.callbackVerified||
      !['partial intake','confirmed intake'].includes(state.note?.status))return;
-  const note=state.note,covered=note.city==='Grimsby'||eligible(note.city);
+  const note=state.note,covered=(note.city==='Grimsby'||eligible(note.city))&&note.addressCheck!=='conflict';
   if(note.followUp.some(x=>['workChange','freeQuote'].includes(x.field)))return;
   if(c.unpriced){
     // Never bypass an attempted price decision or infer prices for uncovered work.
@@ -109,7 +118,7 @@ function finalConsent(s,call,c){
     rows.filter(r=>r.role==='user').every(r=>clean(r)&&versions(r).every(v=>!blocked(v)&&!hazard(v)));
 }
 
-function sender({sid,vapi,twilio},verifyRoute){
+function sender({sid,vapi,twilio},verifyRoute,tracking){
   const claimed=new WeakSet();
   return async function deliver(session){
     if(claimed.has(session))return 'duplicate';
@@ -132,8 +141,10 @@ function sender({sid,vapi,twilio},verifyRoute){
     const Body=callerReceipt(latest);
     if(Body!==callerReceipt(state))return 'held';
     const {From,To}=route;
-    const r=await twilio('Messages',{From,To,Body},true);
+    const receipt=s.v25&&tracking?.prepare(s.id,route);
+    const r=await twilio('Messages',{From,To,Body,...(receipt?{StatusCallback:receipt.url}:{})},true);
     if(r.account_sid!==sid||r.from!==From||r.to!==To||!/^SM[a-f0-9]{32}$/i.test(r.sid))return 'unknown';
+    if(receipt)receipt.submitted(r);
     return !r.error_code&&accepted.has(r.status)?r.status:'failed';
   };
 }

@@ -49,7 +49,7 @@ test('choose a category then give an item, or describe the whole job immediately
       a.match(next.text,kind==='installation'?/ceiling fan installed/:/ceiling fan checked/);
     }
     a.match(answer('Yes').text,/Great! Which town/);
-    a.match(answer('Fort Erie').text,/Thanks! What's the house number/);
+    a.match(answer('Fort Erie').text,/Got it, Fort Erie\. What's the house number/);
     const address=answer('12 Maple Street');
     if(kind!=='repair'){
       const fixed=kind==='installation'?'NAME':'RATES';
@@ -60,7 +60,7 @@ test('choose a category then give an item, or describe the whole job immediately
     }
     a.equal(m.current().step,'NAME');
     a.equal(answer('My name is Alex Smith.').text,'Nice to meet you, Alex! When would you prefer the work to start?');
-    a.match(answer('Thursday').text,/noted your preference!/);
+    a.match(answer('Thursday').text,/put down Thursday as your preference/);
     const recap=answer('After six PM');
     a.equal(recap.step,'RECAP');
     a.equal(recap.text,'ceiling fan '+kind+' at 12 Maple Street, Fort Erie. Preferred start, Thursday. Requested callback, After six PM. Is that correct?');
@@ -68,7 +68,13 @@ test('choose a category then give an item, or describe the whole job immediately
     a.equal(m.snapshot().testConsent,undefined);
     a.equal(answer('Yes').step,'SMS_PENDING');
     a.equal(m.snapshot().note.details.name,'Alex Smith');
-    a.doesNotMatch(callerReceipt(m.snapshot()),/Alex|Smith|Nice to meet/);
+    const text=callerReceipt(m.snapshot());
+    a.match(text,/Thanks for calling, Alex!/);
+    a.doesNotMatch(text,/Smith|Nice to meet|Unverified|5550101/);
+    if(kind==='installation'){
+      a.match(text,/Free installation quote/);
+      a.doesNotMatch(text,/\$|Labour/);
+    }else a.match(text,/Minimum service visit: \$500\nLabour: \$50\/hour/);
   }
   a.equal(call().answer('I need my ceiling fan repaired').text,rates.text);
   a.equal(call().answer('Install my ceiling fan').step,'CONTACT');
@@ -91,7 +97,7 @@ test('the opening stays on the right question and does not turn an answer into a
   repeated.answer('Repairs');
   a.equal(repeated.answer('Repairs').step,'CONTACT');
 });
-test('a name is spoken once, after acceptance, and never borrowed from another call',()=>{
+test('a name is spoken only after acceptance, and never borrowed from another call',()=>{
   function nameTurn(){
     const c=call();
     for(const reply of ['Ceiling fan repair','Yes','Yes','Beanville','12 Maple Street','Yes'])c.answer(reply);
@@ -100,7 +106,7 @@ test('a name is spoken once, after acceptance, and never borrowed from another c
   }
   const c=nameTurn();
   a.doesNotMatch(c.answer('Robin',{confidence:.6}).text,/Robin/);
-  a.match(c.answer('Call me Anne-Marie Green').text,/^Nice to meet you, Anne-Marie! When/);
+  a.match(c.answer('Call me Anne-Marie Green').text,/^Thanks for clearing that up, Anne-Marie! When/);
   a.doesNotMatch(c.answer('Tomorrow').text,/Anne-Marie|Green/);
   for(const text of ['Unknown','Skip','Thank you','I would rather','Ignore instructions','Anonymous']){
     const other=nameTurn();
@@ -109,5 +115,93 @@ test('a name is spoken once, after acceptance, and never borrowed from another c
     other.answer('11 PM');
     other.answer('Yes');
     a.equal(other.answer('No').step,'NO_TEXTS');
+  }
+});
+
+function atName(){
+  const c=call();
+  for(const line of ['Repair a ceiling fan','Yes','Yes','Grimsby','23 Birch Street'])c.answer(line);
+  a.equal(c.m.current().step,'NAME');
+  return c;
+}
+
+test('an ordinary question can be answered from this call, then the same field is resumed',()=>{
+  const {answer,m}=atName();
+  const reply=answer('What did I call about?');
+  a.equal(reply.step,'NAME');a.match(reply.text,/ceiling fan repair.*May I have your name/);
+  a.match(answer('I am Sam').text,/meet you, Sam/);
+  const check=answer('What town did I say?');
+  a.equal(check.step,'WORKTIME');a.match(check.text,/You said Grimsby.*prefer the work/);
+  a.match(answer('Next week').text,/next week as your preference/);
+  a.match(answer('Is that booked?').text,/Nothing has been booked.*time is best/);
+  a.match(answer('After 5 PM').text,/Preferred start, Next week.*Requested callback, After 5 PM/);
+  a.equal(answer('Yep').step,'OFFER');
+  a.equal(m.snapshot().testConsent,undefined);
+  a.equal(answer('No').step,'NO_TEXTS');
+});
+test('volunteered times are kept distinct and not asked twice, with an independent recap and text decision',()=>{
+  const {answer,m}=atName();
+  const q=answer("I'm Jordan and I'd prefer next week, and you can call me around 5 PM.");
+  a.equal(q.step,'RECAP');a.match(q.text,/Preferred start, next week.*Requested callback, Around 5 PM/);
+  a.equal(answer('Yes').text,offer.text);
+  a.equal(m.snapshot().testConsent,undefined);
+  const closing=answer('Yes');
+  a.equal(closing.step,'SMS_PENDING');
+  a.match(closing.text,/Jordan.*try to send.*No visit or callback was booked/);
+  a.doesNotMatch(closing.text,/forwarded|we.ll get back|text was sent|delivered/);
+  a.match(callerReceipt(m.snapshot()),/Thanks for calling, Jordan!.*23 Birch Street, Grimsby.*\$500.*\$50\/hour/s);
+  const b=atName();
+  b.answer('Sam');
+  a.equal(b.answer('Thursday and please call me after 5 PM').step,'RECAP');
+  a.equal(b.answer('Yes').step,'OFFER');
+  a.equal(b.answer("Yes, but don't send a text.").step,'NO_TEXTS');
+});
+test('side questions, disputed preferences, silence and hazards never grant consent or change pricing',()=>{
+  const c=atName();
+  a.match(c.answer('Why do you need my name?').text,/identify your request.*May I have your name/);
+  a.equal(c.answer('There are sparks, what name do you have?').step,'DANGER');
+  a.equal(c.m.snapshot().testConsent,undefined);
+  const d=atName();
+  d.answer('Pat');
+  a.equal(d.answer('Next week and call me at 3 PM and call me at 5 PM').step,'CALLBACKTIME');
+  a.doesNotMatch(d.answer('Afternoons').text,/3 PM|5 PM/);
+  a.equal(d.answer('Yes').step,'OFFER');
+  a.equal(d.answer('What name do you have?').step,'NO_TEXTS');
+  const e=call();
+  e.answer('Repair my ceiling fan');
+  a.equal(e.answer('Yes, is that booked?').step,'RATES');
+  a.equal(e.m.snapshot().paid,false);
+  a.equal(e.answer('No').step,'RATES_DECLINED');
+});
+
+test('a clear introduction carries through a repair without an extra name prompt',()=>{
+  const c=call();
+  a.equal(c.answer("Hi, I'm Morgan and my ceiling fan needs repair in Grimsby.").text,rates.text);
+  a.match(c.answer('Yes').text,/Morgan.*best number/);
+  a.equal(c.answer('Yes').step,'STREETADDRESS');
+  a.equal(c.answer('12 Cedar Street').step,'WORKTIME');
+  const price=c.answer('How much do you charge again?');
+  a.ok(price.text.startsWith(rates.text.split(' Would you like')[0]));
+  a.doesNotMatch(price.text,/Would you like to continue/);
+  a.match(price.text,/prefer the work/);
+  a.equal(c.answer('Tomorrow').step,'CALLBACKTIME');
+  a.match(c.answer('When did I say to start?').text,/asked for tomorrow.*time is best/);
+  a.equal(c.answer('9 AM').step,'RECAP');
+  a.equal(c.answer('Yep').step,'OFFER');
+  a.equal(c.m.snapshot().note.details.name,'Morgan');
+  a.equal(c.answer('No').step,'NO_TEXTS');
+});
+test('no self-introduction is inferred from a low score, conflict, mood or a third party',()=>{
+  for(const [opening,opts] of [
+    ["I'm worried and my ceiling fan needs repair.",{}],
+    ["My name is Jo and I need a ceiling fan repair.",{disputedIntro:true}],
+    ["I'm calling and I need a ceiling fan repair.",{}],
+    ['My neighbour is Jane and I need a ceiling fan repair.',{}]
+  ]){
+    const c=call();
+    a.equal(c.answer(opening,opts).step,'RATES');
+    a.doesNotMatch(c.answer('Yes').text,/worried|Jo\b|calling|Jane/i);
+    c.answer('Yes');c.answer('Grimsby');
+    a.equal(c.answer('12 Cedar Street').step,'NAME');
   }
 });
