@@ -48,7 +48,7 @@ test('1000 unique normalized V2.4 utterances with expected transitions',()=>{
     if(expected==='smsHold')assert.equal(through(...offer,phrase).snapshot().smsPreview,false,phrase);
     else if(expected==='priceHold')assert.equal(through(...paid,phrase).snapshot().paid,false,phrase);
     else if(expected==='danger')assert.equal(through(phrase).current().step,'DANGER');
-    else if(expected==='help')assert.equal(through('I need my pool pump connected','Yes',phrase).current().step,'CALLBACK_ONLY');
+    else if(expected==='help')assert.equal(through('I need my pool pump connected','Yes',phrase).current().step,'TOWN');
     else{
       const c=through(phrase,'Yes');
       if(['install','service','repair'].includes(expected)){
@@ -105,17 +105,17 @@ test('partial address is omitted, owner keeps the street, no approval inherited'
   assert.equal(c.current().field,'houseNumber');
   for(const x of ['I do not know',...details.slice(-2)])c.next(c.current().id,x,valid);
   assert.doesNotMatch(c.current().text,/Maple|undefined/i);
-  assert.equal(c.next(c.current().id,'Yes',valid).step,'CALLBACK_ONLY');
+  assert.equal(c.next(c.current().id,'Yes',valid).step,'OFFER');
   const {note,smsPreview}=c.snapshot();
   assert.equal(note.details.streetName,'Maple Street');
-  assert.deepEqual(note.followUp,[{field:'houseNumber',status:'To be confirmed'}]);assert.equal(smsPreview,false);
+  assert.deepEqual(note.followUp,[{field:'houseNumber',status:'Unverified'}]);assert.equal(smsPreview,false);
 });
 test('ten scenarios and explicit text consent only',()=>{
   for(const [lines,end] of [
     [['There are sparks'],'DANGER'],[offer.concat('Yes you may'),'PREVIEW_ONLY'],
     [offer.concat('No thank you'),'NO_TEXTS'],[offer.concat('Maybe','Maybe'),'NO_TEXTS'],
     [paid.concat('No thanks'),'RATES_DECLINED'],[paid.slice(0,1).concat('No'),'NO_CALLBACK'],
-    [['I need an electrician','Yes','I do not know'],'CALLBACK_ONLY'],
+    [['I need an electrician','Yes','I do not know'],'TOWN'],
     [['I need my full pump hooked up','Yes','Yes','My pool pump stopped working','Fort Erie'],'RATES'],
     [paid.concat('I agree','There is smoke'),'DANGER'],
     [['Install a new pool pump','Yes','Fort Erie',...details.slice(1),'Yes','Yes'],'PREVIEW_ONLY']
@@ -227,9 +227,10 @@ test('a request to repeat an incomplete recap can never confirm it',()=>{
   assert.equal(c.next(r.id,'Yes',valid).step,'OFFER');
 });
 test('a standalone job description can recover a clipped ordinary prompt, never a bare yes',()=>{
-  for(const [reply,outcome] of [['I need a new pool pump installation.','TOWN'],['Yes','CALLBACK_ONLY'],['Install a light fixture','CALLBACK_ONLY']]){
+  for(const [reply,outcome] of [['I need a new pool pump installation.','TOWN'],['Yes','TOWN'],['Install a light fixture','TOWN']]){
     const c=through('I need my swimming pool pump connected','Yes it is');
     assert.equal(c.next(c.current().id,reply,{fresh:true,played:false}).step,outcome);
+    assert.equal(c.next(c.current().id,'Fort Erie',valid).recorded===true,reply.startsWith('I need'));
     assert.equal(c.snapshot().paid,false);
   }
 });
@@ -354,7 +355,7 @@ test('an independent job restatement survives an evolving interim only for a mat
     ['Install my pool pump?','Pool'],['Install a fan','Fan'],['Install my pool pump','Never']]){
     const c=through('I need my swimming pool pump connected','Yes it is');
     const e=evidence(events(line),[{text:partial}],1);
-    assert.equal(c.next(c.current().id,line,{...e,played:false}).step,'CALLBACK_ONLY',line);
+    assert.equal(c.next(c.current().id,line,{...e,played:false}).step,'TOWN',line);
   }
   for(const [lines,field] of [[paid.slice(0,1),'callbackVerified'],[paid,'paid'],[recap,'recapped'],[offer,'smsPreview']]){
     const c=through(...lines),line='Yes';

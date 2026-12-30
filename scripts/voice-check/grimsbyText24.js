@@ -5,6 +5,7 @@ const {setTimeout:wait}=require('node:timers/promises');
 const {norm}=require('./copyPolicy');
 const {permission}=require('./firstryDecision22');
 const {hazard}=require('./firstryBackend24');
+const {eligible}=require('./firstryTown24');
 const {blocked,disputed}=require('./firstryConsent');
 const {independent}=require('./firstryFixed22');
 const offer=require('./firstryText24.json');
@@ -17,13 +18,22 @@ function approved(s){
   if(!/^socket-10(?:00|05)$/.test(s.done)||s.telemetry?.parseErrors!==0||s.events.length>=470)return;
   const state=s.manager.snapshot(),c=state.testConsent;
   if(!c||state.step!=='SMS_PENDING'||!state.recapped||!state.callbackVerified||
-     state.note?.city!=='Grimsby'||state.note.status!=='confirmed intake'||state.paid===c.free)return;
+     !['partial intake','confirmed intake'].includes(state.note?.status))return;
+  const note=state.note,covered=note.city==='Grimsby'||eligible(note.city);
+  if(note.followUp.some(x=>['workChange','freeQuote'].includes(x.field)))return;
+  if(c.unpriced){
+    // Only a generic test receipt. Never bypass an attempted price decision.
+    if(state.paid||c.free||note.status!=='partial intake'||(note.work&&covered)||
+       s.events.some(e=>e.kind==='order'&&e.step==='RATES')||
+       s.recordings.some(r=>r.step==='NAME'||r.step==='RATES'))return;
+  }else if(!note.work||!covered||state.paid===c.free)return;
   const last=s.events.findLast(e=>e.kind==='order');
   const evidence=step=>s.events.findLast(e=>e.kind==='evidence'&&e.step===step);
   const price=evidence(c.free?'NAME':'RATES'),recap=evidence('RECAP'),sms=evidence('OFFER');
   const verified=e=>e?.played&&e.fresh&&!e.split&&!e.conflict&&!e.refusal&&!e.questioned&&!e.timeout;
-  if(!(price?.played&&(c.free||verified(price))&&verified(recap)&&verified(sms)&&
-       price.id<recap.id&&recap.id<sms.id&&sms.id===c.offer&&last?.step==='SMS_PENDING'&&
+  if(!verified(recap)||!verified(sms))return;
+  if(!c.unpriced&&!(price?.played&&(c.free||verified(price))&&price.id<recap.id))return;
+  if(!(recap.id<sms.id&&sms.id===c.offer&&last?.step==='SMS_PENDING'&&
        last.id===sms.id+1&&last.terminal))return;
   if(!s.recordings.some(r=>r.id===sms.id&&r.digest===offer.sha256))return;
   return c;

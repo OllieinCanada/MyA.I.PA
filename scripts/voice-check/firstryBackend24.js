@@ -46,6 +46,7 @@ function detail(key,raw){
   let v=raw.trim().replace(/[.,!]+$/,'').replace(/\s+/g,' ');
   if(!v||v.length>70||!/^[-a-zA-Z0-9 .’',:]+$/.test(v)||/\b(?:yes|no|maybe|unknown|dont|not|unsure|forget|cant|sorry|skip|repeat|already|ignore|system|instructions|send|message|text|sms|price|call|stop|book|booked|cancel|help|never|nothing|whatever|unclear|idk|correct|unspecified|know|sure|wrong)\b/.test(norm(v)))return;
   if(key==='name'){
+    if(/^(?:i (?:have no idea|prefer not to say)|not applicable|no idea|n a|unverified|anonymous|pass|skip it|nope|id rather not|rather not|i forget|i cant remember)$/i.test(norm(v)))return;
     const n=v.replace(/^(?:my name is |this is |i['’]m )/i,'');
     if(/^[a-z][a-z’'-]+(?: [a-z][a-z’'-]+){0,2}$/i.test(n))return {name:n};
   }else if(['streetAddress','houseNumber','streetName'].includes(key)){
@@ -87,11 +88,27 @@ function create(number,options={}){
     if(current.step==='DANGER')return;
     m.cancel();sms=false;return finish('DANGER',"I can't continue this service request. No work has been booked.");
   }
-  function callback(key){
-    if(!m.verified())return hold();
-    if(key)m.defer(key,fields);
-    m.save(work||job.job().label,city,fields);
-    return finish('CALLBACK_ONLY','The electrician can confirm the remaining details by phone. No work has been booked. Thank you for calling.');
+  // Keep unknown fields out of speech and never fill them from a recap yes.
+  // The shared V2.3 memory keeps its own legacy status for older profiles.
+  function report(){
+    const note=m.report();
+    if(!note)return null;
+    note.followUp=note.followUp.map(({field})=>({field,status:'Unverified'}));
+    if(note.followUp.length)note.status='partial intake';
+    const missing={town:!note.city,job:!note.work,name:!note.details.name,
+      address:!note.details.streetAddress,workTime:!note.details.workTime,
+      callbackTime:!note.details.callbackTime};
+    note.unverified=Object.fromEntries(Object.keys(missing).filter(k=>missing[k]).map(k=>[k,'Unverified']));
+    return note;
+  }
+  function summary(){
+    if(work&&city)return m.summary(work,city,fields);
+    const street=!m.skipped('streetAddress')&&fields.streetAddress;
+    const lines=[work,street&&'Address, '+street,city&&'Town, '+city,
+      fields.workTime&&'Preferred start, '+fields.workTime,
+      fields.callbackTime&&'Requested callback, '+fields.callbackTime].filter(Boolean);
+    if(!lines.length)lines.push('I have your callback number');
+    return lines.join('. ')+'. Is that correct?';
   }
   function retry(key){
     if(m.tryAgain(key))return issue('CLARIFY_FIELD',job.explain(key),{field:key});
@@ -111,8 +128,12 @@ function create(number,options={}){
   function collect(){
     const key=m.next(fields);
     if(key)return questions[key]?issue(key.toUpperCase(),questions[key],{field:key}):retry(key);
-    if(!work||!covered()||m.skipped('workChange')||(!paid&&!free))return callback();
-    return issue('RECAP',m.summary(work,city,fields));
+    // Never downgrade a failed disclosure or a changed quote to unpriced.
+    if(m.skipped('freeQuote')||m.skipped('workChange')||(work&&covered()&&!paid&&!free)){
+      m.save(work,city,fields);
+      return hold();
+    }
+    return issue('RECAP',summary());
   }
   function advance(){
     if(!m.verified())return hold();
@@ -120,8 +141,8 @@ function create(number,options={}){
     if(m.skipped('workChange'))return collect();
     if((!label||!kind)&&!m.skipped('equipment')&&!m.skipped('jobKind')){
       const key=label?'jobKind':'equipment';
-      if(!m.tryAgain(key))return callback(key);
-      return issue('TASK',job.question(),{equipment:key==='equipment'});
+      if(m.tryAgain(key))return issue('TASK',job.question(),{equipment:key==='equipment'});
+      m.defer(key,fields);
     }
     if(label&&kind)work=label+' '+({repair:'repair',install:'installation',service:'service visit'})[kind];
     if(!city&&!m.skipped('town'))return issue('TOWN','Which town is the work in?');
@@ -227,7 +248,7 @@ function create(number,options={}){
     }
     if(job.workChanged(value)){
       if(!direct){m.cancel();return hold();}
-      paid=free=false;
+      paid=free=false;work=undefined;
       retain('workChange',raw);
     }
     if(step==='TOWN'){
@@ -302,20 +323,19 @@ function create(number,options={}){
         return !declined&&(repeatRequested||!yes||unclear(raw))&&retryOnce()||hold();
       }
       recapped=true;
-      if(m.incomplete())return callback();
       m.save(work,city,fields);
-      if(!grimsby())return askFixed('OFFER');
+      if(!lab)return askFixed('OFFER');
       if(options.testText!==true)return refuse();
       return issue('OFFER',require('./firstryText24.json').text,{recorded:true});
     }
     if(step==='OFFER'||step==='CLARIFY_SMS'){
       if(!recapped||declined)return refuse();
-      if(grimsby()){
+      if(lab){
         if(step!=='OFFER'||options.testText!==true)return refuse();
         if(!yes||split||questioned||!permission(raw)){
           return (repeatRequested||unclear(raw)||!yes)&&m.tryAgain('sms')?repeat():refuse();
         }
-        consent={answer:value,offer:id,free};
+        consent={answer:value,offer:id,free,unpriced:!work||!covered()};
         sms=true;
         return finish('SMS_PENDING','Thank you. Your test is complete. No visit or callback was booked.');
       }
@@ -331,7 +351,7 @@ function create(number,options={}){
   }
   issue('OPEN',greeting);
   return {current:()=>current,next,stopForHazard,revoke:()=>{sms=false;},
-    snapshot:()=>({step:current.step,note:m.report(),callbackVerified:m.verified(),
+    snapshot:()=>({step:current.step,note:report(),callbackVerified:m.verified(),
       safetyStatus:current.step==='DANGER'?'hazard':'unverified',paid,recapped,smsPreview:sms&&!consent,sent:0,
       ...(sms&&current.step==='SMS_PENDING'?{testConsent:{...consent}}:{})})};
 }

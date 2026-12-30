@@ -31,19 +31,19 @@ test('a revised equipment yes only identifies the item and still requires the jo
   assert.equal(c.next(q.id,'My pool pump stopped working.',valid).step,'TOWN');
   assert.equal(c.next(c.current().id,'Fort Erie',valid).step,'RATES');
   assert.equal(c.snapshot().paid,false);
-  assert.equal(answer(through('I need my swimming pool pump connected','Yes')).step,'CALLBACK_ONLY');
-  assert.equal(answer(through('I need an electrician','Yes')).step,'CALLBACK_ONLY');
+  assert.equal(answer(through('I need my swimming pool pump connected','Yes')).step,'TOWN');
+  assert.equal(answer(through('I need an electrician','Yes')).step,'TOWN');
 });
 test('corrections, refusals, competing equipment and unverified playback cannot confirm equipment',()=>{
   for(const partial of ['No','Actually','Wrong','Wait','Nope','A sump pump','Maybe','I meant a fan','Sparks','Yes?'])
-    assert.equal(answer(pump(),events(),partial).step,'CALLBACK_ONLY',partial);
-  assert.equal(answer(pump(),events(),'Yea',false).step,'CALLBACK_ONLY');
-  assert.equal(answer(pump(),events('Yes?')).step,'CALLBACK_ONLY');
+    assert.equal(answer(pump(),events(),partial).step,'TOWN',partial);
+  assert.equal(answer(pump(),events(),'Yea',false).step,'TOWN');
+  assert.equal(answer(pump(),events('Yes?')).step,'TOWN');
   for(const change of [rows=>rows.pop(),rows=>rows.at(-1).words='No',rows=>rows.at(-1).disputed=true,
     rows=>rows.at(-1).at=0,rows=>rows.at(-1).ms=4000,rows=>rows.push({kind:'interrupt'}),
     rows=>rows.push({...rows.at(-1)})]){
     const rows=events();change(rows);
-    assert.equal(answer(pump(),rows).step,'CALLBACK_ONLY');
+    assert.equal(answer(pump(),rows).step,'TOWN');
   }
 });
 test('no equipment exception for contact, rates, recap, SMS or its clarification',()=>{

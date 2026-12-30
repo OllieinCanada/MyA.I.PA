@@ -140,7 +140,7 @@ test('ordinary details proceed through bad timing and revisions, including unfam
   assert.equal(recap.step,'RECAP');
   assert.match(recap.text,/12 Maple Street/);
   assert.doesNotMatch(recap.text,/lunch/);
-  assert.equal(answer(c,'Yes').step,'CALLBACK_ONLY');
+  assert.equal(answer(c,'Yes').step,'OFFER');
   assert.equal(c.snapshot().note.details.callerWords.workTime,'Sometime after lunch on a weekday');
 });
 test('unrecognized job and town continue without assigning a price or inventing a value',()=>{
@@ -148,8 +148,9 @@ test('unrecognized job and town continue without assigning a price or inventing 
   assert.equal(answer(c,'The thing in the attic',high).step,'TOWN');
   assert.equal(answer(c,'Near the old mill',high).step,'NAME');
   for(const line of ['Sam','12 Maple Street','Next Tuesday','After work'])answer(c,line,high);
+  assert.equal(c.current().step,'RECAP');
+  assert.equal(answer(c,'Yes').step,'OFFER');
   const r=c.snapshot();
-  assert.equal(r.step,'CALLBACK_ONLY');
   assert.equal(r.paid,false);
   assert.deepEqual(r.note.details.callerWords,{equipment:'The thing in the attic',town:'Near the old mill'});
 });
@@ -158,7 +159,7 @@ test('a name can pass without falsely verifying the recorded free quote',()=>{
   assert.equal(answer(c,'Sam Green',high).step,'STREETADDRESS');
   for(const line of ['12 Maple Street','Tuesday','After work'])answer(c,line,high);
   const r=c.snapshot();
-  assert.equal(r.step,'CALLBACK_ONLY');
+  assert.equal(r.step,'HOLD');
   assert.equal(r.note.details.name,'Sam Green');
   assert.equal(r.note.followUp[0].field,'freeQuote');
   assert.equal(r.smsPreview,false);
@@ -189,7 +190,7 @@ test('high-scoring answers to clarification prompts continue, including job chan
   assert.equal(answer(c,'Twelve',high).step,'WORKTIME');
   assert.equal(answer(c,'Actually install a new panel',high).step,'CALLBACKTIME');
   assert.equal(c.snapshot().paid,false);
-  assert.equal(answer(c,'After work',high).step,'CALLBACK_ONLY');
+  assert.equal(answer(c,'After work',high).step,'HOLD');
   assert.equal(c.snapshot().note.details.streetAddress,'12 Maple Street');
   assert.equal(c.snapshot().smsPreview,false);
 });

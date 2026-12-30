@@ -17,9 +17,11 @@ function start(opening=repair){
 }
 function collect(c){
   for(const text of ['Sam','12 Maple Street','Next Tuesday','After six PM'])next(c,text);
+  assert.equal(c.current().step,'RECAP');
+  assert.doesNotMatch(c.current().text,/undefined|unverified/i);
+  assert.equal(next(c,'Yes',valid).step,'OFFER');
   const r=c.snapshot();
-  assert.equal(r.step,'CALLBACK_ONLY');
-  assert.equal(r.note.status,'callback only');
+  assert.equal(r.note.status,'partial intake');
   assert.ok(r.callbackVerified&&!r.smsPreview&&!r.paid&&!r.sent);
   return r.note;
 }
@@ -45,7 +47,7 @@ test('Nova-3 and intake cover the same 12 municipalities and 12 named communitie
         assert.doesNotMatch(p.text,/free|quote|dollars|booked|texts/i);
         const note=collect(c);
         assert.equal(note.city,name);
-        assert.deepEqual(note.followUp,[{field:'serviceArea',status:'To be confirmed'}]);
+        assert.deepEqual(note.followUp,[{field:'serviceArea',status:'Unverified'}]);
       }
     }
   }
@@ -80,7 +82,7 @@ test('two unclear replies defer the town and keep collecting callback details',(
   assert.equal(next(c,'Not sure.',valid).step,'NAME');
   const note=collect(c);
   assert.equal(note.city,undefined);
-  assert.deepEqual(note.followUp,[{field:'town',status:'To be confirmed'}]);
+  assert.deepEqual(note.followUp,[{field:'town',status:'Unverified'}]);
 });
 test('trusted scores above 75% bypass fallback checks, lower measured scores require a fresh reply',()=>{
   for(const confidence of [.74,.75,.7501]){

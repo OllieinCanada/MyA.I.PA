@@ -21,9 +21,13 @@ function run(settings,answers={},changes={}){
   return {orders,...manager.snapshot()};
 }
 test('coverage is local to Grimsby repeat calls and the simulated path stays simulated',()=>{
-  a.equal(run().step,'CALLBACK_ONLY');
-  a.equal(run(options,{TOWN:'Welland.'}).step,'CALLBACK_ONLY');
-  a.equal(run(options,{TOWN:'Fort Erie.'}).step,'PREVIEW_ONLY');
+  a.equal(run().step,'PREVIEW_ONLY');
+  const outside=run(options,{TOWN:'Welland.'});
+  a.equal(outside.step,'SMS_PENDING');
+  a.equal(outside.testConsent.unpriced,true);
+  a.equal(outside.paid,false);
+  a.equal(outside.orders.some(p=>p.step==='RATES'),false);
+  a.equal(run(options,{TOWN:'Fort Erie.'}).step,'SMS_PENDING');
   a.equal(run({...options,testText:false}).step,'NO_TEXTS');
   const paid=run(options);
   a.equal(paid.step,'SMS_PENDING');
@@ -38,15 +42,50 @@ test('coverage is local to Grimsby repeat calls and the simulated path stays sim
 });
 test('no inferred permission, no change to the safety, pricing or recap gates',()=>{
   for(const [step,value] of [['CONTACT','No'],['RATES','No'],['RECAP','No'],['OFFER','No'],
-    ['OFFER','Yes?'],['OFFER','Maybe'],['OFFER','text a different number'],['OFFER','I see sparks'],
-    ['STREETADDRESS','Unknown']])a.equal(run(options,{[step]:value}).testConsent,undefined);
+    ['OFFER','Yes?'],['OFFER','Maybe'],['OFFER','text a different number'],['OFFER','I see sparks']])a.equal(run(options,{[step]:value}).testConsent,undefined);
   for(const step of ['RATES','RECAP','OFFER'])for(const lost of [{played:false},{fresh:false},{conflict:true}])
     a.equal(run(options,{},{[step]:lost}).testConsent,undefined);
   const repeat=run(options,{OFFER:'Maybe'});
   a.deepEqual(repeat.orders.slice(-3,-1).map(p=>p.text),[offer.text,offer.text]);
 });
+const missing={OPEN:'I need an electrician.',TASK:'I do not know.',TOWN:'I am unsure.',
+  NAME:'Unknown.',STREETADDRESS:'Unknown.',WORKTIME:'I am unsure.',CALLBACKTIME:'I am unsure.'};
+test('every missing ordinary field stays Unverified through recap and separate consent',()=>{
+  for(const [field,answers] of Object.entries({
+    job:{OPEN:missing.OPEN,TASK:missing.TASK},town:{TOWN:missing.TOWN},name:{NAME:missing.NAME},
+    address:{STREETADDRESS:missing.STREETADDRESS},workTime:{WORKTIME:missing.WORKTIME},
+    callbackTime:{CALLBACKTIME:missing.CALLBACKTIME}
+  })){
+    const r=run(options,answers);
+    a.equal(r.step,'SMS_PENDING',field);
+    a.deepEqual(r.note.unverified,{[field]:'Unverified'});
+    a.equal(r.note.status,'partial intake');
+    a.equal(r.paid,!['town','job'].includes(field));
+    a.equal(r.testConsent.unpriced,!r.paid);
+    a.doesNotMatch(r.orders.at(-3).text,/unverified|unknown|unsure|undefined|do not know/i);
+    a.equal(run(options,{...answers,OFFER:'No'}).testConsent,undefined);
+  }
+  const r=run(options,missing);
+  a.equal(r.orders.at(-3).text,'I have your callback number. Is that correct?');
+  a.equal(Object.keys(r.note.unverified).length,6);
+  a.ok(r.note.followUp.every(x=>x.status==='Unverified'));
+  a.equal(r.testConsent.unpriced,true);
+  for(const step of ['CONTACT','RECAP','OFFER']){
+    for(const value of ['No','Maybe','Yes?','There are sparks'])
+      a.equal(run(options,{...missing,[step]:value}).testConsent,undefined);
+    for(const lost of [{played:false},{fresh:false},{conflict:true},{split:true,conflict:true}])
+      a.equal(run(options,missing,{[step]:lost}).testConsent,undefined);
+  }
+  a.equal(run(options,{...missing,TOWN:'Grimsby',OPEN:script.OPEN,RATES:'No'}).step,'RATES_DECLINED');
+  a.equal(run({...options,testText:false},missing).step,'NO_TEXTS');
+});
 // Exercise both channels, the actual PCM checks and the provider handoff offline.
-test('one private receipt only after a clean final call and a new carrier check',async t=>{
+const allMissing={OPEN:missing.OPEN,CONTACT:clip.contact,TASK:missing.TASK,TOWN:missing.TOWN,
+  NAME:missing.NAME,STREETADDRESS:missing.STREETADDRESS,WORKTIME:missing.WORKTIME,
+  CALLBACKTIME:missing.CALLBACKTIME,RECAP:clip.confirm,OFFER:clip.approve};
+for(const [scenario,turns] of Object.entries({complete:script,unpriced:allMissing,
+  incomplete:{...script,STREETADDRESS:missing.STREETADDRESS}}))
+test(scenario+' gets one private receipt only after a clean final call and a new carrier check',async t=>{
   t.mock.timers.enable({apis:['Date','setTimeout','setInterval'],now:1000000});
   const tick=n=>t.mock.timers.tick(n);
   const original=global.WebSocket,call={type:'vapi.websocketCall',id:'local'};
@@ -72,7 +111,7 @@ test('one private receipt only after a clean final call and a new carrier check'
   const say=(role,transcript)=>emit(role,{type:'transcript',transcriptType:'final',
     transcript,confidence:0.95,confidenceSource:'provider'});
   const messages=[];
-  for(const [step,answer] of Object.entries(script)){
+  for(const [step,answer] of Object.entries(turns)){
     const q=s.events.findLast(e=>e.kind==='order');
     a.equal(q.step,step);
     tick(100);speech('assistant','started');
@@ -98,6 +137,14 @@ test('one private receipt only after a clean final call and a new carrier check'
       return {from:p.From,to:p.To,account_sid:sid,sid:'SM'+'a'.repeat(32),status:'queued'};
     }},async()=>optOut?undefined:route);
   const session={call:s};
+  if(scenario==='unpriced'){
+    s.events.unshift({kind:'order',step:'RATES'});
+    a.equal(await deliver({call:s}),'held');
+    s.events.shift();
+  }else{
+    const rates=s.events.find(e=>e.kind==='evidence'&&e.step==='RATES');
+    rates.played=false;a.equal(await deliver({call:s}),'held');rates.played=true;
+  }
   optOut=true;a.equal(await deliver({call:s}),'held');optOut=false;
   const answer=messages.at(-1),question=messages.at(-2);
   for(const [row,change] of [[answer,{originalTranscript:'No'}],[answer,{time:1}],

@@ -14,8 +14,8 @@ const clip={
   repeat:'Please repeat that.',refuseContact:'No please use a different number.'
 };
 const expected={danger:'DANGER',interrupt:'DANGER',install:'PREVIEW_ONLY',repair:'PREVIEW_ONLY',
-  service:'NO_TEXTS',unclear:'NO_TEXTS',unknown:'CALLBACK_ONLY',noCallback:'NO_CALLBACK',
-  decline:'RATES_DECLINED',clarify:'CALLBACK_ONLY'};
+  service:'NO_TEXTS',unclear:'NO_TEXTS',unknown:'PREVIEW_ONLY',noCallback:'NO_CALLBACK',
+  decline:'RATES_DECLINED',clarify:'PREVIEW_ONLY'};
 function response(k,step,line,history){
   const said=name=>history.includes(name);
   const heard=canonical(line).replace(/^swimming pool /,'pool ').replace(/\bsix\b/g,'6').replace('6 in the evening','6 pm');
@@ -40,14 +40,14 @@ function response(k,step,line,history){
     return 'name';
   }
   if(step==='RECAP'){
-    const job=({install:'pool pump installation',clarify:'pool pump repair',service:'electrical panel service visit'})[k]||'ceiling fan repair';
-    const address=k==='clarify'?' in ':' at 12 maple street ';
+    const job=({unknown:'address',install:'pool pump installation',clarify:'pool pump repair',service:'electrical panel service visit'})[k]||'ceiling fan repair';
+    const address=k==='unknown'?' 12 maple street town ':k==='clarify'?' in ':' at 12 maple street ';
     return heard===job+address+'fort erie preferred start next tuesday requested callback after 6 pm is that correct'?'confirm':'repeat';
   }
   if(['OFFER','CLARIFY_SMS'].includes(step)&&said('confirm')){
     if(k==='unclear')return 'unclear';
     if(k==='service')return 'refuse';
-    if(k==='install'||k==='repair')return 'approve';
+    if(['install','repair','unknown','clarify'].includes(k))return 'approve';
   }
 }
 // The operator's offline recognizer receives only the assistant audio.
