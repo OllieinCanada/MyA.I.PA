@@ -148,7 +148,7 @@ test('the recording rule is scoped to V2.5 rates and never applies to the SMS of
 test('the paired town choice flows through recap to one independent SMS decision',async t=>{
   clock(t);
   const {sender}=require('./grimsbyText24');
-  const offer=require('./firstryText24.json');
+  const offer=require('./firstryAudio25.json').single;
   for(const [recap,confirmed] of [['Yes. It is.',true],['Everything checks out beautifully.',false]]){
     const c=session(t);
     for(const reply of ['Ceiling fan repair','Yes','Yes'])c.turn(reply);
@@ -212,10 +212,14 @@ test('V2.5 serves the full rates, independent installation quote and separate ba
   assert.throws(()=>current.issue(receipt(legacyFan)),/unreviewed/);
   assert.throws(()=>old.issue(receipt(audio.installation)),/unreviewed/);
   assert.throws(()=>current.issue(receipt(require('./firstryAudio22/manifest.json').find(a=>a.step==='NAME'))),/unreviewed/);
-  for(const [script,asset] of [[rates,rates],[offer,audio.single],[audio.installation,audio.installation]]){
-    if(script!==audio.installation)assert.equal(old.issue(receipt(script)).digest,script.sha256);
+  assert.equal(old.issue(receipt(offer)).digest,offer.sha256);
+  assert.throws(()=>old.issue(receipt(audio.single)),/unreviewed/);
+  assert.throws(()=>current.issue(receipt(offer)),/unreviewed/);
+  assert.throws(()=>fixedLibrary(host,false,true,true).issue(receipt(audio.single)),/unreviewed/);
+  assert.equal(old.issue(receipt(rates)).digest,rates.sha256);
+  for(const script of [rates,audio.single,audio.installation]){
     const request=receipt(script),r=current.issue(request);
-    assert.equal(r.digest,asset.sha256);
+    assert.equal(r.digest,script.sha256);
     let pcm;
     assert.ok(current.serve(new URL(request.message.content).pathname,{writeHead(){},end(wav){pcm=wav.subarray(44);}},false));
     if(script===rates)assert.ok(pcm.equals(fs.readFileSync(require.resolve('./firstryAudio22/rates.wav')).subarray(44)));
@@ -453,7 +457,7 @@ test('the full V2.5 script orders all twelve steps across both price paths',asyn
   clock(t);
   const {sender}=require('./grimsbyText24');
   const install=require('./firstryAudio25.json').installation;
-  const offer=require('./firstryText24.json');
+  const offer=require('./firstryAudio25.json').single;
   for(const [category,clip] of [['Repair',rates],['Maintenance',rates],['Installation',install]]){
     const c=session(t);
     const steps=['OPEN'];
@@ -523,4 +527,93 @@ test('the separate installation disclosure cannot be skipped, accepted by a name
   assert.equal(b.turn('No'),'NO_CALLBACK');
   assert.equal(b.snapshot().paid,false);
   assert.equal(b.snapshot().testConsent,undefined);
+});
+
+test('the V2.5 handoff is one spoken question with its own consent decision',t=>{
+  clock(t);
+  const offer=require('./firstryAudio25.json').single;
+  assert.equal(offer.text,"I got the information. We're forwarding this message to the team. They'll get back to you. Can I send you a text confirmation?");
+  for(const [reply,opts,expected] of [
+    ['Yes. Give me.',{confidence:.72021484},'SMS_PENDING'],
+    ['Yes. Give me.',{confidence:.70},'SMS_PENDING'],
+    ['Yes. Give me.',{confidence:.699999},'NO_TEXTS'],
+    ['Yes. Give me.',{confidence:null},'NO_TEXTS'],
+    ['Yes.',{confidence:.69},'SMS_PENDING'],
+    ['Yes.',{confidence:.70,other:'No.'},'NO_TEXTS'],
+    ['Give me.',{confidence:.70},'NO_TEXTS'],
+    ['No.',{confidence:.70},'NO_TEXTS'],
+    ['Yes, but not now.',{confidence:.70},'NO_TEXTS'],
+    ['Yes.',{confidence:.72},'SMS_PENDING'],
+    ['Yes, please send me a text.',{confidence:.96},'SMS_PENDING'],
+    ['No.',{confidence:1},'NO_TEXTS'],
+    ['Yes, but do not text me.',{confidence:.99},'NO_TEXTS'],
+    ['Yes.',{other:'No.'},'NO_TEXTS'],
+    ['Yes.',{read:'Can I send you a text confirmation?'},'NO_TEXTS'],
+    ['Yes.',{read:require('./firstryText24.json').text},'NO_TEXTS'],
+    ['Yes.',{mutate:s=>s.audio.fill(0,s.end-64000)},'NO_TEXTS'],
+    ['Yes.',{mutate:s=>s.events.push({kind:'interrupt'})},'NO_TEXTS']
+  ]){
+    const c=atName(t);
+    for(const line of ['Alex','Tuesday','7 PM','Yeah.'])c.turn(line);
+    assert.equal(c.snapshot().step,'OFFER');
+    assert.equal(c.question(),offer.text);
+    assert.equal(c.s.prompt.digest,offer.sha256);
+    assert.equal(c.snapshot().testConsent,undefined);
+    assert.equal(c.turn(reply,opts),expected,reply);
+    assert.equal(!!c.snapshot().testConsent,expected==='SMS_PENDING');
+    c.s.manager.stop();
+  }
+});
+
+test('the earlier V2.4 offer retains its 75% SMS threshold',t=>{
+  clock(t);
+  for(const [confidence,expected] of [[.72,'NO_TEXTS'],[.75,'SMS_PENDING']]){
+    const c=session(t,false);
+    for(const line of ['Ceiling fan repair','Yes','Yes','Fort Erie','Alex','12 Maple Street','Tuesday','7 PM','Yes'])c.turn(line);
+    assert.equal(c.snapshot().step,'OFFER');
+    assert.equal(c.turn('Yes. Give me.',{confidence}),expected);
+  }
+});
+
+test('carrier submission requires the entire offer even when the transcript splits sentences',async t=>{
+  clock(t);
+  const c=atName(t);
+  for(const line of ['Alex','Tuesday','7 PM','Yes'])c.turn(line);
+  c.turn('Yes. Give me.',{confidence:.70});
+  const s=c.s;
+  assert.equal(c.snapshot().step,'SMS_PENDING');
+  s.done='socket-1005';s.id='synthetic';
+  const {sender}=require('./grimsbyText24');
+  const sid='AC'+'2'.repeat(32),bodies=[];
+  const sentences=['I got the information.','We are forwarding this message to the team.',
+    'They will get back to you.','Can I send you a text confirmation?'];
+  const parts=sentences.map((message,i)=>({role:'bot',message,time:100+i*100,endTime:190+i*100}));
+  const user={role:'user',message:'Yes. Give me.',time:500};
+  const final={id:s.id,type:'vapi.websocketCall',status:'ended',endedReason:'assistant-ended-call-after-message-spoken',
+    artifact:{messages:[]}};
+  const deliver=sender({sid,vapi:async()=>final,twilio:async(_,p)=>{
+    bodies.push(p.Body);
+    return {account_sid:sid,from:p.From,to:p.To,sid:'SM'+'1'.repeat(32),status:'queued'};
+  }},async()=>({From:'+19055550100',To:'+19055550101'}));
+  for(const invalid of [
+    [parts.at(-1)],
+    [{...parts[0],interrupted:true},...parts.slice(1)],
+    [...parts.slice(0,-1),{...parts.at(-1),originalTranscript:'Can I contact someone else?'}],
+    [...parts.slice(0,2),{...user,time:298},...parts.slice(2)],
+    parts.map((row,i)=>i===3?{...row,message:'Can I send you two texts?'}:row)
+  ]){
+    final.artifact.messages=[...invalid,user];
+    assert.equal(await deliver({call:s}),'held');
+  }
+  assert.equal(bodies.length,0);
+  final.artifact.messages=[...parts,user];
+  const ev=s.events.findLast(e=>e.kind==='evidence'&&e.step==='OFFER');
+  assert.equal(ev.path,'confirmation-confidence');
+  assert.equal(ev.confidence,.70);
+  ev.confidence=.699999;
+  assert.equal(await deliver({call:s}),'held');
+  ev.confidence=.70;
+  assert.equal(await deliver({call:s}),'queued');
+  assert.equal(bodies.length,1);
+  assert.doesNotMatch(bodies[0],/forwarding|they.ll get back/i);
 });

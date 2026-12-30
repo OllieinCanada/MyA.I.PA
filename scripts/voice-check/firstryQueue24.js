@@ -7,7 +7,7 @@ const {clean,corroborated,timed}=require('./firstryRecap24');
 const {corroborates}=require('./firstryPromptProof');
 const {denied}=require('./firstry');
 const understanding=require('./firstryUnderstanding23');
-const {create,hazard,refuses,detail,openingCheck,ordinaryPrompt,confident,measured,highConfidence,smsConfidence,callbackYes,confirmationYes,cancelled}=require('./firstryBackend24');
+const {create,singleOffer,hazard,refuses,detail,openingCheck,ordinaryPrompt,confident,measured,highConfidence,smsConfidence,callbackYes,confirmationYes,cancelled}=require('./firstryBackend24');
 const {contact}=require('./firstryManager23');
 const {trace,observe}=require('./labStream');
 const channels=['socket','server'];
@@ -176,12 +176,13 @@ function evidence(events,partials,issuedAt){
 }
 function connect(s,number,library,send,options){
   const manager=create(number,options);
+  const v25=options?.grimsbyTest===true&&!!options.niagara;
   const confirmation=p=>options?.grimsbyTest===true&&
-    (p.step==='RECAP'||p.step==='OFFER'&&options.testText===true&&p.text===require('./firstryText24.json').text);
+    (p.step==='RECAP'||p.step==='OFFER'&&options.testText===true&&p.text===singleOffer(v25).text);
   const jobTurn=p=>options?.grimsbyTest&&options.niagara&&['OPEN','TASK'].includes(p.step);
   const scoredYes=(p,text)=>confirmationYes(p.step,text,true,!!options?.niagara);
-  const threshold=p=>confirmation(p)&&p.step==='OFFER'?smsConfidence:highConfidence;
-  const v25=options?.grimsbyTest===true&&!!options.niagara;
+  const qualifiesForSms=proof=>smsConfidence(proof,v25);
+  const threshold=p=>confirmation(p)&&p.step==='OFFER'?qualifiesForSms:highConfidence;
   let timer,deadline,stopped=false,partial=[],last=0,finals;
   function clearTurn(){
     clearTimeout(timer);clearTimeout(deadline);
@@ -287,7 +288,7 @@ function connect(s,number,library,send,options){
     }
     const e=evidence(turn,partial,s.prompt.issuedAt);
     // A rejected scored SMS answer must not retry through the phrase list.
-    if(confirmation(p)&&p.step==='OFFER'&&[...finals.server,...finals.socket].some(smsConfidence)){
+    if(confirmation(p)&&p.step==='OFFER'&&[...finals.server,...finals.socket].some(qualifiesForSms)){
       e.fresh=false;e.conflict=true;
     }
     // Missing scores still use timing and agreement checks.

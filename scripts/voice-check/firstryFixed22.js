@@ -14,7 +14,7 @@ const fan=require('./firstryFanRates24.json');
 // silent pauses: free-quote-name [0,44800) and rates [156800,end).
 const audio25=require('./firstryAudio25.json');
 const catalog=[...require('./firstryAudio22/manifest.json'),single,fan,
-  {...single,...audio25.single},audio25.installation].map(({file,step,text,sha256})=>{
+  audio25.single,audio25.installation].map(({file,step,text,sha256})=>{
   if(!/^[a-z-]+\.wav$/.test(file))throw Error('prompt filename');
   const wav=readFileSync(require.resolve('./firstryAudio22/'+file));
   if(createHash('sha256').update(wav).digest('hex')!==sha256||
@@ -32,7 +32,8 @@ function fixedLibrary(host,testText=false,fanRates=false,v25=false){
   if(!/^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(host))throw Error('lab host');
   const paths=new Map(),prefix='/audio/'+randomUUID()+'/';
   for(const asset of catalog){
-    if(asset.text===single.text&&(!testText||asset.sha256!==(v25?audio25.single:single).sha256))continue;
+    if(asset.sha256===single.sha256&&(!testText||v25))continue;
+    if(asset.sha256===audio25.single.sha256&&(!testText||!v25))continue;
     if(asset.text===fan.text&&(!fanRates||v25))continue;
     if(v25?asset.step==='NAME':asset.sha256===audio25.installation.sha256)continue;
     paths.set(prefix+asset.sha256.slice(0,24)+'.wav',{asset,gets:0});
@@ -65,6 +66,8 @@ function fixedLibrary(host,testText=false,fanRates=false,v25=false){
 
 function formatted(line,step){
   if(typeof line!=='string'||(line.includes('$')&&(step!=='RATES'||/\$(?!(?:50|500)\b)/.test(line))))return '';
+  // These two contractions occur only in the assistant's V2.5 offer.
+  if(step==='OFFER')line=line.replace(/\bwe['’]re\b/gi,'we are').replace(/\bthey['’]ll\b/gi,'they will');
   if(line.length>500||/[^a-z0-9\s.,?!$]/i.test(line)||/[.,]\d/.test(line))return '';
   return line.toLowerCase().replace(/\$(?=\d)/g,'').replace(/[.,?!]/g,' ').trim().replace(/\s+/g,' ')
     .replace(/\bfive hundred\b/g,'500').replace(/\bfifty\b/g,'50')

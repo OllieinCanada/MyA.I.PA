@@ -1,7 +1,9 @@
 {
   "single": {
-    "file": "one-test-text-niagara.wav",
-    "sha256": "c8cc5db71b85d4b2336607a7b87d509ecaa0125c373b6dc63c02074f73beb529"
+    "file": "text-confirmation.wav",
+    "step": "OFFER",
+    "text": "I got the information. We're forwarding this message to the team. They'll get back to you. Can I send you a text confirmation?",
+    "sha256": "a6a569cdedc181258cb5916bd4e4b31e4240343f44488c35c24b1aa970749038"
   },
   "installation": {
     "file": "installation-quote.wav",

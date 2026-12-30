@@ -20,6 +20,10 @@ The manager generates replies from the current question and parsed facts on this
 
 After both feeds finish a clean ordinary answer above 75%, the manager waits 950 ms, including the full 900 ms pause allowance. Other ordinary answers retain the 1,200 ms wait. Speech resuming after a final suspends advancement until the new fragment arrives or the turn deadline expires.
 
+## Permission for a test text
+
+Only the registered V2.5 line uses a trusted score of 70% or higher to recognize flexible affirmative wording after the full text offer. Below 70% or without a score, the stricter phrase checks still apply. A refusal, conflicting answers or a cut-off offer blocks the text. The team handoff is simulated. The lab can send one caller summary and does not book a callback.
+
 ## Ordinary answers above 75%
 
 For a trusted final above 75%, the manager uses familiar formats to clean up the answer. When a format misses, it can keep the caller’s own words for a job description, town, street, name, preferred start or callback. The recap and receipt use those same saved details. For example, “6 PM today would be nice” becomes “6 PM today”. A trusted correction gets a new recap.

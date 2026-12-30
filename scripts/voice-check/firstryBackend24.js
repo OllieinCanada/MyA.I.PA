@@ -15,7 +15,8 @@ const replies=require('./firstryReplies25');
 const retry25=require('./firstryRetry25');
 const catalog=require('./firstryAudio22/manifest.json');
 const fanRecording=require('./firstryFanRates24.json');
-const installation=require('./firstryAudio25.json').installation;
+const {installation,single:offer25}=require('./firstryAudio25.json');
+const singleOffer=v25=>v25?offer25:require('./firstryText24.json');
 const fixed=step=>catalog.find(x=>x.step===step).text;
 const notice='Thank you for calling First Try Electrical. This test call is recorded. ';
 const greeting=notice+'How can I help you?';
@@ -26,7 +27,7 @@ const measured=({confidence,confidenceSource})=>
   ['provider','derived'].includes(confidenceSource)&&Number.isFinite(confidence)&&confidence>=0&&confidence<=1;
 const highConfidence=proof=>measured(proof)&&proof.confidence>0.75;
 // Only the registered single-text offer includes the exact boundary.
-const smsConfidence=proof=>measured(proof)&&proof.confidence>=0.75;
+const smsConfidence=(proof,v25=false)=>measured(proof)&&proof.confidence>=(v25===true?0.70:0.75);
 const confident=(p,proof)=>ordinaryPrompt(p)&&highConfidence(proof);
 // A score measures recognition. Require the whole reply to mean yes to
 // this number, never just an affirmative prefix before a qualification.
@@ -197,7 +198,9 @@ function create(number,options={}){
     m.save(work,city,fields);
     if(!lab)return askFixed('OFFER');
     if(options.testText!==true)return refuse();
-    return issue('OFFER',require('./firstryText24.json').text,{recorded:true});
+    // The team handoff is simulated on the registered V2.5 test line.
+    // This turn can authorize only one text to the calling phone.
+    return issue('OFFER',singleOffer(book).text,{recorded:true});
   }
   function retry(key,prior,clean){
     if(m.tryAgain(key)){
@@ -653,7 +656,7 @@ function create(number,options={}){
       if(!(recapped||lab&&recapDeferred)||declined)return refuse();
       if(lab){
         if(step!=='OFFER'||options.testText!==true)return refuse();
-        const scored=smsConfidence(proof);
+        const scored=smsConfidence(proof,!!book);
         if(!yes||split||questioned||!confirmationYes(step,raw,scored)){
           return repeatRequested&&m.tryAgain('sms')?repeat():refuse();
         }
@@ -688,4 +691,4 @@ function create(number,options={}){
       ...(recapDeferred?{deferredRecapId:recapDeferred.id}:{}),
       ...(sms&&current.step==='SMS_PENDING'?{testConsent:{...consent,...(book?{v25:true,approval25}:{})}}:{})})};
 }
-module.exports={create,hazard,greeting,greeting25,detail,refuses,openingCheck,ordinaryPrompt,confident,measured,highConfidence,smsConfidence,callbackYes,confirmationYes,cancelled};
+module.exports={create,singleOffer,hazard,greeting,greeting25,detail,refuses,openingCheck,ordinaryPrompt,confident,measured,highConfidence,smsConfidence,callbackYes,confirmationYes,cancelled};

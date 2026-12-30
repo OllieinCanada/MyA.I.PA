@@ -3,7 +3,7 @@
 // The owner copy, contact number and raw transcripts stay out of this message.
 const {setTimeout:wait}=require('node:timers/promises');
 const {norm}=require('./copyPolicy');
-const {confirmationYes,smsConfidence,highConfidence,hazard}=require('./firstryBackend24');
+const {singleOffer,confirmationYes,smsConfidence,highConfidence,hazard}=require('./firstryBackend24');
 const {eligible}=require('./firstryTown24');
 const {blocked,disputed}=require('./firstryConsent');
 const {independent}=require('./firstryFixed22');
@@ -94,7 +94,7 @@ function approved(s){
       if(previous?.step!=='RECAP'||!previous.recapMismatch||previous.played)return;
     }
   }
-  if(c.scored&&(sms.path!=='confirmation-confidence'||!smsConfidence(sms)))return;
+  if(c.scored&&(sms.path!=='confirmation-confidence'||!smsConfidence(sms,s.v25)))return;
   // Even when the later town check fails, require the exact conditional
   // disclosure and its own affirmative before allowing a test message.
   const clips=s.v25?clips25:{fan,single:offer};
@@ -118,6 +118,20 @@ function approved(s){
   return state;
 }
 
+// The four-sentence lab prompt may arrive as separate assistant rows.
+// Check the entire turn in each transcript, never the final question alone.
+function recordedOffer(rows,i,v25){
+  const q=rows[i-1];
+  if(!v25)return versions(q).every(v=>independent('OFFER',v)===offer.text);
+  let start=i-1;
+  while(start>0&&rows[start-1].role!=='user')start--;
+  const parts=rows.slice(start,i);
+  if(parts.length>4||!parts.every(clean))return false;
+  const expected=singleOffer(true).text;
+  return [r=>r.message,r=>r.originalTranscript??r.message,r=>r.metadata?.llmConsumedTranscript??r.message]
+    .every(read=>independent('OFFER',parts.map(read).join(' '))===expected);
+}
+
 function finalConsent(s,call,c){
   if(call?.id!==s.id||call.type!=='vapi.websocketCall'||call.status!=='ended'||
      call.endedReason!=='assistant-ended-call-after-message-spoken'||!Array.isArray(call.artifact?.messages))return false;
@@ -125,7 +139,7 @@ function finalConsent(s,call,c){
   const i=rows.findLastIndex(r=>r.role==='user'),q=rows[i-1],a=rows[i];
   return i>0&&q.role!=='user'&&clean(q)&&clean(a)&&(c.scored||!disputed([q,a]))&&
     Number.isFinite(a.time)&&Number.isFinite(q.endTime)&&a.time>=q.endTime&&
-    versions(q).every(v=>independent('OFFER',v)===offer.text)&&
+    recordedOffer(rows,i,s.v25)&&
     versions(a).every(v=>confirmationYes('OFFER',v,c.scored===true)&&(c.scored||norm(v)===c.answer))&&
     rows.filter(r=>r.role==='user').every(r=>clean(r)&&versions(r).every(v=>!blocked(v)&&!hazard(v)));
 }

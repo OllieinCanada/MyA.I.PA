@@ -2,7 +2,7 @@
 const test=require('node:test'),a=require('node:assert/strict');
 const {create,greeting,greeting25}=require('./firstryBackend24');
 const {plan}=require('./firstryLab24');
-const offer=require('./firstryText24.json');
+const offer=require('./firstryAudio25.json').single;
 const catalog=require('./firstryAudio22/manifest.json');
 const rates=catalog.find(x=>x.step==='RATES');
 const {callerReceipt}=require('./grimsbyText24');
