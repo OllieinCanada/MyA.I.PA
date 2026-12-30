@@ -16,6 +16,21 @@ function place(raw,lab){
   // nearest-town guesses for coverage, streets, negatives or mixed replies.
   if(lab&&/^grim ?s? ?(?:b|bee|by)$/.test(words)&&candidate(words)?.name==='Grimsby')return 'Grimsby';
 }
+// These two real places can be substituted even at very high confidence.
+// Use an independent spoken cue, never a nearest-town or street guess.
+function townChoice(raw,retry){
+  if(/[?？]/.test(raw))return;
+  const words=norm(raw).replace(/^(?:no |actually |i said |i meant |its |it is )/,'')
+    .replace(/ (?:please|ontario|on)$/,'');
+  for(const [name,letter,cue,other] of [['Beamsville','b','bravo','grimsby'],['Grimsby','g','golf','beamsville']]){
+    const town=name.toLowerCase(),code=letter+' as in '+cue;
+    if([town+' '+code,town+' '+cue,cue+' for '+town,town+' not '+other,'not '+other+' '+town].includes(words)||
+       retry&&[cue,code,town].includes(words))return name;
+  }
+}
+function needsChoice(city,raw=''){
+  return city==='Beamsville'||city==='Grimsby'||/\b(?:deans? ?ville|beams? ?vill?e?|beems? ?ville|grims? ?(?:bee|by|b))\b/.test(norm(raw));
+}
 function location(text,lab){
   return jobLocation(text,words=>place(words,lab));
 }
@@ -23,7 +38,7 @@ function location(text,lab){
 function timing(key,text,parse){
   let v=text.replace(/^(?:(?:you can |please )?call me(?: back)? |(?:i would|i'd|i’d) (?:like|prefer) |(?:you can |please )?start (?:the )?work )/i,'')
     .replace(/^(?:sometime|some time|preferably|ideally) /i,'')
-    .replace(/ (?:please|sometime|some time|would (?:be (?:good|great|fine)|work)|works)(?: for me)?$/i,'')
+    .replace(/ (?:please|sometime|some time|would (?:be (?:good|great|fine|nice)|work)|works)(?: for me)?$/i,'')
     .replace(/\b([ap])\.? ?m\.?$/i,'$1M');
   // A caller may add a relative explanation to an approximate clock
   // time. Keep the stated clock time, never compute one from server time.
@@ -64,4 +79,4 @@ function job(text){
     .replace(/\bcircuit(breakers?)\b/g,'circuit $1').replace(/\blight(fixtures?)\b/g,'light $1')
     .replace(/\b(?:is|has been) (?:on the fritz|out of order)\b/g,'is broken');
 }
-module.exports={place,location,detail,job};
+module.exports={place,location,detail,job,townChoice,needsChoice};

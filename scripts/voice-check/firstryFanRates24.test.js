@@ -17,14 +17,16 @@ test('registered line gives conditional repair pricing immediately and checks ea
     a.equal(m.snapshot().callbackVerified,false);
     a.equal(next(m,'Yep.').step,'TOWN');
     a.equal(m.snapshot().paid,false);
-    a.equal(next(m,'Grimsby.').step,'NAME');
+    a.equal(next(m,'Grimsby.').step,'TOWN');
+    a.equal(next(m,'Golf.').step,'NAME');
     a.equal(m.snapshot().paid,true);
     a.equal(m.snapshot().testConsent,undefined);
   }
   const m=start();
   next(m,'Repair a ceiling fan in Grimsby.');
   a.equal(next(m,'Yes.').step,'CONTACT');
-  a.equal(next(m,'Yes.').step,'NAME');
+  a.equal(next(m,'Yes.').step,'TOWN');
+  a.equal(next(m,'Golf.').step,'NAME');
   const other=start();
   next(other,'I need an electrician.');
   a.equal(next(other,'Yes.').step,'TASK');

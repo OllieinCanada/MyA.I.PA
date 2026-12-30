@@ -7,7 +7,7 @@ const offer=require('./firstryText24.json');
 const number='+19055550101',host='https://fixture.onrender.com';
 const options={grimsbyTest:true,testText:true};
 const script={OPEN:'I need my ceiling fan repaired.',RATES:clip.price,CONTACT:clip.contact,
-  TOWN:'Grimsby.',NAME:clip.name,STREETADDRESS:clip.address,WORKTIME:clip.work,
+  TOWN:'Grimsby, G as in Golf.',NAME:clip.name,STREETADDRESS:clip.address,WORKTIME:clip.work,
   CALLBACKTIME:clip.again,RECAP:clip.confirm,OFFER:clip.approve};
 const proof={fresh:true,played:true,confidenceSource:'provider',confidence:0.95};
 function run(settings,answers={},changes={}){
@@ -155,6 +155,8 @@ const variants={
 const fan={...script,RECAP:'Yep.',OFFER:'Yeah.'};
 for(const [scenario,turns] of Object.entries({...Object.fromEntries(Object.keys(variants).map(k=>[k,fan])),
   complete:script,unpriced:allMissing,
+  niagara:{...script,TOWN:'Grimsby.',CALLBACKTIME:'Thank you.'},
+  conflictingTowns:{...script,TOWN:'Grimsby.'},
   resolved:{...script,STREETADDRESS:'310 Cedar Avenue.'},
   unresolved:{...script,STREETADDRESS:'310 Cedar Avenue.'},
   outside:{...script,TOWN:'Welland.'},incomplete:{...script,STREETADDRESS:missing.STREETADDRESS}}))
@@ -193,6 +195,7 @@ test('one receipt only after verified consent and a new carrier check / '+scenar
   const messages=[];
   const recheck=['resolved','unresolved'].includes(scenario);
   const sequence=Object.entries(turns);
+  if(['niagara','conflictingTowns'].includes(scenario))sequence.splice(4,0,['TOWN','Bravo']);
   if(recheck)sequence.splice(-1,0,['RECAP','Yep.']);
   let recaps=0;
   for(const [step,answer] of sequence){
@@ -232,7 +235,14 @@ test('one receipt only after verified consent and a new carrier check / '+scenar
     tick(340);speech('user','started');
     messages.push({role:'user',message:answer,time:Date.now()});
     tick(520);speech('user','stopped');tick(30);
-    if(variant&&step==='RECAP'){
+    if(scenario==='conflictingTowns'&&answer==='Bravo'){
+      emit('user',{type:'transcript',transcriptType:'final',transcript:answer,
+        confidence:0.99,confidenceSource:'provider',originalTranscript:'Golf'});
+    }else if(scenario==='niagara'&&step==='RECAP'){
+      emit('user',{type:'transcript',transcriptType:'final',transcript:'Yes',confidence:.71,confidenceSource:'provider'});
+      tick(20);
+      say('user','Yeah.');
+    }else if(variant&&step==='RECAP'){
       emit('user',{type:'transcript',transcriptType:'final',transcript:answer,
         confidence:0.839,confidenceSource:'provider',metadata:{llmConsumedTranscript:'Yeah.'}});
     }else say('user',answer);
@@ -305,11 +315,16 @@ test('one receipt only after verified consent and a new carrier check / '+scenar
   a.deepEqual(destination,route);
   a.doesNotMatch(Body,/Sam Green|5550101|caller confirmation|team copy/i);
   a.match(Body,/Reply STOP to opt out\.$/);
-  if(scenario==='unresolved'||scenario==='unpriced'){
+  if(scenario==='unresolved'){
+    a.equal(Body,expectedSummary.replace('12 Maple Street','Unverified').replace(/Pricing: .*\n/,''));
+  }else if(scenario==='unpriced'){
     a.equal(Body.match(/Unverified/g)?.length,5);
     a.doesNotMatch(Body,/Cedar|Grimsby|Pricing:|Tuesday|unsure/i);
   }else if(scenario==='resolved')a.equal(Body,expectedSummary.replace('12 Maple Street','310 Cedar Avenue'));
   else if(scenario==='incomplete')a.equal(Body,expectedSummary.replace('12 Maple Street','Unverified'));
+  else if(scenario==='niagara')a.equal(Body,expectedSummary.replace('Grimsby','Beamsville')
+    .replace('After six PM','Unverified').replace(/Pricing: .*\n/,''));
+  else if(scenario==='conflictingTowns')a.equal(Body,expectedSummary.replace('Grimsby','Unverified').replace(/Pricing: .*\n/,''));
   else if(scenario==='outside')a.match(Body,/Location: 12 Maple Street, Welland/);
   else a.equal(Body,expectedSummary);
 });

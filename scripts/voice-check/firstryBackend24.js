@@ -110,7 +110,7 @@ function acknowledge({label,kind},value){
 function create(number,options={}){
   const lab=options.grimsbyTest===true;
   const grimsby=()=>lab&&city==='Grimsby';
-  let consent,fanApproval,recapDeferred;
+  let consent,fanApproval,recapDeferred,townChecked=false;
   const m=memory(number),job=understanding.create(),fields={};
   let current,seq=0,paid=false,free=false,city,work,recapped=false,sms=false;
   const covered=()=>eligible(city)||grimsby();
@@ -159,7 +159,7 @@ function create(number,options={}){
     if(!lines.length)lines.push('I have your callback number');
     return lines.join('. ')+'. Is that correct?';
   }
-  function recheck(field){
+  function recheck(field,recapFields){
     let text=summary();
     // Read the stored number digit by digit on the one retry.
     if(field==='address'&&fields.streetAddress){
@@ -167,7 +167,7 @@ function create(number,options={}){
       const street=fields.streetAddress.replace(/^\d+\b/,n=>[...n].map(d=>digits[d]).join(' '));
       text=text.replace(fields.streetAddress,street);
     }
-    return issue('RECAP',text,{recheck:field});
+    return issue('RECAP',text,{recheck:field,recapFields});
   }
   function afterRecap(){
     m.save(work,city,fields);
@@ -200,6 +200,15 @@ function create(number,options={}){
     }
     return issue('RECAP',summary());
   }
+  function clarifyTown(offerCues){
+    // Clear the candidate before a new attempt so it cannot authorize pricing.
+    city=undefined;
+    if(m.tryAgain('town'))return issue('TOWN',offerCues?
+      'Just to check the town, say Bravo for Beamsville, Golf for Grimsby, or tell me another town.':
+      job.explain('town'),{townRetry:true,offerCues});
+    m.defer('town',fields);
+    return advance();
+  }
   function advance(){
     if(!m.verified())return hold();
     const {label,kind}=job.job();
@@ -211,6 +220,7 @@ function create(number,options={}){
     }
     if(label&&kind)work=label+' '+({repair:'repair',install:'installation',service:'service visit'})[kind];
     if(fanRatesDue())return fanRates();
+    if(lab&&city&&!townChecked&&interpret.needsChoice(city))return clarifyTown(true);
     if(!city&&!m.skipped('town'))return issue('TOWN','Which town is the work in?');
     if(city&&!covered()&&!m.skipped('serviceArea')){
       m.defer('serviceArea',fields);
@@ -320,7 +330,15 @@ function create(number,options={}){
       retain('workChange',raw);
     }
     if(step==='TOWN'){
-      const place=!low&&(direct||played&&(!conflict||ordinary&&!/[?？]/.test(raw)))&&(direct?interpret.place(raw,lab):town(raw));
+      const usable=!low&&(direct||played&&(!conflict||ordinary&&!/[?？]/.test(raw)));
+      const choice=lab&&usable&&interpret.townChoice(raw,current.offerCues);
+      const place=choice||usable&&(direct?interpret.place(raw,lab):town(raw));
+      if(lab){
+        const ambiguous=interpret.needsChoice(place,raw);
+        if(proof.townConflict||(!current.townRetry&&!choice&&ambiguous))return clarifyTown(ambiguous);
+        if(!place&&(!direct||current.townRetry))return clarifyTown(ambiguous);
+        townChecked=true;
+      }
       if(direct&&!place){retain('town',raw);return advance();}
       if(!place){
         if(m.tryAgain('town'))return issue(step,job.explain('town'));
@@ -386,9 +404,10 @@ function create(number,options={}){
       const confirmed=yes&&!declined&&!split&&!questioned&&(recapApproval(raw)||value==='yes that is correct');
       if(lab&&(current.recheck||proof.recapMismatch)){
         if(denied.test(value))return refuse();
-        if(!current.recheck)return recheck(proof.recapMismatch);
+        const disputed=proof.recapFields??[proof.recapMismatch].filter(Boolean);
+        if(!current.recheck)return recheck(proof.recapMismatch,disputed);
         if(!confirmed||proof.recapMismatch){
-          const fieldsToCheck=[...new Set([current.recheck,proof.recapMismatch].filter(Boolean))];
+          const fieldsToCheck=[...new Set([...current.recapFields,...disputed])];
           recapDeferred={id,fields:fieldsToCheck};
           m.defer('recap',fields);
           if(fieldsToCheck.includes('address')&&fields.streetAddress)retain('streetAddress',fields.streetAddress);

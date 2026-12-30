@@ -19,7 +19,7 @@ const clean=r=>!r.interrupted&&!r.isFiltered&&!r.detectedThreats?.length&&typeof
 function callerReceipt({note,paid,recapped,testConsent}){
   const missing='Unverified';
   const field=(key,value)=>{
-    if(!recapped||note.unverified?.[key]||typeof value!=='string')return missing;
+    if(note.unverified?.[key]||typeof value!=='string')return missing;
     const text=value.trim().replace(/[’‘]/g,"'");
     if(!/^[a-z0-9 ,.'-]{1,100}$/i.test(text)||/\w\.\w/.test(text)||text.replace(/\D/g,'').length>6)return missing;
     return text;
@@ -67,7 +67,7 @@ function approved(s){
   if(state.recapped){
     if(!verified(recap))return;
   }else{
-    // An unresolved recap is eligible only for an unverified summary, after
+    // An unresolved recap is eligible only for a partial summary, after
     // two consecutive recap turns and a new, separately verified SMS yes.
     const previous=s.events.find(e=>e.kind==='evidence'&&e.id===recap.id-1);
     if(state.deferredRecapId!==recap.id||note.status!=='partial intake'||

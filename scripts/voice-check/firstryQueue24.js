@@ -1,5 +1,6 @@
 'use strict';
 const {norm}=require('./copyPolicy');
+const {place,townChoice}=require('./firstryOrdinary24');
 const {readback}=require('./firstryReadback24');
 const {clean,corroborated,timed}=require('./firstryRecap24');
 const {corroborates}=require('./firstryPromptProof');
@@ -78,7 +79,7 @@ function directAnswer(p,finals){
 // A single scored final can confirm an explicit yes after the question played.
 // The second feed may be absent or use another affirmative. Neither feed
 // may indicate a refusal, a question, an interruption or another answer.
-function scoredAnswer(finals,events,partials,affirmative,qualifies){
+function scoredAnswer(finals,events,partials,affirmative,qualifies,step){
   const scored=[...finals.server,...finals.socket].find(qualifies);
   if(!scored||!affirmative(scored.text))return;
   if(partials.some(w=>w.disputed||refuses(w.text)||/[?？]/.test(w.text)||
@@ -88,7 +89,12 @@ function scoredAnswer(finals,events,partials,affirmative,qualifies){
     const stop=events.findLast(e=>e.src===src&&e.role==='assistant'&&e.status==='stopped');
     const replies=rows.filter(e=>e.kind==='transcript');
     const edges=rows.filter(e=>e.kind==='speech');
-    if(!stop||replies.length>1||replies.length!==finals[src].length||
+    // Two near-simultaneous final versions of a single recap yes are
+    // common. Both must be assent. Never apply this to money or consent.
+    const overlap=step==='RECAP'&&replies.length===2&&edges.length===2&&
+      edges[0].status==='started'&&edges[1].status==='stopped'&&
+      Math.abs(replies[1].ms-replies[0].ms)<=150&&Math.abs(replies[1].at-replies[0].at)<=150;
+    if(!stop||(replies.length>1&&!overlap)||replies.length!==finals[src].length||
        edges.length>2||edges.at(-1)?.status==='started'||
        rows.some(e=>e.disputed||e.ms<=stop.ms||
          src==='server'&&(!Number.isFinite(e.at)||!Number.isFinite(stop.at)||e.at<=stop.at||e.at>Date.now()+1000))||
@@ -207,6 +213,11 @@ function connect(s,number,library,send,options){
       const checkNotice=p.step==='OPEN'&&openingCheck(norm(direct.answer));
       const played=p.recorded||checkNotice?playback(s,p,turn):null;
       const {answer,...proof}=direct;
+      if(options?.grimsbyTest&&p.step==='TOWN'){
+        const readings=channels.flatMap(src=>finals[src].flatMap(row=>row.versions));
+        const towns=readings.map(line=>townChoice(line,p.offerCues)||place(line,true)).filter(Boolean);
+        proof.townConflict=new Set(towns).size>1;
+      }
       trace(s,'evidence',{step:p.step,id,path:'confidence',played,...proof});
       issue(manager.next(id,answer,{...proof,played}));
       return;
@@ -214,7 +225,7 @@ function connect(s,number,library,send,options){
     const diagnosis={};
     const played=playback(s,p,turn,diagnosis);
     const check=p.step==='CONTACT'?callbackYes:confirmation(p)?text=>confirmationYes(p.step,text,true):null;
-    const accepted=check&&played&&!timeout&&scoredAnswer(finals,turn,partial.filter(w=>!w.equivalent),check,threshold(p));
+    const accepted=check&&played&&!timeout&&scoredAnswer(finals,turn,partial.filter(w=>!w.equivalent),check,threshold(p),p.step);
     if(accepted){
       const {answer,...score}=accepted;
       const proof={...score,played,fresh:true,conflict:false,refusal:false,split:false};
@@ -283,6 +294,7 @@ function connect(s,number,library,send,options){
           const rows=finals[src];
           const score=!m.isFiltered&&!m.detectedThreats?.length&&text.length<=500?m.confidence:undefined;
           const row={text:text.slice(0,500),confidence:score,confidenceSource:m.confidenceSource};
+          if(current.step==='TOWN')row.versions=words.filter(w=>w.length<=500);
           // A cumulative revision replaces the same words, it isn't another burst.
           const previous=rows.at(-1);
           if(previous&&confident(manager.current(),row)&&

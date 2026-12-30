@@ -16,7 +16,8 @@ function start(opening='My poolpump is on the fritz.'){
 test('ordinary turns normalize for readback while each protected decision stays independent',()=>{
   const m=start();
   a.equal(m.current().step,'TOWN');
-  a.equal(answer(m,'Grim B.').step,'RATES');
+  a.equal(answer(m,'Grim B.').step,'TOWN');
+  a.equal(answer(m,'Golf.').step,'RATES');
   a.equal(m.snapshot().paid,false);
   a.equal(answer(m,'Yes I agree.',scored).step,'RATES');
   a.equal(answer(m,'Yes I agree.',verified).step,'NAME');
@@ -37,7 +38,7 @@ test('town splits, volunteered locations, job clarification and incomplete reque
   a.equal(place('Grim b.',false),undefined);
   for(const text of ['not Grim b','near Grim b','Grim b or Lincoln','Grim b Road','Grim b?'])
     a.equal(place(text,true),undefined);
-  a.equal(start('Please repair my poolpump in Grim b.').current().step,'RATES');
+  a.equal(start('Please repair my poolpump in Grim b.').current().step,'TOWN');
   const m=start('I need an electrician.');
   a.equal(m.current().step,'TASK');
   a.equal(answer(m,'My circuitbreaker is out of order.').step,'TOWN');
@@ -47,7 +48,7 @@ test('town splits, volunteered locations, job clarification and incomplete reque
 });
 test('a trusted score never invents information or turns an unclear reply into consent',()=>{
   const m=start();
-  answer(m,'Grimsby');answer(m,'Yes',verified);
+  answer(m,'Grimsby');answer(m,'Golf');answer(m,'Yes',verified);
   const low={...verified,confidence:.75,confidenceSource:'provider'};
   a.equal(answer(m,'Robin',low).step,'CLARIFY_FIELD');
   a.equal(answer(m,'Call me Alex',scored).step,'STREETADDRESS');
@@ -63,4 +64,42 @@ test('a trusted score never invents information or turns an unclear reply into c
   a.equal(r.note.details.callerWords.streetAddress,'Unit 7, 34 Cedar Drive');
   a.deepEqual(r.note.followUp.map(f=>f.field),['streetAddress','callbackTime']);
   a.equal(r.testConsent,undefined);
+});
+
+test('one independent town check separates the two towns before pricing, even at high confidence',()=>{
+  for(const [first,second,expected] of [
+    ['Grimsby','Bravo','Beamsville'],['Beamsville','Golf','Grimsby'],
+    ['Deansville','Beams ville','Beamsville'],['Grim B','B as in Bravo','Beamsville'],
+    ['Grimsby','Beamsville, not Grimsby','Beamsville'],['Grimsby','St. Catharines','St. Catharines'],
+    ['Grimsby','Yes'],['Grimsby','Grimsby Road'],['Beamsville','Golf or Bravo'],
+    ['Grimsby','Not Beamsville'],['Beamsville','Golf?'],['Grimsby','Deansville']
+  ]){
+    const m=start();
+    const p=answer(m,first,{...scored,confidence:.999});
+    a.equal(p.step,'TOWN');
+    a.match(p.text,/Bravo for Beamsville, Golf for Grimsby/);
+    const next=answer(m,second);
+    if(expected==='Grimsby'){
+      a.equal(next.step,'RATES');
+      answer(m,'Yes',verified);
+    }else a.equal(next.step,'NAME');
+    for(const line of ['Sam','12 Maple Street','Tomorrow','After six PM'])answer(m,line);
+    a.equal(m.current().step,'RECAP');
+    answer(m,'Yes',verified);
+    const {note,paid,testConsent}=m.snapshot();
+    a.equal(note.city,expected,second);
+    a.equal(paid,expected==='Grimsby');
+    a.equal(note.unverified.town,expected?undefined:'Unverified');
+    a.equal(testConsent,undefined);
+  }
+});
+test('the town retry cannot turn a conflict, a weak score or a hazard into a covered job',()=>{
+  for(const proof of [{...scored,confidence:.75},{...scored,townConflict:true}]){
+    const m=start('Please repair my pool pump in Grimsby.');
+    a.equal(answer(m,'Golf',proof).step,'NAME');
+    a.equal(m.snapshot().paid,false);
+  }
+  const m=start();
+  answer(m,'Grimsby');
+  a.equal(answer(m,'Bravo, there are sparks').step,'DANGER');
 });
