@@ -1,5 +1,6 @@
 'use strict';
 const {norm}=require('./copyPolicy');
+const {readback}=require('./firstryReadback24');
 const {clean,corroborated,timed}=require('./firstryRecap24');
 const {corroborates}=require('./firstryPromptProof');
 const {denied}=require('./firstry');
@@ -30,8 +31,14 @@ function contactPlayback(issued,heard){
 function playback(s,p,events){
   if(p.recorded)return corroborates(s,p.step);
   if(s.telemetry.parseErrors||events.some(e=>e.kind==='interrupt'||e.disputed))return false;
-  if(p.step==='RECAP'&&s.prompt?.review)return corroborated(s,p,events,s.prompt.review);
+  if(p.step==='RECAP'&&s.prompt?.review){
+    // A supplied independent audio review remains bound to the same
+    // call and turn. It cannot override a conflicting original reading.
+    if(events.some(e=>e.original!=null||e.consumed!=null)&&!readback(s,p,events))return false;
+    return corroborated(s,p,events,s.prompt.review);
+  }
   if(!timed(s,p,events))return false;
+  if(p.step==='RECAP')return readback(s,p,events);
   return channels.every(src=>{
     const r=events.filter(e=>e.src===src&&e.role==='assistant');
     const words=r.filter(e=>e.kind==='transcript'&&e.final).map(e=>e.words).join(' ');
@@ -170,6 +177,7 @@ function connect(s,number,library,send,options){
     trace(s,'order',{step:p.step,id:p.id,text:p.text,terminal:!!p.end});
     s.prompt={id:p.id,orderedAt:s.events.at(-1).ms,index:s.events.length,issuedAt:Date.now(),offset:Math.max(s.end,32*(Date.now()-s.start)),
       ...fixed,...(fixed||p.field||p.step==='RECAP'?{frames:[]}:{})};
+    if(p.step==='RECAP')s.prompt.recap24=true;
     if(fixed)s.recordings.push(s.prompt);
     // Vapi plays only the first greeting. Send a recovery like any other turn.
     if(p.id!==1)send({type:'say',content:message.content,interruptAssistantEnabled:p.step==='DANGER',

@@ -30,10 +30,12 @@ function observe(s,m,src){
     trace(s,'voice-input',{src,words:input.slice(0,1000),at:m.timestamp,disputed});
   }
   else if(m.type==='transcript' && m.transcriptType!=='partial'){
-    const conflict=s.telemetry&&m.role==='assistant'&&
-      [m.originalTranscript,m.metadata?.llmConsumedTranscript].some(v=>v!=null&&
-        !require('./firstryPlayback').same(v,m.transcript));
+    const recap=s.prompt?.recap24===true&&m.role==='assistant';
+    const versions=[m.originalTranscript,m.metadata?.llmConsumedTranscript];
+    const conflict=s.telemetry&&m.role==='assistant'&&versions.some(v=>v!=null&&
+      (recap?typeof v!=='string'||v.length>500:!require('./firstryPlayback').same(v,m.transcript)));
     trace(s,'transcript',{src,role:m.role,words:String(m.transcript||'').slice(0,500),at:m.timestamp,
+      ...(recap&&!conflict?{original:versions[0],consumed:versions[1]}:{}),
       final:m.transcriptType==='final',disputed:!!(conflict||m.isFiltered||m.detectedThreats?.length||
         m.interrupted||m.transcript?.length>500)});
   }

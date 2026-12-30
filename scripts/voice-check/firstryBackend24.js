@@ -319,7 +319,7 @@ function create(number,options={}){
         if(!corrected?.[key])return hold();
         fields[key]=corrected[key];return advance();
       }
-      if(!yes||!(recapApproval(raw)||value==='yes that is correct')){
+      if(!yes||declined||split||questioned||!(recapApproval(raw)||value==='yes that is correct')){
         return !declined&&(repeatRequested||!yes||unclear(raw))&&retryOnce()||hold();
       }
       recapped=true;
