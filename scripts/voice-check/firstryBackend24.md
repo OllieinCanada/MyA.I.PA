@@ -2,7 +2,11 @@
 
 ## Repeat inbound phone testing
 
-The separate `repeat24` profile keeps one diagnostic line open for sequential calls from one registered caller ID. There is no keypad prompt, expiry of the phone route, or automatic redial. Each call is recorded and uses a new V2.4 manager and media session. Callback details are simulated. The assistant cannot place phone calls or send texts. Voice and carrier usage can incur charges.
+The separate `repeat24` profile keeps one diagnostic line open for sequential calls from one registered caller ID. There is no keypad prompt, expiry of the phone route, or automatic redial. Each call is recorded and uses a new V2.4 manager and media session. Callback details are simulated. The assistant cannot place phone calls. Voice and messaging usage can incur charges.
+
+With the optional `repeat24.grimsbyTest` flag, Grimsby follows the regular lab price and recap steps. Only this path can offer one real test receipt. The handset must match the enrolled caller and the diagnostic line must support SMS. The lab checks inbound opt-outs before the offer and again just before submission. The separate single-message recording requires the same playback evidence as other protected questions.
+
+The server waits for a completed intake, confirmed callback number, applicable price approval or installation disclosure, verified recap, fresh explicit permission and a matching final call record. A refusal, interrupted answer, hazard or missing proof holds the text. Each eligible call can submit one fixed test message to the enrolled handset. It contains no intake details and creates no booking or callback. The server never retries an uncertain submission. Carrier acceptance alone does not prove delivery. Remove the flag and redeploy the isolated branch to return to simulation.
 
 Enrollment requires a signed, time-limited operator request for this deployment. It verifies two specified completed lab streams from the same number against carrier records before setting the diagnostic voice URL. The carrier retains a keyed digest in that URL. The phone number and carrier credentials stay out of the repository. The running server checks carrier signatures, caller and line binding, forwarding and failed attestation flags, live call status and age, and a one-time media session. Caller ID can be spoofed, so use fictional details only.
 
@@ -35,7 +39,7 @@ Hazards and cancellations still take priority. Pricing, recap verification and S
 
 The V2.4 manager uses the same 12 Niagara municipalities and 12 local communities as the Nova-3 vocabulary. It accepts a clear location in a job description or a direct town reply. A trusted score above 75% uses the ordinary fast path. Otherwise the normal playback and transcript checks apply. An unclear fallback answer gets one clarification. If still unclear, the town is marked for the owner to confirm and the caller can finish providing callback details. No sound-alike spelling alone can establish coverage.
 
-Only Fort Erie and Port Colborne can proceed to the recorded rate or installation quote prompts. For a recognized location outside that list, the assistant acknowledges the place and explains that the team must check coverage. The simulated note keeps the town and flags service coverage for review. This path cannot trigger a quote, an offer to send texts, or a booking.
+By default, only Fort Erie and Port Colborne can proceed to the recorded rate or installation quote prompts. For a recognized location outside that list, the assistant acknowledges the place and explains that the team must check coverage. The simulated note keeps the town and flags service coverage for review. This path cannot trigger a quote, an offer to send texts, or a booking.
 
 ### Callback confirmation
 

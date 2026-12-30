@@ -158,8 +158,8 @@ function evidence(events,partials,issuedAt){
     !partials.some(competingReply);
   return {answer,split,conflict,fresh:fresh&&!conflict,ordinary,questioned,changed,refusal,equipmentReply};
 }
-function connect(s,number,library,send){
-  const manager=create(number);
+function connect(s,number,library,send,options){
+  const manager=create(number,options);
   let timer,stopped=false,partial=[],last=0,finals;
   function issue(p){
     if(stopped||!p||p.id<=last)return;
@@ -269,7 +269,7 @@ function connect(s,number,library,send){
         for(const text of words){
           // Normalization removes punctuation, including a question mark on
           // the original callback reply that a later transcript may omit.
-          if(norm(text)!==norm(m.transcript)||current.step==='CONTACT'&&/[?？]/.test(text))
+          if(norm(text)!==norm(m.transcript)||['CONTACT','RATES','RECAP','OFFER'].includes(current.step)&&/[?？]/.test(text))
             partial.push({text,disputed:true});
         }
       }
@@ -281,6 +281,7 @@ function connect(s,number,library,send){
     }
     const p=manager.current();
     if(p.end){
+      if(p.step==='SMS_PENDING')manager.revoke();
       if(m.type==='speech-update'&&m.status==='started')manager.revoke();
       return;
     }

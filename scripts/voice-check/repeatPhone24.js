@@ -8,7 +8,8 @@ const lab=require('./firstryLab24');
 const hash=s=>crypto.createHash('sha256').update(s).digest('hex');
 const check=(ok,safe='invalid-repeat')=>{if(!ok)throw Object.assign(Error(safe),{safe});};
 const callId=id=>/^CA[a-f0-9]{32}$/i.test(id);
-function create(profile,host,{sid,twilio,vapi},token){
+function create(profile,host,{sid,twilio,vapi,checkInbound},token){
+  const grimsbyTest=profile.grimsbyTest===true;
   const {tag,lineDigest,hostDigest}=profile;
   check(/^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(host)&&hash(host)===hostDigest&&
     /^[a-f0-9]{32}$/.test(tag)&&/^[a-f0-9]{64}$/.test(lineDigest)&&token,'lab-host');
@@ -29,6 +30,19 @@ function create(profile,host,{sid,twilio,vapi},token){
     check(!page.next_page_uri&&rows.length===1,'line-unavailable');
     return rows[0];
   }
+  async function allowed(line,recipient){
+    if(!grimsbyTest||line.capabilities?.sms!==true||line.voice_url!==host+route(line.phone_number,recipient))return false;
+    try{
+      await checkInbound({from:line.phone_number,to:recipient});
+      return true;
+    }catch{return false;}
+  }
+  const deliver=require('./grimsbyText24').sender({sid,twilio,vapi},async s=>{
+    if(closed||!s.receipt)return;
+    const line=await select();
+    if(line.sid!==s.receipt.line||!await allowed(line,s.receipt.recipient)||closed)return;
+    return {From:line.phone_number,To:s.receipt.recipient};
+  });
   async function current(){
     const x=await twilio('IncomingPhoneNumbers/'+target.id);
     check(diagnosticLine(x,sid,matches)&&x.sid===target.id,'line-changed');
@@ -40,9 +54,9 @@ function create(profile,host,{sid,twilio,vapi},token){
   async function enroll(config){
     check(config?.host===host&&config.calls?.length===2&&Array.isArray(config.calls),'profile');
     const x=await select();
-    const page=await twilio('Calls',{To:x.phone_number,PageSize:12});
+    const page=await twilio('Calls',{To:x.phone_number,PageSize:100});
     const ids=new Set(),tags=new Set([tag]);
-    let url;
+    let url,recipient;
     for(const entry of config.calls){
       check(/^[a-f0-9]{32}$/.test(entry.tag)&&!tags.has(entry.tag)&&Number.isSafeInteger(entry.at)&&
         entry.at<=Date.now()&&Date.now()-entry.at<86400000,'profile');
@@ -58,12 +72,13 @@ function create(profile,host,{sid,twilio,vapi},token){
           '<Connect><Stream url="'+expected.replace('https:','wss:')+'/audio"'),'stream');
       const bound=host+route(row.to,row.from);
       check(!url||url===bound,'caller-changed');
-      url=bound;ids.add(row.sid);tags.add(entry.tag);
+      recipient=row.from;url=bound;ids.add(row.sid);tags.add(entry.tag);
     }
     check(!x.voice_url||x.voice_url===url,'route-in-use');
     check(!target||target.id===x.sid&&target.url===url,'binding-changed');
     target={id:x.sid,url};
-    return {backend24:true,callerBound:true,inboundOnly:true,sms:false,repeat:true,routed:x.voice_url===url};
+    return {backend24:true,callerBound:true,inboundOnly:true,sms:await allowed(x,recipient),
+      ...(grimsbyTest?{grimsbyTest:true,smsCapable:x.capabilities?.sms===true}:{}),repeat:true,routed:x.voice_url===url};
   }
   async function run(p){
     if(p.action==='preflight')return enroll(p.config);
@@ -83,6 +98,11 @@ function create(profile,host,{sid,twilio,vapi},token){
     clearTimeout(s.timer);
     active=undefined;
     last={step:s.call?.manager.snapshot().step,done:s.call?.done||'closed'};
+    if(!closed&&s.receipt&&last.step==='SMS_PENDING'){
+      const result=last;
+      result.sms='checking';
+      deliver(s).then(status=>{result.sms=status;},()=>{result.sms='unconfirmed';});
+    }
     s.lab?.close();
     s.ws?.terminate();
   }
@@ -113,6 +133,8 @@ function create(profile,host,{sid,twilio,vapi},token){
       check(active===s&&!closed&&line.voice_url===host+req.url&&row.account_sid===sid&&row.sid===id&&
         row.from===body.From&&row.to===body.To&&row.direction==='inbound'&&age>=-5000&&age<90000&&
         ['ringing','in-progress'].includes(row.status));
+      if(await allowed(line,row.from))s.receipt={line:line.sid,recipient:row.from};
+      check(active===s&&!closed&&s.until>Date.now());
       recent.set(id,Date.now()+120000);s.ready=true;
       return reply(200,'<Connect><Stream url="'+wsUrl+'"><Parameter name="session" value="'+s.key+'"/></Stream></Connect><Hangup/>');
     }catch{
@@ -135,7 +157,7 @@ function create(profile,host,{sid,twilio,vapi},token){
         s.lab=lab.create({host,number:'+19055550101',backend24:true,firstryHybrid:true},host,vapi,start=>{
           begin=start;
           return {shutdown(){}};
-        });
+        },{grimsbyTest,testText:!!s.receipt});
         await begin(bridge);
       },()=>active===s&&!closed,()=>{},call=>{s.call=call;});
     });

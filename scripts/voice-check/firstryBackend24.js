@@ -66,9 +66,12 @@ function acknowledge({label,kind},value){
   if(kind==='service')return "Got it, you'd like the "+label+' checked. ';
   return 'Got it, you need help with your '+label+'. ';
 }
-function create(number){
+function create(number,options={}){
+  const grimsby=()=>options.grimsbyTest===true&&city==='Grimsby';
+  let consent;
   const m=memory(number),job=understanding.create(),fields={};
   let current,seq=0,paid=false,free=false,city,work,recapped=false,sms=false;
+  const covered=()=>eligible(city)||grimsby();
   function issue(step,text,extra={}){
     current=Object.freeze({id:++seq,step,text,...extra});
     return current;
@@ -102,7 +105,7 @@ function create(number){
   function collect(){
     const key=m.next(fields);
     if(key)return questions[key]?issue(key.toUpperCase(),questions[key],{field:key}):retry(key);
-    if(!work||!eligible(city)||m.skipped('workChange')||(!paid&&!free))return callback();
+    if(!work||!covered()||m.skipped('workChange')||(!paid&&!free))return callback();
     return issue('RECAP',m.summary(work,city,fields));
   }
   function advance(){
@@ -116,11 +119,11 @@ function create(number){
     }
     if(label&&kind)work=label+' '+({repair:'repair',install:'installation',service:'service visit'})[kind];
     if(!city&&!m.skipped('town'))return issue('TOWN','Which town is the work in?');
-    if(city&&!eligible(city)&&!m.skipped('serviceArea')){
+    if(city&&!covered()&&!m.skipped('serviceArea')){
       m.defer('serviceArea',fields);
       return issue('NAME',"I've got "+city+". The team will need to confirm whether they can serve that area. "+questions.name,{field:'name'});
     }
-    if(!work||!eligible(city)||m.skipped('freeQuote'))return collect();
+    if(!work||!covered()||m.skipped('freeQuote'))return collect();
     if(kind!=='install'&&!paid)return askFixed('RATES');
     if(kind==='install'&&!free)return issue('NAME',fixed('NAME'),{recorded:true,field:'name'});
     return collect();
@@ -277,10 +280,22 @@ function create(number){
       }
       recapped=true;
       if(m.incomplete())return callback();
-      m.save(work,city,fields);return askFixed('OFFER');
+      m.save(work,city,fields);
+      if(!grimsby())return askFixed('OFFER');
+      if(options.testText!==true)return refuse();
+      return issue('OFFER',require('./firstryText24.json').text,{recorded:true});
     }
     if(step==='OFFER'||step==='CLARIFY_SMS'){
       if(!recapped||declined)return refuse();
+      if(grimsby()){
+        if(step!=='OFFER'||options.testText!==true)return refuse();
+        if(!yes||split||questioned||!permission(raw)){
+          return (repeatRequested||unclear(raw)||!yes)&&m.tryAgain('sms')?repeat():refuse();
+        }
+        consent={answer:value,offer:id,free};
+        sms=true;
+        return finish('SMS_PENDING','Thank you. Your test is complete. No visit or callback was booked.');
+      }
       // A shorter clarification is only valid after the complete offer.
       if(!yes||!permission(raw)){
         if(step!=='OFFER'||!m.tryAgain('sms'))return refuse();
@@ -294,6 +309,7 @@ function create(number){
   issue('OPEN',greeting);
   return {current:()=>current,next,stopForHazard,revoke:()=>{sms=false;},
     snapshot:()=>({step:current.step,note:m.report(),callbackVerified:m.verified(),
-      safetyStatus:current.step==='DANGER'?'hazard':'unverified',paid,recapped,smsPreview:sms,sent:0})};
+      safetyStatus:current.step==='DANGER'?'hazard':'unverified',paid,recapped,smsPreview:sms&&!consent,sent:0,
+      ...(sms&&current.step==='SMS_PENDING'?{testConsent:{...consent}}:{})})};
 }
 module.exports={create,hazard,greeting,detail,refuses,openingCheck,ordinaryPrompt,confident,highConfidence,callbackYes,cancelled};

@@ -13,7 +13,7 @@ function sign(url,form={}){
   const raw=url+Object.keys(form).sort().map(k=>k+form[k]).join('');
   return crypto.createHmac('sha1',token).update(raw).digest('base64');
 }
-function fixture(){
+function fixture(checkInbound){
   const line={account_sid:sid,sid:'PN'+'a'.repeat(32),phone_number:to,
     friendly_name:'myaipa-diagnostic-blams-fixture',capabilities:{voice:true},status:'in-use',voice_method:'POST',voice_url:''};
   const now=Math.floor(Date.now()/1000)*1000;
@@ -44,7 +44,7 @@ function fixture(){
     hooks.push(body.assistant.server.headers['x-private-call']);
     return {type:'vapi.websocketCall',id:'lab-'+hooks.length,transport:{provider:'vapi.websocket',websocketCallUrl:'wss://fixture.vapi.ai/test'}};
   }
-  const boot=()=>create(profile,host,{sid,twilio,vapi},token);
+  const boot=()=>create({...profile,grimsbyTest:!!checkInbound},host,{sid,twilio,vapi,checkInbound},token);
   const op=boot();
   const bind=()=>op({action:'preflight',config});
   return {op,boot,line,live,history,updates,hooks,bind};
@@ -117,4 +117,19 @@ test('back-to-back calls use separate sessions after control expiry and after a 
   const after=await listen(t,f.boot(),f.line);
   const hangup3=await after.phone('f');await hangup3();
   a.equal(f.hooks.length,3);a.equal(f.updates.length,1);
+});
+test('real receipt needs the active caller binding, SMS capability and clean inbound history',async()=>{
+  let stop=false;
+  const checked=[];
+  const f=fixture(async route=>{checked.push(route);if(stop)throw Error('opted out');});
+  f.line.capabilities.sms=true;
+  a.equal((await f.bind()).sms,false);
+  await f.op({action:'arm'});
+  a.equal((await f.bind()).sms,true);
+  a.deepEqual(checked,[{from:to,to:from}]);
+  stop=true;
+  a.equal((await f.bind()).sms,false);
+  f.line.capabilities.sms=false;stop=false;
+  a.equal((await f.bind()).sms,false);
+  a.equal(checked.length,2);
 });

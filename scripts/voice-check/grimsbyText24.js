@@ -1,0 +1,69 @@
+'use strict';
+// One fixed test receipt. Only repeatPhone24 has the carrier route.
+// No recipient, address, transcript or other intake data goes into the copy.
+const {setTimeout:wait}=require('node:timers/promises');
+const {norm}=require('./copyPolicy');
+const {permission}=require('./firstryDecision22');
+const {hazard}=require('./firstryBackend24');
+const {blocked,disputed}=require('./firstryConsent');
+const {independent}=require('./firstryFixed22');
+const offer=require('./firstryText24.json');
+const {bodies}=require('./firstryLive');
+const accepted=new Set(['queued','accepted','sending','sent','delivered']);
+const versions=r=>[r.message,r.originalTranscript,r.metadata?.llmConsumedTranscript].filter(v=>v!=null);
+const clean=r=>!r.interrupted&&!r.isFiltered&&!r.detectedThreats?.length&&typeof r.message==='string';
+
+function approved(s){
+  if(!/^socket-10(?:00|05)$/.test(s.done)||s.telemetry?.parseErrors!==0||s.events.length>=470)return;
+  const state=s.manager.snapshot(),c=state.testConsent;
+  if(!c||state.step!=='SMS_PENDING'||!state.recapped||!state.callbackVerified||
+     state.note?.city!=='Grimsby'||state.note.status!=='confirmed intake'||state.paid===c.free)return;
+  const last=s.events.findLast(e=>e.kind==='order');
+  const evidence=step=>s.events.findLast(e=>e.kind==='evidence'&&e.step===step);
+  const price=evidence(c.free?'NAME':'RATES'),recap=evidence('RECAP'),sms=evidence('OFFER');
+  const verified=e=>e?.played&&e.fresh&&!e.split&&!e.conflict&&!e.refusal&&!e.questioned&&!e.timeout;
+  if(!(price?.played&&(c.free||verified(price))&&verified(recap)&&verified(sms)&&
+       price.id<recap.id&&recap.id<sms.id&&sms.id===c.offer&&last?.step==='SMS_PENDING'&&
+       last.id===sms.id+1&&last.terminal))return;
+  if(!s.recordings.some(r=>r.id===sms.id&&r.digest===offer.sha256))return;
+  return c;
+}
+
+function finalConsent(s,call,c){
+  if(call?.id!==s.id||call.type!=='vapi.websocketCall'||call.status!=='ended'||
+     call.endedReason!=='assistant-ended-call-after-message-spoken'||!Array.isArray(call.artifact?.messages))return false;
+  const rows=call.artifact.messages.filter(r=>['user','bot','assistant'].includes(r.role));
+  const i=rows.findLastIndex(r=>r.role==='user'),q=rows[i-1],a=rows[i];
+  return i>0&&q.role!=='user'&&clean(q)&&clean(a)&&!disputed([q,a])&&
+    Number.isFinite(a.time)&&Number.isFinite(q.endTime)&&a.time>=q.endTime&&
+    versions(q).every(v=>independent('OFFER',v)===offer.text)&&
+    versions(a).every(v=>permission(v)&&norm(v)===c.answer)&&
+    rows.filter(r=>r.role==='user').every(r=>clean(r)&&versions(r).every(v=>!blocked(v)&&!hazard(v)));
+}
+
+function sender({sid,vapi,twilio},verifyRoute){
+  const claimed=new WeakSet();
+  return async function deliver(session){
+    if(claimed.has(session))return 'duplicate';
+    claimed.add(session);
+    const until=Date.now()+45000,s=session.call,c=approved(s);
+    if(!c)return 'held';
+    // The final transcript may appear several seconds after the socket closes.
+    // Poll reads only. Never repeat a submission, even on a timeout.
+    let call;
+    for(let i=0;i<9;i++){
+      if(Date.now()>=until)return 'held';
+      call=await vapi('call/'+s.id);
+      if(call?.status==='ended'&&call.artifact?.messages?.length)break;
+      await wait(2000);
+    }
+    if(!finalConsent(s,call,c))return 'held';
+    const route=await verifyRoute(session);
+    if(!route||!approved(s)||Date.now()>=until)return 'held';
+    const {From,To}=route;
+    const r=await twilio('Messages',{From,To,Body:bodies[1]},true);
+    if(r.account_sid!==sid||r.from!==From||r.to!==To||!/^SM[a-f0-9]{32}$/i.test(r.sid))return 'unknown';
+    return !r.error_code&&accepted.has(r.status)?r.status:'failed';
+  };
+}
+module.exports={sender};

@@ -58,7 +58,7 @@ async function checkInbound(c,sid,twilio) {
     check(row.account_sid===sid && row.from===c.to && row.to===c.from &&
       row.direction==='inbound' && typeof row.body==='string' && row.body.trim(),'sms-history-unknown');
     const words=normalize(row.body);
-    check(!/\b(stop|stopall|unsubscribe|cancel|end|quit|opt out|no (more )?(texts?|messages?|sms)|(do not|don t|never) (text|send|message|contact))\b/.test(words),'sms-opt-out');
+    check(!/\b(stop|stopall|unsubscribe|cancel|end|quit|revoke|optout|opt out|no (more )?(texts?|messages?|sms)|(do not|don t|never) (text|send|message|contact))\b/.test(words),'sms-opt-out');
     if(['start','unstop'].includes(words))return;
   }
   check(!history.next_page_uri,'sms-history-partial');
@@ -423,7 +423,9 @@ function repeatLab(){
   if(!pins.repeat24)return;
   check(pins.firstryHybrid===true&&!pins.inboundRestore,'lab-profile');
   const host='https://'+process.env.RENDER_EXTERNAL_HOSTNAME;
-  return require('./repeatPhone24').create(pins.repeat24,host,providers(process.env),process.env.TWILIO_AUTH_TOKEN);
+  const api=providers(process.env);
+  api.checkInbound=c=>checkInbound(c,api.sid,api.twilio);
+  return require('./repeatPhone24').create(pins.repeat24,host,api,process.env.TWILIO_AUTH_TOKEN);
 }
 if(require.main===module&&pins.inboundRestore&&Date.now()<pins.until+3600000){
   const host='https://'+process.env.RENDER_EXTERNAL_HOSTNAME;

@@ -24,11 +24,12 @@ function plan(host,key){
     model:{provider:'custom-llm',model:'firstry-24',url:host+'/silent24',
       headers:{'x-lab-session':key},metadataSendMode:'off'}}};
 }
-function create(c,host,vapi,visitor){
+function create(c,host,vapi,visitor,options){
+  const inbound=visitor&&options?.grimsbyTest===true?options:undefined;
   check(host===c.host&&/^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(host)&&c.firstryHybrid===true&&
     c.backend24===true&&require('./firstryManager23').valid(c.number)&&
     Object.keys(c).every(k=>['host','backend24','firstryHybrid','number','clips'].includes(k)));
-  const prompts=require('./firstryFixed22').fixedLibrary(host);
+  const prompts=require('./firstryFixed22').fixedLibrary(host,inbound?.testText===true);
   const sessions=new Map(),attempts=new Set(),clips=new Map();
   let closed=false,pending=0;
   async function simulate(scenario){
@@ -51,7 +52,7 @@ function create(c,host,vapi,visitor){
     s.manager=connect(s,c.number,prompts,draft=>{
       check(!closed&&!s.done&&s.socket?.readyState===1,'socket');
       s.socket.send(JSON.stringify(draft));
-    });
+    },inbound);
     s.window={finish(){s.manager.stop();}};
     sessions.set(s.id,s);
     if(media){

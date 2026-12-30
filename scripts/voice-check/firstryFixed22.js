@@ -8,7 +8,8 @@ const {matchesWave}=require('./firstryWave22');
 
 // safety-general.wav is the complete second sentence of safety-ceiling-fan.wav,
 // starting at sample 29440 (1.84 s) during the pause between sentences.
-const catalog=require('./firstryAudio22/manifest.json').map(({file,step,text,sha256})=>{
+const single=require('./firstryText24.json');
+const catalog=[...require('./firstryAudio22/manifest.json'),single].map(({file,step,text,sha256})=>{
   if(!/^[a-z-]+\.wav$/.test(file))throw Error('prompt filename');
   const wav=readFileSync(require.resolve('./firstryAudio22/'+file));
   if(createHash('sha256').update(wav).digest('hex')!==sha256||
@@ -22,10 +23,10 @@ const catalog=require('./firstryAudio22/manifest.json').map(({file,step,text,sha
 
 // A script is selected by the local router BEFORE transmission. Preserve
 // its text separately from the wire representation throughout settlement.
-function fixedLibrary(host){
+function fixedLibrary(host,testText=false){
   if(!/^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(host))throw Error('lab host');
   const paths=new Map(),prefix='/audio/'+randomUUID()+'/';
-  for(const asset of catalog)paths.set(prefix+asset.sha256.slice(0,24)+'.wav',{asset,gets:0});
+  for(const asset of catalog)if(testText||asset.sha256!==single.sha256)paths.set(prefix+asset.sha256.slice(0,24)+'.wav',{asset,gets:0});
   return {
     serve(path,res,head){
       const entry=paths.get(path);
@@ -58,7 +59,8 @@ function formatted(line,step){
   return line.toLowerCase().replace(/\$(?=\d)/g,'').replace(/[.,?!]/g,' ').trim().replace(/\s+/g,' ')
     .replace(/\bfive hundred\b/g,'500').replace(/\bfifty\b/g,'50')
     .replace(/\blabor\b/g,'labour').replace(/\bcost\b/g,'costs')
-    .replace(/\b(500|50) dollars\b/g,'$1').replace(/\b2 text messages\b/g,'two text messages');
+    .replace(/\b(500|50) dollars\b/g,'$1').replace(/\b2 text messages\b/g,'two text messages')
+    .replace(/^may i send 1 test text message to this number$/,'may i send one test text message to this number');
 }
 // Two observed transcription faults occurred at a final-fragment boundary.
 // Do not repair a caller answer, a voice input, or a standalone omission.
