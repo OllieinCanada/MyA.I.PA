@@ -8,7 +8,7 @@ const lab=require('./firstryLab24');
 const hash=s=>crypto.createHash('sha256').update(s).digest('hex');
 const check=(ok,safe='invalid-repeat')=>{if(!ok)throw Object.assign(Error(safe),{safe});};
 const callId=id=>/^CA[a-f0-9]{32}$/i.test(id);
-function create(profile,host,{sid,twilio,vapi,checkInbound},token){
+function create(profile,host,{sid,twilio,vapi,checkInbound,region},token){
   const grimsbyTest=profile.grimsbyTest===true;
   const {tag,lineDigest,hostDigest}=profile;
   check(/^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(host)&&hash(host)===hostDigest&&
@@ -163,12 +163,16 @@ function create(profile,host,{sid,twilio,vapi,checkInbound},token){
         s.lab=lab.create({host,number:'+19055550101',backend24:true,firstryHybrid:true},host,vapi,start=>{
           begin=start;
           return {shutdown(){}};
-        },{grimsbyTest,testText:!!s.receipt});
+        },{grimsbyTest,testText:!!s.receipt,niagara:region?.()});
         await begin(bridge);
       },()=>active===s&&!closed,()=>{},call=>{s.call=call;});
     });
   }
   return Object.assign(run,{inbound,upgrade,
+    regionStatus(){
+      const book=region?.();
+      return book?{version:'2.5',directory:book.status,records:book.count}:{};
+    },
     prompts:{serve:(...args)=>active?.lab?.prompts.serve(...args)},
     silent:key=>active?.lab?.silent(key),
     live(event,key){check(active?.lab);return active.lab.live(event,key);},

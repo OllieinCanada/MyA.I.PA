@@ -13,7 +13,7 @@ function sign(url,form={}){
   const raw=url+Object.keys(form).sort().map(k=>k+form[k]).join('');
   return crypto.createHmac('sha1',token).update(raw).digest('base64');
 }
-function fixture(checkInbound){
+function fixture(checkInbound,region){
   const line={account_sid:sid,sid:'PN'+'a'.repeat(32),phone_number:to,
     friendly_name:'myaipa-diagnostic-blams-fixture',capabilities:{voice:true},status:'in-use',voice_method:'POST',voice_url:''};
   const now=Math.floor(Date.now()/1000)*1000;
@@ -41,10 +41,11 @@ function fixture(checkInbound){
     a.equal(path,'call');a.equal(method,'POST');a.equal(body.transport.provider,'vapi.websocket');
     a.equal(body.customer,undefined);a.equal(body.phoneNumberId,undefined);
     a.ok(!JSON.stringify(body).includes(from));
+    if(region)a.match(body.assistant.name,/V2\.5/);
     hooks.push(body.assistant.server.headers['x-private-call']);
     return {type:'vapi.websocketCall',id:'lab-'+hooks.length,transport:{provider:'vapi.websocket',websocketCallUrl:'wss://fixture.vapi.ai/test'}};
   }
-  const boot=()=>create({...profile,grimsbyTest:!!checkInbound},host,{sid,twilio,vapi,checkInbound},token);
+  const boot=()=>create({...profile,grimsbyTest:!!checkInbound},host,{sid,twilio,vapi,checkInbound,region},token);
   const op=boot();
   const bind=()=>op({action:'preflight',config});
   return {op,boot,line,live,history,updates,hooks,bind};
@@ -132,4 +133,17 @@ test('real receipt needs the active caller binding, SMS capability and clean inb
   f.line.capabilities.sms=false;stop=false;
   a.equal((await f.bind()).sms,false);
   a.equal(checked.length,2);
+});
+test('V2.5 binds the directory only to the isolated repeat lab and health reveals only totals',async t=>{
+  const saved=global.WebSocket;
+  global.WebSocket=class {constructor(){this.readyState=1;}send(){}close(){this.readyState=3;}};
+  t.after(()=>{global.WebSocket=saved;});
+  const f=fixture(async()=>{},()=>({status:'ready',count:12345,privateData:'must stay private',lookup:()=>[]}));
+  await f.bind();await f.op({action:'arm'});
+  const {local,phone}=await listen(t,f.op,f.line);
+  const {boot,now,...publicStatus}=await (await fetch(local+'/health')).json();
+  a.deepEqual(publicStatus,{version:'2.5',directory:'ready',records:12345});
+  const hangup=await phone('d');
+  a.equal(f.hooks.length,1);
+  await hangup();
 });

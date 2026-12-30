@@ -8,11 +8,11 @@ const {greeting}=require('./firstryBackend24');
 const {capture,corroborated}=require('./firstryRecap24');
 const cases=['danger','clarify','install','repair','service','decline','noCallback','unknown','unclear','interrupt'];
 const check=(v,safe='invalid-lab')=>{if(!v)throw Object.assign(Error(safe),{safe});};
-function plan(host,key){
+function plan(host,key,v25=false){
   const {assistant,transport}=require('./firstryBenchmark23').plan('terms',host);
   const {voice,transcriber}=assistant;
   const events=['speech-update','transcript','status-update','voice-input'];
-  return {transport,assistant:{name:'Firstry V2.4 isolated voice QA',voice,transcriber,
+  return {transport,assistant:{name:v25?'Firstry V2.5 isolated voice QA':'Firstry V2.4 isolated voice QA',voice,transcriber,
     firstMessage:greeting,firstMessageMode:'assistant-speaks-first',
     // A brief noise on the phone must not cut off the recorded-call notice.
     // Explicit hazard stops are still sent by the manager on partial speech.
@@ -44,7 +44,7 @@ function create(c,host,vapi,visitor,options){
     const key=crypto.randomUUID();
     let r;
     pending++;
-    try{r=await vapi('call','POST',plan(host,key));}finally{pending--;}
+    try{r=await vapi('call','POST',plan(host,key,!!inbound?.niagara));}finally{pending--;}
     check(!closed&&r.id&&!sessions.has(r.id)&&r.type==='vapi.websocketCall'&&r.transport?.provider==='vapi.websocket'&&
       !r.assistantId&&!r.customer?.number&&!r.phoneNumberId,'transport');
     const s={id:r.id,key,start:Date.now(),events:[],recordings:[],audio:Buffer.alloc(190*32000),

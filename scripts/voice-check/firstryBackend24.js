@@ -7,6 +7,7 @@ const {priceApproval,permission,unclear}=require('./firstryDecision22');
 const understanding=require('./firstryUnderstanding23');
 const {create:memory,contact}=require('./firstryManager23');
 const interpret=require('./firstryOrdinary24');
+const region=require('./firstryLocation25');
 const catalog=require('./firstryAudio22/manifest.json');
 const fanRecording=require('./firstryFanRates24.json');
 const fixed=step=>catalog.find(x=>x.step===step).text;
@@ -109,6 +110,8 @@ function acknowledge({label,kind},value){
 }
 function create(number,options={}){
   const lab=options.grimsbyTest===true;
+  const book=lab&&options.niagara;
+  let proposed;
   const grimsby=()=>lab&&city==='Grimsby';
   let consent,fanApproval,recapDeferred,townChecked=false;
   const m=memory(number),job=understanding.create(),fields={};
@@ -122,6 +125,7 @@ function create(number,options={}){
   // Only apply the approved rates after confirming contact and coverage.
   function fanRatesDue(){
     const {label,kind}=job.job();
+    if(book&&(paid||proposed&&!townChecked||m.skipped('town')))return false;
     return lab&&!fanApproval&&kind==='repair'&&/^ceiling fans?$/.test(label)&&(!city||covered());
   }
   const fanRates=()=>issue('RATES',fanRecording.text,{recorded:true});
@@ -144,6 +148,7 @@ function create(number,options={}){
       address:!note.details.streetAddress,workTime:!note.details.workTime,
       callbackTime:!note.details.callbackTime};
     note.unverified=Object.fromEntries(Object.keys(missing).filter(k=>missing[k]).map(k=>[k,'Unverified']));
+    if(book)note.addressCheck=region.checkAddress(book,note.details.streetAddress,note.city);
     if(recapDeferred){
       note.unverified.recap='Unverified';
       for(const key of recapDeferred.fields)note.unverified[key]='Unverified';
@@ -209,6 +214,25 @@ function create(number,options={}){
     m.defer('town',fields);
     return advance();
   }
+  // Hold candidates outside the intake until an exact address check or
+  // the caller resolves them. One retry only, with no provisional pricing.
+  function locateWork(){
+    if(!proposed&&!city)return issue('TOWN','Which town is the work in?');
+    if(!proposed)proposed={name:city,exact:true};
+    city=undefined;
+    if(!fields.streetAddress&&!m.skipped('streetAddress')){
+      if(fields.streetName)return retry('houseNumber');
+      if(fields.houseNumber)return retry('streetName');
+      return issue('STREETADDRESS',questions.streetAddress,{field:'streetAddress'});
+    }
+    const decision=region.resolve(proposed,book,fields.streetAddress);
+    if(decision.city){
+      city=decision.city;
+      townChecked=true;
+      return;
+    }
+    return issue('TOWN',decision.question,{townRetry:true,suggestion:decision.suggestion,offerCues:decision.offerCues});
+  }
   function advance(){
     if(!m.verified())return hold();
     const {label,kind}=job.job();
@@ -220,6 +244,10 @@ function create(number,options={}){
     }
     if(label&&kind)work=label+' '+({repair:'repair',install:'installation',service:'service visit'})[kind];
     if(fanRatesDue())return fanRates();
+    if(book&&!townChecked){
+      const question=locateWork();
+      if(question)return question;
+    }
     if(lab&&city&&!townChecked&&interpret.needsChoice(city))return clarifyTown(true);
     if(!city&&!m.skipped('town'))return issue('TOWN','Which town is the work in?');
     if(city&&!covered()&&!m.skipped('serviceArea')){
@@ -240,8 +268,16 @@ function create(number,options={}){
     const direct=confident(current,proof)&&!!raw.trim();
     const low=ordinaryPrompt(current)&&measured(proof)&&proof.confidence<=0.75;
     const value=norm(raw),yes=fresh&&played&&!conflict&&!/[?？]/.test(raw);
-    const readDetail=(key,line)=>direct?interpret.detail(key,line,detail):detail(key,line);
-    const locate=()=>direct?interpret.location(value,lab):jobLocation(value);
+    const parseDetail=(key,line)=>direct?interpret.detail(key,line,detail):detail(key,line);
+    const readDetail=(key,line)=>parseDetail(key,line)||(book&&region.directionalDetail(key,line,parseDetail));
+    const locate=()=>{
+      if(book&&direct){
+        const found=jobLocation(value,words=>region.matchTown(words));
+        if(found?.city.suggested){proposed=found.city;return {subject:found.subject};}
+        if(found)return {city:found.city.name,subject:found.subject};
+      }
+      return direct?interpret.location(value,lab):jobLocation(value);
+    };
     const repeat=()=>issue(step,current.text,{recorded,field});
     const retryOnce=()=>m.tryAgain(step)&&repeat();
     const groupedAnswer=split&&ordinary&&!/[?？]/.test(raw);
@@ -331,6 +367,18 @@ function create(number,options={}){
     }
     if(step==='TOWN'){
       const usable=!low&&(direct||played&&(!conflict||ordinary&&!/[?？]/.test(raw)));
+      if(book){
+        if(!current.townRetry){
+          proposed=proof.townConflict?{disputed:true}:region.matchTown(raw)||{};
+          if(!usable)proposed={...proposed,exact:false,explicit:false,suggested:!!proposed.name};
+          return advance();
+        }
+        const answer=usable&&!proof.townConflict&&region.clarify(current,raw);
+        townChecked=true;
+        if(answer&&region.checkAddress(book,fields.streetAddress,answer)!=='conflict')city=answer;
+        else m.defer('town',fields);
+        return advance();
+      }
       const choice=lab&&usable&&interpret.townChoice(raw,current.offerCues);
       const place=choice||usable&&(direct?interpret.place(raw,lab):town(raw));
       if(lab){
@@ -420,6 +468,7 @@ function create(number,options={}){
         const key=({'address':'streetAddress','work date':'workTime','callback time':'callbackTime'})[norm(change[1])];
         const corrected=detail(key,change[2]);
         if(!corrected?.[key])return hold();
+        if(book&&key==='streetAddress'&&region.checkAddress(book,corrected[key],city)==='conflict')return hold();
         fields[key]=corrected[key];return advance();
       }
       if(!confirmed){

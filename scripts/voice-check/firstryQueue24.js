@@ -1,6 +1,7 @@
 'use strict';
 const {norm}=require('./copyPolicy');
 const {place,townChoice}=require('./firstryOrdinary24');
+const region=require('./firstryLocation25');
 const {readback}=require('./firstryReadback24');
 const {clean,corroborated,timed}=require('./firstryRecap24');
 const {corroborates}=require('./firstryPromptProof');
@@ -215,8 +216,11 @@ function connect(s,number,library,send,options){
       const {answer,...proof}=direct;
       if(options?.grimsbyTest&&p.step==='TOWN'){
         const readings=channels.flatMap(src=>finals[src].flatMap(row=>row.versions));
-        const towns=readings.map(line=>townChoice(line,p.offerCues)||place(line,true)).filter(Boolean);
+        const towns=readings.map(line=>options.niagara?
+          (p.townRetry?region.clarify(p,line):region.matchTown(line)?.name):
+          townChoice(line,p.offerCues)||place(line,true)).filter(Boolean);
         proof.townConflict=new Set(towns).size>1;
+        if(options.niagara&&p.townRetry&&readings.some(line=>!region.clarify(p,line)))proof.townConflict=true;
       }
       trace(s,'evidence',{step:p.step,id,path:'confidence',played,...proof});
       issue(manager.next(id,answer,{...proof,played}));

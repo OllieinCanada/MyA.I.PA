@@ -364,7 +364,7 @@ function makeServer(keys=pins,create=cfg=>operator(cfg.config,cfg.host,providers
       res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store'});
       return res.end('The Firstry test server is awake. You can dial the lab number from your registered phone.');
     }
-    if(req.method==='GET' && req.url==='/health')return finish(200,{boot,now:Date.now()});
+    if(req.method==='GET' && req.url==='/health')return finish(200,{boot,now:Date.now(),...persistent?.regionStatus?.()});
     if(req.method==='POST'&&req.url==='/silent24/chat/completions'&&keys.firstryHybrid===true&&
        serving()&&run?.silent){
       req.resume();
@@ -425,6 +425,7 @@ function repeatLab(){
   const host='https://'+process.env.RENDER_EXTERNAL_HOSTNAME;
   const api=providers(process.env);
   api.checkInbound=c=>checkInbound(c,api.sid,api.twilio);
+  if(pins.repeat24.grimsbyTest)api.region=require('./niagaraDirectory25').start();
   return require('./repeatPhone24').create(pins.repeat24,host,api,process.env.TWILIO_AUTH_TOKEN);
 }
 if(require.main===module&&pins.inboundRestore&&Date.now()<pins.until+3600000){
