@@ -15,6 +15,7 @@ const clips25={
 };
 const {label}=require('./firstryLive');
 const {firstName}=require('./firstryPrompts25');
+const {printable}=require('./firstryAnswers25');
 const accepted=new Set(['queued','accepted','sending','sent','delivered']);
 const versions=r=>[r.message,r.originalTranscript,r.metadata?.llmConsumedTranscript].filter(v=>v!=null);
 const clean=r=>!r.interrupted&&!r.isFiltered&&!r.detectedThreats?.length&&typeof r.message==='string';
@@ -27,10 +28,12 @@ function callerReceipt({note,paid,recapped,testConsent}){
   const field=(key,value)=>{
     if(note.unverified?.[key]||typeof value!=='string')return missing;
     const text=value.trim().replace(/[’‘]/g,"'");
+    if(v25)return printable(text)?text:missing;
     if(!/^[a-z0-9 ,.'-]{1,100}$/i.test(text)||/\w\.\w/.test(text)||text.replace(/\D/g,'').length>6)return missing;
     return text;
   };
   const work=field('job',note.work);
+  const description=v25&&!note.work?field('job',note.details.jobDescription):missing;
   const kind=/ (repair|installation|service visit)$/i.exec(work)?.[1].toLowerCase();
   const type={repair:'Repair',installation:'New installation','service visit':'Service call'}[kind];
   const street=field('address',note.details.streetAddress),town=field('town',note.city);
@@ -40,7 +43,7 @@ function callerReceipt({note,paid,recapped,testConsent}){
     label.toUpperCase(),
     ...(v25?[name?'Thanks for calling, '+name+'!':'Thanks for calling!']:[]),
     'Job type: '+(type||missing),
-    'Job: '+(type?work[0].toUpperCase()+work.slice(1):missing),
+    'Job: '+(type?work[0].toUpperCase()+work.slice(1):description),
     'Location: '+location,
     'Preferred start date: '+field('workTime',note.details.workTime),
     'Preferred callback: '+field('callbackTime',note.details.callbackTime)

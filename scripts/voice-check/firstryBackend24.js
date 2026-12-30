@@ -8,6 +8,7 @@ const understanding=require('./firstryUnderstanding23');
 const {create:memory,contact}=require('./firstryManager23');
 const interpret=require('./firstryOrdinary24');
 const region=require('./firstryLocation25');
+const {literal}=require('./firstryAnswers25');
 const prompts=require('./firstryPrompts25');
 const conversation=require('./firstryConversation25');
 const replies=require('./firstryReplies25');
@@ -153,7 +154,7 @@ function create(number,options={}){
     const note=m.report();
     if(!note)return null;
     note.followUp=note.followUp.map(({field})=>({field,status:'Unverified'}));
-    const missing={town:!note.city,job:!note.work,name:!note.details.name,
+    const missing={town:!note.city,job:!note.work&&!note.details.jobDescription,name:!note.details.name,
       address:!note.details.streetAddress,workTime:!note.details.workTime,
       callbackTime:!note.details.callbackTime};
     note.unverified=Object.fromEntries(Object.keys(missing).filter(k=>missing[k]).map(k=>[k,'Unverified']));
@@ -174,9 +175,10 @@ function create(number,options={}){
     return note;
   }
   function summary(){
-    if(work&&city)return m.summary(work,city,fields);
+    const description=work||fields.jobDescription;
+    if(description&&city)return m.summary(description,city,fields);
     const street=!m.skipped('streetAddress')&&fields.streetAddress;
-    const lines=[work,street&&'Address, '+street,city&&'Town, '+city,
+    const lines=[description,street&&'Address, '+street,city&&'Town, '+city,
       fields.workTime&&'Preferred start, '+fields.workTime,
       fields.callbackTime&&'Requested callback, '+fields.callbackTime].filter(Boolean);
     if(!lines.length)lines.push('I have your callback number');
@@ -277,7 +279,10 @@ function create(number,options={}){
       if(m.tryAgain(key))return issue('TASK',job.question(),{equipment:key==='equipment'});
       m.defer(key,fields);
     }
-    if(label&&kind)work=label+' '+({repair:'repair',install:'installation',service:'service visit'})[kind];
+    if(label&&kind){
+      work=label+' '+({repair:'repair',install:'installation',service:'service visit'})[kind];
+      delete fields.jobDescription;
+    }
     if(fanRatesDue())return fanRates();
     if(book&&!townChecked){
       const question=locateWork();
@@ -305,8 +310,16 @@ function create(number,options={}){
     const direct=confident(current,proof)&&!!raw.trim();
     const low=ordinaryPrompt(current)&&measured(proof)&&proof.confidence<=0.75;
     const value=norm(raw),yes=fresh&&played&&!conflict&&!/[?？]/.test(raw);
-    const parseDetail=(key,line)=>(direct||book&&low)?interpret.detail(key,line,detail):detail(key,line);
-    const readDetail=(key,line)=>parseDetail(key,line)||(book&&region.directionalDetail(key,line,parseDetail));
+    // Standardize familiar answers first. A format miss on a trusted V2.5
+    // final keeps the caller's wording in the same slot, including corrections.
+    const supplied=book&&!questioned&&(direct||step==='RECAP'&&highConfidence(proof))?literal:undefined;
+    function readDetail(key,line){
+      const parse=(k,v)=>(supplied||direct||book&&low)?interpret.detail(k,v,detail):detail(k,v);
+      const known=parse(key,line)||(book&&region.directionalDetail(key,line,parse));
+      if(!supplied||known&&(!known.name||retry25.plausibleName(known.name)))return known;
+      const text=supplied(key,line);
+      return text?{[key]:text}:undefined;
+    }
     const locate=()=>{
       if(book&&direct){
         const found=region.jobTown(raw);
@@ -378,6 +391,12 @@ function create(number,options={}){
           if(name)fields.name=name;
         }
         if(direct&&!job.job().label)remember('opening',raw);
+        if(supplied&&!declined&&(!job.job().label||!job.job().kind)){
+          // A description may be read back even when equipment is outside
+          // the catalog. Only the classifier can establish priced work.
+          const description=supplied('jobDescription',raw);
+          if(description)fields.jobDescription=description;
+        }
       }
       if(fanRatesDue())return fanRates();
       const intro=direct||ordinary||(fresh&&!conflict)?acknowledge(job.job(),value,!!current.equipmentPrompt):'';
@@ -410,6 +429,13 @@ function create(number,options={}){
         job.read(interpret.job(location?.subject||value),{},true);
         const {label,kind}=job.job();
         // If we learned the device we may still need the type of work.
+        if(supplied&&!declined&&(!label||!kind)){
+          const description=supplied('jobDescription',raw);
+          if(description){
+            const combined=label&&!norm(description).includes(label)?label+', '+description:description;
+            fields.jobDescription=combined.length<=100?combined:description;
+          }
+        }
         if(!label)retain('equipment',raw);
         else if(!kind&&!current.equipment)retain('jobKind',raw);
         return advance();
@@ -448,15 +474,21 @@ function create(number,options={}){
     if(step==='TOWN'){
       const usable=!low&&(direct||played&&(!conflict||ordinary&&!/[?？]/.test(raw)));
       if(book){
+        // Keep a caller-supplied town outside the vocabulary distinct from
+        // a phonetic suggestion. Coverage still uses the service list.
+        const match=region.matchTown(raw,direct);
+        const stated=!match&&supplied&&!proof.townConflict&&!proof.locationConflict&&!declined&&supplied('town',raw);
         if(!current.townRetry){
-          proposed=proof.townConflict?{disputed:true}:region.matchTown(raw,direct)||{};
+          proposed=proof.townConflict?{disputed:true}:match||
+            (stated?{name:stated,exact:true,confident:true}:{});
           if(!usable)proposed={...proposed,exact:false,explicit:false,suggested:!!proposed.name};
           return advance();
         }
         const answer=usable&&!proof.townConflict&&region.clarify(current,raw,direct);
         townChecked=true;
-        const named=direct&&region.matchTown(raw,true)?.exact;
+        const named=direct&&match?.exact;
         if(answer&&(named||region.checkAddress(book,fields.streetAddress,answer)!=='conflict'))city=answer;
+        else if(!answer&&stated)city=stated;
         else m.defer('town',fields);
         return advance();
       }
@@ -579,7 +611,7 @@ function create(number,options={}){
       const change=/^(?:no[,.]? |actually[,.]? )?(?:change (?:the |my )?|(?:the |my )?)(address|work date|callback time) (?:is|to) (.+)$/i.exec(raw);
       if(change&&fresh&&played&&!conflict&&!m.incomplete()&&m.tryAgain('correction')){
         const key=({'address':'streetAddress','work date':'workTime','callback time':'callbackTime'})[norm(change[1])];
-        const corrected=detail(key,change[2]);
+        const corrected=supplied?readDetail(key,change[2]):detail(key,change[2]);
         if(!corrected?.[key])return hold();
         if(book&&key==='streetAddress'&&region.checkAddress(book,corrected[key],city)==='conflict')return hold();
         fields[key]=corrected[key];return advance();

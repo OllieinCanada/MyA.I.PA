@@ -12,7 +12,7 @@ const equipment={
 // first name, never the caller's original turn, surname or internal notes.
 function firstName(name){
   const first=name.split(' ')[0];
-  if(!/^[a-z]+(?:[-'’][a-z]+)*$/i.test(first)||first.length>30||
+  if(!/^\p{L}[\p{L}\p{M}]*(?:[-'’]\p{L}[\p{L}\p{M}]*)*$/u.test(first)||first.length>30||
     /^(?:a|an|the|it|it['’]?s|i|i['’]?m|my|this|that|you|your|please|thank|thanks|okay|ok|yeah|yep|nah|hi|hello|hey|well|um|uh|just|call|name|mr|mrs|ms|dr|pass|rather|prefer|private|none|decline|unverified|anonymous|what|why|how|who|can|could|would|let|do|don['’]?t)$/i.test(first))
     return;
   return first[0].toUpperCase()+first.slice(1);

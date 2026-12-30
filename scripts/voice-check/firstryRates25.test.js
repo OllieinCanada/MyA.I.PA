@@ -432,3 +432,18 @@ test('faster ordinary replies keep the entire pause window and wait on conflicti
   assert.equal(b.snapshot().note.details.name,'Pat Taylor');
   assert.equal(b.snapshot().testConsent,undefined);
 });
+
+test('a trusted final keeps the callback preference through the V2.5 speech queue and receipt',t=>{
+  clock(t);
+  const c=atName(t);
+  c.turn('My name is Alex Taylor Jones Lee.');
+  c.turn('Sometime next week.');
+  assert.equal(c.turn('6 PM today would be nice.',{confidence:.9970703}),'RECAP');
+  assert.match(c.question(),/Requested callback, 6 PM today\./);
+  assert.equal(c.turn('You got it.'),'OFFER');
+  assert.equal(c.snapshot().testConsent,undefined);
+  assert.equal(c.turn('Yeah. You may.'),'SMS_PENDING');
+  const body=require('./grimsbyText24').callerReceipt(c.snapshot());
+  assert.match(body,/Thanks for calling, Alex!/);
+  assert.match(body,/Preferred callback: 6 PM today\n/);
+});

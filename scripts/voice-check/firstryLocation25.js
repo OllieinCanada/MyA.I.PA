@@ -59,7 +59,11 @@ function fullLocation(raw,parse){
 function checkAddress(book,address,city){
   if(!address)return 'missing';
   if(!book?.lookup)return 'unavailable';
-  const towns=book.lookup(address);
+  // Keep the complete address for the caller. A unit must not hide a
+  // known conflict between the civic address and the stated municipality.
+  const civic=address.replace(/^(?:unit|apartment|apt\.?|suite) [\da-z-]+,? (?:at )?(?=\d)/i,'')
+    .replace(/,? (?:unit|apartment|apt\.?|suite) [\da-z-]+$/i,'');
+  const towns=book.lookup(civic);
   if(!towns.length)return 'unlisted';
   if(!city)return 'unconfirmed';
   if(!towns.includes(municipality(city)))return 'conflict';

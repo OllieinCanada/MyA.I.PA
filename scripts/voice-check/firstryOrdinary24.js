@@ -35,7 +35,7 @@ function location(text,lab){
   return jobLocation(text,words=>place(words,lab));
 }
 
-function timing(key,text,parse){
+function preference(text){
   let v=text.replace(/^(?:(?:you can |please )?call me(?: back)? |(?:i would|i'd|i’d) (?:like|prefer) |(?:you can |please )?start (?:the )?work )/i,'')
     .replace(/^(?:sometime|some time|preferably|ideally) /i,'')
     .replace(/ (?:please|sometime|some time|would (?:be (?:good|great|fine|nice)|work)|works)(?: for me)?$/i,'')
@@ -45,6 +45,10 @@ function timing(key,text,parse){
   const explanation=/[, ]+(?:(?:like|roughly|about)[, ]+)?(?:an?|one|two|three|\d{1,2}) (?:hours?|minutes?) from now$/i;
   const stated=v.replace(explanation,'');
   if(/\b[ap]\.?m\.?$/i.test(stated))v=stated;
+  return v;
+}
+function timing(key,text,parse){
+  const v=preference(text);
   const approx=/^(around|about|roughly|approximately) /i.exec(v);
   const core=approx?v.slice(approx[0].length):v;
   const known=parse(key,core);
@@ -79,4 +83,4 @@ function job(text){
     .replace(/\bcircuit(breakers?)\b/g,'circuit $1').replace(/\blight(fixtures?)\b/g,'light $1')
     .replace(/\b(?:is|has been) (?:on the fritz|out of order)\b/g,'is broken');
 }
-module.exports={place,location,detail,job,townChoice,needsChoice};
+module.exports={place,location,preference,detail,job,townChoice,needsChoice};
