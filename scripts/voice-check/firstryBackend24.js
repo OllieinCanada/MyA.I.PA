@@ -116,7 +116,7 @@ function acknowledge({label,kind},value,categorySelected=false){
 function create(number,options={}){
   const lab=options.grimsbyTest===true;
   const book=lab&&options.niagara;
-  let proposed;
+  let proposed,volunteeredTown;
   const grimsby=()=>lab&&city==='Grimsby';
   let consent,fanApproval,recapDeferred,townChecked=false;
   const m=memory(number),job=understanding.create(),fields={};
@@ -133,7 +133,9 @@ function create(number,options={}){
     if(book&&(paid||proposed&&!townChecked||m.skipped('town')))return false;
     return lab&&!fanApproval&&kind==='repair'&&/^ceiling fans?$/.test(label)&&(!city||covered());
   }
-  const fanRates=()=>issue('RATES',fanRecording.text,{recorded:true});
+  // V2.5 plays the standard rate clip before contact. Track that order
+  // explicitly so approving the recording cannot imply service coverage.
+  const fanRates=()=>issue('RATES',book?fixed('RATES'):fanRecording.text,{recorded:true,beforeCoverage:true});
   const askFixed=step=>issue(step,fixed(step),{recorded:true});
   const finish=(step,text)=>issue(step,text,{end:true});
   const hold=()=>finish('HOLD','I could not verify that. No work has been booked and no texts were sent.');
@@ -148,12 +150,20 @@ function create(number,options={}){
     const note=m.report();
     if(!note)return null;
     note.followUp=note.followUp.map(({field})=>({field,status:'Unverified'}));
-    if(note.followUp.length)note.status='partial intake';
     const missing={town:!note.city,job:!note.work,name:!note.details.name,
       address:!note.details.streetAddress,workTime:!note.details.workTime,
       callbackTime:!note.details.callbackTime};
     note.unverified=Object.fromEntries(Object.keys(missing).filter(k=>missing[k]).map(k=>[k,'Unverified']));
-    if(book)note.addressCheck=region.checkAddress(book,note.details.streetAddress,note.city);
+    if(book){
+      note.addressCheck=region.checkAddress(book,note.details.streetAddress,note.city);
+      // Preserve the caller's street for readback. Flag the independent
+      // directory check separately from a missing or disputed answer.
+      if(['unlisted','unavailable'].includes(note.addressCheck)){
+        note.unverified.addressCheck='Unverified';
+        note.followUp.push({field:'streetAddress',status:'Unverified'});
+      }
+    }
+    if(note.followUp.length)note.status='partial intake';
     if(recapDeferred){
       note.unverified.recap='Unverified';
       for(const key of recapDeferred.fields)note.unverified[key]='Unverified';
@@ -223,14 +233,14 @@ function create(number,options={}){
     m.defer('town',fields);
     return advance();
   }
-  // Hold candidates outside the intake until an exact address check or
-  // the caller resolves them. One retry only, with no provisional pricing.
+  // Keep the town turn's own confidence while collecting the street.
+  // One clarification for conflicting evidence or an uncertain answer.
   function locateWork(){
     if(!proposed&&!city){
       const intro=current.step==='CONTACT'?'Great! ':'';
       return issue('TOWN',intro+'Which town is the work in?');
     }
-    if(!proposed)proposed={name:city,exact:true};
+    if(!proposed)proposed={name:city,exact:true,confident:city===volunteeredTown};
     city=undefined;
     if(!fields.streetAddress&&!m.skipped('streetAddress')){
       if(fields.streetName)return retry('houseNumber');
@@ -286,13 +296,20 @@ function create(number,options={}){
     const readDetail=(key,line)=>parseDetail(key,line)||(book&&region.directionalDetail(key,line,parseDetail));
     const locate=()=>{
       if(book&&direct){
-        const found=jobLocation(value,words=>region.matchTown(words));
-        if(found?.city.suggested){proposed=found.city;return {subject:found.subject};}
-        if(found)return {city:found.city.name,subject:found.subject};
+        const found=region.jobTown(raw);
+        if(found){
+          if(proof.townConflict||replies.uncertain(raw)){
+            proposed={disputed:true};
+            return {subject:found.subject};
+          }
+          if(found.city.suggested){proposed=found.city;return {subject:found.subject};}
+          volunteeredTown=found.city.name;
+          return {city:volunteeredTown,subject:found.subject};
+        }
       }
       return direct?interpret.location(value,lab):jobLocation(value);
     };
-    const repeat=()=>issue(step,current.text,{recorded,field});
+    const repeat=()=>current.beforeCoverage?fanRates():issue(step,current.text,{recorded,field});
     const retryOnce=()=>m.tryAgain(step)&&repeat();
     const groupedAnswer=split&&ordinary&&!/[?？]/.test(raw);
     const declined=refusal||refuses(raw);
@@ -422,7 +439,7 @@ function create(number,options={}){
     if(step==='RATES'){
       if(declined)return finish('RATES_DECLINED','I will leave it there. No work has been booked.');
       if(!yes||split||questioned||!priceApproval(raw))return retryOnce()||hold();
-      if(current.text===fanRecording.text){
+      if(current.beforeCoverage){
         fanApproval=current.id;
         return m.verified()?advance():issue('CONTACT',m.contact());
       }

@@ -4,6 +4,8 @@
 const {names}=require('./firstryNiagara22');
 const {cityChoices,key}=require('./location');
 const {place,townChoice}=require('./firstryOrdinary24');
+const {jobLocation}=require('./firstryTown24');
+const {norm}=require('./copyPolicy');
 const {municipality}=require('./niagaraDirectory25');
 const {assent,uncertain}=require('./firstryReplies25');
 const choices=Object.freeze(['Beamsville','Grimsby']);
@@ -20,13 +22,13 @@ function sound(s){
     .replace(/(.)\1+/g,'$1');
 }
 function matchTown(raw,scored=false){
-  if(typeof raw!=='string'||raw.length>80||/[^a-z .’',-]/i.test(raw))return;
+  if(typeof raw!=='string'||raw.length>80)return;
+  if(scored)raw=raw.replace(/!+\s*$/,'');
+  if(/[^a-z .’',-]/i.test(raw))return;
   const cue=townChoice(raw,false);
   if(cue)return {name:cue,explicit:true};
-  const exact=place(raw,false);
-  if(exact)return {name:exact,exact:true};
-  const spokenName=scored&&choice({},raw);
-  if(spokenName)return {name:spokenName,exact:true};
+  const exact=place(raw,false)||(scored&&choice({},raw));
+  if(exact)return scored?{name:exact,exact:true,confident:true}:{name:exact,exact:true};
   const words=key(raw).replace(/^(?:actually |sorry |i said |i meant )/,'')
     .replace(/^(?:its |it is |the job is |the work is |the town is )?(?:in )?/,'')
     .replace(/^(?:the )?(?:town|city|township) of /,'').replace(/ (?:on|ontario)$/,'');
@@ -36,6 +38,10 @@ function matchTown(raw,scored=false){
   const agreement=spelling.filter(n=>spoken.includes(n));
   const options=agreement.length?agreement:[...new Set([...spelling,...spoken])];
   if(options.length===1)return {name:options[0],suggested:true};
+}
+// Extract only an explicit job location, not where the caller lives.
+function jobTown(raw){
+  return jobLocation(norm(raw),words=>matchTown(words));
 }
 function checkAddress(book,address,city){
   if(!address)return 'missing';
@@ -51,6 +57,9 @@ function resolve(input,book,address){
   const status=checkAddress(book,address,name);
   if(!name||input.disputed)return {question:'Please tell me just the town where the work is needed.'};
   if(status==='conflict')return {question:'That address appears in a different municipality. Which town is the job in?'};
+  // A missing or non-unique street entry cannot overturn a clear town.
+  // Keep the explicit conflict check above and never promote a sound-alike.
+  if(input.exact&&input.confident)return {city:name};
   const pair=name==='Beamsville'||name==='Grimsby';
   // An exact civic match can disambiguate the municipality of Grimsby.
   // A Lincoln address alone cannot distinguish Beamsville from Vineland.
@@ -99,4 +108,4 @@ function clarify(prompt,raw,scored=false){
   }
   return townChoice(corrected,prompt.offerCues)||place(corrected,false);
 }
-module.exports={matchTown,resolve,clarify,checkAddress,directionalDetail};
+module.exports={matchTown,jobTown,resolve,clarify,checkAddress,directionalDetail};

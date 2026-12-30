@@ -20,6 +20,7 @@ test('exact places, sound and spelling candidates stay distinct',()=>{
   for(const text of ['Grimsby Road','not Grimsby','Lincoln or Grimsby','maybe Beamsville',
     'Beamsville?','Grimsby and Lincoln','41 Cedar Street','near Grimsby','yes','stop'])
     a.equal(matchTown(text),undefined,text);
+  a.equal(matchTown('Grimsby!',true).confident,true);
   a.equal(municipality('Beamsville'),'Lincoln');
   a.equal(municipality('West Lincoln'),'West Lincoln');
   a.equal(municipality('Smithville'),'West Lincoln');
@@ -75,9 +76,9 @@ function finish({m,answer}){
   return m.snapshot();
 }
 test('town confirmation follows address and cannot grant coverage, price or SMS permission',()=>{
-  for(const [town,reply] of [['Beanville','Yes'],['Grimsby','Bravo'],['Deansville','Beamsville']]){
+  for(const [town,reply,score] of [['Beanville','Yes'],['Grimsby','Bravo',{confidence:undefined}],['Deansville','Beamsville']]){
     const c=call();
-    a.equal(c.answer(town).step,'STREETADDRESS');
+    a.equal(c.answer(town,score).step,'STREETADDRESS');
     const check=c.answer('99 Cedar Street');
     a.match(check.text,/Beamsville/);
     a.equal(c.answer(reply).step,'NAME');
@@ -126,9 +127,11 @@ test('opening suggestions, partial streets, address directions and outages stay 
   a.equal(finish(d).note.addressCheck,'matched');
   const e=call('Repair my ceiling fan',{status:'unavailable'});
   e.answer('Grimsby');
-  a.equal(e.answer('42 Cedar Street').step,'TOWN');
-  e.answer('Golf');
-  a.equal(finish(e).note.addressCheck,'unavailable');
+  a.equal(e.answer('42 Cedar Street').step,'NAME');
+  const state=finish(e);
+  a.equal(state.note.addressCheck,'unavailable');
+  a.equal(state.note.city,'Grimsby');
+  a.equal(state.note.unverified.addressCheck,'Unverified');
 });
 test('price refusal, hazard and opting out remain independent of location',()=>{
   const c=call('Repair a pool pump');
@@ -167,7 +170,9 @@ test('scored town references follow this question, including digits and repeated
 
 function readback(answer='The first 1.',proof={},street='99 Cedar Street'){
   const c=call();
-  for(const line of ['Grimsby',street])c.answer(line);
+  // Keep the two-choice fallback under test when the town has no score.
+  c.answer('Grimsby',{confidence:undefined});
+  a.equal(c.answer(street).step,'TOWN');
   c.answer(answer,proof);
   for(const line of ['Alex','Next week','8 PM'])c.answer(line);
   a.equal(c.m.current().step,'RECAP');
@@ -217,4 +222,67 @@ test('untrusted scores, contradictory details, refusals and corrections cannot a
   a.equal(q.step,'RECAP');
   a.match(q.text,/6 PM/);
   a.equal(c.m.snapshot().recapped,false);
+});
+
+test('the town score survives the street turn across all Niagara names without expanding eligibility',()=>{
+  for(const city of names){
+    const c=call();
+    a.match(c.m.current().text,/Which town is the work in/);
+    a.equal(c.answer(city,{confidence:.75001}).step,'STREETADDRESS',city);
+    a.equal(c.answer('99 Cedar Street').step,'NAME',city);
+    const state=finish(c);
+    a.equal(state.note.city,city);
+    a.equal(state.paid,['Fort Erie','Grimsby','Port Colborne'].includes(city));
+    a.equal(state.note.addressCheck,'unlisted');
+    a.deepEqual(state.note.unverified,{addressCheck:'Unverified'});
+    a.ok(state.note.followUp.some(x=>x.field==='streetAddress'&&x.status==='Unverified'));
+    a.equal(state.note.status,'partial intake');
+    a.ok(callerReceipt(state).includes('Location: 99 Cedar Street, '+city+'\nStreet address: Unverified\n'));
+  }
+});
+test('town confidence belongs only to the town answer, never the street or a phonetic guess',()=>{
+  for(const extra of [{confidence:.75},{confidence:.6},{confidence:undefined},{confidence:1.2},
+    {confidenceSource:'unknown'},{townConflict:true}]){
+    const c=call();
+    c.answer('Grimsby',extra);
+    a.equal(c.answer('99 Cedar Street',{confidence:1}).step,'TOWN',JSON.stringify(extra));
+  }
+  for(const raw of ['Beanville','Grimsby or Beamsville','Maybe Grimsby','Grimsby?','not Grimsby']){
+    const c=call();
+    c.answer(raw);
+    a.equal(c.answer('99 Cedar Street').step,'TOWN',raw);
+  }
+  const c=call();
+  c.answer('Grimsby');
+  a.equal(c.answer('Not sure').step,'NAME');
+  const state=finish(c);
+  a.equal(state.note.city,'Grimsby');
+  a.equal(state.note.addressCheck,'missing');
+  a.deepEqual(state.note.unverified,{address:'Unverified'});
+  a.match(callerReceipt(state),/Location: Unverified, Grimsby/);
+});
+test('volunteered towns, split streets and compatible directory entries do not need another town turn',()=>{
+  for(const [town,street,check] of [['Grimsby','99','unlisted'],['Grimsby','43','multiple'],['Beamsville','41','matched']]){
+    const c=call('Repair my ceiling fan in '+town);
+    a.equal(c.m.current().step,'STREETADDRESS');
+    a.equal(c.answer(street).step,'CLARIFY_FIELD');
+    a.equal(c.answer('Cedar Street').step,'NAME');
+    const state=finish(c);
+    a.equal(state.note.city,town);
+    a.equal(state.note.addressCheck,check);
+    a.equal(callerReceipt(state).includes('Street address: Unverified'),check==='unlisted');
+  }
+});
+test('a corrected, listed street clears only the address flag without changing the town',()=>{
+  const c=call();
+  for(const reply of ['Grimsby','99 Cedar Street','Sam','Tuesday','8 PM'])c.answer(reply);
+  a.equal(c.m.current().step,'RECAP');
+  a.equal(c.answer('Change the address to 42 Cedar Street').step,'RECAP');
+  a.equal(c.answer('Yeah').step,'OFFER');
+  a.equal(c.answer('Yeah').step,'SMS_PENDING');
+  const state=c.m.snapshot();
+  a.deepEqual(state.note.unverified,{});
+  a.equal(state.note.addressCheck,'matched');
+  a.match(callerReceipt(state),/Location: 42 Cedar Street, Grimsby/);
+  a.doesNotMatch(callerReceipt(state),/Unverified|99 Cedar/);
 });

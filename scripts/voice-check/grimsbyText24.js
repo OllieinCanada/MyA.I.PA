@@ -9,6 +9,10 @@ const {blocked,disputed}=require('./firstryConsent');
 const {independent}=require('./firstryFixed22');
 const offer=require('./firstryText24.json');
 const fan=require('./firstryFanRates24.json');
+const clips25={
+  fan:require('./firstryAudio22/manifest.json').find(a=>a.step==='RATES'),
+  single:require('./firstryAudio25.json').single
+};
 const {label}=require('./firstryLive');
 const accepted=new Set(['queued','accepted','sending','sent','delivered']);
 const versions=r=>[r.message,r.originalTranscript,r.metadata?.llmConsumedTranscript].filter(v=>v!=null);
@@ -34,6 +38,7 @@ function callerReceipt({note,paid,recapped,testConsent}){
     'Job type: '+(type||missing),
     'Job: '+(type?work[0].toUpperCase()+work.slice(1):missing),
     'Location: '+location,
+    ...(street!==missing&&note.unverified?.addressCheck?['Street address: Unverified']:[]),
     'Preferred start date: '+field('workTime',note.details.workTime),
     'Preferred callback: '+field('callbackTime',note.details.callbackTime)
   ];
@@ -80,7 +85,7 @@ function approved(s){
   if(c.scored&&(sms.path!=='confirmation-confidence'||!smsConfidence(sms)))return;
   // Even when the later town check fails, require the exact conditional
   // disclosure and its own affirmative before allowing a test message.
-  const clips=s.v25?require('./firstryAudio25.json'):{fan,single:offer};
+  const clips=s.v25?clips25:{fan,single:offer};
   if(c.fanApproval){
     if(c.free||!/^ceiling fans? repair$/.test(note.work)||!verified(price)||price.id!==c.fanApproval||
        !s.recordings.some(r=>r.id===price.id&&r.digest===clips.fan.sha256))return;

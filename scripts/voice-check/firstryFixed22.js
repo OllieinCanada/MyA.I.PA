@@ -10,10 +10,10 @@ const {matchesWave}=require('./firstryWave22');
 // starting at sample 29440 (1.84 s) during the pause between sentences.
 const single=require('./firstryText24.json');
 const fan=require('./firstryFanRates24.json');
-// V2.5 uses the same words with two separately pinned recordings.
+// V2.5 uses the standard rate recording and a separate SMS offer.
 const audio25=require('./firstryAudio25.json');
 const catalog=[...require('./firstryAudio22/manifest.json'),single,fan,
-  {...single,...audio25.single},{...fan,...audio25.fan}].map(({file,step,text,sha256})=>{
+  {...single,...audio25.single}].map(({file,step,text,sha256})=>{
   if(!/^[a-z-]+\.wav$/.test(file))throw Error('prompt filename');
   const wav=readFileSync(require.resolve('./firstryAudio22/'+file));
   if(createHash('sha256').update(wav).digest('hex')!==sha256||
@@ -32,7 +32,7 @@ function fixedLibrary(host,testText=false,fanRates=false,v25=false){
   const paths=new Map(),prefix='/audio/'+randomUUID()+'/';
   for(const asset of catalog){
     if(asset.text===single.text&&(!testText||asset.sha256!==(v25?audio25.single:single).sha256))continue;
-    if(asset.text===fan.text&&(!fanRates||asset.sha256!==(v25?audio25.fan:fan).sha256))continue;
+    if(asset.text===fan.text&&(!fanRates||v25))continue;
     paths.set(prefix+asset.sha256.slice(0,24)+'.wav',{asset,gets:0});
   }
   return {

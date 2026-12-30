@@ -4,7 +4,8 @@ const {connect}=require('./firstryQueue24');
 const {fixedLibrary}=require('./firstryFixed22');
 const {capture}=require('./firstryPackets22');
 const {observe}=require('./labStream');
-const fan=require('./firstryFanRates24.json');
+const legacyFan=require('./firstryFanRates24.json');
+const rates=require('./firstryAudio22/manifest.json').find(a=>a.step==='RATES');
 
 // Replay the real prompt asset with two simulated feeds. No carrier or provider.
 function session(t,v25=true){
@@ -55,13 +56,13 @@ function clock(t){t.mock.timers.enable({apis:['Date','setTimeout'],now:100000});
 test('V2.5 accepts a clear price answer after complete audio despite a faulty or missing self-transcript',t=>{
   clock(t);
   for(const [answer,confidence,read] of [
-    ['Yes.',.9985,fan.text.replace('apply in','of in')],
-    ['Yeah.',.9651,fan.text.replace('apply in','apply')],
+    ['Yes.',.9985,rates.text.replace('minimum','minimal')],
+    ['Yeah.',.9651,rates.text.replace('visit costs','visit')],
     ['Yes.',.99,null]
   ]){
     const c=session(t);
     assert.equal(c.turn('Ceiling fan repair'),'RATES');
-    assert.equal(c.turn(answer,{read,confidence,extra:{originalTranscript:fan.text}}),'CONTACT');
+    assert.equal(c.turn(answer,{read,confidence,extra:{originalTranscript:rates.text}}),'CONTACT');
     assert.equal(c.proof().played,true);
     assert.equal(c.snapshot().callbackVerified,false);
     assert.equal(c.snapshot().testConsent,undefined);
@@ -71,6 +72,26 @@ test('V2.5 accepts a clear price answer after complete audio despite a faulty or
   assert.equal(general.snapshot().step,'RATES');
   assert.equal(general.turn('Yes',{read:null}),'NAME');
   assert.equal(general.snapshot().paid,true);
+});
+
+test('a V2.5 fan retry starts at the minimum fee and stays conditional on contact and coverage',t=>{
+  clock(t);
+  const c=session(t);
+  assert.equal(c.turn('Ceiling fan repair'),'RATES');
+  for(const [answer,step] of [['Maybe','RATES'],['Yeah','CONTACT']]){
+    assert.equal(c.s.prompt.content,rates.text);
+    assert.match(c.s.prompt.content,/^The minimum service visit costs five hundred dollars\./);
+    assert.equal(c.s.prompt.digest,rates.sha256);
+    assert.equal(c.turn(answer),step);
+    assert.equal(c.snapshot().paid,false);
+    assert.equal(c.snapshot().callbackVerified,false);
+  }
+  assert.equal(c.turn('Yeah'),'TOWN');
+  assert.equal(c.snapshot().paid,false);
+  assert.equal(c.turn('Fort Erie'),'STREETADDRESS');
+  assert.equal(c.turn('12 Maple Street'),'NAME');
+  assert.equal(c.snapshot().paid,true);
+  assert.equal(c.snapshot().testConsent,undefined);
 });
 
 test('V2.5 requires a complete, uninterrupted rate recording and a separate, clear yes',t=>{
@@ -128,7 +149,9 @@ test('the paired town choice flows through recap to one independent SMS decision
   const offer=require('./firstryText24.json');
   for(const [recap,confirmed] of [['Yes. It is.',true],['Everything checks out beautifully.',false]]){
     const c=session(t);
-    for(const reply of ['Ceiling fan repair','Yes','Yes','Grimsby','99 Cedar Street'])c.turn(reply);
+    for(const reply of ['Ceiling fan repair','Yes','Yes'])c.turn(reply);
+    c.turn('Grimsby',{confidence:null});
+    c.turn('99 Cedar Street');
     assert.equal(c.snapshot().step,'TOWN');
     assert.equal(c.turn('The first 1.',{confidence:.9624,other:'The first one.'}),'NAME');
     for(const reply of ['Alex','Next week','8 PM'])c.turn(reply);
@@ -156,6 +179,12 @@ test('the paired town choice flows through recap to one independent SMS decision
       assert.equal(await deliver({call:s}),'held');
       ev.confidence=score;
     }
+    const price=s.recordings.find(r=>r.step==='RATES');
+    assert.equal(price.digest,rates.sha256);
+    price.digest=legacyFan.sha256;
+    assert.equal(await deliver({call:s}),'held');
+    assert.equal(bodies.length,0);
+    price.digest=rates.sha256;
     assert.equal(await deliver(sessionRef),'queued');
     assert.equal(await deliver(sessionRef),'duplicate');
     assert.equal(bodies.length,1);
@@ -164,23 +193,21 @@ test('the paired town choice flows through recap to one independent SMS decision
   }
 });
 
-test('only V2.5 serves the new clips, with phone headroom and the original full price disclosure',()=>{
+test('V2.5 serves only the original full rate recording and the separate balanced SMS question',()=>{
   const fs=require('node:fs'),{up,down}=require('./humanPhone22');
   const audio=require('./firstryAudio25.json'),offer=require('./firstryText24.json');
   const host='https://fixture.onrender.com';
   const old=fixedLibrary(host,true,true),current=fixedLibrary(host,true,true,true);
-  for(const [script,asset] of [[fan,audio.fan],[offer,audio.single]]){
-    const receipt=()=>({result:script.step,message:{type:'request-complete',role:'assistant',content:script.text,endCallAfterSpokenEnabled:false}});
-    assert.equal(old.issue(receipt()).digest,script.sha256);
-    const request=receipt(),r=current.issue(request);
+  const receipt=script=>({result:script.step,message:{type:'request-complete',role:'assistant',content:script.text,endCallAfterSpokenEnabled:false}});
+  assert.equal(old.issue(receipt(legacyFan)).digest,legacyFan.sha256);
+  assert.throws(()=>current.issue(receipt(legacyFan)),/unreviewed/);
+  for(const [script,asset] of [[rates,rates],[offer,audio.single]]){
+    assert.equal(old.issue(receipt(script)).digest,script.sha256);
+    const request=receipt(script),r=current.issue(request);
     assert.equal(r.digest,asset.sha256);
     let pcm;
     assert.ok(current.serve(new URL(request.message.content).pathname,{writeHead(){},end(wav){pcm=wav.subarray(44);}},false));
-    if(script===fan){
-      const rates=fs.readFileSync(require.resolve('./firstryAudio22/rates.wav')).subarray(44);
-      assert.ok(pcm.subarray(-rates.length).equals(rates));
-      pcm=pcm.subarray(0,-rates.length);
-    }
+    if(script===rates)assert.ok(pcm.equals(fs.readFileSync(require.resolve('./firstryAudio22/rates.wav')).subarray(44)));
     const phone=up(down(pcm));
     let first,peak=0,power=0;
     for(let i=0;i<phone.length;i+=2){
@@ -192,5 +219,40 @@ test('only V2.5 serves the new clips, with phone headroom and the original full 
     assert.ok(first>=200&&first<=400);
     assert.ok(peak<30000);
     assert.ok(Math.sqrt(power/(phone.length/2))>2600);
+  }
+});
+
+test('a clear Grimsby answer goes straight from street to name and still needs separate SMS consent',t=>{
+  clock(t);
+  const c=session(t);
+  for(const line of ['Ceiling fan repair','Yeah','Yeah'])c.turn(line);
+  assert.equal(c.turn('Grimsby.',{confidence:.9685547}),'STREETADDRESS');
+  assert.equal(c.turn('9 9 Cedar Street.',{confidence:.9941406}),'NAME');
+  for(const line of ['Alex','Sometime next week','8 PM'])c.turn(line);
+  assert.equal(c.snapshot().step,'RECAP');
+  assert.match(c.s.events.findLast(e=>e.kind==='order').text,/99 Cedar Street, Grimsby/);
+  assert.equal(c.s.events.filter(e=>e.kind==='order'&&e.step==='TOWN').length,1);
+  assert.equal(c.turn('Yeah'),'OFFER');
+  assert.equal(c.snapshot().testConsent,undefined);
+  assert.equal(c.turn('No'),'NO_TEXTS');
+  assert.equal(c.snapshot().testConsent,undefined);
+});
+test('competing final towns still get one clarification on direct and volunteered answers',t=>{
+  clock(t);
+  for(const [volunteered,other] of [[false,'Beamsville'],[false,'Not Grimsby'],[true,'Repair a pool pump in Beamsville']]){
+    const c=session(t);
+    if(volunteered){
+      c.turn('Repair a pool pump in Grimsby',{other});
+      c.turn('Yes');
+    }else{
+      c.turn('Repair a pool pump');
+      c.turn('Yes');
+      c.turn('Grimsby',{other});
+    }
+    assert.equal(c.snapshot().step,'STREETADDRESS');
+    assert.equal(c.turn('99 Cedar Street'),'TOWN');
+    assert.equal(c.snapshot().paid,false);
+    assert.equal(c.turn('Grimsby'),'RATES');
+    assert.equal(c.turn('No'),'RATES_DECLINED');
   }
 });

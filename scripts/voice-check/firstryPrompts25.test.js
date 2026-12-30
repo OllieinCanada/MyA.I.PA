@@ -2,9 +2,9 @@
 const test=require('node:test'),a=require('node:assert/strict');
 const {create,greeting,greeting25}=require('./firstryBackend24');
 const {plan}=require('./firstryLab24');
-const fan=require('./firstryFanRates24.json');
 const offer=require('./firstryText24.json');
 const catalog=require('./firstryAudio22/manifest.json');
+const rates=catalog.find(x=>x.step==='RATES');
 const {callerReceipt}=require('./grimsbyText24');
 const proof={played:true,fresh:true,confidence:.95,confidenceSource:'provider'};
 const options={grimsbyTest:true,testText:true,niagara:{lookup:()=>[]}};
@@ -41,7 +41,7 @@ test('choose a category then give an item, or describe the whole job immediately
     a.equal(m.snapshot().callbackVerified,false);
     const next=answer('A ceiling fan.');
     if(kind==='repair'){
-      a.equal(next.text,fan.text);
+      a.equal(next.text,rates.text);
       a.equal(next.recorded,true);
       a.equal(answer('Yes').step,'CONTACT');
     }else{
@@ -70,7 +70,7 @@ test('choose a category then give an item, or describe the whole job immediately
     a.equal(m.snapshot().note.details.name,'Alex Smith');
     a.doesNotMatch(callerReceipt(m.snapshot()),/Alex|Smith|Nice to meet/);
   }
-  a.equal(call().answer('I need my ceiling fan repaired').text,fan.text);
+  a.equal(call().answer('I need my ceiling fan repaired').text,rates.text);
   a.equal(call().answer('Install my ceiling fan').step,'CONTACT');
   a.equal(call().answer('My ceiling fan needs maintenance').step,'CONTACT');
 });
@@ -79,7 +79,7 @@ test('the opening stays on the right question and does not turn an answer into a
   a.match(answer('Hello?',{played:false}).text,/recorded\. Are you calling about maintenance/);
   a.match(answer('Repair').text,/needs repairing/);
   a.equal(answer('ceiling fan',{confidence:.5}).text,'What needs repairing?');
-  a.equal(answer('Ceiling fan repair').text,fan.text);
+  a.equal(answer('Ceiling fan repair').text,rates.text);
   a.equal(answer('No').step,'RATES_DECLINED');
   const urgent=call();
   urgent.answer('Installation');

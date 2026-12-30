@@ -2,17 +2,17 @@
 
 The registered inbound repeat line uses the V2.4 manager and voice transport with the V2.5 location check. Other profiles retain their original flow. This version keeps the Nova-3 vocabulary, conditional ceiling fan disclosure, callback check, safety stops and separate SMS decision.
 
-1. The manager collects the town, then the street before asking for a name. A town volunteered with the job can fill the first step.
+1. The manager asks which town the work is in, then collects the street before asking for a name. A town volunteered with the job can fill the first step. A clear, exact town with a trusted score above 75% carries forward with its own score. A later street answer cannot supply that score.
 2. It compares the name with the 24 supported Niagara place names using normalized spelling, edit distance and English consonant groups. Similarity can propose a question only.
-3. The manager checks the exact civic number and normalized street, including type and direction. A unique Grimsby match can corroborate a clear Grimsby reply. Lincoln also contains Vineland and Jordan Station, so a Lincoln match cannot establish Beamsville.
-4. An uncertain town gets one clarification. A single proposed town permits an affirmative. When Firstry asks about Beamsville and Grimsby, a caller can name the town, use the previous Bravo or Golf cue, or refer to its position. A trusted score above 75% lets “the first one” and “the second one” follow the order in that question. Conflicting civic evidence cannot grant coverage. An unresolved town alone stays unverified. A missing directory entry preserves the caller's address for readback and the lab receipt.
+3. The manager checks the exact civic number and normalized street, including type and direction. An unlisted street, a directory outage or multiple compatible entries leave a confident town in place. An entry only in another municipality prompts one clarification. For an unscored answer a unique Grimsby match can corroborate Grimsby. A Lincoln match alone cannot establish Beamsville.
+4. An uncertain town gets one clarification. A single proposed town permits an affirmative. When Firstry asks about Beamsville and Grimsby, a caller can name the town, use the previous Bravo or Golf cue, or refer to its position. A trusted score above 75% lets “the first one” and “the second one” follow the order in that question. Conflicting civic evidence cannot grant coverage. An unresolved town alone stays unverified. If the directory is unavailable or the address is unlisted, the manager retains the caller’s street for readback and flags it for follow-up. The lab receipt shows the supplied location and marks the street address separately as unverified.
 5. Service eligibility remains separate. The lookup never approves pricing, authorizes texts, schedules work or verifies a unit.
 
 ## Recap and speech
 
 Above 75% confidence, a fresh answer to the recap can advance without matching a script. “Yes, it is” confirms the recap. An unfamiliar reply without clear agreement leaves the recap unverified and allows the separate SMS question. A correction, refusal or conflicting answers cannot confirm the recap. Firstry still needs a separate opt-in before sending a text. At or below 75%, or without a trusted score, the original rules apply.
 
-The V2.5 ceiling fan introduction and single-text question use new recordings with a short lead-in and balanced volume. The introduction ends with the unchanged service rate recording. The earlier lab profiles keep their original audio.
+V2.5 plays the standard service rate recording immediately after a ceiling fan repair request, starting with the minimum visit fee. Accepting these rates still requires a separate callback number check and service area decision before they apply. The single-text question and earlier lab profiles keep their original audio.
 
 ## Recorded rates
 

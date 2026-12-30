@@ -178,6 +178,7 @@ function connect(s,number,library,send,options){
   const manager=create(number,options);
   const confirmation=p=>options?.grimsbyTest===true&&
     (p.step==='RECAP'||p.step==='OFFER'&&options.testText===true&&p.text===require('./firstryText24.json').text);
+  const jobTurn=p=>options?.grimsbyTest&&options.niagara&&['OPEN','TASK'].includes(p.step);
   const scoredYes=(p,text)=>confirmationYes(p.step,text,true,!!options?.niagara);
   const threshold=p=>confirmation(p)&&p.step==='OFFER'?smsConfidence:highConfidence;
   let timer,stopped=false,partial=[],last=0,finals;
@@ -218,15 +219,17 @@ function connect(s,number,library,send,options){
       const checkNotice=p.step==='OPEN'&&openingCheck(norm(direct.answer));
       const played=p.recorded||checkNotice?playback(s,p,turn):null;
       const {answer,...proof}=direct;
-      if(options?.grimsbyTest&&p.step==='TOWN'){
+      if(options?.grimsbyTest&&(p.step==='TOWN'||jobTurn(p))){
         const readings=channels.flatMap(src=>finals[src].flatMap(row=>row.versions));
-        const towns=readings.map(line=>options.niagara?
-          (p.townRetry?region.clarify(p,line,true):region.matchTown(line,true)?.name):
-          townChoice(line,p.offerCues)||place(line,true)).filter(Boolean);
-        proof.townConflict=new Set(towns).size>1;
-        // Only competing meanings invalidate a confident choice. A less
-        // complete alternative transcript can omit the choice entirely.
-        if(options.niagara&&p.townRetry&&readings.some(line=>refuses(line)&&!region.clarify(p,line,true)))
+        const towns=readings.map(line=>{
+          if(!options.niagara)return townChoice(line,p.offerCues)||place(line,true);
+          if(jobTurn(p))return region.jobTown(line)?.city.name;
+          return p.townRetry?region.clarify(p,line,true):region.matchTown(line,true)?.name;
+        });
+        proof.townConflict=new Set(towns.filter(Boolean)).size>1;
+        // An incomplete feed may omit the town. A refusal on a town turn
+        // still needs clarification unless it names a clear correction.
+        if(options.niagara&&p.step==='TOWN'&&readings.some((line,i)=>refuses(line)&&!towns[i]))
           proof.townConflict=true;
       }
       trace(s,'evidence',{step:p.step,id,path:'confidence',played,...proof});
@@ -305,7 +308,7 @@ function connect(s,number,library,send,options){
           const rows=finals[src];
           const score=!m.isFiltered&&!m.detectedThreats?.length&&text.length<=500?m.confidence:undefined;
           const row={text:text.slice(0,500),confidence:score,confidenceSource:m.confidenceSource};
-          if(current.step==='TOWN')row.versions=words.filter(w=>w.length<=500);
+          if(current.step==='TOWN'||jobTurn(current))row.versions=words.filter(w=>w.length<=500);
           // A cumulative revision replaces the same words, it isn't another burst.
           const previous=rows.at(-1);
           if(previous&&confident(manager.current(),row)&&
