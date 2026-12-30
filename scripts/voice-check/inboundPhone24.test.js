@@ -246,3 +246,35 @@ test('one new call requires exact proof of every earlier lab stream and the same
   a.equal((await request('',next)).status,403);
   await op({action:'release'});a.equal(updates.at(-1),'');
 });
+
+test('expired caller binding requires a fresh signed challenge and correct PIN on the same call',async t=>{
+  const now=Date.UTC(2026,11,30);
+  t.mock.timers.enable({apis:['Date','setTimeout'],now});
+  const from='+14165550123';
+  function make({age=7500000,recent=120000,freshPin=true,renewedAt=now}={}){
+    const first={sid:id,account_sid:sid,to:'+12895550101',direction:'inbound',from,
+      status:'completed',date_created:new Date(now-age).toUTCString()};
+    const at=now-recent;
+    const second={...first,sid:'CA'+'b'.repeat(32),date_created:new Date(at).toUTCString()};
+    const stream='<Connect><Stream url="wss://example.onrender.com/incoming24/'+c.tag+'/audio"/></Connect>';
+    return fixture(a.fail,[second,first],now-age,'<Gather/>',{tag:c.tag,at,renewedAt,freshPin},stream);
+  }
+  for(const f of [make({freshPin:false}),make({age:86400000}),make({recent:3600000}),make({renewedAt:now-720000})]){
+    await a.rejects(f.op({action:'preflight'}));
+    a.equal(f.updates.length,0);
+  }
+  const {op,request,updates}=make();
+  a.ok((await op({action:'preflight'})).callerBound);
+  const {pin}=await op({action:'arm'});
+  a.match(pin,/^\d{6}$/);
+  const call={From:from,CallSid:'CA'+'f'.repeat(32)};
+  a.equal((await request('',{...call,From:'+14165550124'})).status,403);
+  a.equal((await request('/pin',{...call,Digits:pin})).status,403);
+  a.match((await request('',call)).text,/<Gather/);
+  a.equal((await request('/pin',{...call,From:'+14165550124',Digits:pin})).status,403);
+  a.equal((await request('/pin',{...call,CallSid:id,Digits:pin})).status,403);
+  a.match((await request('/pin',{...call,Digits:'000000'})).text,/<Gather/);
+  a.match((await request('/pin',{...call,Digits:pin})).text,/<Connect><Stream/);
+  a.equal((await request('/pin',{...call,Digits:pin})).status,403);
+  await op({action:'release'});a.equal(updates.at(-1),'');
+});

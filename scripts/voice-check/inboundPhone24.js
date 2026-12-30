@@ -36,6 +36,11 @@ function create(c,host,{sid,twilio},token,until,start){
     // signed call history only. The PIN-only recovery still expires in one hour.
     const age=Date.now()-c.retryAt;
     const renewed=prior?.renewedAt!==undefined;
+    // After the original invitation expires, history can restrict the caller
+    // but can no longer authorize a stream. Require a new keypad challenge.
+    const challengeAgain=prior?.freshPin===true;
+    if(challengeAgain)ensure(renewed&&age>=7200000&&age<86400000&&
+      Date.now()-Date.parse(streams.at(-1)?.date_created)<3600000,'expired-history');
     if(renewed){
       ensure(Number.isSafeInteger(prior.renewedAt)&&prior.renewedAt>prior.at&&
         prior.renewedAt<=Date.now()&&Date.now()-prior.renewedAt<lifetime&&
@@ -43,7 +48,7 @@ function create(c,host,{sid,twilio},token,until,start){
     }
     ensure(row?.account_sid===sid&&row.to===x.phone_number&&row.direction==='inbound'&&
       /^CA[a-f0-9]{32}$/i.test(row.sid)&&row.status==='completed'&&
-      Date.parse(row.date_created)===c.retryAt&&age>=0&&age<(renewed?2:1)*3600000&&
+      Date.parse(row.date_created)===c.retryAt&&age>=0&&(challengeAgain||age<(renewed?2:1)*3600000)&&
       /^\+1[2-9]\d{2}[2-9]\d{6}$/.test(row.from)&&row.from!==row.to,'retry-binding');
     const data=await twilio('Calls/'+row.sid+'/Events',{PageSize:12});
     const e=data.events?.[0];
@@ -72,7 +77,7 @@ function create(c,host,{sid,twilio},token,until,start){
     const caller=fingerprint(row.from);
     ensure(!retry||retry.caller===caller&&retry.ids.size===ids.size&&
       [...ids].every(id=>retry.ids.has(id)),'changed-caller');
-    retry={ids,caller};
+    retry={ids,caller,challengeAgain};
   }
   const allowed=x=>x.account_sid===sid&&/^PN[0-9a-f]{32}$/i.test(x.sid)&&
     /^myaipa-diagnostic-blams-/.test(x.friendly_name)&&
@@ -176,7 +181,7 @@ function create(c,host,{sid,twilio},token,until,start){
       await twilio(resource(),{VoiceUrl:url},true);
       ensure(await current()===url,'verify-route');
       expires=Date.now()+lifetime;
-      pin=retry?undefined:String(crypto.randomInt(100000,1000000));phase='armed';
+      pin=retry&&!retry.challengeAgain?undefined:String(crypto.randomInt(100000,1000000));phase='armed';
       active=true;
       restoreTimer=setTimeout(()=>restore().catch(()=>{}),lifetime).unref();
       return {number:line.phone_number,callerBound:!!retry,pin,expires};
@@ -199,9 +204,12 @@ function create(c,host,{sid,twilio},token,until,start){
       ensure(available()&&body.AccountSid===sid&&body.To===line.phone_number&&
         body.Direction==='inbound'&&/^CA[a-f0-9]{32}$/i.test(id));
       if(retry){
-        ensure(req.url===path&&!retry.ids.has(id)&&typeof body.From==='string'&&fingerprint(body.From)===retry.caller&&
+        ensure(!retry.ids.has(id)&&typeof body.From==='string'&&fingerprint(body.From)===retry.caller&&
           !/fail/i.test(body.StirVerstat||'')&&!body.ForwardedFrom);
-        return connect(id);
+        if(!retry.challengeAgain){
+          ensure(req.url===path);
+          return connect(id);
+        }
       }
       const gather='<Gather numDigits="6" timeout="35" actionOnEmptyResult="true" method="POST" action="'+url+'/pin"><Say>First Try test line. Enter your six digit code.</Say></Gather><Hangup/>';
       if(req.url===path){
