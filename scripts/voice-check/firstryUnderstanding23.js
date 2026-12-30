@@ -262,6 +262,7 @@ function create() {
   }
   return {read, question, explain, workChanged, pumpUnresolved:()=>possiblePump&&round>=3,
     needsHelp:(s,h)=>Boolean(help.test(norm(s)) || h?.conversationSignal),
+    categoryOnly:()=>!label?kind:undefined,
     job:()=>({label,kind:label && verified ? kind : undefined})};
 }
 // Exclude open-ended subject guesses when choosing a spoken acknowledgement.

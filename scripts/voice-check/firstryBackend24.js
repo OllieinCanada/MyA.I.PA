@@ -8,10 +8,13 @@ const understanding=require('./firstryUnderstanding23');
 const {create:memory,contact}=require('./firstryManager23');
 const interpret=require('./firstryOrdinary24');
 const region=require('./firstryLocation25');
+const prompts=require('./firstryPrompts25');
 const catalog=require('./firstryAudio22/manifest.json');
 const fanRecording=require('./firstryFanRates24.json');
 const fixed=step=>catalog.find(x=>x.step===step).text;
-const greeting='Thank you for calling First Try Electrical. This test call is recorded. How can I help you?';
+const notice='Thank you for calling First Try Electrical. This test call is recorded. ';
+const greeting=notice+'How can I help you?';
+const greeting25=notice+prompts.opening;
 const openingCheck=value=>!value||/^(?:(?:hello|hi|hey)(?: there)? ?)*(?:can you hear me|are you there|is anyone there|anyone there|i cant hear you)?$/.test(value);
 const ordinaryPrompt=p=>!!p.field||['OPEN','TASK','TOWN'].includes(p.step);
 const measured=({confidence,confidenceSource})=>
@@ -99,11 +102,11 @@ function detail(key,raw){
   }else if(time.test(norm(v).replace(/([ap]) m$/,'$1m')))return {[key]:v};
 }
 // Reflect one grounded detail, never the raw caller turn or a promise of service.
-function acknowledge({label,kind},value){
+function acknowledge({label,kind},value,categorySelected=false){
   if(!kind||!understanding.knownEquipment(label))return '';
   if(kind==='repair'&&(' '+value+' ').includes(' '+label+' stopped working '))
     return 'Got it, your '+label+' stopped working. ';
-  if(kind==='install'&&/\b(?:install|installed|installation)\b/.test(value))
+  if(kind==='install'&&(categorySelected||/\b(?:install|installed|installation)\b/.test(value)))
     return "Got it, you'd like the "+label+' installed. ';
   if(kind==='service')return "Got it, you'd like the "+label+' checked. ';
   return 'Got it, you need help with your '+label+'. ';
@@ -197,7 +200,11 @@ function create(number,options={}){
   }
   function collect(){
     const key=m.next(fields);
-    if(key)return questions[key]?issue(key.toUpperCase(),questions[key],{field:key}):retry(key);
+    if(key){
+      if(!questions[key])return retry(key);
+      const intro=book?prompts.response(current,fields):'';
+      return issue(key.toUpperCase(),intro+questions[key],{field:key});
+    }
     // Never downgrade a failed disclosure or a changed quote to unpriced.
     if(m.skipped('freeQuote')||m.skipped('workChange')||(work&&covered()&&!paid&&!free)){
       m.save(work,city,fields);
@@ -217,13 +224,17 @@ function create(number,options={}){
   // Hold candidates outside the intake until an exact address check or
   // the caller resolves them. One retry only, with no provisional pricing.
   function locateWork(){
-    if(!proposed&&!city)return issue('TOWN','Which town is the work in?');
+    if(!proposed&&!city){
+      const intro=current.step==='CONTACT'?'Great! ':'';
+      return issue('TOWN',intro+'Which town is the work in?');
+    }
     if(!proposed)proposed={name:city,exact:true};
     city=undefined;
     if(!fields.streetAddress&&!m.skipped('streetAddress')){
       if(fields.streetName)return retry('houseNumber');
       if(fields.houseNumber)return retry('streetName');
-      return issue('STREETADDRESS',questions.streetAddress,{field:'streetAddress'});
+      const intro=proposed.exact||proposed.explicit?'Thanks! ':"Let's check the address. ";
+      return issue('STREETADDRESS',intro+questions.streetAddress,{field:'streetAddress'});
     }
     const decision=region.resolve(proposed,book,fields.streetAddress);
     if(decision.city){
@@ -231,7 +242,8 @@ function create(number,options={}){
       townChecked=true;
       return;
     }
-    return issue('TOWN',decision.question,{townRetry:true,suggestion:decision.suggestion,offerCues:decision.offerCues});
+    const intro=fields.streetAddress&&decision.suggestion?'Thanks, that helps! ':'';
+    return issue('TOWN',intro+decision.question,{townRetry:true,suggestion:decision.suggestion,offerCues:decision.offerCues});
   }
   function advance(){
     if(!m.verified())return hold();
@@ -287,29 +299,38 @@ function create(number,options={}){
       m.cancel();return finish('CANCELLED','I have stopped this test. No texts were sent.');
     }
     if(step==='OPEN'){
+      const request=current.equipmentPrompt||(book?prompts.opening:'What electrical work do you need?');
+      const retryOpening=prefix=>issue('OPEN',prefix+request,current.equipmentPrompt?{equipmentPrompt:request}:{});
       // Recognition confidence tells us what was said, not whether the
       // caller got through the greeting or described a job.
       if(openingCheck(value)||repeatRequested){
         if(!m.tryAgain(value?'openingCheck':'openingSilence'))
           return finish('NO_REQUEST',"I couldn't hear a service request. Please call back.");
         const intro=value?"I'm here. ":"";
-        const notice=played&&!repeatRequested?'':'This is First Try Electrical. This test call is recorded. ';
-        return issue('OPEN',intro+notice+'What electrical work do you need?');
+        const reminder=current.equipmentPrompt||played&&!repeatRequested?'':'This is First Try Electrical. This test call is recorded. ';
+        return retryOpening(intro+reminder);
       }
       if(low){
-        if(m.tryAgain('openingScore'))return issue('OPEN','What electrical work do you need?');
+        if(m.tryAgain('openingScore'))return retryOpening('');
         retain('equipment',raw);
         return issue('CONTACT',m.contact());
       }
       if(direct||!conflict||ordinary){
         const location=locate();
         const subject=location?.subject||value;
-        job.read(direct?interpret.job(subject):subject);
-        if(direct&&!job.job().label)remember('opening',raw);
+        const task=book?subject.replace(/\binstallations\b/g,'installation'):subject;
+        job.read(direct?interpret.job(task):task);
         if(location)city=location.city;
+        // A category can guide the next question, never authorize a rate.
+        // Keep OPEN so the item can complete the same job before CONTACT.
+        if(book&&!current.equipmentPrompt&&!declined){
+          const prompt=prompts.equipment[job.categoryOnly()];
+          if(prompt)return issue('OPEN',prompt.intro+prompt.question,{equipmentPrompt:prompt.question});
+        }
+        if(direct&&!job.job().label)remember('opening',raw);
       }
       if(fanRatesDue())return fanRates();
-      const intro=direct||ordinary||(fresh&&!conflict)?acknowledge(job.job(),value):'';
+      const intro=direct||ordinary||(fresh&&!conflict)?acknowledge(job.job(),value,!!current.equipmentPrompt):'';
       return issue('CONTACT',intro+m.contact());
     }
     if(step==='CONTACT'){
@@ -500,11 +521,11 @@ function create(number,options={}){
     }
     return hold();
   }
-  issue('OPEN',greeting);
+  issue('OPEN',book?greeting25:greeting);
   return {current:()=>current,next,stopForHazard,revoke:()=>{sms=false;},
     snapshot:()=>({step:current.step,note:report(),callbackVerified:m.verified(),
       safetyStatus:current.step==='DANGER'?'hazard':'unverified',paid,recapped,smsPreview:sms&&!consent,sent:0,
       ...(recapDeferred?{deferredRecapId:recapDeferred.id}:{}),
       ...(sms&&current.step==='SMS_PENDING'?{testConsent:{...consent}}:{})})};
 }
-module.exports={create,hazard,greeting,detail,refuses,openingCheck,ordinaryPrompt,confident,measured,highConfidence,smsConfidence,callbackYes,confirmationYes,cancelled};
+module.exports={create,hazard,greeting,greeting25,detail,refuses,openingCheck,ordinaryPrompt,confident,measured,highConfidence,smsConfidence,callbackYes,confirmationYes,cancelled};

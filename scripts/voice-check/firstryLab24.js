@@ -4,7 +4,7 @@
 const crypto=require('node:crypto');
 const {trace,stream,finished}=require('./labStream');
 const {connect,playback}=require('./firstryQueue24');
-const {greeting}=require('./firstryBackend24');
+const {greeting,greeting25}=require('./firstryBackend24');
 const {capture,corroborated}=require('./firstryRecap24');
 const cases=['danger','clarify','install','repair','service','decline','noCallback','unknown','unclear','interrupt'];
 const check=(v,safe='invalid-lab')=>{if(!v)throw Object.assign(Error(safe),{safe});};
@@ -13,7 +13,7 @@ function plan(host,key,v25=false){
   const {voice,transcriber}=assistant;
   const events=['speech-update','transcript','status-update','voice-input'];
   return {transport,assistant:{name:v25?'Firstry V2.5 isolated voice QA':'Firstry V2.4 isolated voice QA',voice,transcriber,
-    firstMessage:greeting,firstMessageMode:'assistant-speaks-first',
+    firstMessage:v25?greeting25:greeting,firstMessageMode:'assistant-speaks-first',
     // A brief noise on the phone must not cut off the recorded-call notice.
     // Explicit hazard stops are still sent by the manager on partial speech.
     firstMessageInterruptionsEnabled:false,
