@@ -38,8 +38,7 @@ const reportsDanger=s=>{
   return /\b(danger|dangerous|hazard|not safe|electrical safety concern|there is a risk)\b/.test(
     value.replace(/\bno (?:electrical )?(?:safety )?(?:danger|concern|hazard)\b/g,''));
 };
-const town=s=>/^(?:in |its in |the job is in )?(fort erie|port colborne)(?: ontario)?$/.exec(norm(s))?.[1];
-const title=s=>s.replace(/\b[a-z]/g,c=>c.toUpperCase());
+const {town,eligible,jobLocation}=require('./firstryTown24');
 const time=/^(?:(?:next|this|on) )?(?:(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow|week|weekend)(?: morning| afternoon| evening)?|as soon as possible|anytime|mornings?|afternoons?|evenings?|after work|(?:after |before |at )?(?:[1-9]|1[0-2]|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?: [0-5]\d)? ?(?:am|pm|in the evening|in the morning))$/;
 function detail(key,raw){
   let v=raw.trim().replace(/[.,!]+$/,'').replace(/\s+/g,' ');
@@ -103,7 +102,7 @@ function create(number){
   function collect(){
     const key=m.next(fields);
     if(key)return questions[key]?issue(key.toUpperCase(),questions[key],{field:key}):retry(key);
-    if(!work||!city||m.skipped('workChange')||(!paid&&!free))return callback();
+    if(!work||!eligible(city)||m.skipped('workChange')||(!paid&&!free))return callback();
     return issue('RECAP',m.summary(work,city,fields));
   }
   function advance(){
@@ -117,7 +116,11 @@ function create(number){
     }
     if(label&&kind)work=label+' '+({repair:'repair',install:'installation',service:'service visit'})[kind];
     if(!city&&!m.skipped('town'))return issue('TOWN','Which town is the work in?');
-    if(!work||!city||m.skipped('freeQuote'))return collect();
+    if(city&&!eligible(city)&&!m.skipped('serviceArea')){
+      m.defer('serviceArea',fields);
+      return issue('NAME',"I've got "+city+". The team will need to confirm whether they can serve that area. "+questions.name,{field:'name'});
+    }
+    if(!work||!eligible(city)||m.skipped('freeQuote'))return collect();
     if(kind!=='install'&&!paid)return askFixed('RATES');
     if(kind==='install'&&!free)return issue('NAME',fixed('NAME'),{recorded:true,field:'name'});
     return collect();
@@ -148,10 +151,10 @@ function create(number){
         return issue('OPEN',intro+notice+'What electrical work do you need?');
       }
       if(direct||!conflict||ordinary){
-        const [subject,place]=value.split(/ in (?=(?:fort erie|port colborne)$)/);
-        job.read(subject);
+        const location=jobLocation(value);
+        job.read(location?.subject||value);
         if(direct&&!job.job().label)fields.callerWords={opening:raw.trim().slice(0,500)};
-        if(place&&town(place))city=title(town(place));
+        if(location)city=location.city;
       }
       const intro=direct||ordinary||(fresh&&!conflict)?acknowledge(job.job(),value):'';
       return issue('CONTACT',intro+m.contact());
@@ -169,6 +172,11 @@ function create(number){
       return finish('NO_CALLBACK','I could not confirm a callback number. Please contact the business directly.');
     }
     if(step==='TASK'){
+      const location=jobLocation(value);
+      if(location&&(direct||played&&(groupedAnswer||!conflict&&!/[?？]/.test(raw)))){
+        if(city&&city!==location.city)city=undefined;
+        else city=location.city;
+      }
       if(direct){
         job.read(value,{},true);
         const {label,kind}=job.job();
@@ -200,10 +208,14 @@ function create(number){
       retain('workChange',raw);
     }
     if(step==='TOWN'){
-      const place=(direct||played&&(!conflict||ordinary&&!/[?？]/.test(raw)))&&town(value);
+      const place=(direct||played&&(!conflict||ordinary&&!/[?？]/.test(raw)))&&town(raw);
       if(direct&&!place){retain('town',raw);return advance();}
-      if(!place)return m.tryAgain('town')?issue(step,job.explain('town')):callback('town');
-      city=title(place);return advance();
+      if(!place){
+        if(m.tryAgain('town'))return issue(step,job.explain('town'));
+        m.defer('town',fields);
+        return advance();
+      }
+      city=place;return advance();
     }
     if(step==='RATES'){
       if(declined)return finish('RATES_DECLINED','I will leave it there. No work has been booked.');

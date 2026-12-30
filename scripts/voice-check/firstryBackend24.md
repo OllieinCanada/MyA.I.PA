@@ -31,6 +31,12 @@ The manager continues with the next missing detail. It keeps unfamiliar wording 
 
 Hazards and cancellations still take priority. Pricing, recap verification and SMS consent keep their separate checks. A score of exactly 0.75 or lower, an invalid or missing score, or a score without a trustworthy source uses the fallback below. Evidence events distinguish ordinary `confidence`, `callback-confidence` and fallback `checks` decisions. A null playback result means the manager skipped that check.
 
+### Town and service area
+
+The V2.4 manager uses the same 12 Niagara municipalities and 12 local communities as the Nova-3 vocabulary. It accepts a clear location in a job description or a direct town reply. A trusted score above 75% uses the ordinary fast path. Otherwise the normal playback and transcript checks apply. An unclear fallback answer gets one clarification. If still unclear, the town is marked for the owner to confirm and the caller can finish providing callback details. No sound-alike spelling alone can establish coverage.
+
+Only Fort Erie and Port Colborne can proceed to the recorded rate or installation quote prompts. For a recognized location outside that list, the assistant acknowledges the place and explains that the team must check coverage. The simulated note keeps the town and flags service coverage for review. This path cannot trigger a quote, an offer to send texts, or a booking.
+
 ### Callback confirmation
 
 A final answer above 75% can confirm the callback number when the full reply is affirmative, including “Yep”, “Yeah”, “Absolutely” and “Of course”. One scored final after verified playback is enough. If another feed reports a reply it must also be affirmative. A negative or conflicting answer, a different number, a question, or an interrupted or split turn cannot use this path. The trace records `callback-confidence` and the measured score. A lower or untrusted score uses the original callback checks. This decision only verifies the callback number.
