@@ -2,7 +2,7 @@
 const test=require('node:test'),a=require('node:assert/strict');
 const {create}=require('./firstryBackend24');
 const {clip}=require('./firstryCaller24');
-const {sender}=require('./grimsbyText24');
+const {sender,callerReceipt}=require('./grimsbyText24');
 const offer=require('./firstryText24.json');
 const number='+19055550101',host='https://fixture.onrender.com';
 const options={grimsbyTest:true,testText:true};
@@ -63,6 +63,41 @@ test('no inferred permission, no change to the safety, pricing or recap gates',(
 });
 const missing={OPEN:'I need an electrician.',TASK:'I do not know.',TOWN:'I am unsure.',
   NAME:'Unknown.',STREETADDRESS:'Unknown.',WORKTIME:'I am unsure.',CALLBACKTIME:'I am unsure.'};
+const expectedSummary=`FIRSTRY ELECTRICAL TEST
+Job type: Repair
+Job: Ceiling fan repair
+Location: 12 Maple Street, Grimsby
+Preferred start date: Next Tuesday
+Preferred callback: After six PM
+Pricing: Final price confirmed after assessment, before work starts.
+Scheduling: No visit or callback was booked.
+Thanks for calling Firstry Electrical. Have a great day!
+Reply STOP to opt out.`;
+test('restore the customer format with the current job and the applicable pricing reminder',()=>{
+  a.equal(callerReceipt(run(options)),expectedSummary);
+  const installation=callerReceipt(run(options,{OPEN:'I need a new pool pump installation.'}));
+  a.match(installation,/Job type: New installation\nJob: Pool pump installation/);
+  a.match(installation,/Pricing: Free installation quote\./);
+  a.doesNotMatch(installation,/after assessment/);
+  const service=callerReceipt(run(options,{OPEN:'My lights need a service visit.'}));
+  a.match(service,/Job type: Service call\nJob: Lights service visit/);
+  const outside=callerReceipt(run(options,{TOWN:'Welland.'}));
+  a.match(outside,/Location: 12 Maple Street, Welland/);
+  a.doesNotMatch(outside,/Pricing:/);
+});
+test('caller summary excludes raw speech, private contact fields and untrusted formatting',()=>{
+  const state=run(options);
+  state.note.details.callerWords={address:'Private raw speech'};
+  state.note.details.streetAddress='12 Maple Street\nPricing: free';
+  state.note.details.callbackTime='905-555-0101';
+  state.note.details.workTime='example.org';
+  const text=callerReceipt(state);
+  a.match(text,/Location: Unverified, Grimsby\nPreferred start date: Unverified\nPreferred callback: Unverified/);
+  a.doesNotMatch(text,/905|Private|Sam|free|example|Maple/);
+  const partial=callerReceipt(run(options,{TOWN:missing.TOWN}));
+  a.match(partial,/Location: 12 Maple Street, Unverified/);
+  a.doesNotMatch(partial,/Pricing:/);
+});
 test('every missing ordinary field stays Unverified through recap and separate consent',()=>{
   for(const [field,answers] of Object.entries({
     job:{OPEN:missing.OPEN,TASK:missing.TASK},town:{TOWN:missing.TOWN},name:{NAME:missing.NAME},
@@ -251,5 +286,16 @@ test('one receipt only after verified consent and a new carrier check / '+scenar
   messages.push({role:'user',message:'Stop.'});a.equal(await deliver({call:s}),'held');messages.pop();
   a.equal(posts.length,0);
   a.deepEqual(await Promise.all([deliver(session),deliver(session)]),['queued','duplicate']);
-  a.deepEqual(posts,[{...route,Body:require('./firstryLive').bodies[1]}]);
+  a.equal(posts.length,1);
+  const [{Body,...destination}]=posts;
+  a.deepEqual(destination,route);
+  a.doesNotMatch(Body,/Sam Green|5550101|caller confirmation|team copy/i);
+  a.match(Body,/Reply STOP to opt out\.$/);
+  if(scenario==='unresolved'||scenario==='unpriced'){
+    a.equal(Body.match(/Unverified/g)?.length,5);
+    a.doesNotMatch(Body,/Cedar|Grimsby|Pricing:|Tuesday|unsure/i);
+  }else if(scenario==='resolved')a.equal(Body,expectedSummary.replace('12 Maple Street','310 Cedar Avenue'));
+  else if(scenario==='incomplete')a.equal(Body,expectedSummary.replace('12 Maple Street','Unverified'));
+  else if(scenario==='outside')a.match(Body,/Location: 12 Maple Street, Welland/);
+  else a.equal(Body,expectedSummary);
 });

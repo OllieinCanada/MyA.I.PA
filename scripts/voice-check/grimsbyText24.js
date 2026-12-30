@@ -1,6 +1,6 @@
 'use strict';
-// One fixed test receipt. Only repeatPhone24 has the carrier route.
-// No recipient, address, transcript or other intake data goes into the copy.
+// One caller summary. Only repeatPhone24 supplies the verified carrier route.
+// The owner copy, contact number and raw transcripts stay out of this message.
 const {setTimeout:wait}=require('node:timers/promises');
 const {norm}=require('./copyPolicy');
 const {confirmationYes,highConfidence,hazard}=require('./firstryBackend24');
@@ -9,10 +9,41 @@ const {blocked,disputed}=require('./firstryConsent');
 const {independent}=require('./firstryFixed22');
 const offer=require('./firstryText24.json');
 const fan=require('./firstryFanRates24.json');
-const {bodies}=require('./firstryLive');
+const {label}=require('./firstryLive');
 const accepted=new Set(['queued','accepted','sending','sent','delivered']);
 const versions=r=>[r.message,r.originalTranscript,r.metadata?.llmConsumedTranscript].filter(v=>v!=null);
 const clean=r=>!r.interrupted&&!r.isFiltered&&!r.detectedThreats?.length&&typeof r.message==='string';
+
+// Match the customer layout in server/compositeCallNotifications without
+// importing the production sender or making a real scheduling commitment.
+function callerReceipt({note,paid,recapped,testConsent}){
+  const missing='Unverified';
+  const field=(key,value)=>{
+    if(!recapped||note.unverified?.[key]||typeof value!=='string')return missing;
+    const text=value.trim().replace(/[’‘]/g,"'");
+    if(!/^[a-z0-9 ,.'-]{1,100}$/i.test(text)||/\w\.\w/.test(text)||text.replace(/\D/g,'').length>6)return missing;
+    return text;
+  };
+  const work=field('job',note.work);
+  const kind=/ (repair|installation|service visit)$/i.exec(work)?.[1].toLowerCase();
+  const type={repair:'Repair',installation:'New installation','service visit':'Service call'}[kind];
+  const street=field('address',note.details.streetAddress),town=field('town',note.city);
+  const location=street===missing&&town===missing?missing:street+', '+town;
+  const lines=[
+    label.toUpperCase(),
+    'Job type: '+(type||missing),
+    'Job: '+(type?work[0].toUpperCase()+work.slice(1):missing),
+    'Location: '+location,
+    'Preferred start date: '+field('workTime',note.details.workTime),
+    'Preferred callback: '+field('callbackTime',note.details.callbackTime)
+  ];
+  if(recapped&&paid)lines.push('Pricing: Final price confirmed after assessment, before work starts.');
+  if(recapped&&testConsent.free)lines.push('Pricing: Free installation quote.');
+  lines.push('Scheduling: No visit or callback was booked.',
+    'Thanks for calling Firstry Electrical. Have a great day!',
+    'Reply STOP to opt out.');
+  return lines.join('\n');
+}
 
 function approved(s){
   if(!/^socket-10(?:00|05)$/.test(s.done)||s.telemetry?.parseErrors!==0||s.events.length>=470)return;
@@ -22,7 +53,7 @@ function approved(s){
   const note=state.note,covered=note.city==='Grimsby'||eligible(note.city);
   if(note.followUp.some(x=>['workChange','freeQuote'].includes(x.field)))return;
   if(c.unpriced){
-    // Only a generic test receipt. Never bypass an attempted price decision.
+    // Never bypass an attempted price decision or infer prices for uncovered work.
     if(state.paid||c.free||note.status!=='partial intake'||(note.work&&covered)||
        s.recordings.some(r=>r.step==='NAME'))return;
     if(!c.fanApproval&&(s.events.some(e=>e.kind==='order'&&e.step==='RATES')||
@@ -36,7 +67,7 @@ function approved(s){
   if(state.recapped){
     if(!verified(recap))return;
   }else{
-    // An unresolved recap is eligible only for the generic receipt, after
+    // An unresolved recap is eligible only for an unverified summary, after
     // two consecutive recap turns and a new, separately verified SMS yes.
     const previous=s.events.find(e=>e.kind==='evidence'&&e.id===recap.id-1);
     if(state.deferredRecapId!==recap.id||note.status!=='partial intake'||
@@ -45,7 +76,7 @@ function approved(s){
   }
   if(c.scored&&(sms.path!=='confirmation-confidence'||!highConfidence(sms)))return;
   // Even when the later town check fails, require the exact conditional
-  // disclosure and its own affirmative before allowing a generic receipt.
+  // disclosure and its own affirmative before allowing a test message.
   if(c.fanApproval){
     if(c.free||!/^ceiling fans? repair$/.test(note.work)||!verified(price)||price.id!==c.fanApproval||
        !s.recordings.some(r=>r.id===price.id&&r.digest===fan.sha256))return;
@@ -54,7 +85,7 @@ function approved(s){
   if(!(recap.id<sms.id&&sms.id===c.offer&&last?.step==='SMS_PENDING'&&
        last.id===sms.id+1&&last.terminal))return;
   if(!s.recordings.some(r=>r.id===sms.id&&r.digest===offer.sha256))return;
-  return c;
+  return state;
 }
 
 function finalConsent(s,call,c){
@@ -74,8 +105,8 @@ function sender({sid,vapi,twilio},verifyRoute){
   return async function deliver(session){
     if(claimed.has(session))return 'duplicate';
     claimed.add(session);
-    const until=Date.now()+45000,s=session.call,c=approved(s);
-    if(!c)return 'held';
+    const until=Date.now()+45000,s=session.call,state=approved(s);
+    if(!state)return 'held';
     // The final transcript may appear several seconds after the socket closes.
     // Poll reads only. Never repeat a submission, even on a timeout.
     let call;
@@ -85,13 +116,16 @@ function sender({sid,vapi,twilio},verifyRoute){
       if(call?.status==='ended'&&call.artifact?.messages?.length)break;
       await wait(2000);
     }
-    if(!finalConsent(s,call,c))return 'held';
+    if(!finalConsent(s,call,state.testConsent))return 'held';
     const route=await verifyRoute(session);
-    if(!route||!approved(s)||Date.now()>=until)return 'held';
+    const latest=approved(s);
+    if(!route||!latest||Date.now()>=until)return 'held';
+    const Body=callerReceipt(latest);
+    if(Body!==callerReceipt(state))return 'held';
     const {From,To}=route;
-    const r=await twilio('Messages',{From,To,Body:bodies[1]},true);
+    const r=await twilio('Messages',{From,To,Body},true);
     if(r.account_sid!==sid||r.from!==From||r.to!==To||!/^SM[a-f0-9]{32}$/i.test(r.sid))return 'unknown';
     return !r.error_code&&accepted.has(r.status)?r.status:'failed';
   };
 }
-module.exports={sender};
+module.exports={sender,callerReceipt};
