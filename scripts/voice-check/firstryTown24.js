@@ -19,7 +19,7 @@ function town(raw){
 }
 // Accept an explicit job location in an opening or task answer. Do not
 // confuse a caller's origin, a street or competing places with the job town.
-function jobLocation(words){
+function jobLocation(words,resolve=lookup){
   if(/\b(?:not|never|outside|except|or|near|maybe|possibly|instead|unsure)\b/.test(words))return;
   const parts=words.split(/\bin /);
   if(parts.length!==2)return;
@@ -27,7 +27,7 @@ function jobLocation(words){
   const leading=/^(?:im|i am|were|we are|the job is|the work is)?$/.test(before.trim());
   if(!leading&&/\b(?:calling|live|living|based|located|from|staying)\b/.test(before))return;
   const [place,rest]=leading?after.split(/ and (.+)$/):[after];
-  const city=lookup(place);
+  const city=resolve(place);
   const subject=leading?rest:before.trim();
   if(!city||!subject)return;
   const padded=' '+subject+' ';

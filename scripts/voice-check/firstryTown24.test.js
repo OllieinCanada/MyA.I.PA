@@ -82,13 +82,16 @@ test('two unclear replies defer the town and keep collecting callback details',(
   assert.equal(note.city,undefined);
   assert.deepEqual(note.followUp,[{field:'town',status:'To be confirmed'}]);
 });
-test('trusted scores above 75% bypass fallback checks, lower scores use existing evidence',()=>{
+test('trusted scores above 75% bypass fallback checks, lower measured scores require a fresh reply',()=>{
   for(const confidence of [.74,.75,.7501]){
     const c=start();
     const p=next(c,'Grimsby',{...high,confidence,confidenceSource:'derived'});
     assert.equal(p.step,confidence>.75?'NAME':'TOWN');
   }
-  assert.equal(next(start(),'Grimsby',{...valid,confidence:.75,confidenceSource:'provider'}).step,'NAME');
+  const c=start(),boundary={...valid,confidence:.75,confidenceSource:'provider'};
+  assert.equal(next(c,'Grimsby',boundary).step,'TOWN');
+  assert.equal(next(c,'Fort Erie',boundary).step,'NAME');
+  assert.equal(collect(c).city,undefined);
   assert.equal(next(start(),'Grimsby',{...high,confidenceSource:'unknown'}).step,'TOWN');
 });
 test('no guessed coverage from street names, denials, speech substitutions or mixed towns',()=>{

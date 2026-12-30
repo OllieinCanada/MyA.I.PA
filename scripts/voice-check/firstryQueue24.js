@@ -4,7 +4,7 @@ const {clean,corroborated,timed}=require('./firstryRecap24');
 const {corroborates}=require('./firstryPromptProof');
 const {denied}=require('./firstry');
 const understanding=require('./firstryUnderstanding23');
-const {create,hazard,refuses,detail,openingCheck,ordinaryPrompt,confident,highConfidence,callbackYes,cancelled}=require('./firstryBackend24');
+const {create,hazard,refuses,detail,openingCheck,ordinaryPrompt,confident,measured,highConfidence,callbackYes,cancelled}=require('./firstryBackend24');
 const {contact}=require('./firstryManager23');
 const {trace,observe}=require('./labStream');
 const channels=['socket','server'];
@@ -208,11 +208,16 @@ function connect(s,number,library,send,options){
       return;
     }
     const e=evidence(turn,partial,s.prompt.issuedAt);
+    // Missing scores still use timing and agreement checks.
+    if(ordinaryPrompt(p)){
+      const low=[...finals.server,...finals.socket].find(row=>measured(row)&&!highConfidence(row));
+      if(low){e.confidence=low.confidence;e.confidenceSource=low.confidenceSource;}
+    }
     if(timeout||!e.answer){e.fresh=false;e.conflict=true;e.ordinary=false;}
     if(['streetAddress','houseNumber','streetName'].includes(p.field)){
       e.addressDisputed=partial.some(w=>addressConflict(w.text,e.answer));
     }
-    trace(s,'evidence',{step:p.step,id,path:'checks',played,equipmentReply:!!p.equipment&&e.equipmentReply,audioReview:!!s.prompt.review,addressDisputed:e.addressDisputed,split:e.split,fresh:e.fresh,conflict:e.conflict,changed:e.changed,questioned:e.questioned,ordinary:e.ordinary,timeout,refusal:e.refusal});
+    trace(s,'evidence',{step:p.step,id,path:'checks',played,confidence:e.confidence,equipmentReply:!!p.equipment&&e.equipmentReply,audioReview:!!s.prompt.review,addressDisputed:e.addressDisputed,split:e.split,fresh:e.fresh,conflict:e.conflict,changed:e.changed,questioned:e.questioned,ordinary:e.ordinary,timeout,refusal:e.refusal});
     issue(manager.next(id,e.answer,{...e,played}));
   }
   const versions=m=>[m.transcript,m.originalTranscript,m.metadata?.llmConsumedTranscript].filter(x=>typeof x==='string');

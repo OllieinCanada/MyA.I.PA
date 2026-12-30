@@ -67,9 +67,9 @@ test('ceiling fan final clears TASK despite disagreement, changed words, missing
   assert.equal(q.decision().src,'socket');
   assert.equal(q.snapshot().paid,false);
 });
-test('75% or lower, unavailable, invalid and untrusted scores fall back to the original checks',t=>{
+test('unavailable, invalid and untrusted scores fall back to the original checks',t=>{
   clock(t);
-  for(const score of [0,0.74999,0.75,1.01,NaN,Infinity,'0.95',null,undefined,{confidence:1},{confidence:1,confidenceSource:'unknown'}]){
+  for(const score of [1.01,NaN,Infinity,'0.95',null,undefined,{confidence:1},{confidence:1,confidenceSource:'unknown'}]){
     const q=session(t);
     const metadata=score&&typeof score==='object'?score:{confidence:score,confidenceSource:'provider'};
     q.final('server',fan,metadata);
@@ -78,11 +78,19 @@ test('75% or lower, unavailable, invalid and untrusted scores fall back to the o
     q.complete('Yes.');
     assert.equal(q.snapshot().step,'TASK');
   }
-  const q=session(t);
-  q.complete(fan,{confidence:0.75,confidenceSource:'derived'});
-  assert.equal(q.decision().path,'checks');
-  q.complete('Yes.');
-  assert.equal(q.snapshot().step,'TOWN');
+});
+test('a measured low score gets one fresh attempt even with clean agreeing feeds',t=>{
+  clock(t);
+  for(const confidence of [0,0.74999,0.75]){
+    const q=session(t);
+    q.complete(fan,{confidence,confidenceSource:'derived'});
+    assert.equal(q.decision().path,'checks');
+    assert.equal(q.decision().confidence,confidence);
+    assert.equal(q.snapshot().step,'OPEN');
+    q.complete(fan,{confidence:.751,confidenceSource:'provider'});
+    q.complete('Yes.');
+    assert.equal(q.snapshot().step,'TOWN');
+  }
 });
 test('only scored finals from this prompt qualify, split words stay on one feed',t=>{
   clock(t);

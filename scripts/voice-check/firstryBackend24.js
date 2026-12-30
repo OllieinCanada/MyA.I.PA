@@ -6,13 +6,15 @@ const {recapApproval,denied}=require('./firstry');
 const {priceApproval,permission,unclear}=require('./firstryDecision22');
 const understanding=require('./firstryUnderstanding23');
 const {create:memory,contact}=require('./firstryManager23');
+const interpret=require('./firstryOrdinary24');
 const catalog=require('./firstryAudio22/manifest.json');
 const fixed=step=>catalog.find(x=>x.step===step).text;
 const greeting='Thank you for calling First Try Electrical. This test call is recorded. How can I help you?';
 const openingCheck=value=>!value||/^(?:(?:hello|hi|hey)(?: there)? ?)*(?:can you hear me|are you there|is anyone there|anyone there|i cant hear you)?$/.test(value);
 const ordinaryPrompt=p=>!!p.field||['OPEN','TASK','TOWN'].includes(p.step);
-const highConfidence=({confidence,confidenceSource})=>
-  ['provider','derived'].includes(confidenceSource)&&Number.isFinite(confidence)&&confidence>0.75&&confidence<=1;
+const measured=({confidence,confidenceSource})=>
+  ['provider','derived'].includes(confidenceSource)&&Number.isFinite(confidence)&&confidence>=0&&confidence<=1;
+const highConfidence=proof=>measured(proof)&&proof.confidence>0.75;
 const confident=(p,proof)=>ordinaryPrompt(p)&&highConfidence(proof);
 // A score measures recognition. Require the whole reply to mean yes to
 // this number, never just an affirmative prefix before a qualification.
@@ -67,7 +69,8 @@ function acknowledge({label,kind},value){
   return 'Got it, you need help with your '+label+'. ';
 }
 function create(number,options={}){
-  const grimsby=()=>options.grimsbyTest===true&&city==='Grimsby';
+  const lab=options.grimsbyTest===true;
+  const grimsby=()=>lab&&city==='Grimsby';
   let consent;
   const m=memory(number),job=understanding.create(),fields={};
   let current,seq=0,paid=false,free=false,city,work,recapped=false,sms=false;
@@ -97,9 +100,12 @@ function create(number,options={}){
   }
   // Keep the caller's words even when they cannot be safely spoken or priced.
   // A high score establishes what was heard, never a commercial commitment.
-  function retain(key,raw){
+  function remember(key,raw){
     fields.callerWords??={};
     fields.callerWords[key]=raw.trim().slice(0,500);
+  }
+  function retain(key,raw){
+    remember(key,raw);
     m.defer(key,fields);
   }
   function collect(){
@@ -134,7 +140,10 @@ function create(number,options={}){
     if(current.end||current.id!==id||seq>24)return;
     const {step,field,recorded}=current;
     const direct=confident(current,proof)&&!!raw.trim();
+    const low=ordinaryPrompt(current)&&measured(proof)&&proof.confidence<=0.75;
     const value=norm(raw),yes=fresh&&played&&!conflict&&!/[?？]/.test(raw);
+    const readDetail=(key,line)=>direct?interpret.detail(key,line,detail):detail(key,line);
+    const locate=()=>direct?interpret.location(value,lab):jobLocation(value);
     const repeat=()=>issue(step,current.text,{recorded,field});
     const retryOnce=()=>m.tryAgain(step)&&repeat();
     const groupedAnswer=split&&ordinary&&!/[?？]/.test(raw);
@@ -153,10 +162,16 @@ function create(number,options={}){
         const notice=played&&!repeatRequested?'':'This is First Try Electrical. This test call is recorded. ';
         return issue('OPEN',intro+notice+'What electrical work do you need?');
       }
+      if(low){
+        if(m.tryAgain('openingScore'))return issue('OPEN','What electrical work do you need?');
+        retain('equipment',raw);
+        return issue('CONTACT',m.contact());
+      }
       if(direct||!conflict||ordinary){
-        const location=jobLocation(value);
-        job.read(location?.subject||value);
-        if(direct&&!job.job().label)fields.callerWords={opening:raw.trim().slice(0,500)};
+        const location=locate();
+        const subject=location?.subject||value;
+        job.read(direct?interpret.job(subject):subject);
+        if(direct&&!job.job().label)remember('opening',raw);
         if(location)city=location.city;
       }
       const intro=direct||ordinary||(fresh&&!conflict)?acknowledge(job.job(),value):'';
@@ -175,13 +190,18 @@ function create(number,options={}){
       return finish('NO_CALLBACK','I could not confirm a callback number. Please contact the business directly.');
     }
     if(step==='TASK'){
-      const location=jobLocation(value);
+      if(low){
+        const key=current.equipment?'equipment':'jobKind';
+        if(m.tryAgain('score-'+key))return issue(step,current.text,{equipment:current.equipment});
+        retain(key,raw);return advance();
+      }
+      const location=locate();
       if(location&&(direct||played&&(groupedAnswer||!conflict&&!/[?？]/.test(raw)))){
         if(city&&city!==location.city)city=undefined;
         else city=location.city;
       }
       if(direct){
-        job.read(value,{},true);
+        job.read(interpret.job(location?.subject||value),{},true);
         const {label,kind}=job.job();
         // If we learned the device we may still need the type of work.
         if(!label)retain('equipment',raw);
@@ -211,13 +231,14 @@ function create(number,options={}){
       retain('workChange',raw);
     }
     if(step==='TOWN'){
-      const place=(direct||played&&(!conflict||ordinary&&!/[?？]/.test(raw)))&&town(raw);
+      const place=!low&&(direct||played&&(!conflict||ordinary&&!/[?？]/.test(raw)))&&(direct?interpret.place(raw,lab):town(raw));
       if(direct&&!place){retain('town',raw);return advance();}
       if(!place){
         if(m.tryAgain('town'))return issue(step,job.explain('town'));
         m.defer('town',fields);
         return advance();
       }
+      if(direct&&!town(raw))remember('town',raw);
       city=place;return advance();
     }
     if(step==='RATES'){
@@ -231,6 +252,7 @@ function create(number,options={}){
         else if(direct)m.defer('freeQuote',fields);
         else return m.tryAgain(field)?repeat():hold();
       }
+      if(low)return retry(field);
       const address=['streetAddress','houseNumber','streetName'].includes(field);
       const revisedAddress=address&&ordinary&&!declined&&!questioned&&!/[?？]/.test(raw);
       if(!direct&&(!played||addressDisputed||job.needsHelp(value)||
@@ -239,7 +261,7 @@ function create(number,options={}){
       // Recognition may insert a full stop during a short pause.
       const detailText=direct||groupedAnswer?raw.replace(/([a-z0-9])\. +(?=[a-z])/ig,'$1 '):raw;
       const parts=detailText.split(/(?:,\s*|\s+and\s+)(?=(?:my |the )?(?:address|work date|callback time) is )/i);
-      const answer=detail(field,parts[0]);
+      const answer=readDetail(field,parts[0]);
       const unresolved=()=>{
         if(!direct)return retry(field);
         retain(field,raw);
@@ -254,13 +276,14 @@ function create(number,options={}){
           const key=({'address':'streetAddress','work date':'workTime','callback time':'callbackTime'})[norm(match[1])];
           if(fields[key]||extra[key]||key===field||m.skipped(key)||
             key==='streetAddress'&&['streetName','houseNumber'].includes(field))return unresolved();
-          const volunteered=detail(key,match[2]);
+          const volunteered=readDetail(key,match[2]);
           if(!volunteered?.[key])return unresolved();
           extra[key]=volunteered[key];
         }
         Object.assign(fields,extra);
       }
       if(!answer)return unresolved();
+      if(direct&&norm(Object.values(answer).join(' '))!==norm(parts[0]))remember(field,raw);
       Object.assign(fields,answer);
       if(fields.houseNumber&&fields.streetName)fields.streetAddress=fields.houseNumber+' '+fields.streetName;
       if(fields.streetAddress){delete fields.houseNumber;delete fields.streetName;}
@@ -312,4 +335,4 @@ function create(number,options={}){
       safetyStatus:current.step==='DANGER'?'hazard':'unverified',paid,recapped,smsPreview:sms&&!consent,sent:0,
       ...(sms&&current.step==='SMS_PENDING'?{testConsent:{...consent}}:{})})};
 }
-module.exports={create,hazard,greeting,detail,refuses,openingCheck,ordinaryPrompt,confident,highConfidence,callbackYes,cancelled};
+module.exports={create,hazard,greeting,detail,refuses,openingCheck,ordinaryPrompt,confident,measured,highConfidence,callbackYes,cancelled};
