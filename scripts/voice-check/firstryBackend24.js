@@ -16,6 +16,8 @@ const ordinaryPrompt=p=>!!p.field||['OPEN','TASK','TOWN'].includes(p.step);
 const measured=({confidence,confidenceSource})=>
   ['provider','derived'].includes(confidenceSource)&&Number.isFinite(confidence)&&confidence>=0&&confidence<=1;
 const highConfidence=proof=>measured(proof)&&proof.confidence>0.75;
+// Only the registered single-text offer includes the exact boundary.
+const smsConfidence=proof=>measured(proof)&&proof.confidence>=0.75;
 const confident=(p,proof)=>ordinaryPrompt(p)&&highConfidence(proof);
 // A score measures recognition. Require the whole reply to mean yes to
 // this number, never just an affirmative prefix before a qualification.
@@ -28,17 +30,39 @@ function callbackYes(raw){
   const rest=value.slice(yes[0].length).trim();
   return !rest||/^(it is|please|you can|you may|go ahead|thats fine|that is fine|thats right|thats correct|thats the best number)$/.test(rest);
 }
-// Confidence can resolve equivalent readings of a yes, never supply a yes.
-function confirmationYes(step,raw,scored=true){
-  if(typeof raw!=='string'||!/^[a-z\s.,!'’]+$/i.test(raw))return false;
-  if(step==='OFFER'){
-    if(permission(raw))return true;
-    if(!scored)return false;
-    // Require an affirmative or a direct instruction about this single text.
-    const value=norm(raw);
-    return /^(?:yes|yep|yeah|yup|sure|absolutely) (?:go ahead|you can|you may|please do|thats fine|that is fine)$/.test(value)||
-      /^(?:(?:yes|yep|yeah|yup|sure|absolutely) )?(?:please |go ahead and |you can |you may )?(?:send it|send the text|text me|send me the text)(?: please)?$/.test(value);
+// The scored path looks for assent or a direct instruction in context.
+// Reject qualifications, redirects and reversals across the whole turn.
+// A score on unrelated words (or on "give me" alone) never grants consent.
+function smsIntent(raw){
+  const value=norm(raw);
+  if(!value||refuses(value)||hazard(value))return false;
+  // Parse the reply as a whole. A free-form tail may reverse an initial
+  // yes or change the destination, so never discard unknown clauses.
+  let reply=value.replace(/\bplease do\b/g,'go ahead')
+    .replace(/\b(?:thank you(?: very much)?|thanks(?: so much)?|please|kindly|uh|um|well|oh|just)\b/g,' ')
+    .replace(/\s+/g,' ').trim();
+  let consent=false;
+  while(reply){
+    const assent=/^(?:yes|yep|yeah|yup|sure|absolutely|definitely|certainly|of course|for sure|you bet|go ahead|i consent|you have my permission)\b/.exec(reply);
+    const action=/^(?:(?:you can|you may|id like you to|i want you to|feel free to) )?(?:text me|send (?:me )?(?:it|(?:the |a |that |my )?(?:text(?: message)?|message|summary|confirmation|details)|that))(?: (?:over|through))?(?: to (?:me|this number|this phone))?\b/.exec(reply);
+    if(assent||action){
+      consent=true;
+      reply=reply.slice((assent||action)[0].length).trim();
+      continue;
+    }
+    // The recognizer sometimes appends a dangling "give me" after a
+    // complete affirmative. Never strip it from a longer qualification.
+    if(consent&&reply==='give me')return true;
+    if(reply==='and')return false;
+    const continuation=/^(?:okay|ok|and|you can|you may|do|(?:thats|that is|that would be|thatd be) (?:fine|great|good|perfect|okay)(?: with me)?|sounds (?:good|great)(?: to me)?|right now|now|give me (?:the |a )?(?:text|message|summary))\b/.exec(reply);
+    if(!continuation||!consent&&!/^(?:okay|ok)$/.test(continuation[0]))return false;
+    reply=reply.slice(continuation[0].length).trim();
   }
+  return consent;
+}
+function confirmationYes(step,raw,scored=false){
+  if(typeof raw!=='string'||!/^[a-z\s.,!'’]+$/i.test(raw))return false;
+  if(step==='OFFER')return scored?smsIntent(raw):permission(raw);
   return step==='RECAP'&&(recapApproval(raw)||norm(raw)==='yes that is correct');
 }
 const cancelled=value=>/^(?:cancel|stop|never mind|forget it|end the call)$|\b(?:do not call|dont call|wrong number)\b/.test(value);
@@ -389,10 +413,11 @@ function create(number,options={}){
       if(!(recapped||lab&&recapDeferred)||declined)return refuse();
       if(lab){
         if(step!=='OFFER'||options.testText!==true)return refuse();
-        if(!yes||split||questioned||!confirmationYes(step,raw,highConfidence(proof))){
+        const scored=smsConfidence(proof);
+        if(!yes||split||questioned||!confirmationYes(step,raw,scored)){
           return repeatRequested&&m.tryAgain('sms')?repeat():refuse();
         }
-        consent={answer:value,offer:id,scored:highConfidence(proof),free,unpriced:!work||!covered(),fanApproval};
+        consent={answer:value,offer:id,scored,free,unpriced:!work||!covered(),fanApproval};
         sms=true;
         // Script preview on the registered lab line. No real team handoff or callback.
         return finish('SMS_PENDING',"Thank you for calling First Try Electrical. We've forwarded your request to our team, and we'll get back to you as soon as possible. Have a great day!");
@@ -414,4 +439,4 @@ function create(number,options={}){
       ...(recapDeferred?{deferredRecapId:recapDeferred.id}:{}),
       ...(sms&&current.step==='SMS_PENDING'?{testConsent:{...consent}}:{})})};
 }
-module.exports={create,hazard,greeting,detail,refuses,openingCheck,ordinaryPrompt,confident,measured,highConfidence,callbackYes,confirmationYes,cancelled};
+module.exports={create,hazard,greeting,detail,refuses,openingCheck,ordinaryPrompt,confident,measured,highConfidence,smsConfidence,callbackYes,confirmationYes,cancelled};

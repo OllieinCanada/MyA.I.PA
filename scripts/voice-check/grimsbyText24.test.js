@@ -48,12 +48,24 @@ test('no inferred permission, no change to the safety, pricing or recap gates',(
     ['OFFER','Yes?'],['OFFER','Maybe'],['OFFER','text a different number'],['OFFER','I see sparks']])a.equal(run(options,{[step]:value}).testConsent,undefined);
   for(const step of ['RATES','RECAP','OFFER'])for(const lost of [{played:false},{fresh:false},{conflict:true}])
     a.equal(run(options,{},{[step]:lost}).testConsent,undefined);
-  for(const raw of ['Yeah, send it.','Please text me.','Sure you can.']){
-    a.equal(run(options,{OFFER:raw}).step,'SMS_PENDING');
-    a.equal(run(options,{OFFER:raw},{OFFER:{confidence:0.75}}).step,'NO_TEXTS');
+  for(const raw of ['Yep. Give me','Yeah. Give me.','Yeah, send it.','Please text me.','Sure you can.',
+    'Oh, absolutely, go ahead and send that over, thanks!',"Yes, that would be great, thank you.",
+    'Okay, please send me the summary to this number.']){
+    for(const confidence of [0.75,0.9614258,1]){
+      const state=run(options,{OFFER:raw},{OFFER:{confidence}});
+      a.equal(state.step,'SMS_PENDING',raw);
+      a.equal(state.testConsent.scored,true);
+    }
+    for(const confidence of [0.74999,undefined,-1,1.1])
+      a.equal(run(options,{OFFER:raw},{OFFER:{confidence}}).step,'NO_TEXTS',raw);
   }
+  const low=run(options,{OFFER:'Yep.'},{OFFER:{confidence:0.7499}});
+  a.equal(low.testConsent.scored,false);
+  a.equal(run(options,{RECAP:'Yep. Give me'}).step,'HOLD');
   for(const step of ['RECAP','OFFER']){
-    for(const word of ['Maybe','Yeah. Give me.','Yeah?','No','Sure, but later','Text me at another number','Please do not text me','']){
+    for(const word of ['Maybe','Give me','Yeah?','No','Sure, but later','Text me at another number','Please do not text me',
+      'Yep give me a second','Yeah, send it to my wife','Yes. I changed my mind','Yep. Give me a call instead',
+      'Yep. Wait, no','Yes if it is free','Yeah, what is it?','Yes. Send it to me and to my neighbor','Next Tuesday','']){
       const result=run(options,{[step]:word});
       a.equal(result.testConsent,undefined);
       a.equal(result.orders.filter(p=>p.step===step).length,1);
@@ -132,8 +144,10 @@ const allMissing={OPEN:missing.OPEN,CONTACT:clip.contact,TASK:missing.TASK,TOWN:
   NAME:missing.NAME,STREETADDRESS:missing.STREETADDRESS,WORKTIME:missing.WORKTIME,
   CALLBACKTIME:missing.CALLBACKTIME,RECAP:clip.confirm,OFFER:clip.approve};
 const variants={
-  confident:{confidence:0.751},direct:{confidence:0.98,answer:'Sure, send it.'},boundary:{confidence:0.75,held:true},untrusted:{confidence:1,source:'guess',held:true},
-  refused:{confidence:0.99,other:'No',held:true},mixed:{confidence:0.99,other:'Yeah. Give me.',held:true},
+  confident:{confidence:0.751},direct:{confidence:0.98,answer:'Sure, send it.'},boundary:{confidence:0.75,answer:'Yep. Give me'},
+  below:{confidence:0.74999,answer:'Yep. Give me',held:true},
+  recorded:{confidence:0.9614258,answer:'Yep. Give me',server:'Yep.'},untrusted:{confidence:1,source:'guess',held:true},
+  refused:{confidence:0.99,other:'No',held:true},mixed:{confidence:0.99,other:'Yeah. Give me a minute.',held:true},
   interrupted:{confidence:0.99,interrupted:true,held:true},question:{confidence:0.99,other:'Yep?',held:true},
   stale:{confidence:0.99,stale:true,held:true},early:{confidence:0.99,early:true,held:true},
   conflict:{confidence:0.99,server:'No',held:true},both:{confidence:0.99,server:'Sure.'}
@@ -278,7 +292,7 @@ test('one receipt only after verified consent and a new carrier check / '+scenar
   optOut=true;a.equal(await deliver({call:s}),'held');optOut=false;
   const answer=messages.at(-1),question=messages.at(-2);
   for(const [row,change] of [[answer,{originalTranscript:'No'}],[answer,{time:1}],
-    [answer,{message:'Maybe'}],[answer,{message:'Yeah. Give me.'}],[answer,{message:'Yes?'}],[question,{interrupted:true}],[question,{message:'Can I send you two text messages?'}],
+    [answer,{message:'Maybe'}],[answer,{message:'Yeah. Give me a minute.'}],[answer,{message:'Yes, actually no'}],[answer,{message:'Yes?'}],[question,{interrupted:true}],[question,{message:'Can I send you two text messages?'}],
     [final,{id:'unrelated'}],[final,{endedReason:'customer-ended-call'}],[s,{done:'handset-ended'}]]){
     const backup={...row};Object.assign(row,change);
     a.equal(await deliver({call:s}),'held');delete row[Object.keys(change)[0]];Object.assign(row,backup);

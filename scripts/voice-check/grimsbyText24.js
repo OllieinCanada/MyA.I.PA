@@ -3,7 +3,7 @@
 // The owner copy, contact number and raw transcripts stay out of this message.
 const {setTimeout:wait}=require('node:timers/promises');
 const {norm}=require('./copyPolicy');
-const {confirmationYes,highConfidence,hazard}=require('./firstryBackend24');
+const {confirmationYes,smsConfidence,hazard}=require('./firstryBackend24');
 const {eligible}=require('./firstryTown24');
 const {blocked,disputed}=require('./firstryConsent');
 const {independent}=require('./firstryFixed22');
@@ -74,7 +74,7 @@ function approved(s){
        note.unverified?.recap!=='Unverified'||previous?.step!=='RECAP'||
        !previous.recapMismatch||previous.played)return;
   }
-  if(c.scored&&(sms.path!=='confirmation-confidence'||!highConfidence(sms)))return;
+  if(c.scored&&(sms.path!=='confirmation-confidence'||!smsConfidence(sms)))return;
   // Even when the later town check fails, require the exact conditional
   // disclosure and its own affirmative before allowing a test message.
   if(c.fanApproval){

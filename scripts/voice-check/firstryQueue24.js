@@ -5,7 +5,7 @@ const {clean,corroborated,timed}=require('./firstryRecap24');
 const {corroborates}=require('./firstryPromptProof');
 const {denied}=require('./firstry');
 const understanding=require('./firstryUnderstanding23');
-const {create,hazard,refuses,detail,openingCheck,ordinaryPrompt,confident,measured,highConfidence,callbackYes,confirmationYes,cancelled}=require('./firstryBackend24');
+const {create,hazard,refuses,detail,openingCheck,ordinaryPrompt,confident,measured,highConfidence,smsConfidence,callbackYes,confirmationYes,cancelled}=require('./firstryBackend24');
 const {contact}=require('./firstryManager23');
 const {trace,observe}=require('./labStream');
 const channels=['socket','server'];
@@ -78,8 +78,8 @@ function directAnswer(p,finals){
 // A single scored final can confirm an explicit yes after the question played.
 // The second feed may be absent or use another affirmative. Neither feed
 // may indicate a refusal, a question, an interruption or another answer.
-function scoredAnswer(finals,events,partials,affirmative){
-  const scored=[...finals.server,...finals.socket].find(highConfidence);
+function scoredAnswer(finals,events,partials,affirmative,qualifies){
+  const scored=[...finals.server,...finals.socket].find(qualifies);
   if(!scored||!affirmative(scored.text))return;
   if(partials.some(w=>w.disputed||refuses(w.text)||/[?？]/.test(w.text)||
     !(norm(scored.text).startsWith(norm(w.text))||affirmative(w.text))))return;
@@ -171,6 +171,7 @@ function connect(s,number,library,send,options){
   const manager=create(number,options);
   const confirmation=p=>options?.grimsbyTest===true&&
     (p.step==='RECAP'||p.step==='OFFER'&&options.testText===true&&p.text===require('./firstryText24.json').text);
+  const threshold=p=>confirmation(p)&&p.step==='OFFER'?smsConfidence:highConfidence;
   let timer,stopped=false,partial=[],last=0,finals;
   function issue(p){
     if(stopped||!p||p.id<=last)return;
@@ -212,8 +213,8 @@ function connect(s,number,library,send,options){
     }
     const diagnosis={};
     const played=playback(s,p,turn,diagnosis);
-    const check=p.step==='CONTACT'?callbackYes:confirmation(p)?text=>confirmationYes(p.step,text):null;
-    const accepted=check&&played&&!timeout&&scoredAnswer(finals,turn,partial.filter(w=>!w.equivalent),check);
+    const check=p.step==='CONTACT'?callbackYes:confirmation(p)?text=>confirmationYes(p.step,text,true):null;
+    const accepted=check&&played&&!timeout&&scoredAnswer(finals,turn,partial.filter(w=>!w.equivalent),check,threshold(p));
     if(accepted){
       const {answer,...score}=accepted;
       const proof={...score,played,fresh:true,conflict:false,refusal:false,split:false};
@@ -223,6 +224,10 @@ function connect(s,number,library,send,options){
       return;
     }
     const e=evidence(turn,partial,s.prompt.issuedAt);
+    // A rejected scored SMS answer must not retry through the phrase list.
+    if(confirmation(p)&&p.step==='OFFER'&&[...finals.server,...finals.socket].some(smsConfidence)){
+      e.fresh=false;e.conflict=true;
+    }
     // Missing scores still use timing and agreement checks.
     if(ordinaryPrompt(p)){
       const low=[...finals.server,...finals.socket].find(row=>measured(row)&&!highConfidence(row));
@@ -296,7 +301,7 @@ function connect(s,number,library,send,options){
           // the original callback reply that a later transcript may omit.
           if(norm(text)!==norm(m.transcript)||['CONTACT','RATES','RECAP','OFFER'].includes(current.step)&&/[?？]/.test(text))
             partial.push({text,disputed:true,equivalent:confirmation(current)&&m.transcriptType==='final'&&
-              confirmationYes(current.step,text)&&confirmationYes(current.step,m.transcript)});
+              confirmationYes(current.step,text,true)&&confirmationYes(current.step,m.transcript,true)});
         }
       }
       if(m.transcriptType==='partial'){
@@ -313,8 +318,8 @@ function connect(s,number,library,send,options){
     }
     if(directAnswer(p,finals)){schedule(p.id,false);return;}
     const turn=s.events.slice(s.prompt.index);
-    const socketReply=finals.socket.some(r=>highConfidence(r)&&
-      (p.step==='CONTACT'&&callbackYes(r.text)||confirmation(p)&&confirmationYes(p.step,r.text)));
+    const socketReply=finals.socket.some(r=>threshold(p)(r)&&
+      (p.step==='CONTACT'&&callbackYes(r.text)||confirmation(p)&&confirmationYes(p.step,r.text,true)));
     const pending=(!socketReply&&!turn.some(e=>e.src==='server'&&e.kind==='transcript'&&e.role==='user'))||
       channels.some(src=>turn.findLast(e=>e.src===src&&e.kind==='speech'&&e.role==='user')?.status==='started');
     schedule(p.id,pending);
