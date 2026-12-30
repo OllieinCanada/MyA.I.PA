@@ -66,7 +66,7 @@ test('a disputed reply cannot approve a recap even with perfect playback',()=>{
 test('a fresh yes to playback advances to a new offer without consenting to a text',()=>{
   const m=create('+19055550101',{grimsbyTest:true,testText:true});
   const feed=(line,more={})=>m.next(m.current().id,line,{played:true,fresh:true,...more});
-  for(const line of ['Repair my ceiling fan','Yes','Grimsby','Yes I agree','Sam',address,'next Tuesday','after 6 PM'])feed(line);
+  for(const line of ['Repair my ceiling fan','Yes I agree','Yes','Grimsby','Sam',address,'next Tuesday','after 6 PM'])feed(line);
   a.equal(m.current().step,'RECAP');
   a.equal(feed('Yeah.',{fresh:false}).step,'RECAP');
   a.equal(feed('Yeah.').step,'OFFER');

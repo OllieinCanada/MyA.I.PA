@@ -7,7 +7,7 @@ const lab=()=>create('+19055550101',{grimsbyTest:true,testText:true});
 const scored={confidence:0.751,confidenceSource:'derived',conflict:true,played:false};
 const verified={fresh:true,played:true};
 const answer=(m,line,score=scored)=>m.next(m.current().id,line,score);
-function start(opening='My ceilingfan is on the fritz.'){
+function start(opening='My poolpump is on the fritz.'){
   const m=lab();
   a.equal(answer(m,opening).step,'CONTACT');
   answer(m,'Yes it is.',verified);

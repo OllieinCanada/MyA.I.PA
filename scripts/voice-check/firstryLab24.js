@@ -29,7 +29,7 @@ function create(c,host,vapi,visitor,options){
   check(host===c.host&&/^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(host)&&c.firstryHybrid===true&&
     c.backend24===true&&require('./firstryManager23').valid(c.number)&&
     Object.keys(c).every(k=>['host','backend24','firstryHybrid','number','clips'].includes(k)));
-  const prompts=require('./firstryFixed22').fixedLibrary(host,inbound?.testText===true);
+  const prompts=require('./firstryFixed22').fixedLibrary(host,inbound?.testText===true,!!inbound);
   const sessions=new Map(),attempts=new Set(),clips=new Map();
   let closed=false,pending=0;
   async function simulate(scenario){

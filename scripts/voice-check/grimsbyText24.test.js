@@ -6,8 +6,8 @@ const {sender}=require('./grimsbyText24');
 const offer=require('./firstryText24.json');
 const number='+19055550101',host='https://fixture.onrender.com';
 const options={grimsbyTest:true,testText:true};
-const script={OPEN:'I need my ceiling fan repaired.',CONTACT:clip.contact,TOWN:'Grimsby.',
-  RATES:clip.price,NAME:clip.name,STREETADDRESS:clip.address,WORKTIME:clip.work,
+const script={OPEN:'I need my ceiling fan repaired.',RATES:clip.price,CONTACT:clip.contact,
+  TOWN:'Grimsby.',NAME:clip.name,STREETADDRESS:clip.address,WORKTIME:clip.work,
   CALLBACKTIME:clip.again,RECAP:clip.confirm,OFFER:clip.approve};
 const proof={fresh:true,played:true,confidenceSource:'provider',confidence:0.95};
 function run(settings,answers={},changes={}){
@@ -26,7 +26,10 @@ test('coverage is local to Grimsby repeat calls and the simulated path stays sim
   a.equal(outside.step,'SMS_PENDING');
   a.equal(outside.testConsent.unpriced,true);
   a.equal(outside.paid,false);
-  a.equal(outside.orders.some(p=>p.step==='RATES'),false);
+  a.equal(outside.orders.filter(p=>p.step==='RATES').length,1);
+  const excluded=run(options,{OPEN:'Repair my ceiling fan in Welland.'});
+  a.equal(excluded.orders.some(p=>p.step==='RATES'),false);
+  a.equal(excluded.paid,false);
   a.equal(run(options,{TOWN:'Fort Erie.'}).step,'SMS_PENDING');
   a.equal(run({...options,testText:false}).step,'NO_TEXTS');
   const paid=run(options);
@@ -84,7 +87,7 @@ const allMissing={OPEN:missing.OPEN,CONTACT:clip.contact,TASK:missing.TASK,TOWN:
   NAME:missing.NAME,STREETADDRESS:missing.STREETADDRESS,WORKTIME:missing.WORKTIME,
   CALLBACKTIME:missing.CALLBACKTIME,RECAP:clip.confirm,OFFER:clip.approve};
 for(const [scenario,turns] of Object.entries({complete:script,unpriced:allMissing,
-  incomplete:{...script,STREETADDRESS:missing.STREETADDRESS}}))
+  outside:{...script,TOWN:'Welland.'},incomplete:{...script,STREETADDRESS:missing.STREETADDRESS}}))
 test(scenario+' gets one private receipt only after a clean final call and a new carrier check',async t=>{
   t.mock.timers.enable({apis:['Date','setTimeout','setInterval'],now:1000000});
   const tick=n=>t.mock.timers.tick(n);
@@ -144,6 +147,9 @@ test(scenario+' gets one private receipt only after a clean final call and a new
   }else{
     const rates=s.events.find(e=>e.kind==='evidence'&&e.step==='RATES');
     rates.played=false;a.equal(await deliver({call:s}),'held');rates.played=true;
+    const recorded=s.recordings.find(r=>r.id===rates.id),digest=recorded.digest;
+    a.equal(digest,require('./firstryFanRates24.json').sha256);
+    recorded.digest='other';a.equal(await deliver({call:s}),'held');recorded.digest=digest;
   }
   optOut=true;a.equal(await deliver({call:s}),'held');optOut=false;
   const answer=messages.at(-1),question=messages.at(-2);

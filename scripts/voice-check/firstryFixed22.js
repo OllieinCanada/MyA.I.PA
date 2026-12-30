@@ -9,7 +9,8 @@ const {matchesWave}=require('./firstryWave22');
 // safety-general.wav is the complete second sentence of safety-ceiling-fan.wav,
 // starting at sample 29440 (1.84 s) during the pause between sentences.
 const single=require('./firstryText24.json');
-const catalog=[...require('./firstryAudio22/manifest.json'),single].map(({file,step,text,sha256})=>{
+const fan=require('./firstryFanRates24.json');
+const catalog=[...require('./firstryAudio22/manifest.json'),single,fan].map(({file,step,text,sha256})=>{
   if(!/^[a-z-]+\.wav$/.test(file))throw Error('prompt filename');
   const wav=readFileSync(require.resolve('./firstryAudio22/'+file));
   if(createHash('sha256').update(wav).digest('hex')!==sha256||
@@ -23,10 +24,13 @@ const catalog=[...require('./firstryAudio22/manifest.json'),single].map(({file,s
 
 // A script is selected by the local router BEFORE transmission. Preserve
 // its text separately from the wire representation throughout settlement.
-function fixedLibrary(host,testText=false){
+function fixedLibrary(host,testText=false,fanRates=false){
   if(!/^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(host))throw Error('lab host');
   const paths=new Map(),prefix='/audio/'+randomUUID()+'/';
-  for(const asset of catalog)if(testText||asset.sha256!==single.sha256)paths.set(prefix+asset.sha256.slice(0,24)+'.wav',{asset,gets:0});
+  for(const asset of catalog){
+    if(!testText&&asset.sha256===single.sha256||!fanRates&&asset.sha256===fan.sha256)continue;
+    paths.set(prefix+asset.sha256.slice(0,24)+'.wav',{asset,gets:0});
+  }
   return {
     serve(path,res,head){
       const entry=paths.get(path);

@@ -8,6 +8,7 @@ const understanding=require('./firstryUnderstanding23');
 const {create:memory,contact}=require('./firstryManager23');
 const interpret=require('./firstryOrdinary24');
 const catalog=require('./firstryAudio22/manifest.json');
+const fanRecording=require('./firstryFanRates24.json');
 const fixed=step=>catalog.find(x=>x.step===step).text;
 const greeting='Thank you for calling First Try Electrical. This test call is recorded. How can I help you?';
 const openingCheck=value=>!value||/^(?:(?:hello|hi|hey)(?: there)? ?)*(?:can you hear me|are you there|is anyone there|anyone there|i cant hear you)?$/.test(value);
@@ -72,7 +73,7 @@ function acknowledge({label,kind},value){
 function create(number,options={}){
   const lab=options.grimsbyTest===true;
   const grimsby=()=>lab&&city==='Grimsby';
-  let consent;
+  let consent,fanApproval;
   const m=memory(number),job=understanding.create(),fields={};
   let current,seq=0,paid=false,free=false,city,work,recapped=false,sms=false;
   const covered=()=>eligible(city)||grimsby();
@@ -80,6 +81,13 @@ function create(number,options={}){
     current=Object.freeze({id:++seq,step,text,...extra});
     return current;
   }
+  // The conditional rate recording may precede the location check.
+  // Only apply the approved rates after confirming contact and coverage.
+  function fanRatesDue(){
+    const {label,kind}=job.job();
+    return lab&&!fanApproval&&kind==='repair'&&/^ceiling fans?$/.test(label)&&(!city||covered());
+  }
+  const fanRates=()=>issue('RATES',fanRecording.text,{recorded:true});
   const askFixed=step=>issue(step,fixed(step),{recorded:true});
   const finish=(step,text)=>issue(step,text,{end:true});
   const hold=()=>finish('HOLD','I could not verify that. No work has been booked and no texts were sent.');
@@ -145,12 +153,14 @@ function create(number,options={}){
       m.defer(key,fields);
     }
     if(label&&kind)work=label+' '+({repair:'repair',install:'installation',service:'service visit'})[kind];
+    if(fanRatesDue())return fanRates();
     if(!city&&!m.skipped('town'))return issue('TOWN','Which town is the work in?');
     if(city&&!covered()&&!m.skipped('serviceArea')){
       m.defer('serviceArea',fields);
       return issue('NAME',"I've got "+city+". The team will need to confirm whether they can serve that area. "+questions.name,{field:'name'});
     }
     if(!work||!covered()||m.skipped('freeQuote'))return collect();
+    if(fanApproval)paid=true;
     if(kind!=='install'&&!paid)return askFixed('RATES');
     if(kind==='install'&&!free)return issue('NAME',fixed('NAME'),{recorded:true,field:'name'});
     return collect();
@@ -195,6 +205,7 @@ function create(number,options={}){
         if(direct&&!job.job().label)remember('opening',raw);
         if(location)city=location.city;
       }
+      if(fanRatesDue())return fanRates();
       const intro=direct||ordinary||(fresh&&!conflict)?acknowledge(job.job(),value):'';
       return issue('CONTACT',intro+m.contact());
     }
@@ -264,7 +275,11 @@ function create(number,options={}){
     }
     if(step==='RATES'){
       if(declined)return finish('RATES_DECLINED','I will leave it there. No work has been booked.');
-      if(!yes||!priceApproval(raw))return retryOnce()||hold();
+      if(!yes||split||questioned||!priceApproval(raw))return retryOnce()||hold();
+      if(current.text===fanRecording.text){
+        fanApproval=current.id;
+        return m.verified()?advance():issue('CONTACT',m.contact());
+      }
       paid=true;return advance();
     }
     if(field){
@@ -335,7 +350,7 @@ function create(number,options={}){
         if(!yes||split||questioned||!permission(raw)){
           return (repeatRequested||unclear(raw)||!yes)&&m.tryAgain('sms')?repeat():refuse();
         }
-        consent={answer:value,offer:id,free,unpriced:!work||!covered()};
+        consent={answer:value,offer:id,free,unpriced:!work||!covered(),fanApproval};
         sms=true;
         return finish('SMS_PENDING','Thank you. Your test is complete. No visit or callback was booked.');
       }
