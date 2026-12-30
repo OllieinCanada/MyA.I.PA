@@ -26,11 +26,10 @@ test('ordinary turns normalize for readback while each protected decision stays 
   const recap=answer(m,'Around 8 PM, like, an hour from now.');
   a.equal(recap.step,'RECAP');
   a.match(recap.text,/425 Cedar Drive, Grimsby.*Next week.*Around 8 PM/);
-  a.equal(answer(m,'Yes',scored).step,'RECAP');
+  a.equal(answer(m,'Please repeat',verified).step,'RECAP');
   a.equal(answer(m,'Yes that is correct.',verified).step,'OFFER');
   a.equal(m.snapshot().note.details.name,'Robin West');
-  a.equal(answer(m,'Yes you may.',scored).step,'OFFER');
-  a.equal(answer(m,'No thanks.',verified).step,'NO_TEXTS');
+  a.equal(answer(m,'Yes you may.',scored).step,'NO_TEXTS');
   a.equal(m.snapshot().testConsent,undefined);
 });
 test('town splits, volunteered locations, job clarification and incomplete requests',()=>{

@@ -5,7 +5,7 @@ const {clean,corroborated,timed}=require('./firstryRecap24');
 const {corroborates}=require('./firstryPromptProof');
 const {denied}=require('./firstry');
 const understanding=require('./firstryUnderstanding23');
-const {create,hazard,refuses,detail,openingCheck,ordinaryPrompt,confident,measured,highConfidence,callbackYes,cancelled}=require('./firstryBackend24');
+const {create,hazard,refuses,detail,openingCheck,ordinaryPrompt,confident,measured,highConfidence,callbackYes,confirmationYes,cancelled}=require('./firstryBackend24');
 const {contact}=require('./firstryManager23');
 const {trace,observe}=require('./labStream');
 const channels=['socket','server'];
@@ -73,14 +73,14 @@ function directAnswer(p,finals){
     return {answer,confidence:weakest.confidence,confidenceSource:weakest.confidenceSource,src,split:rows.length>1};
   }
 }
-// A single scored final can confirm a callback after the question played.
+// A single scored final can confirm an explicit yes after the question played.
 // The second feed may be absent or use another affirmative. Neither feed
 // may indicate a refusal, a question, an interruption or another answer.
-function callbackAnswer(finals,events,partials){
+function scoredAnswer(finals,events,partials,affirmative){
   const scored=[...finals.server,...finals.socket].find(highConfidence);
-  if(!scored||!callbackYes(scored.text))return;
+  if(!scored||!affirmative(scored.text))return;
   if(partials.some(w=>w.disputed||refuses(w.text)||/[?？]/.test(w.text)||
-    !(norm(scored.text).startsWith(norm(w.text))||callbackYes(w.text))))return;
+    !(norm(scored.text).startsWith(norm(w.text))||affirmative(w.text))))return;
   for(const src of channels){
     const rows=events.filter(e=>e.src===src&&e.role==='user');
     const stop=events.findLast(e=>e.src===src&&e.role==='assistant'&&e.status==='stopped');
@@ -90,7 +90,7 @@ function callbackAnswer(finals,events,partials){
        edges.length>2||edges.at(-1)?.status==='started'||
        rows.some(e=>e.disputed||e.ms<=stop.ms||
          src==='server'&&(!Number.isFinite(e.at)||!Number.isFinite(stop.at)||e.at<=stop.at||e.at>Date.now()+1000))||
-       replies.some(e=>!e.final||!callbackYes(e.words)))return;
+       replies.some(e=>!e.final||!affirmative(e.words)))return;
   }
   return {answer:scored.text,confidence:scored.confidence,confidenceSource:scored.confidenceSource};
 }
@@ -167,6 +167,8 @@ function evidence(events,partials,issuedAt){
 }
 function connect(s,number,library,send,options){
   const manager=create(number,options);
+  const confirmation=p=>options?.grimsbyTest===true&&
+    (p.step==='RECAP'||p.step==='OFFER'&&options.testText===true&&p.text===require('./firstryText24.json').text);
   let timer,stopped=false,partial=[],last=0,finals;
   function issue(p){
     if(stopped||!p||p.id<=last)return;
@@ -207,11 +209,13 @@ function connect(s,number,library,send,options){
       return;
     }
     const played=playback(s,p,turn);
-    const callback=p.step==='CONTACT'&&played&&!timeout&&callbackAnswer(finals,turn,partial);
-    if(callback){
-      const {answer,...score}=callback;
+    const check=p.step==='CONTACT'?callbackYes:confirmation(p)?text=>confirmationYes(p.step,text):null;
+    const accepted=check&&played&&!timeout&&scoredAnswer(finals,turn,partial.filter(w=>!w.equivalent),check);
+    if(accepted){
+      const {answer,...score}=accepted;
       const proof={...score,played,fresh:true,conflict:false,refusal:false,split:false};
-      trace(s,'evidence',{step:p.step,id,path:'callback-confidence',...proof});
+      const path=p.step==='CONTACT'?'callback-confidence':'confirmation-confidence';
+      trace(s,'evidence',{step:p.step,id,path,...proof});
       issue(manager.next(id,answer,proof));
       return;
     }
@@ -262,7 +266,7 @@ function connect(s,number,library,send,options){
       }
       if(words.some(refuses))manager.revoke();
       const current=manager.current();
-      if(m.transcriptType==='final'&&(ordinaryPrompt(current)||current.step==='CONTACT')&&!current.end){
+      if(m.transcriptType==='final'&&(ordinaryPrompt(current)||current.step==='CONTACT'||confirmation(current))&&!current.end){
         const text=typeof m.transcript==='string'?m.transcript.trim():'';
         if(ordinaryPrompt(current)&&cancelled(norm(text))){issue(manager.next(last,text));return;}
         // A delayed copy of a previous answer cannot fill a new field.
@@ -279,11 +283,17 @@ function connect(s,number,library,send,options){
         }
       }
       if(m.transcriptType==='final'||m.transcriptType==='partial'){
+        if(confirmation(current)){
+          const stop=s.events.slice(s.prompt.index).findLast(e=>e.src===src&&e.role==='assistant'&&e.status==='stopped');
+          if(!stop||Number.isFinite(m.timestamp)&&(m.timestamp<=stop.at||m.timestamp<s.prompt.issuedAt||m.timestamp>Date.now()+1000))
+            partial.push({text:'',disputed:true});
+        }
         for(const text of words){
           // Normalization removes punctuation, including a question mark on
           // the original callback reply that a later transcript may omit.
           if(norm(text)!==norm(m.transcript)||['CONTACT','RATES','RECAP','OFFER'].includes(current.step)&&/[?？]/.test(text))
-            partial.push({text,disputed:true});
+            partial.push({text,disputed:true,equivalent:confirmation(current)&&m.transcriptType==='final'&&
+              confirmationYes(current.step,text)&&confirmationYes(current.step,m.transcript)});
         }
       }
       if(m.transcriptType==='partial'){
@@ -300,7 +310,8 @@ function connect(s,number,library,send,options){
     }
     if(directAnswer(p,finals)){schedule(p.id,false);return;}
     const turn=s.events.slice(s.prompt.index);
-    const socketReply=p.step==='CONTACT'&&finals.socket.some(r=>highConfidence(r)&&callbackYes(r.text));
+    const socketReply=finals.socket.some(r=>highConfidence(r)&&
+      (p.step==='CONTACT'&&callbackYes(r.text)||confirmation(p)&&confirmationYes(p.step,r.text)));
     const pending=(!socketReply&&!turn.some(e=>e.src==='server'&&e.kind==='transcript'&&e.role==='user'))||
       channels.some(src=>turn.findLast(e=>e.src===src&&e.kind==='speech'&&e.role==='user')?.status==='started');
     schedule(p.id,pending);

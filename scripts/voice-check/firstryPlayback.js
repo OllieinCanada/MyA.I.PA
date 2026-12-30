@@ -3,7 +3,8 @@
 // numeric formatting may differ. Do not apply these rules to caller speech.
 const ask='Can I send you two text messages?';
 const words=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim()
-  .replace(/\b2 text messages\b/g,'two text messages');
+  .replace(/\b2 text messages\b/g,'two text messages')
+  .replace(/^may i send 1 test text message to this number$/,'may i send one test text message to this number');
 const same=(a,b)=>words(a)===words(b);
 
 function clarificationVariant(words){

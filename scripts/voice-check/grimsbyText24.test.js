@@ -48,8 +48,18 @@ test('no inferred permission, no change to the safety, pricing or recap gates',(
     ['OFFER','Yes?'],['OFFER','Maybe'],['OFFER','text a different number'],['OFFER','I see sparks']])a.equal(run(options,{[step]:value}).testConsent,undefined);
   for(const step of ['RATES','RECAP','OFFER'])for(const lost of [{played:false},{fresh:false},{conflict:true}])
     a.equal(run(options,{},{[step]:lost}).testConsent,undefined);
-  const repeat=run(options,{OFFER:'Maybe'});
-  a.deepEqual(repeat.orders.slice(-3,-1).map(p=>p.text),[offer.text,offer.text]);
+  for(const raw of ['Yeah, send it.','Please text me.','Sure you can.']){
+    a.equal(run(options,{OFFER:raw}).step,'SMS_PENDING');
+    a.equal(run(options,{OFFER:raw},{OFFER:{confidence:0.75}}).step,'NO_TEXTS');
+  }
+  for(const step of ['RECAP','OFFER']){
+    for(const word of ['Maybe','Yeah. Give me.','Yeah?','No','Sure, but later','Text me at another number','Please do not text me','']){
+      const result=run(options,{[step]:word});
+      a.equal(result.testConsent,undefined);
+      a.equal(result.orders.filter(p=>p.step===step).length,1);
+    }
+    a.equal(run(options,{[step]:'Please repeat'}).orders.filter(p=>p.step===step).length,2);
+  }
 });
 const missing={OPEN:'I need an electrician.',TASK:'I do not know.',TOWN:'I am unsure.',
   NAME:'Unknown.',STREETADDRESS:'Unknown.',WORKTIME:'I am unsure.',CALLBACKTIME:'I am unsure.'};
@@ -86,9 +96,19 @@ test('every missing ordinary field stays Unverified through recap and separate c
 const allMissing={OPEN:missing.OPEN,CONTACT:clip.contact,TASK:missing.TASK,TOWN:missing.TOWN,
   NAME:missing.NAME,STREETADDRESS:missing.STREETADDRESS,WORKTIME:missing.WORKTIME,
   CALLBACKTIME:missing.CALLBACKTIME,RECAP:clip.confirm,OFFER:clip.approve};
-for(const [scenario,turns] of Object.entries({complete:script,unpriced:allMissing,
+const variants={
+  confident:{confidence:0.751},direct:{confidence:0.98,answer:'Sure, send it.'},boundary:{confidence:0.75,held:true},untrusted:{confidence:1,source:'guess',held:true},
+  refused:{confidence:0.99,other:'No',held:true},mixed:{confidence:0.99,other:'Yeah. Give me.',held:true},
+  interrupted:{confidence:0.99,interrupted:true,held:true},question:{confidence:0.99,other:'Yep?',held:true},
+  stale:{confidence:0.99,stale:true,held:true},early:{confidence:0.99,early:true,held:true},
+  conflict:{confidence:0.99,server:'No',held:true},both:{confidence:0.99,server:'Sure.'}
+};
+const fan={...script,RECAP:'Yep.',OFFER:'Yeah.'};
+for(const [scenario,turns] of Object.entries({...Object.fromEntries(Object.keys(variants).map(k=>[k,fan])),
+  complete:script,unpriced:allMissing,
   outside:{...script,TOWN:'Welland.'},incomplete:{...script,STREETADDRESS:missing.STREETADDRESS}}))
-test(scenario+' gets one private receipt only after a clean final call and a new carrier check',async t=>{
+test('one receipt only after verified consent and a new carrier check / '+scenario,async t=>{
+  const variant=variants[scenario];
   t.mock.timers.enable({apis:['Date','setTimeout','setInterval'],now:1000000});
   const tick=n=>t.mock.timers.tick(n);
   const original=global.WebSocket,call={type:'vapi.websocketCall',id:'local'};
@@ -123,12 +143,42 @@ test(scenario+' gets one private receipt only after a clean final call and a new
       a.ok(lab.prompts.serve(new URL(ws.content).pathname,{writeHead(){},end(wav){pcm=wav.subarray(44);}},false));
     }
     for(let j=0;j<pcm.length;j+=640){ws.onmessage({data:pcm.subarray(j,j+640)});tick(20);}
+    if(variant&&step==='OFFER'){
+      if(variant.early)speech('user','started');
+      speech('assistant','stopped');
+      const message={role:'assistant',type:'transcript',transcriptType:'final',transcript:q.text,timestamp:Date.now()};
+      ws.onmessage({data:JSON.stringify(message)});
+      lab.live({message:{...message,transcript:q.text.replace('one','1'),call}},key);
+      messages.push({role:'bot',message:q.text,endTime:Date.now()});
+      tick(360);
+      const reply={role:'user',type:'transcript',transcriptType:'final',transcript:variant.answer||answer,
+        timestamp:variant.stale?1:Date.now(),confidence:variant.confidence,confidenceSource:variant.source||'provider',
+        interrupted:!!variant.interrupted,originalTranscript:variant.other||'Yep.'};
+      ws.onmessage({data:JSON.stringify(reply)});
+      if(variant.server)lab.live({message:{...reply,transcript:variant.server,call}},key);
+      messages.push({role:'user',message:variant.answer||'Yeah.',originalTranscript:'Yep.',time:Date.now()});
+      tick(9200);
+      continue;
+    }
     speech('assistant','stopped');say('assistant',q.text);
     messages.push({role:'bot',message:q.text,endTime:Date.now()});
     tick(340);speech('user','started');
     messages.push({role:'user',message:answer,time:Date.now()});
-    tick(520);speech('user','stopped');tick(30);say('user',answer);tick(1220);
+    tick(520);speech('user','stopped');tick(30);
+    if(variant&&step==='RECAP'){
+      emit('user',{type:'transcript',transcriptType:'final',transcript:answer,
+        confidence:0.839,confidenceSource:'provider',metadata:{llmConsumedTranscript:'Yeah.'}});
+    }else say('user',answer);
+    tick(1220);
   }
+  for(const step of ['RECAP','OFFER'])a.equal(s.events.filter(e=>e.kind==='order'&&e.step===step).length,1);
+  if(variant?.held){
+    a.equal(s.manager.snapshot().step,'NO_TEXTS');
+    a.equal(s.manager.snapshot().testConsent,undefined);
+    ws.onclose({code:1005});return;
+  }
+  if(variant)for(const step of ['RECAP','OFFER'])
+    a.equal(s.events.find(e=>e.kind==='evidence'&&e.step===step).path,'confirmation-confidence');
   a.equal(s.manager.snapshot().step,'SMS_PENDING');
   ws.onclose({code:1005});
   const sid='AC'+'1'.repeat(32),route={From:'+12895550100',To:number},posts=[];
@@ -154,7 +204,7 @@ test(scenario+' gets one private receipt only after a clean final call and a new
   optOut=true;a.equal(await deliver({call:s}),'held');optOut=false;
   const answer=messages.at(-1),question=messages.at(-2);
   for(const [row,change] of [[answer,{originalTranscript:'No'}],[answer,{time:1}],
-    [answer,{message:'Maybe'}],[question,{interrupted:true}],[question,{message:'Can I send you two text messages?'}],
+    [answer,{message:'Maybe'}],[answer,{message:'Yeah. Give me.'}],[answer,{message:'Yes?'}],[question,{interrupted:true}],[question,{message:'Can I send you two text messages?'}],
     [final,{id:'unrelated'}],[final,{endedReason:'customer-ended-call'}],[s,{done:'handset-ended'}]]){
     const backup={...row};Object.assign(row,change);
     a.equal(await deliver({call:s}),'held');delete row[Object.keys(change)[0]];Object.assign(row,backup);

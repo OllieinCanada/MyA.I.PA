@@ -28,6 +28,19 @@ function callbackYes(raw){
   const rest=value.slice(yes[0].length).trim();
   return !rest||/^(it is|please|you can|you may|go ahead|thats fine|that is fine|thats right|thats correct|thats the best number)$/.test(rest);
 }
+// Confidence can resolve equivalent readings of a yes, never supply a yes.
+function confirmationYes(step,raw,scored=true){
+  if(typeof raw!=='string'||!/^[a-z\s.,!'’]+$/i.test(raw))return false;
+  if(step==='OFFER'){
+    if(permission(raw))return true;
+    if(!scored)return false;
+    // Require an affirmative or a direct instruction about this single text.
+    const value=norm(raw);
+    return /^(?:yes|yep|yeah|yup|sure|absolutely) (?:go ahead|you can|you may|please do|thats fine|that is fine)$/.test(value)||
+      /^(?:(?:yes|yep|yeah|yup|sure|absolutely) )?(?:please |go ahead and |you can |you may )?(?:send it|send the text|text me|send me the text)(?: please)?$/.test(value);
+  }
+  return step==='RECAP'&&(recapApproval(raw)||norm(raw)==='yes that is correct');
+}
 const cancelled=value=>/^(?:cancel|stop|never mind|forget it|end the call)$|\b(?:do not call|dont call|wrong number)\b/.test(value);
 const questions={
   name:'May I have your name?',streetAddress:"What's the house number and street name?",
@@ -335,7 +348,7 @@ function create(number,options={}){
         fields[key]=corrected[key];return advance();
       }
       if(!yes||declined||split||questioned||!(recapApproval(raw)||value==='yes that is correct')){
-        return !declined&&(repeatRequested||!yes||unclear(raw))&&retryOnce()||hold();
+        return !declined&&(repeatRequested||!lab&&(!yes||unclear(raw)))&&retryOnce()||hold();
       }
       recapped=true;
       m.save(work,city,fields);
@@ -347,10 +360,10 @@ function create(number,options={}){
       if(!recapped||declined)return refuse();
       if(lab){
         if(step!=='OFFER'||options.testText!==true)return refuse();
-        if(!yes||split||questioned||!permission(raw)){
-          return (repeatRequested||unclear(raw)||!yes)&&m.tryAgain('sms')?repeat():refuse();
+        if(!yes||split||questioned||!confirmationYes(step,raw,highConfidence(proof))){
+          return repeatRequested&&m.tryAgain('sms')?repeat():refuse();
         }
-        consent={answer:value,offer:id,free,unpriced:!work||!covered(),fanApproval};
+        consent={answer:value,offer:id,scored:highConfidence(proof),free,unpriced:!work||!covered(),fanApproval};
         sms=true;
         return finish('SMS_PENDING','Thank you. Your test is complete. No visit or callback was booked.');
       }
@@ -370,4 +383,4 @@ function create(number,options={}){
       safetyStatus:current.step==='DANGER'?'hazard':'unverified',paid,recapped,smsPreview:sms&&!consent,sent:0,
       ...(sms&&current.step==='SMS_PENDING'?{testConsent:{...consent}}:{})})};
 }
-module.exports={create,hazard,greeting,detail,refuses,openingCheck,ordinaryPrompt,confident,measured,highConfidence,callbackYes,cancelled};
+module.exports={create,hazard,greeting,detail,refuses,openingCheck,ordinaryPrompt,confident,measured,highConfidence,callbackYes,confirmationYes,cancelled};

@@ -3,8 +3,7 @@
 // No recipient, address, transcript or other intake data goes into the copy.
 const {setTimeout:wait}=require('node:timers/promises');
 const {norm}=require('./copyPolicy');
-const {permission}=require('./firstryDecision22');
-const {hazard}=require('./firstryBackend24');
+const {confirmationYes,highConfidence,hazard}=require('./firstryBackend24');
 const {eligible}=require('./firstryTown24');
 const {blocked,disputed}=require('./firstryConsent');
 const {independent}=require('./firstryFixed22');
@@ -34,6 +33,7 @@ function approved(s){
   const price=evidence(c.free?'NAME':'RATES'),recap=evidence('RECAP'),sms=evidence('OFFER');
   const verified=e=>e?.played&&e.fresh&&!e.split&&!e.conflict&&!e.refusal&&!e.questioned&&!e.timeout;
   if(!verified(recap)||!verified(sms))return;
+  if(c.scored&&(sms.path!=='confirmation-confidence'||!highConfidence(sms)))return;
   // Even when the later town check fails, require the exact conditional
   // disclosure and its own affirmative before allowing a generic receipt.
   if(c.fanApproval){
@@ -52,10 +52,10 @@ function finalConsent(s,call,c){
      call.endedReason!=='assistant-ended-call-after-message-spoken'||!Array.isArray(call.artifact?.messages))return false;
   const rows=call.artifact.messages.filter(r=>['user','bot','assistant'].includes(r.role));
   const i=rows.findLastIndex(r=>r.role==='user'),q=rows[i-1],a=rows[i];
-  return i>0&&q.role!=='user'&&clean(q)&&clean(a)&&!disputed([q,a])&&
+  return i>0&&q.role!=='user'&&clean(q)&&clean(a)&&(c.scored||!disputed([q,a]))&&
     Number.isFinite(a.time)&&Number.isFinite(q.endTime)&&a.time>=q.endTime&&
     versions(q).every(v=>independent('OFFER',v)===offer.text)&&
-    versions(a).every(v=>permission(v)&&norm(v)===c.answer)&&
+    versions(a).every(v=>confirmationYes('OFFER',v,c.scored===true)&&(c.scored||norm(v)===c.answer))&&
     rows.filter(r=>r.role==='user').every(r=>clean(r)&&versions(r).every(v=>!blocked(v)&&!hazard(v)));
 }
 

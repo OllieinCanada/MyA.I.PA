@@ -100,6 +100,9 @@ function create(profile,host,{sid,twilio,vapi,checkInbound},token){
     const state=s.call?.manager.snapshot();
     last={step:state?.step,done:s.call?.done||'closed'};
     // Keep only field labels in signed status, never the caller's values.
+    const confirmations=s.call?.events?.filter(e=>e.kind==='evidence'&&['RECAP','OFFER'].includes(e.step));
+    if(confirmations?.length)last.confirmations=confirmations.map(({step,path,played,fresh,conflict,timeout})=>
+      ({step,path,played,fresh,conflict,timeout}));
     if(state?.note?.unverified)last.unverified=state.note.unverified;
     if(!closed&&s.receipt&&last.step==='SMS_PENDING'){
       const result=last;
