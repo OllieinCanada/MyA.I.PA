@@ -144,3 +144,77 @@ test('price refusal, hazard and opting out remain independent of location',()=>{
   a.equal(e.answer('No').step,'NO_TEXTS');
   a.equal(e.m.snapshot().testConsent,undefined);
 });
+
+test('scored town references follow this question, including digits and repeated finals',()=>{
+  const {clarify}=require('./firstryLocation25');
+  const pair=resolve({name:'Grimsby',exact:true},book,'99 Cedar Street');
+  for(const line of ['The first one.','The first 1.','The first 1. The first 1.','I meant option one','The former','1st','It was Beamsville, thanks']){
+    a.equal(clarify(pair,line,true),'Beamsville',line);
+  }
+  for(const line of ['The second one','The second 1.','Number 2','The latter','Option two please']){
+    a.equal(clarify(pair,line,true),'Grimsby',line);
+  }
+  a.equal(clarify({choices:['Grimsby','Beamsville']},'first one',true),'Grimsby');
+  a.equal(clarify(pair,'The first 1.',false),undefined);
+  a.equal(clarify({suggestion:'Grimsby'},'first one',true),undefined);
+  a.equal(clarify({suggestion:'Beamsville'},'Yes, that is exactly it',true),'Beamsville');
+  a.equal(clarify(pair,'West Lincoln is where I need the work',true),'West Lincoln');
+  for(const line of ['Yes','The first or second','First one, Grimsby','Just a second','Not the first one',
+    'First Street','The other one','Which one?','Neither','Second one?','One moment','First and second']){
+    a.equal(clarify(pair,line,true),undefined,line);
+  }
+});
+
+function readback(answer='The first 1.',proof={},street='99 Cedar Street'){
+  const c=call();
+  for(const line of ['Grimsby',street])c.answer(line);
+  c.answer(answer,proof);
+  for(const line of ['Alex','Next week','8 PM'])c.answer(line);
+  a.equal(c.m.current().step,'RECAP');
+  return c;
+}
+test('town choice and recap confidence stay separate from eligibility and text permission',()=>{
+  const c=readback('The first 1.',{confidence:.9624});
+  a.match(c.m.current().text,/Beamsville/);
+  a.equal(c.answer('Yes. It is.',{confidence:.96435547}).step,'OFFER');
+  const state=c.m.snapshot();
+  a.equal(state.recapped,true);
+  a.equal(state.note.city,'Beamsville');
+  a.equal(state.paid,false);
+  a.equal(state.testConsent,undefined);
+  a.equal(c.answer('No').step,'NO_TEXTS');
+  const d=readback('The second one');
+  a.equal(d.answer("You got it exactly right, thanks!").step,'OFFER');
+  a.equal(d.m.snapshot().note.city,'Grimsby');
+  a.equal(d.m.snapshot().paid,true);
+  a.equal(d.m.snapshot().testConsent,undefined);
+  const e=readback();
+  a.equal(e.answer('Everything checks out beautifully').step,'OFFER');
+  a.equal(e.m.snapshot().recapped,false);
+  a.equal(e.m.snapshot().note.unverified.recap,'Unverified');
+  a.equal(e.m.snapshot().testConsent,undefined);
+});
+test('untrusted scores, contradictory details, refusals and corrections cannot approve an answer',()=>{
+  for(const extra of [{confidence:.75},{confidence:.6},{confidence:1.2},{confidenceSource:'unknown'},{townConflict:true}]){
+    const c=readback('The first 1.',extra);
+    c.answer('Yes');
+    a.equal(c.m.snapshot().note.city,undefined);
+  }
+  const conflict=readback('The second one',{},'41 Cedar Street');
+  conflict.answer('Yes');
+  a.equal(conflict.m.snapshot().paid,false);
+  a.equal(conflict.m.snapshot().note.city,undefined);
+  for(const line of ['No','Yes but change the time','Yes, it is not correct','Maybe','Right?','Yes except the address','Cancel']){
+    const c=readback();
+    a.notEqual(c.answer(line).step,'OFFER',line);
+    a.equal(c.m.snapshot().recapped,false);
+  }
+  for(const extra of [{confidence:.75},{confidence:.55},{confidenceSource:'unknown'},{played:false},{fresh:false},{conflict:true}]){
+    a.notEqual(readback().answer('Yes, it is.',extra).step,'OFFER');
+  }
+  const c=readback('Second');
+  const q=c.answer('Change the callback time to 6 PM');
+  a.equal(q.step,'RECAP');
+  a.match(q.text,/6 PM/);
+  a.equal(c.m.snapshot().recapped,false);
+});

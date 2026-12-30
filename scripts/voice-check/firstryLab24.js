@@ -29,7 +29,8 @@ function create(c,host,vapi,visitor,options){
   check(host===c.host&&/^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(host)&&c.firstryHybrid===true&&
     c.backend24===true&&require('./firstryManager23').valid(c.number)&&
     Object.keys(c).every(k=>['host','backend24','firstryHybrid','number','clips'].includes(k)));
-  const prompts=require('./firstryFixed22').fixedLibrary(host,inbound?.testText===true,!!inbound);
+  const v25=!!inbound?.niagara;
+  const prompts=require('./firstryFixed22').fixedLibrary(host,inbound?.testText===true,!!inbound,v25);
   const sessions=new Map(),attempts=new Set(),clips=new Map();
   let closed=false,pending=0;
   async function simulate(scenario){
@@ -44,10 +45,10 @@ function create(c,host,vapi,visitor,options){
     const key=crypto.randomUUID();
     let r;
     pending++;
-    try{r=await vapi('call','POST',plan(host,key,!!inbound?.niagara));}finally{pending--;}
+    try{r=await vapi('call','POST',plan(host,key,v25));}finally{pending--;}
     check(!closed&&r.id&&!sessions.has(r.id)&&r.type==='vapi.websocketCall'&&r.transport?.provider==='vapi.websocket'&&
       !r.assistantId&&!r.customer?.number&&!r.phoneNumberId,'transport');
-    const s={id:r.id,key,start:Date.now(),events:[],recordings:[],audio:Buffer.alloc(190*32000),
+    const s={id:r.id,key,v25,start:Date.now(),events:[],recordings:[],audio:Buffer.alloc(190*32000),
       voiced:0,end:0,timeoutMs:180000,telemetry:{parseErrors:0}};
     s.manager=connect(s,c.number,prompts,draft=>{
       check(!closed&&!s.done&&s.socket?.readyState===1,'socket');

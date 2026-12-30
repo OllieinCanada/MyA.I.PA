@@ -9,6 +9,7 @@ const {create:memory,contact}=require('./firstryManager23');
 const interpret=require('./firstryOrdinary24');
 const region=require('./firstryLocation25');
 const prompts=require('./firstryPrompts25');
+const replies=require('./firstryReplies25');
 const catalog=require('./firstryAudio22/manifest.json');
 const fanRecording=require('./firstryFanRates24.json');
 const fixed=step=>catalog.find(x=>x.step===step).text;
@@ -64,7 +65,8 @@ function smsIntent(raw){
   }
   return consent;
 }
-function confirmationYes(step,raw,scored=false){
+function confirmationYes(step,raw,scored=false,v25=false){
+  if(v25&&step==='RECAP'&&scored)return replies.canAdvance(raw)&&!refuses(raw);
   if(typeof raw!=='string'||!/^[a-z\s.,!'’]+$/i.test(raw))return false;
   if(step==='OFFER')return scored?smsIntent(raw):permission(raw);
   return step==='RECAP'&&(recapApproval(raw)||norm(raw)==='yes that is correct');
@@ -243,7 +245,7 @@ function create(number,options={}){
       return;
     }
     const intro=fields.streetAddress&&decision.suggestion?'Thanks, that helps! ':'';
-    return issue('TOWN',intro+decision.question,{townRetry:true,suggestion:decision.suggestion,offerCues:decision.offerCues});
+    return issue('TOWN',intro+decision.question,{townRetry:true,suggestion:decision.suggestion,offerCues:decision.offerCues,choices:decision.choices});
   }
   function advance(){
     if(!m.verified())return hold();
@@ -390,11 +392,11 @@ function create(number,options={}){
       const usable=!low&&(direct||played&&(!conflict||ordinary&&!/[?？]/.test(raw)));
       if(book){
         if(!current.townRetry){
-          proposed=proof.townConflict?{disputed:true}:region.matchTown(raw)||{};
+          proposed=proof.townConflict?{disputed:true}:region.matchTown(raw,direct)||{};
           if(!usable)proposed={...proposed,exact:false,explicit:false,suggested:!!proposed.name};
           return advance();
         }
-        const answer=usable&&!proof.townConflict&&region.clarify(current,raw);
+        const answer=usable&&!proof.townConflict&&region.clarify(current,raw,direct);
         townChecked=true;
         if(answer&&region.checkAddress(book,fields.streetAddress,answer)!=='conflict')city=answer;
         else m.defer('town',fields);
@@ -470,7 +472,9 @@ function create(number,options={}){
       return advance();
     }
     if(step==='RECAP'){
-      const confirmed=yes&&!declined&&!split&&!questioned&&(recapApproval(raw)||value==='yes that is correct');
+      const scored=book&&highConfidence(proof);
+      const clear=yes&&!declined&&!split&&!questioned;
+      const confirmed=clear&&(scored?replies.assent(raw):recapApproval(raw)||value==='yes that is correct');
       if(lab&&(current.recheck||proof.recapMismatch)){
         if(denied.test(value))return refuse();
         const disputed=proof.recapFields??[proof.recapMismatch].filter(Boolean);
@@ -491,6 +495,12 @@ function create(number,options={}){
         if(!corrected?.[key])return hold();
         if(book&&key==='streetAddress'&&region.checkAddress(book,corrected[key],city)==='conflict')return hold();
         fields[key]=corrected[key];return advance();
+      }
+      if(!confirmed&&scored&&clear&&replies.canAdvance(raw)){
+        // Don't turn unfamiliar wording into an affirmative in the note.
+        recapDeferred={id,fields:[]};
+        m.defer('recap',fields);
+        return afterRecap();
       }
       if(!confirmed){
         return !declined&&(repeatRequested||!lab&&(!yes||unclear(raw)))&&retryOnce()||hold();

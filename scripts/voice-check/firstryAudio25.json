@@ -1,0 +1,10 @@
+{
+  "fan": {
+    "file": "fan-rates-niagara.wav",
+    "sha256": "9fe09dda24b7a0830c7fca22e3c546f07ad083ef62291e748d3342041f98db7b"
+  },
+  "single": {
+    "file": "one-test-text-niagara.wav",
+    "sha256": "c8cc5db71b85d4b2336607a7b87d509ecaa0125c373b6dc63c02074f73beb529"
+  }
+}

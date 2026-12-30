@@ -178,6 +178,7 @@ function connect(s,number,library,send,options){
   const manager=create(number,options);
   const confirmation=p=>options?.grimsbyTest===true&&
     (p.step==='RECAP'||p.step==='OFFER'&&options.testText===true&&p.text===require('./firstryText24.json').text);
+  const scoredYes=(p,text)=>confirmationYes(p.step,text,true,!!options?.niagara);
   const threshold=p=>confirmation(p)&&p.step==='OFFER'?smsConfidence:highConfidence;
   let timer,stopped=false,partial=[],last=0,finals;
   function issue(p){
@@ -190,6 +191,9 @@ function connect(s,number,library,send,options){
     s.prompt={id:p.id,orderedAt:s.events.at(-1).ms,index:s.events.length,issuedAt:Date.now(),offset:Math.max(s.end,32*(Date.now()-s.start)),
       ...fixed,...(fixed||p.field||p.step==='RECAP'?{frames:[]}:{})};
     if(p.step==='RECAP')s.prompt.recap24=true;
+    // Only the registered V2.5 line can use packet-backed rate playback.
+    if(options?.grimsbyTest===true&&options.niagara&&p.step==='RATES'&&fixed?.step==='RATES'&&fixed.content===p.text)
+      s.prompt.rateAudio25=true;
     if(fixed)s.recordings.push(s.prompt);
     // Vapi plays only the first greeting. Send a recovery like any other turn.
     if(p.id!==1)send({type:'say',content:message.content,interruptAssistantEnabled:p.step==='DANGER',
@@ -217,10 +221,13 @@ function connect(s,number,library,send,options){
       if(options?.grimsbyTest&&p.step==='TOWN'){
         const readings=channels.flatMap(src=>finals[src].flatMap(row=>row.versions));
         const towns=readings.map(line=>options.niagara?
-          (p.townRetry?region.clarify(p,line):region.matchTown(line)?.name):
+          (p.townRetry?region.clarify(p,line,true):region.matchTown(line,true)?.name):
           townChoice(line,p.offerCues)||place(line,true)).filter(Boolean);
         proof.townConflict=new Set(towns).size>1;
-        if(options.niagara&&p.townRetry&&readings.some(line=>!region.clarify(p,line)))proof.townConflict=true;
+        // Only competing meanings invalidate a confident choice. A less
+        // complete alternative transcript can omit the choice entirely.
+        if(options.niagara&&p.townRetry&&readings.some(line=>refuses(line)&&!region.clarify(p,line,true)))
+          proof.townConflict=true;
       }
       trace(s,'evidence',{step:p.step,id,path:'confidence',played,...proof});
       issue(manager.next(id,answer,{...proof,played}));
@@ -228,7 +235,7 @@ function connect(s,number,library,send,options){
     }
     const diagnosis={};
     const played=playback(s,p,turn,diagnosis);
-    const check=p.step==='CONTACT'?callbackYes:confirmation(p)?text=>confirmationYes(p.step,text,true):null;
+    const check=p.step==='CONTACT'?callbackYes:confirmation(p)?text=>scoredYes(p,text):null;
     const accepted=check&&played&&!timeout&&scoredAnswer(finals,turn,partial.filter(w=>!w.equivalent),check,threshold(p),p.step);
     if(accepted){
       const {answer,...score}=accepted;
@@ -317,7 +324,7 @@ function connect(s,number,library,send,options){
           // the original callback reply that a later transcript may omit.
           if(norm(text)!==norm(m.transcript)||['CONTACT','RATES','RECAP','OFFER'].includes(current.step)&&/[?？]/.test(text))
             partial.push({text,disputed:true,equivalent:confirmation(current)&&m.transcriptType==='final'&&
-              confirmationYes(current.step,text,true)&&confirmationYes(current.step,m.transcript,true)});
+              scoredYes(current,text)&&scoredYes(current,m.transcript)});
         }
       }
       if(m.transcriptType==='partial'){
@@ -335,7 +342,7 @@ function connect(s,number,library,send,options){
     if(directAnswer(p,finals)){schedule(p.id,false);return;}
     const turn=s.events.slice(s.prompt.index);
     const socketReply=finals.socket.some(r=>threshold(p)(r)&&
-      (p.step==='CONTACT'&&callbackYes(r.text)||confirmation(p)&&confirmationYes(p.step,r.text,true)));
+      (p.step==='CONTACT'&&callbackYes(r.text)||confirmation(p)&&scoredYes(p,r.text)));
     const pending=(!socketReply&&!turn.some(e=>e.src==='server'&&e.kind==='transcript'&&e.role==='user'))||
       channels.some(src=>turn.findLast(e=>e.src===src&&e.kind==='speech'&&e.role==='user')?.status==='started');
     schedule(p.id,pending);

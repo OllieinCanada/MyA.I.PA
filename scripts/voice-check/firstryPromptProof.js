@@ -96,6 +96,12 @@ function corroborates(s,step,q){
   if(p.digest){
     if((s.telemetry&&!Array.isArray(p.frames))||!Number.isSafeInteger(p.index)||p.index<0||!Number.isSafeInteger(p.offset)||
        p.offset<0||p.offset%2||p.offset>=s.end||s.end>s.audio.length||s.telemetry?.parseErrors)return false;
+    // A second transcription can garble a correctly played rate recording.
+    // Only this live lab turn can rely on the full packet and waveform check.
+    if(step==='RATES'&&p.rateAudio25===true&&!q){
+      if(!Array.isArray(p.frames))return false;
+      return recordedTurn(turn,undefined,p.content,s.audio.subarray(p.offset,s.end),p.offset/32,p,q,true);
+    }
     const raw=q?(q.message??q.content):turn.filter(e=>e.src==='socket'&&
       e.kind==='transcript'&&e.role==='assistant').map(e=>e.words).join(' ');
     const fixed=require('./firstryFixed22');
@@ -120,7 +126,7 @@ function corroborates(s,step,q){
 // The lab and the test driver each check their own copy of the current
 // turn. Neither can pass an approval flag to the other. The driver starts
 // its buffer at its last clip, the lab starts at the issued prompt.
-function recordedTurn(turn,words,expected,pcm,origin,ref,q){
+function recordedTurn(turn,words,expected,pcm,origin,ref,q,rateAudio=false){
   if(!Number.isFinite(origin)||turn.some(e=>e.kind==='interrupt'||e.disputed||e.kind==='closed'))return false;
   const fixed=ref.digest&&require('./firstryFixed22');
   const packets=fixed&&ref.frames!==undefined;
@@ -161,12 +167,13 @@ function recordedTurn(turn,words,expected,pcm,origin,ref,q){
       if(start===stop||!(Math.abs(onset-edges[0].ms)<=500&&
          Math.abs(finish-edges[1].ms)<=500))return false;
     }
+    if(rows.some(e=>e.role==='user'&&e.ms<=edges[1].ms))return false;
+    if(rateAudio)continue;
     const texts=assistant.filter(e=>e.kind==='transcript');
     const raw=texts.map(e=>e.words).join(' ');
     if(!texts.length||texts.some(e=>!e.final||!Number.isFinite(e.ms)||e.ms<edges[0].ms)||
        !same(raw,words)||fixed&&(!fixed.reading(ref.step,raw,expected)||
          !fixed.fragments(ref.step,texts,expected)))return false;
-    if(rows.some(e=>e.role==='user'&&e.ms<=edges[1].ms))return false;
   }
   return true;
 }

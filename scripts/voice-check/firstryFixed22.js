@@ -10,7 +10,10 @@ const {matchesWave}=require('./firstryWave22');
 // starting at sample 29440 (1.84 s) during the pause between sentences.
 const single=require('./firstryText24.json');
 const fan=require('./firstryFanRates24.json');
-const catalog=[...require('./firstryAudio22/manifest.json'),single,fan].map(({file,step,text,sha256})=>{
+// V2.5 uses the same words with two separately pinned recordings.
+const audio25=require('./firstryAudio25.json');
+const catalog=[...require('./firstryAudio22/manifest.json'),single,fan,
+  {...single,...audio25.single},{...fan,...audio25.fan}].map(({file,step,text,sha256})=>{
   if(!/^[a-z-]+\.wav$/.test(file))throw Error('prompt filename');
   const wav=readFileSync(require.resolve('./firstryAudio22/'+file));
   if(createHash('sha256').update(wav).digest('hex')!==sha256||
@@ -24,11 +27,12 @@ const catalog=[...require('./firstryAudio22/manifest.json'),single,fan].map(({fi
 
 // A script is selected by the local router BEFORE transmission. Preserve
 // its text separately from the wire representation throughout settlement.
-function fixedLibrary(host,testText=false,fanRates=false){
+function fixedLibrary(host,testText=false,fanRates=false,v25=false){
   if(!/^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(host))throw Error('lab host');
   const paths=new Map(),prefix='/audio/'+randomUUID()+'/';
   for(const asset of catalog){
-    if(!testText&&asset.sha256===single.sha256||!fanRates&&asset.sha256===fan.sha256)continue;
+    if(asset.text===single.text&&(!testText||asset.sha256!==(v25?audio25.single:single).sha256))continue;
+    if(asset.text===fan.text&&(!fanRates||asset.sha256!==(v25?audio25.fan:fan).sha256))continue;
     paths.set(prefix+asset.sha256.slice(0,24)+'.wav',{asset,gets:0});
   }
   return {
@@ -103,8 +107,8 @@ function lookup(step,text){
   return catalog.find(a=>a.step===step&&a.text===text);
 }
 function matches(step,text,pcm,digest,packetProof=false){
-  const asset=lookup(step,text);
-  return !!asset&&asset.sha256===digest&&matchesWave(asset.wav.subarray(44),pcm,packetProof);
+  const asset=catalog.find(a=>a.step===step&&a.text===text&&a.sha256===digest);
+  return !!asset&&matchesWave(asset.wav.subarray(44),pcm,packetProof);
 }
 function independent(step,heard){
   const line=formatted(heard,step);

@@ -32,8 +32,9 @@ function observe(s,m,src){
   else if(m.type==='transcript' && m.transcriptType!=='partial'){
     const recap=s.prompt?.recap24===true&&m.role==='assistant';
     const versions=[m.originalTranscript,m.metadata?.llmConsumedTranscript];
+    const rateAudio=s.prompt?.rateAudio25===true;
     const conflict=s.telemetry&&m.role==='assistant'&&versions.some(v=>v!=null&&
-      (recap?typeof v!=='string'||v.length>500:!require('./firstryPlayback').same(v,m.transcript)));
+      (recap||rateAudio?typeof v!=='string'||v.length>500:!require('./firstryPlayback').same(v,m.transcript)));
     trace(s,'transcript',{src,role:m.role,words:String(m.transcript||'').slice(0,500),at:m.timestamp,
       ...(recap&&!conflict?{original:versions[0],consumed:versions[1]}:{}),
       final:m.transcriptType==='final',disputed:!!(conflict||m.isFiltered||m.detectedThreats?.length||

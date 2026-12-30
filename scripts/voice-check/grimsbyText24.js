@@ -3,7 +3,7 @@
 // The owner copy, contact number and raw transcripts stay out of this message.
 const {setTimeout:wait}=require('node:timers/promises');
 const {norm}=require('./copyPolicy');
-const {confirmationYes,smsConfidence,hazard}=require('./firstryBackend24');
+const {confirmationYes,smsConfidence,highConfidence,hazard}=require('./firstryBackend24');
 const {eligible}=require('./firstryTown24');
 const {blocked,disputed}=require('./firstryConsent');
 const {independent}=require('./firstryFixed22');
@@ -67,24 +67,28 @@ function approved(s){
   if(state.recapped){
     if(!verified(recap))return;
   }else{
-    // An unresolved recap is eligible only for a partial summary, after
-    // two consecutive recap turns and a new, separately verified SMS yes.
-    const previous=s.events.find(e=>e.kind==='evidence'&&e.id===recap.id-1);
+    // A partial receipt still needs separate, verified SMS consent. An
+    // unclassified V2.5 reply must be bound to the actual scored recap.
     if(state.deferredRecapId!==recap.id||note.status!=='partial intake'||
-       note.unverified?.recap!=='Unverified'||previous?.step!=='RECAP'||
-       !previous.recapMismatch||previous.played)return;
+       note.unverified?.recap!=='Unverified')return;
+    const scored=s.v25&&verified(recap)&&recap.path==='confirmation-confidence'&&highConfidence(recap);
+    if(!scored){
+      const previous=s.events.find(e=>e.kind==='evidence'&&e.id===recap.id-1);
+      if(previous?.step!=='RECAP'||!previous.recapMismatch||previous.played)return;
+    }
   }
   if(c.scored&&(sms.path!=='confirmation-confidence'||!smsConfidence(sms)))return;
   // Even when the later town check fails, require the exact conditional
   // disclosure and its own affirmative before allowing a test message.
+  const clips=s.v25?require('./firstryAudio25.json'):{fan,single:offer};
   if(c.fanApproval){
     if(c.free||!/^ceiling fans? repair$/.test(note.work)||!verified(price)||price.id!==c.fanApproval||
-       !s.recordings.some(r=>r.id===price.id&&r.digest===fan.sha256))return;
+       !s.recordings.some(r=>r.id===price.id&&r.digest===clips.fan.sha256))return;
   }
   if((!c.unpriced||c.fanApproval)&&!(price?.played&&(c.free||verified(price))&&price.id<recap.id))return;
   if(!(recap.id<sms.id&&sms.id===c.offer&&last?.step==='SMS_PENDING'&&
        last.id===sms.id+1&&last.terminal))return;
-  if(!s.recordings.some(r=>r.id===sms.id&&r.digest===offer.sha256))return;
+  if(!s.recordings.some(r=>r.id===sms.id&&r.digest===clips.single.sha256))return;
   return state;
 }
 

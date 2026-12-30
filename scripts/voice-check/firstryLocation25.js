@@ -5,6 +5,11 @@ const {names}=require('./firstryNiagara22');
 const {cityChoices,key}=require('./location');
 const {place,townChoice}=require('./firstryOrdinary24');
 const {municipality}=require('./niagaraDirectory25');
+const {assent,uncertain}=require('./firstryReplies25');
+const choices=Object.freeze(['Beamsville','Grimsby']);
+// Match the longest name first, so West Lincoln is one location.
+const byName=new Map(names.map(name=>[key(name),name]));
+const townPattern=new RegExp('\\b(?:'+[...byName.keys()].sort((a,b)=>b.length-a.length).join('|')+')\\b','g');
 
 function sound(s){
   // English consonant groups, including nasal substitutions and the
@@ -14,12 +19,14 @@ function sound(s){
     .replace(/[sz]/g,'s').replace(/[dt]/g,'t').replace(/[aeiouyh]/g,'')
     .replace(/(.)\1+/g,'$1');
 }
-function matchTown(raw){
+function matchTown(raw,scored=false){
   if(typeof raw!=='string'||raw.length>80||/[^a-z .’',-]/i.test(raw))return;
   const cue=townChoice(raw,false);
   if(cue)return {name:cue,explicit:true};
   const exact=place(raw,false);
   if(exact)return {name:exact,exact:true};
+  const spokenName=scored&&choice({},raw);
+  if(spokenName)return {name:spokenName,exact:true};
   const words=key(raw).replace(/^(?:actually |sorry |i said |i meant )/,'')
     .replace(/^(?:its |it is |the job is |the work is |the town is )?(?:in )?/,'')
     .replace(/^(?:the )?(?:town|city|township) of /,'').replace(/ (?:on|ontario)$/,'');
@@ -49,7 +56,7 @@ function resolve(input,book,address){
   // A Lincoln address alone cannot distinguish Beamsville from Vineland.
   if(input.explicit||input.exact&&(!pair||name==='Grimsby'&&status==='matched'))return {city:name};
   if(input.suggested)return {suggestion:name,question:'Did you mean '+name+'? If not, please say the correct town.'};
-  return {offerCues:true,question:'Which town is it? Say Bravo for Beamsville, Golf for Grimsby, or tell me another town.'};
+  return {offerCues:true,choices,question:'Is the job in '+choices[0]+', '+choices[1]+', or somewhere else?'};
 }
 // Let the legacy parser validate the civic number and street, retaining
 // the direction. Dropping it could turn two different roads into one.
@@ -61,11 +68,35 @@ function directionalDetail(field,raw,parse){
   const name=result?.streetAddress?'streetAddress':'streetName';
   if(result?.[name])return {[name]:result[name]+' '+split[2]};
 }
-function clarify(prompt,raw){
+// Resolve positions against this turn's actual choices. A single-town
+// suggestion or an open question has no first/second answer.
+function choice(prompt,raw){
+  const words=key(raw);
+  if(!words||uncertain(raw)||/\b(?:street|road|avenue|lane|drive|place|boulevard|rd|ave|near|outside|from|other|which|minute|moment|sec|hang on|(?:a|one|1) second|second thought|last time|first time|st$)\b/.test(words))return;
+  const selected=new Set((words.match(townPattern)||[]).map(word=>byName.get(word)));
+  if(prompt.choices?.length===2){
+    const [first,second]=prompt.choices;
+    if(/\b(?:first|1st|former|bravo)\b/.test(words))selected.add(first);
+    if(/\b(?:second|2nd|latter|last|golf)\b/.test(words))selected.add(second);
+    // Vapi renders both "the first one" and "the second one" with a
+    // trailing digit 1. That noun is not a second selection.
+    for(const [,number] of words.matchAll(/(?:^|\b(?:option|number|choice|town) )(one|two|1|2)\b/g)){
+      selected.add(number==='1'||number==='one'?first:second);
+    }
+  }
+  if(selected.size)return selected.size===1?[...selected][0]:undefined;
+  if(prompt.suggestion&&assent(raw))return prompt.suggestion;
+}
+function clarify(prompt,raw,scored=false){
   if(/[?？]/.test(raw))return;
-  if(prompt.suggestion&&/^(?:yes|yeah|yep|right|correct|thats right|yes please|yes thats correct|yes it is)$/.test(key(raw)))
+  if(!scored&&prompt.suggestion&&/^(?:yes|yeah|yep|right|correct|thats right|yes please|yes thats correct|yes it is)$/.test(key(raw)))
     return prompt.suggestion;
   const corrected=raw.replace(/^(?:no[, ]+|actually[, ]+|i meant |i said )/i,'');
+  if(scored){
+    const resolved=choice(prompt,raw);
+    if(resolved)return resolved;
+    // Preserve explicit corrections such as "Beamsville, not Grimsby".
+  }
   return townChoice(corrected,prompt.offerCues)||place(corrected,false);
 }
 module.exports={matchTown,resolve,clarify,checkAddress,directionalDetail};

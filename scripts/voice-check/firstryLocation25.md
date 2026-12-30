@@ -5,8 +5,20 @@ The registered inbound repeat line uses the V2.4 manager and voice transport wit
 1. The manager collects the town, then the street before asking for a name. A town volunteered with the job can fill the first step.
 2. It compares the name with the 24 supported Niagara place names using normalized spelling, edit distance and English consonant groups. Similarity can propose a question only.
 3. The manager checks the exact civic number and normalized street, including type and direction. A unique Grimsby match can corroborate a clear Grimsby reply. Lincoln also contains Vineland and Jordan Station, so a Lincoln match cannot establish Beamsville.
-4. An uncertain town gets one clarification. A single proposed town permits an affirmative. A choice between Beamsville and Grimsby requires a name or the requested Bravo or Golf cue. Conflicting civic evidence cannot grant coverage. An unresolved town alone stays unverified. A missing directory entry preserves the caller's address for readback and the lab receipt.
+4. An uncertain town gets one clarification. A single proposed town permits an affirmative. When Firstry asks about Beamsville and Grimsby, a caller can name the town, use the previous Bravo or Golf cue, or refer to its position. A trusted score above 75% lets “the first one” and “the second one” follow the order in that question. Conflicting civic evidence cannot grant coverage. An unresolved town alone stays unverified. A missing directory entry preserves the caller's address for readback and the lab receipt.
 5. Service eligibility remains separate. The lookup never approves pricing, authorizes texts, schedules work or verifies a unit.
+
+## Recap and speech
+
+Above 75% confidence, a fresh answer to the recap can advance without matching a script. “Yes, it is” confirms the recap. An unfamiliar reply without clear agreement leaves the recap unverified and allows the separate SMS question. A correction, refusal or conflicting answers cannot confirm the recap. Firstry still needs a separate opt-in before sending a text. At or below 75%, or without a trusted score, the original rules apply.
+
+The V2.5 ceiling fan introduction and single-text question use new recordings with a short lead-in and balanced volume. The introduction ends with the unchanged service rate recording. The earlier lab profiles keep their original audio.
+
+## Recorded rates
+
+On the registered V2.5 line, both the conditional ceiling fan rates and the standard service rates use the complete audio stream for the current question. Firstry checks the captured packets against the approved recording and verifies start and stop timing on both feeds. Missing or inaccurate transcripts of the bot's own rate recording no longer cause a repeat. An interruption, incomplete playback or unclear caller response still blocks approval. The caller must agree after playback, and SMS consent remains a separate question.
+
+Run `node --test firstryRates25.test.js firstryLocation25.test.js` to replay these checks offline.
 
 ## Directory
 
