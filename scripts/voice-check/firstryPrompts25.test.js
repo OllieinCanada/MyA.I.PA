@@ -40,24 +40,18 @@ test('choose a category then give an item, or describe the whole job immediately
     a.equal(m.snapshot().paid,false);
     a.equal(m.snapshot().callbackVerified,false);
     const next=answer('A ceiling fan.');
-    if(kind==='repair'){
-      a.equal(next.text,rates.text);
-      a.equal(next.recorded,true);
-      a.equal(answer('Yes').step,'CONTACT');
-    }else{
-      a.equal(next.step,'CONTACT');
-      a.match(next.text,kind==='installation'?/ceiling fan installed/:/ceiling fan checked/);
-    }
+    a.equal(next.step,'RATES');
+    a.equal(next.text,kind==='installation'?require('./firstryAudio25.json').installation.text:rates.text);
+    a.equal(next.recorded,true);
+    const contact=answer('Yes');
+    a.equal(contact.step,'CONTACT');
+    a.ok(contact.text.includes('ceiling fan '+kind));
     a.match(answer('Yes').text,/Great! Which town/);
     a.match(answer('Fort Erie').text,/Got it, Fort Erie\. What's the house number/);
     const address=answer('12 Maple Street');
-    if(kind!=='repair'){
-      const fixed=kind==='installation'?'NAME':'RATES';
-      a.equal(address.step,fixed);
-      a.equal(address.recorded,true);
-      a.equal(address.text,catalog.find(x=>x.step===fixed).text);
-      if(fixed==='RATES')answer('Yes');
-    }
+    a.equal(address.step,'NAME');
+    a.match(address.text,/May I have your name/);
+    a.doesNotMatch(address.text,/quote|pricing/);
     a.equal(m.current().step,'NAME');
     a.equal(answer('My name is Alex Smith.').text,'Nice to meet you, Alex! When would you prefer the work to start?');
     a.match(answer('Thursday').text,/put down Thursday as your preference/);
@@ -77,8 +71,8 @@ test('choose a category then give an item, or describe the whole job immediately
     }else a.match(text,/Minimum service visit: \$500\nLabour: \$50\/hour/);
   }
   a.equal(call().answer('I need my ceiling fan repaired').text,rates.text);
-  a.equal(call().answer('Install my ceiling fan').step,'CONTACT');
-  a.equal(call().answer('My ceiling fan needs maintenance').step,'CONTACT');
+  a.equal(call().answer('Install my ceiling fan').step,'RATES');
+  a.equal(call().answer('My ceiling fan needs maintenance').step,'RATES');
 });
 test('the opening stays on the right question and does not turn an answer into approval',()=>{
   const {answer}=call();
@@ -95,12 +89,13 @@ test('the opening stays on the right question and does not turn an answer into a
   a.equal(cancel.answer('Cancel').step,'CANCELLED');
   const repeated=call();
   repeated.answer('Repairs');
-  a.equal(repeated.answer('Repairs').step,'CONTACT');
+  a.equal(repeated.answer('Repairs').step,'TASK');
+  a.equal(repeated.answer('My ceiling fan').step,'RATES');
 });
 test('a name is spoken only after acceptance, and never borrowed from another call',()=>{
   function nameTurn(){
     const c=call();
-    for(const reply of ['Ceiling fan repair','Yes','Yes','Beanville','12 Maple Street','Yes'])c.answer(reply);
+    for(const reply of ['Ceiling fan repair','Yes','Yes','Beanville','Yes','12 Maple Street'])c.answer(reply);
     a.equal(c.m.current().step,'NAME');
     return c;
   }
@@ -204,4 +199,50 @@ test('no self-introduction is inferred from a low score, conflict, mood or a thi
     c.answer('Yes');c.answer('Grimsby');
     a.equal(c.answer('12 Cedar Street').step,'NAME');
   }
+});
+
+test('bundled ordinary answers skip only supplied details, including outside the service area',()=>{
+  for(const town of ['Fort Erie','Beamsville']){
+    const c=call();
+    for(const input of ['Repair a pool pump','Yes','Yes'])c.answer(input);
+    const next=c.answer(town+', my address is 42 Pine Street and my name is Jordan, and my start date is next week.');
+    a.equal(next.step,'CALLBACKTIME');
+    a.equal(c.answer('After dinner on Friday').step,'RECAP');
+    a.equal(c.answer('Yes').step,'OFFER');
+    a.equal(c.answer('Yes').step,'SMS_PENDING');
+    const state=c.m.snapshot();
+    a.equal(state.paid,town==='Fort Erie');
+    a.equal(state.note.details.name,'Jordan');
+    a.equal(state.note.details.workTime,'next week');
+    a.equal(state.note.details.streetAddress,'42 Pine Street');
+    a.equal(state.note.city,town);
+    a.equal(state.note.details.callbackTime,'After dinner on Friday');
+  }
+});
+
+test('clarification resolves conflicting towns before street and a job change cannot inherit approval',()=>{
+  const c=call();
+  a.equal(c.answer('Repair in Grimsby').step,'OPEN');
+  a.equal(c.answer('A ceiling fan in Beamsville').step,'RATES');
+  a.equal(c.answer('Yes').step,'CONTACT');
+  a.equal(c.answer('Yes').step,'TOWN');
+  a.equal(c.answer('Grimsby').step,'STREETADDRESS');
+  a.equal(c.answer('Actually I want a new ceiling fan installation').step,'HOLD');
+  a.equal(c.m.snapshot().paid,false);
+  a.equal(c.m.snapshot().testConsent,undefined);
+});
+
+test('a street given early stays on file while the manager asks only for the missing details',()=>{
+  const c=call();
+  for(const input of ['A ceiling fan repair','Yes','Yes'])c.answer(input);
+  a.equal(c.answer('42 Pine Street').step,'TOWN');
+  a.equal(c.answer('Grimsby').step,'NAME');
+  a.equal(c.answer("Sam, and I'd prefer Tuesday.").step,'CALLBACKTIME');
+  a.match(c.answer('Anytime').text,/42 Pine Street, Grimsby.*Tuesday/);
+  const d=call();
+  a.equal(d.answer("Hi, I'm Sam and I'd like a ceiling fan repair in Grimsby, 42 Pine Street.").step,'RATES');
+  a.equal(d.answer('Yes').step,'CONTACT');
+  a.equal(d.answer('Yes').step,'WORKTIME');
+  a.equal(d.answer('Tuesday').step,'CALLBACKTIME');
+  a.match(d.answer('Anytime').text,/42 Pine Street, Grimsby.*Tuesday/);
 });

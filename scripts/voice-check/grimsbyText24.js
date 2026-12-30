@@ -11,7 +11,7 @@ const offer=require('./firstryText24.json');
 const fan=require('./firstryFanRates24.json');
 const clips25={
   fan:require('./firstryAudio22/manifest.json').find(a=>a.step==='RATES'),
-  single:require('./firstryAudio25.json').single
+  ...require('./firstryAudio25.json')
 };
 const {label}=require('./firstryLive');
 const {firstName}=require('./firstryPrompts25');
@@ -73,12 +73,12 @@ function approved(s){
     // Never bypass an attempted price decision or infer prices for uncovered work.
     if(state.paid||c.free||note.status!=='partial intake'||(note.work&&covered)||
        s.recordings.some(r=>r.step==='NAME'))return;
-    if(!c.fanApproval&&(s.events.some(e=>e.kind==='order'&&e.step==='RATES')||
+    if(!c.fanApproval&&!c.approval25&&(s.events.some(e=>e.kind==='order'&&e.step==='RATES')||
        s.recordings.some(r=>r.step==='RATES')))return;
   }else if(!note.work||!covered||state.paid===c.free)return;
   const last=s.events.findLast(e=>e.kind==='order');
   const evidence=step=>s.events.findLast(e=>e.kind==='evidence'&&e.step===step);
-  const price=evidence(c.free?'NAME':'RATES'),recap=evidence('RECAP'),sms=evidence('OFFER');
+  const price=evidence(!s.v25&&c.free?'NAME':'RATES'),recap=evidence('RECAP'),sms=evidence('OFFER');
   const verified=e=>e?.played&&e.fresh&&!e.split&&!e.conflict&&!e.refusal&&!e.questioned&&!e.timeout;
   if(!recap||!verified(sms))return;
   if(state.recapped){
@@ -98,7 +98,16 @@ function approved(s){
   // Even when the later town check fails, require the exact conditional
   // disclosure and its own affirmative before allowing a test message.
   const clips=s.v25?clips25:{fan,single:offer};
-  if(c.fanApproval){
+  if(s.v25){
+    const contact=evidence('CONTACT');
+    if(!c.v25||!verified(contact)||contact.id>=recap.id)return;
+    if(!c.unpriced||c.approval25){
+      const install=/ installation$/.test(note.work);
+      const expected=install?clips.installation:clips.fan;
+      if(!note.work||!c.unpriced&&c.free!==install||!verified(price)||price.id!==c.approval25||
+         price.id>=contact.id||!s.recordings.some(r=>r.step==='RATES'&&r.id===price.id&&r.digest===expected.sha256))return;
+    }
+  }else if(c.fanApproval){
     if(c.free||!/^ceiling fans? repair$/.test(note.work)||!verified(price)||price.id!==c.fanApproval||
        !s.recordings.some(r=>r.id===price.id&&r.digest===clips.fan.sha256))return;
   }

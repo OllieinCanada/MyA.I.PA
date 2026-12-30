@@ -2,5 +2,11 @@
   "single": {
     "file": "one-test-text-niagara.wav",
     "sha256": "c8cc5db71b85d4b2336607a7b87d509ecaa0125c373b6dc63c02074f73beb529"
+  },
+  "installation": {
+    "file": "installation-quote.wav",
+    "step": "RATES",
+    "text": "We offer a free quote for new installations. Would you like to continue?",
+    "sha256": "945788c84451a723e87c121e7d28b21dff4fdf2fa93dbf8684308aca0d2385a1"
   }
 }

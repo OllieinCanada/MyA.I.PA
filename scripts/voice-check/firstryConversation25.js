@@ -4,6 +4,7 @@
 const {norm}=require('./copyPolicy');
 const {firstName}=require('./firstryPrompts25');
 const {knownEquipment}=require('./firstryUnderstanding23');
+const {uncertain}=require('./firstryReplies25');
 const {plausibleName}=require('./firstryRetry25');
 const rates=require('./firstryAudio22/manifest.json').find(r=>r.step==='RATES').text;
 
@@ -11,7 +12,7 @@ const rates=require('./firstryAudio22/manifest.json').find(r=>r.step==='RATES').
 // "I'm calling about ..." or a third party's name cannot fill this slot.
 function introduction(raw){
   if(raw.length>240||/[?？]/.test(raw))return;
-  const match=/^(?:(?:hi|hey|hello)[,.! ]+)?(?:my name is|my name['’]s|this is|i['’]m|i am) ([a-z][a-z'’-]{1,29})(?:[,.!]+ +| +and +)(?:and )?(?:i |my |we |there |can |could |please )/i.exec(raw.trim());
+  const match=/^(?:(?:hi|hey|hello)[,.! ]+)?(?:my name is|my name['’]s|this is|i['’]m|i am) ([a-z][a-z'’-]{1,29})(?:[,.!]+ +| +and +)(?:and )?(?:i(?:['’]d|['’]m)? |my |we |there |can |could |please )/i.exec(raw.trim());
   if(!match||/^(?:calling|looking|wondering|trying|having|hoping|needing|asking|sorry|here|in|at|new|just|only|available|interested|busy|waiting|ready|worried|concerned|frustrated|upset|confused|angry|stuck|unsure|happy|fine|good|great|glad|back|from|not)$/i.test(match[1]))return;
   return plausibleName(match[1])?firstName(match[1]):undefined;
 }
@@ -45,21 +46,54 @@ function intro(previous,fields,city){
   return '';
 }
 
-// Recognize a clearly labelled extra preference in the same turn. Both
-// values must parse independently. Never use these clauses as permission.
-function preferences(field,raw,parse){
-  if(!['name','workTime'].includes(field)||raw.length>160||/[?？]/.test(raw))return;
-  const parts=raw.trim().replace(/[.!]+$/,'').split(/(?:[.,;]\s+|\s+and\s+)(?:and\s+)?(?=(?:you can |please )?call me(?: back)? |(?:the |my )?(?:work date|callback time) is |(?:i'd|i would) (?:like|prefer) )/i);
-  if(parts.length<2||parts.length>3)return;
-  const values=parse(field,parts.shift());
-  if(!values?.[field])return;
-  for(const part of parts){
-    const key=/^(?:(?:you can |please )?call me(?: back)? |(?:the |my )?callback time is )/i.test(part)?'callbackTime':'workTime';
-    const value=parse(key,part.replace(/^(?:the |my )?(?:work date|callback time) is /i,''));
-    if(!value?.[key]||values[key])return;
-    values[key]=value[key];
+// Pull out only independently labelled details, leaving the primary answer
+// with its own parser. Do not guess which of two unlabeled times is which.
+function volunteered(raw,jobTurn,parse){
+  if(raw.length>320||/[?？\r\n]/.test(raw)||uncertain(raw))return;
+  const parts=raw.trim().replace(/[.!]+$/,'').split(/(?:[.,;]\s+|\s+and\s+)(?:and\s+)?(?=(?:you can |please )?call me(?: back)? |(?:the |my )?(?:work date|start date|address|callback time|name) is |(?:i['’]d|i would) (?:like|prefer) )/i);
+  let line=parts.shift();
+  const details={};
+  function add(key,value){
+    const item=parse(key,value)?.[key];
+    if(!item||details[key]||key==='name'&&!plausibleName(item))return false;
+    details[key]=item;
+    return true;
   }
-  return values;
+  for(const part of parts){
+    const label=/^(?:the |my )?(work date|start date|address|callback time|name) is (.+)$/i.exec(part);
+    if(label){
+      const key=({address:'streetAddress',name:'name','callback time':'callbackTime'})[norm(label[1])]||'workTime';
+      if(!add(key,label[2]))return;
+    }else if(/^(?:you can |please )?call me /i.test(part)){
+      // "Call me Alex" alone is not a callback preference.
+      if(!/\b(?:back|at|after|before|around|about|today|tomorrow|tonight|noon|morning|afternoon|evening|next|this|monday|tuesday|wednesday|thursday|friday|saturday|sunday|am|pm)\b|\d/i.test(part))return;
+      if(!add('callbackTime',part))return;
+    }else{
+      // An introduction followed by "I'd like a repair" is still one job.
+      if(jobTurn&&!/^(?:i['’]d|i would) (?:like|prefer) (?:next|this|tomorrow|today|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i.test(part)){
+        line+=', '+part;
+        continue;
+      }
+      if(!add('workTime',part))return;
+    }
+  }
+  if(jobTurn){
+    const name=introduction(raw);
+    if(name&&!add('name',name))return;
+    // A trailing start preference can otherwise hide an explicit job town.
+    const when=/ (next week|this week|today|tomorrow|(?:next |this |on )?(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday))$/i.exec(line);
+    if(when&&!/\b(?:call|called|calling|happened|broke|broken|stopped|failed|started|noticed|since|from|available)\b/i.test(line)){
+      if(!add('workTime',when[1]))return;
+      line=line.slice(0,when.index);
+    }
+    const at=/(?: at |, )(\d[\d ]* [a-z][a-z .'-]*?)(?=, | in |$)/i.exec(line);
+    if(at&&!/\b(?:live|living|from|calling|staying)\b/i.test(line)&&
+       /\b(?:street|st|road|rd|avenue|ave|lane|drive|dr|boulevard|blvd|way|court|crescent)$/i.test(at[1])){
+      if(!add('streetAddress',at[1]))return;
+      line=line.slice(0,at.index)+line.slice(at.index+at[0].length).replace(/^, /,' in ');
+    }
+  }
+  if(Object.keys(details).length)return {line,details};
 }
 
 // Brief factual detours return to the SAME question, with no inferred answer.
@@ -98,4 +132,4 @@ function aside(raw,p,{city,job,fields,paid,free}){
       CALLBACKTIME:'This is just a preference for a call, separate from the work date.'}[p.step];
   }
 }
-module.exports={intro,introduction,preferences,aside};
+module.exports={intro,introduction,volunteered,aside};

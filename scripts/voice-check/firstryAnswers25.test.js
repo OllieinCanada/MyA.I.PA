@@ -50,7 +50,7 @@ test('day and time, informal preferences and minutes reach the recap, note and s
 });
 test('uncatalogued job, town, address and name survive without a price or service grant',()=>{
   const c=call();
-  for(const x of ['I need an electrician','Yes','The pottery kiln controller needs a repair',
+  for(const x of ['I need an electrician','The pottery kiln controller needs a repair','Yes',
     'Guelph','Apartment 2 at 44 Oak Terrace','This is Élodie Anne Marie Smith',
     'During the school holidays','After sunset on Tuesday'])c.reply(x);
   assert.match(c.m.current().text,/pottery kiln controller needs a repair at Apartment 2 at 44 Oak Terrace, Guelph/);

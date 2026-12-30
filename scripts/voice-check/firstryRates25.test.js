@@ -68,9 +68,11 @@ test('V2.5 accepts a clear price answer after complete audio despite a faulty or
     assert.equal(c.snapshot().testConsent,undefined);
   }
   const general=session(t);
-  for(const line of ['Repair my pool pump','Yes','Fort Erie','12 Maple Street'])general.turn(line);
-  assert.equal(general.snapshot().step,'RATES');
-  assert.equal(general.turn('Yes',{read:null}),'NAME');
+  assert.equal(general.turn('Repair my pool pump'),'RATES');
+  assert.equal(general.turn('Yes',{read:null}),'CONTACT');
+  assert.equal(general.turn('Yes'),'TOWN');
+  assert.equal(general.turn('Fort Erie'),'STREETADDRESS');
+  assert.equal(general.turn('12 Maple Street'),'NAME');
   assert.equal(general.snapshot().paid,true);
 });
 
@@ -151,9 +153,9 @@ test('the paired town choice flows through recap to one independent SMS decision
     const c=session(t);
     for(const reply of ['Ceiling fan repair','Yes','Yes'])c.turn(reply);
     c.turn('Grimsby',{confidence:null});
-    c.turn('99 Cedar Street');
     assert.equal(c.snapshot().step,'TOWN');
-    assert.equal(c.turn('The first 1.',{confidence:.9624,other:'The first one.'}),'NAME');
+    assert.equal(c.turn('The first 1.',{confidence:.9624,other:'The first one.'}),'STREETADDRESS');
+    assert.equal(c.turn('99 Cedar Street'),'NAME');
     for(const reply of ['Alex','Next week','8 PM'])c.turn(reply);
     assert.equal(c.snapshot().step,'RECAP');
     assert.equal(c.turn(recap,{confidence:.9644}),'OFFER');
@@ -200,7 +202,7 @@ test('the paired town choice flows through recap to one independent SMS decision
   }
 });
 
-test('V2.5 serves only the original full rate recording and the separate balanced SMS question',()=>{
+test('V2.5 serves the full rates, independent installation quote and separate balanced SMS question',()=>{
   const fs=require('node:fs'),{up,down}=require('./humanPhone22');
   const audio=require('./firstryAudio25.json'),offer=require('./firstryText24.json');
   const host='https://fixture.onrender.com';
@@ -208,8 +210,10 @@ test('V2.5 serves only the original full rate recording and the separate balance
   const receipt=script=>({result:script.step,message:{type:'request-complete',role:'assistant',content:script.text,endCallAfterSpokenEnabled:false}});
   assert.equal(old.issue(receipt(legacyFan)).digest,legacyFan.sha256);
   assert.throws(()=>current.issue(receipt(legacyFan)),/unreviewed/);
-  for(const [script,asset] of [[rates,rates],[offer,audio.single]]){
-    assert.equal(old.issue(receipt(script)).digest,script.sha256);
+  assert.throws(()=>old.issue(receipt(audio.installation)),/unreviewed/);
+  assert.throws(()=>current.issue(receipt(require('./firstryAudio22/manifest.json').find(a=>a.step==='NAME'))),/unreviewed/);
+  for(const [script,asset] of [[rates,rates],[offer,audio.single],[audio.installation,audio.installation]]){
+    if(script!==audio.installation)assert.equal(old.issue(receipt(script)).digest,script.sha256);
     const request=receipt(script),r=current.issue(request);
     assert.equal(r.digest,asset.sha256);
     let pcm;
@@ -248,19 +252,15 @@ test('competing final towns still get one clarification on direct and volunteere
   clock(t);
   for(const [volunteered,other] of [[false,'Beamsville'],[false,'Not Grimsby'],[true,'Repair a pool pump in Beamsville']]){
     const c=session(t);
-    if(volunteered){
-      c.turn('Repair a pool pump in Grimsby',{other});
-      c.turn('Yes');
-    }else{
-      c.turn('Repair a pool pump');
-      c.turn('Yes');
-      c.turn('Grimsby',{other});
-    }
-    assert.equal(c.snapshot().step,'STREETADDRESS');
-    assert.equal(c.turn('99 Cedar Street'),'TOWN');
+    assert.equal(volunteered?c.turn('Repair a pool pump in Grimsby',{other}):c.turn('Repair a pool pump'),'RATES');
+    assert.equal(c.turn('Yes'),'CONTACT');
+    assert.equal(c.turn('Yes'),'TOWN');
+    if(!volunteered)assert.equal(c.turn('Grimsby',{other}),'TOWN');
     assert.equal(c.snapshot().paid,false);
-    assert.equal(c.turn('Grimsby'),'RATES');
-    assert.equal(c.turn('No'),'RATES_DECLINED');
+    assert.equal(c.turn('Grimsby'),'STREETADDRESS');
+    assert.equal(c.turn('99 Cedar Street'),'NAME');
+    assert.equal(c.snapshot().paid,true);
+    assert.equal(c.s.recordings.filter(r=>r.step==='RATES').length,1);
   }
 });
 
@@ -356,7 +356,8 @@ test('missing playback never approves a price, callback, recap or text',t=>{
   assert.equal(c.snapshot().step,'HOLD');
   assert.equal(c.snapshot().paid,false);
   const b=session(t);
-  b.turn('Repair a pool pump');
+  assert.equal(b.turn('Repair a pool pump'),'RATES');
+  assert.equal(b.turn('Yes'),'CONTACT');
   for(let i=0;i<2;i++)t.mock.timers.tick(16000);
   assert.equal(b.snapshot().step,'NO_CALLBACK');
   assert.equal(b.snapshot().callbackVerified,false);
@@ -446,4 +447,80 @@ test('a trusted final keeps the callback preference through the V2.5 speech queu
   const body=require('./grimsbyText24').callerReceipt(c.snapshot());
   assert.match(body,/Thanks for calling, Alex!/);
   assert.match(body,/Preferred callback: 6 PM today\n/);
+});
+
+test('the full V2.5 script orders all twelve steps across both price paths',async t=>{
+  clock(t);
+  const {sender}=require('./grimsbyText24');
+  const install=require('./firstryAudio25.json').installation;
+  const offer=require('./firstryText24.json');
+  for(const [category,clip] of [['Repair',rates],['Maintenance',rates],['Installation',install]]){
+    const c=session(t);
+    const steps=['OPEN'];
+    const turn=answer=>steps.push(c.turn(answer));
+    turn(category);
+    turn('A ceiling fan');
+    assert.equal(c.s.prompt.content,clip.text);
+    assert.equal(c.s.prompt.digest,clip.sha256);
+    assert.doesNotMatch(c.s.prompt.content,/name/i);
+    turn('Yes');
+    assert.equal(c.snapshot().callbackVerified,false);
+    for(const answer of ['Yes','Grimsby','42 Pine Street','Alex','Next week','6 PM today','Yes'])turn(answer);
+    assert.equal(c.snapshot().testConsent,undefined);
+    turn('Yes');
+    assert.deepEqual(steps,['OPEN','OPEN','RATES','CONTACT','TOWN','STREETADDRESS',
+      'NAME','WORKTIME','CALLBACKTIME','RECAP','OFFER','SMS_PENDING']);
+    const s=c.s;
+    s.done='socket-1005';s.id='fixture';
+    const final={id:s.id,type:'vapi.websocketCall',status:'ended',endedReason:'assistant-ended-call-after-message-spoken',
+      artifact:{messages:[{role:'bot',message:offer.text,endTime:100},{role:'user',message:'Yes',time:300}]}};
+    const sid='AC'+'1'.repeat(32),bodies=[];
+    const deliver=sender({sid,vapi:async()=>final,twilio:async(_,p)=>{
+      bodies.push(p.Body);
+      return {account_sid:sid,from:p.From,to:p.To,sid:'SM'+'1'.repeat(32),status:'queued'};
+    }},async()=>({From:'+19055550100',To:'+19055550101'}));
+    const price=s.recordings.find(r=>r.step==='RATES');
+    price.digest=clip===install?rates.sha256:install.sha256;
+    assert.equal(await deliver({call:s}),'held');
+    price.digest=clip.sha256;
+    const contact=s.events.find(e=>e.kind==='evidence'&&e.step==='CONTACT');
+    const actual=contact.id;
+    contact.id=price.id;
+    assert.equal(await deliver({call:s}),'held');
+    contact.id=actual;
+    assert.equal(await deliver({call:s}),'queued');
+    assert.equal(bodies.length,1);
+    assert.match(bodies[0],clip===install?/Free installation quote/:/Minimum service visit: \$500/);
+    if(clip===install)assert.doesNotMatch(bodies[0],/Labour|\$/);
+    c.s.manager.stop();
+  }
+});
+
+test('a job clarification stays ahead of pricing and keeps all volunteered answers',t=>{
+  clock(t);
+  const c=session(t);
+  assert.equal(c.turn("Hi, I'm Morgan and I need help with a ceiling fan."),'TASK');
+  assert.equal(c.turn('Repaired at 42 Cedar Street in Grimsby next week. Call me back at 6 PM today.'),'RATES');
+  assert.equal(c.turn('Yes'),'CONTACT');
+  assert.equal(c.turn('Yes'),'RECAP');
+  const recap=c.s.events.findLast(e=>e.kind==='order').text;
+  assert.match(recap,/ceiling fan repair at 42 Cedar Street, Grimsby.*next week.*6 PM today/);
+  assert.equal(c.turn('Yes'),'OFFER');
+  assert.equal(c.snapshot().note.details.name,'Morgan');
+  assert.equal(c.turn('No'),'NO_TEXTS');
+  assert.equal(c.snapshot().testConsent,undefined);
+});
+
+test('the separate installation disclosure cannot be skipped, accepted by a name or used as callback approval',t=>{
+  clock(t);
+  const c=session(t);
+  assert.equal(c.turn('Install a ceiling fan'),'RATES');
+  assert.equal(c.turn('Alex'),'RATES');
+  assert.equal(c.turn('Yes',{mutate:s=>s.audio.fill(0)}),'HOLD');
+  const b=session(t);
+  assert.equal(b.turn('Install a ceiling fan'),'RATES');
+  assert.equal(b.turn('Yes'),'CONTACT');
+  assert.equal(b.turn('No'),'NO_CALLBACK');
+  assert.equal(b.snapshot().paid,false);
+  assert.equal(b.snapshot().testConsent,undefined);
 });

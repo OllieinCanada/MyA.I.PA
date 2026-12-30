@@ -257,7 +257,7 @@ function connect(s,number,library,send,options){
       }
       if(options?.grimsbyTest&&(p.step==='TOWN'||jobTurn(p))){
         const readings=channels.flatMap(src=>finals[src].flatMap(row=>row.versions));
-        if(v25&&p.step==='OPEN'&&readings.some(line=>norm(line)!==norm(answer)))proof.disputedIntro=true;
+        if(v25&&jobTurn(p)&&readings.some(line=>norm(line)!==norm(answer)))proof.disputedIntro=true;
         const towns=readings.map(line=>{
           if(!options.niagara)return townChoice(line,p.offerCues)||place(line,true);
           if(jobTurn(p))return region.jobTown(line)?.city.name;
