@@ -86,7 +86,7 @@ function acknowledge({label,kind},value){
 function create(number,options={}){
   const lab=options.grimsbyTest===true;
   const grimsby=()=>lab&&city==='Grimsby';
-  let consent,fanApproval;
+  let consent,fanApproval,recapDeferred;
   const m=memory(number),job=understanding.create(),fields={};
   let current,seq=0,paid=false,free=false,city,work,recapped=false,sms=false;
   const covered=()=>eligible(city)||grimsby();
@@ -120,6 +120,10 @@ function create(number,options={}){
       address:!note.details.streetAddress,workTime:!note.details.workTime,
       callbackTime:!note.details.callbackTime};
     note.unverified=Object.fromEntries(Object.keys(missing).filter(k=>missing[k]).map(k=>[k,'Unverified']));
+    if(recapDeferred){
+      note.unverified.recap='Unverified';
+      for(const key of recapDeferred.fields)note.unverified[key]='Unverified';
+    }
     return note;
   }
   function summary(){
@@ -130,6 +134,22 @@ function create(number,options={}){
       fields.callbackTime&&'Requested callback, '+fields.callbackTime].filter(Boolean);
     if(!lines.length)lines.push('I have your callback number');
     return lines.join('. ')+'. Is that correct?';
+  }
+  function recheck(field){
+    let text=summary();
+    // Read the stored number digit by digit on the one retry.
+    if(field==='address'&&fields.streetAddress){
+      const digits='zero one two three four five six seven eight nine'.split(' ');
+      const street=fields.streetAddress.replace(/^\d+\b/,n=>[...n].map(d=>digits[d]).join(' '));
+      text=text.replace(fields.streetAddress,street);
+    }
+    return issue('RECAP',text,{recheck:field});
+  }
+  function afterRecap(){
+    m.save(work,city,fields);
+    if(!lab)return askFixed('OFFER');
+    if(options.testText!==true)return refuse();
+    return issue('OFFER',require('./firstryText24.json').text,{recorded:true});
   }
   function retry(key){
     if(m.tryAgain(key))return issue('CLARIFY_FIELD',job.explain(key),{field:key});
@@ -339,6 +359,18 @@ function create(number,options={}){
       return advance();
     }
     if(step==='RECAP'){
+      const confirmed=yes&&!declined&&!split&&!questioned&&(recapApproval(raw)||value==='yes that is correct');
+      if(lab&&(current.recheck||proof.recapMismatch)){
+        if(denied.test(value))return refuse();
+        if(!current.recheck)return recheck(proof.recapMismatch);
+        if(!confirmed||proof.recapMismatch){
+          const fieldsToCheck=[...new Set([current.recheck,proof.recapMismatch].filter(Boolean))];
+          recapDeferred={id,fields:fieldsToCheck};
+          m.defer('recap',fields);
+          if(fieldsToCheck.includes('address')&&fields.streetAddress)retain('streetAddress',fields.streetAddress);
+          return afterRecap();
+        }
+      }
       // A correction always creates a new readback. Never consume it as yes.
       const change=/^(?:no[,.]? |actually[,.]? )?(?:change (?:the |my )?|(?:the |my )?)(address|work date|callback time) (?:is|to) (.+)$/i.exec(raw);
       if(change&&fresh&&played&&!conflict&&!m.incomplete()&&m.tryAgain('correction')){
@@ -347,17 +379,14 @@ function create(number,options={}){
         if(!corrected?.[key])return hold();
         fields[key]=corrected[key];return advance();
       }
-      if(!yes||declined||split||questioned||!(recapApproval(raw)||value==='yes that is correct')){
+      if(!confirmed){
         return !declined&&(repeatRequested||!lab&&(!yes||unclear(raw)))&&retryOnce()||hold();
       }
       recapped=true;
-      m.save(work,city,fields);
-      if(!lab)return askFixed('OFFER');
-      if(options.testText!==true)return refuse();
-      return issue('OFFER',require('./firstryText24.json').text,{recorded:true});
+      return afterRecap();
     }
     if(step==='OFFER'||step==='CLARIFY_SMS'){
-      if(!recapped||declined)return refuse();
+      if(!(recapped||lab&&recapDeferred)||declined)return refuse();
       if(lab){
         if(step!=='OFFER'||options.testText!==true)return refuse();
         if(!yes||split||questioned||!confirmationYes(step,raw,highConfidence(proof))){
@@ -381,6 +410,7 @@ function create(number,options={}){
   return {current:()=>current,next,stopForHazard,revoke:()=>{sms=false;},
     snapshot:()=>({step:current.step,note:report(),callbackVerified:m.verified(),
       safetyStatus:current.step==='DANGER'?'hazard':'unverified',paid,recapped,smsPreview:sms&&!consent,sent:0,
+      ...(recapDeferred?{deferredRecapId:recapDeferred.id}:{}),
       ...(sms&&current.step==='SMS_PENDING'?{testConsent:{...consent}}:{})})};
 }
 module.exports={create,hazard,greeting,detail,refuses,openingCheck,ordinaryPrompt,confident,measured,highConfidence,callbackYes,confirmationYes,cancelled};

@@ -44,7 +44,19 @@ function conflicts(issued,heard){
   });
 }
 
-function readback(s,p,events){
+// Keep only the field label. Never replace a caller's answer with the
+// assistant transcript, which can itself have transposed or omitted digits.
+function mismatch(issued,heard){
+  const expected=facts(issued),actual=facts(heard);
+  if(actual.addresses.some(a=>!expected.addresses.includes(a)))return 'address';
+  if(expected.addresses.length){
+    const number=/\b(?:at|address) (\d+(?: \d+)*)\b/.exec(normalize(heard));
+    if(number&&number[1].replace(/ /g,'')!==expected.addresses[0].split(' ')[0])return 'address';
+  }
+  if(actual.town&&actual.town!==expected.town)return 'town';
+  return 'recap';
+}
+function readback(s,p,events,diagnosis){
   if(!s.prompt||p.id!==s.prompt.id||s.voiced<=0||events.some(e=>e.kind==='closed'))return false;
   for(const src of ['server','socket']){
     const rows=events.filter(e=>e.src===src&&e.role==='assistant');
@@ -66,7 +78,11 @@ function readback(s,p,events){
     // version independently, never splice the two channels together.
     for(const key of ['words','original','consumed']){
       if(key!=='words'&&!transcripts.some(e=>e[key]!=null))continue;
-      if(conflicts(p.text,transcripts.map(e=>e[key]??e.words).join(' ')))return false;
+      const heard=transcripts.map(e=>e[key]??e.words).join(' ');
+      if(conflicts(p.text,heard)){
+        if(diagnosis)diagnosis.recapMismatch=mismatch(p.text,heard);
+        return false;
+      }
     }
   }
   return true;

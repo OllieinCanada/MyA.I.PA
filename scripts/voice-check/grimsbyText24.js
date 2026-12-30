@@ -17,7 +17,7 @@ const clean=r=>!r.interrupted&&!r.isFiltered&&!r.detectedThreats?.length&&typeof
 function approved(s){
   if(!/^socket-10(?:00|05)$/.test(s.done)||s.telemetry?.parseErrors!==0||s.events.length>=470)return;
   const state=s.manager.snapshot(),c=state.testConsent;
-  if(!c||state.step!=='SMS_PENDING'||!state.recapped||!state.callbackVerified||
+  if(!c||state.step!=='SMS_PENDING'||!state.callbackVerified||
      !['partial intake','confirmed intake'].includes(state.note?.status))return;
   const note=state.note,covered=note.city==='Grimsby'||eligible(note.city);
   if(note.followUp.some(x=>['workChange','freeQuote'].includes(x.field)))return;
@@ -32,7 +32,17 @@ function approved(s){
   const evidence=step=>s.events.findLast(e=>e.kind==='evidence'&&e.step===step);
   const price=evidence(c.free?'NAME':'RATES'),recap=evidence('RECAP'),sms=evidence('OFFER');
   const verified=e=>e?.played&&e.fresh&&!e.split&&!e.conflict&&!e.refusal&&!e.questioned&&!e.timeout;
-  if(!verified(recap)||!verified(sms))return;
+  if(!recap||!verified(sms))return;
+  if(state.recapped){
+    if(!verified(recap))return;
+  }else{
+    // An unresolved recap is eligible only for the generic receipt, after
+    // two consecutive recap turns and a new, separately verified SMS yes.
+    const previous=s.events.find(e=>e.kind==='evidence'&&e.id===recap.id-1);
+    if(state.deferredRecapId!==recap.id||note.status!=='partial intake'||
+       note.unverified?.recap!=='Unverified'||previous?.step!=='RECAP'||
+       !previous.recapMismatch||previous.played)return;
+  }
   if(c.scored&&(sms.path!=='confirmation-confidence'||!highConfidence(sms)))return;
   // Even when the later town check fails, require the exact conditional
   // disclosure and its own affirmative before allowing a generic receipt.

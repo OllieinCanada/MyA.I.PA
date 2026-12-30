@@ -72,3 +72,26 @@ for(const fresh of [true,false])test('recap cannot consent to a text, fresh='+fr
   a.equal(m.snapshot().testConsent,undefined);
   if(fresh)a.equal(feed('No').step,'NO_TEXTS');
 });
+
+test('one recap discrepancy retry then a fresh SMS decision even if the recap stays unverified',()=>{
+  for(const [reply,expected] of [['No','OFFER'],['','OFFER'],['Maybe','OFFER'],['Please repeat','OFFER'],
+    ['No texts','NO_TEXTS'],['Stop','CANCELLED'],['There are sparks','DANGER']]){
+    const m=create('+19055550101',{grimsbyTest:true,testText:true});
+    const feed=(line,more={})=>m.next(m.current().id,line,{played:true,fresh:true,...more});
+    for(const line of ['Repair my ceiling fan','Yes I agree','Yes','Grimsby','Sam',address,'next Tuesday','after 6 PM'])feed(line);
+    const previous=m.current().id;
+    const retry=feed('Yep.',{played:false,recapMismatch:'address'});
+    a.equal(retry.step,'RECAP');
+    a.match(retry.text,/four two five Cedar Avenue/);
+    a.equal(m.next(previous,'Yes',{played:true,fresh:true}),undefined);
+    a.equal(feed(reply,{fresh:!!reply}).step,expected);
+    a.equal(m.snapshot().recapped,false);
+    a.equal(m.snapshot().testConsent,undefined);
+    if(expected==='OFFER'){
+      a.equal(m.snapshot().note.unverified.address,'Unverified');
+      a.equal(m.next(retry.id,'Yes',{played:true,fresh:true}),undefined);
+      a.equal(feed('No').step,'NO_TEXTS');
+      a.equal(m.snapshot().testConsent,undefined);
+    }
+  }
+});

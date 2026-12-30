@@ -106,6 +106,8 @@ const variants={
 const fan={...script,RECAP:'Yep.',OFFER:'Yeah.'};
 for(const [scenario,turns] of Object.entries({...Object.fromEntries(Object.keys(variants).map(k=>[k,fan])),
   complete:script,unpriced:allMissing,
+  resolved:{...script,STREETADDRESS:'310 Cedar Avenue.'},
+  unresolved:{...script,STREETADDRESS:'310 Cedar Avenue.'},
   outside:{...script,TOWN:'Welland.'},incomplete:{...script,STREETADDRESS:missing.STREETADDRESS}}))
 test('one receipt only after verified consent and a new carrier check / '+scenario,async t=>{
   const variant=variants[scenario];
@@ -134,7 +136,11 @@ test('one receipt only after verified consent and a new carrier check / '+scenar
   const say=(role,transcript)=>emit(role,{type:'transcript',transcriptType:'final',
     transcript,confidence:0.95,confidenceSource:'provider'});
   const messages=[];
-  for(const [step,answer] of Object.entries(turns)){
+  const recheck=['resolved','unresolved'].includes(scenario);
+  const sequence=Object.entries(turns);
+  if(recheck)sequence.splice(-1,0,['RECAP','Yep.']);
+  let recaps=0;
+  for(const [step,answer] of sequence){
     const q=s.events.findLast(e=>e.kind==='order');
     a.equal(q.step,step);
     tick(100);speech('assistant','started');
@@ -160,8 +166,14 @@ test('one receipt only after verified consent and a new carrier check / '+scenar
       tick(9200);
       continue;
     }
-    speech('assistant','stopped');say('assistant',q.text);
-    messages.push({role:'bot',message:q.text,endTime:Date.now()});
+    let heard=q.text;
+    if(recheck&&step==='RECAP'){
+      recaps++;
+      if(recaps===2)a.match(q.text,/three one zero Cedar Avenue/i);
+      if(recaps===1||scenario==='unresolved')heard=q.text.replace(/(?:310|three one zero) Cedar Avenue/i,'3 0 1 Cedar');
+    }
+    speech('assistant','stopped');say('assistant',heard);
+    messages.push({role:'bot',message:heard,endTime:Date.now()});
     tick(340);speech('user','started');
     messages.push({role:'user',message:answer,time:Date.now()});
     tick(520);speech('user','stopped');tick(30);
@@ -171,7 +183,18 @@ test('one receipt only after verified consent and a new carrier check / '+scenar
     }else say('user',answer);
     tick(1220);
   }
-  for(const step of ['RECAP','OFFER'])a.equal(s.events.filter(e=>e.kind==='order'&&e.step===step).length,1);
+  for(const step of ['RECAP','OFFER'])a.equal(s.events.filter(e=>e.kind==='order'&&e.step===step).length,
+    step==='RECAP'&&recheck?2:1);
+  if(recheck){
+    const state=s.manager.snapshot();
+    a.equal(state.recapped,scenario==='resolved');
+    if(state.recapped)a.equal(state.note.details.streetAddress,'310 Cedar Avenue');
+    else{
+      a.equal(state.note.status,'partial intake');
+      a.equal(state.note.details.streetAddress,undefined);
+      a.deepEqual(state.note.unverified,{address:'Unverified',recap:'Unverified'});
+    }
+  }
   if(variant?.held){
     a.equal(s.manager.snapshot().step,'NO_TEXTS');
     a.equal(s.manager.snapshot().testConsent,undefined);
@@ -190,6 +213,13 @@ test('one receipt only after verified consent and a new carrier check / '+scenar
       return {from:p.From,to:p.To,account_sid:sid,sid:'SM'+'a'.repeat(32),status:'queued'};
     }},async()=>optOut?undefined:route);
   const session={call:s};
+  if(scenario==='unresolved'){
+    const first=s.events.find(e=>e.kind==='evidence'&&e.step==='RECAP');
+    a.equal(first.recapMismatch,'address');
+    delete first.recapMismatch;
+    a.equal(await deliver({call:s}),'held');
+    first.recapMismatch='address';
+  }
   if(scenario==='unpriced'){
     s.events.unshift({kind:'order',step:'RATES'});
     a.equal(await deliver({call:s}),'held');

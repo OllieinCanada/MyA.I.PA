@@ -28,7 +28,7 @@ function contactPlayback(issued,heard){
   }
   return true;
 }
-function playback(s,p,events){
+function playback(s,p,events,diagnosis){
   if(p.recorded)return corroborates(s,p.step);
   if(s.telemetry.parseErrors||events.some(e=>e.kind==='interrupt'||e.disputed))return false;
   if(p.step==='RECAP'&&s.prompt?.review){
@@ -37,8 +37,10 @@ function playback(s,p,events){
     if(events.some(e=>e.original!=null||e.consumed!=null)&&!readback(s,p,events))return false;
     return corroborated(s,p,events,s.prompt.review);
   }
+  // An ordinary detail mismatch still deserves one retry if a timing
+  // check also failed. Neither condition counts as confirmed playback.
+  if(p.step==='RECAP')return readback(s,p,events,diagnosis)&&timed(s,p,events);
   if(!timed(s,p,events))return false;
-  if(p.step==='RECAP')return readback(s,p,events);
   return channels.every(src=>{
     const r=events.filter(e=>e.src===src&&e.role==='assistant');
     const words=r.filter(e=>e.kind==='transcript'&&e.final).map(e=>e.words).join(' ');
@@ -208,7 +210,8 @@ function connect(s,number,library,send,options){
       issue(manager.next(id,answer,{...proof,played}));
       return;
     }
-    const played=playback(s,p,turn);
+    const diagnosis={};
+    const played=playback(s,p,turn,diagnosis);
     const check=p.step==='CONTACT'?callbackYes:confirmation(p)?text=>confirmationYes(p.step,text):null;
     const accepted=check&&played&&!timeout&&scoredAnswer(finals,turn,partial.filter(w=>!w.equivalent),check);
     if(accepted){
@@ -229,8 +232,8 @@ function connect(s,number,library,send,options){
     if(['streetAddress','houseNumber','streetName'].includes(p.field)){
       e.addressDisputed=partial.some(w=>addressConflict(w.text,e.answer));
     }
-    trace(s,'evidence',{step:p.step,id,path:'checks',played,confidence:e.confidence,equipmentReply:!!p.equipment&&e.equipmentReply,audioReview:!!s.prompt.review,addressDisputed:e.addressDisputed,split:e.split,fresh:e.fresh,conflict:e.conflict,changed:e.changed,questioned:e.questioned,ordinary:e.ordinary,timeout,refusal:e.refusal});
-    issue(manager.next(id,e.answer,{...e,played}));
+    trace(s,'evidence',{step:p.step,id,path:'checks',played,...diagnosis,confidence:e.confidence,equipmentReply:!!p.equipment&&e.equipmentReply,audioReview:!!s.prompt.review,addressDisputed:e.addressDisputed,split:e.split,fresh:e.fresh,conflict:e.conflict,changed:e.changed,questioned:e.questioned,ordinary:e.ordinary,timeout,refusal:e.refusal});
+    issue(manager.next(id,e.answer,{...e,played,...diagnosis}));
   }
   const versions=m=>[m.transcript,m.originalTranscript,m.metadata?.llmConsumedTranscript].filter(x=>typeof x==='string');
   function server(m){
