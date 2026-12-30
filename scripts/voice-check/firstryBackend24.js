@@ -394,7 +394,8 @@ function create(number,options={}){
         }
         consent={answer:value,offer:id,scored:highConfidence(proof),free,unpriced:!work||!covered(),fanApproval};
         sms=true;
-        return finish('SMS_PENDING','Thank you. Your test is complete. No visit or callback was booked.');
+        // Script preview on the registered lab line. No real team handoff or callback.
+        return finish('SMS_PENDING',"Thank you for calling First Try Electrical. We've forwarded your request to our team, and we'll get back to you as soon as possible. Have a great day!");
       }
       // A shorter clarification is only valid after the complete offer.
       if(!yes||!permission(raw)){

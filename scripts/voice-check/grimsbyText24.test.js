@@ -114,10 +114,16 @@ test('one receipt only after verified consent and a new carrier check / '+scenar
   t.mock.timers.enable({apis:['Date','setTimeout','setInterval'],now:1000000});
   const tick=n=>t.mock.timers.tick(n);
   const original=global.WebSocket,call={type:'vapi.websocketCall',id:'local'};
+  const endings=[];
   let ws,start,s,key;
   global.WebSocket=class {
     constructor(){ws=this;this.readyState=1;}
-    send(m){if(typeof m==='string')this.content=JSON.parse(m).content;}
+    send(m){
+      if(typeof m!=='string')return;
+      const command=JSON.parse(m);
+      this.content=command.content;
+      if(command.type==='say'&&command.endCallAfterSpoken)endings.push(command.content);
+    }
     close(){this.readyState=3;}
   };
   const lab=require('./firstryLab24').create({host,number,firstryHybrid:true,backend24:true},host,
@@ -195,7 +201,9 @@ test('one receipt only after verified consent and a new carrier check / '+scenar
       a.deepEqual(state.note.unverified,{address:'Unverified',recap:'Unverified'});
     }
   }
+  a.equal(endings.length,1);
   if(variant?.held){
+    a.doesNotMatch(endings[0],/forwarded|back to you/i);
     a.equal(s.manager.snapshot().step,'NO_TEXTS');
     a.equal(s.manager.snapshot().testConsent,undefined);
     ws.onclose({code:1005});return;
@@ -203,6 +211,7 @@ test('one receipt only after verified consent and a new carrier check / '+scenar
   if(variant)for(const step of ['RECAP','OFFER'])
     a.equal(s.events.find(e=>e.kind==='evidence'&&e.step===step).path,'confirmation-confidence');
   a.equal(s.manager.snapshot().step,'SMS_PENDING');
+  a.equal(endings[0],"Thank you for calling First Try Electrical. We've forwarded your request to our team, and we'll get back to you as soon as possible. Have a great day!");
   ws.onclose({code:1005});
   const sid='AC'+'1'.repeat(32),route={From:'+12895550100',To:number},posts=[];
   let final={...call,status:'ended',endedReason:'assistant-ended-call-after-message-spoken',artifact:{messages}};
