@@ -181,10 +181,33 @@ function connect(s,number,library,send,options){
   const jobTurn=p=>options?.grimsbyTest&&options.niagara&&['OPEN','TASK'].includes(p.step);
   const scoredYes=(p,text)=>confirmationYes(p.step,text,true,!!options?.niagara);
   const threshold=p=>confirmation(p)&&p.step==='OFFER'?smsConfidence:highConfidence;
-  let timer,stopped=false,partial=[],last=0,finals;
+  const v25=options?.grimsbyTest===true&&!!options.niagara;
+  let timer,deadline,stopped=false,partial=[],last=0,finals;
+  function clearTurn(){
+    clearTimeout(timer);clearTimeout(deadline);
+    timer=deadline=undefined;
+  }
+  function failClosed(reason){
+    trace(s,reason);
+    if(v25&&!stopped&&!manager.current().end){
+      try{issue(manager.stopUnverified());}catch{trace(s,'unavailable-transport');}
+    }
+    stop();
+  }
+  // A dropped speech-stop or continuous partials must not keep a turn
+  // open until the provider's silence timeout. This deadline never resets
+  // on speech events and never treats a timeout as an affirmative.
+  function expire(id){
+    if(stopped||manager.current().id!==id||manager.current().end)return;
+    if(s.events.length>=470)return failClosed('evidence-limit');
+    try{
+      trace(s,'turn-deadline',{id,step:manager.current().step});
+      issue(manager.next(id,'',{timeout:true,played:false,fresh:false,conflict:true}));
+    }catch{failClosed('manager-error');}
+  }
   function issue(p){
     if(stopped||!p||p.id<=last)return;
-    clearTimeout(timer);timer=undefined;last=p.id;partial=[];finals={server:[],socket:[]};
+    clearTurn();last=p.id;partial=[];finals={server:[],socket:[]};
     const message={type:'request-complete',role:'assistant',content:p.text,endCallAfterSpokenEnabled:false};
     const fixed=p.recorded?library.issue({result:p.step,message}):null;
     if(p.recorded&&!fixed)throw Error('missing recording');
@@ -196,6 +219,10 @@ function connect(s,number,library,send,options){
     if(options?.grimsbyTest===true&&options.niagara&&p.step==='RATES'&&fixed?.step==='RATES'&&fixed.content===p.text)
       s.prompt.rateAudio25=true;
     if(fixed)s.recordings.push(s.prompt);
+    if(v25&&!p.end){
+      const wait=p.recorded||p.step==='RECAP'?22000:15000;
+      deadline=setTimeout(()=>expire(p.id),wait);
+    }
     // Vapi plays only the first greeting. Send a recovery like any other turn.
     if(p.id!==1)send({type:'say',content:message.content,interruptAssistantEnabled:p.step==='DANGER',
       endCallAfterSpoken:!!p.end,interruptionsEnabled:p.step!=='DANGER'});
@@ -205,7 +232,7 @@ function connect(s,number,library,send,options){
     const p=manager.current();
     if(stopped||id!==p.id||p.end)return;
     const turn=s.events.slice(s.prompt.index);
-    if(s.events.length>=470)return;
+    if(s.events.length>=470)return v25?failClosed('evidence-limit'):undefined;
     const direct=directAnswer(p,finals);
     if(s.play?.length){
       // A synthetic caller clip may still be draining after its final arrived.
@@ -217,8 +244,14 @@ function connect(s,number,library,send,options){
       // Check that separately without rejecting or repeating the name.
       // For a line check, playback determines whether to restore the notice.
       const checkNotice=p.step==='OPEN'&&openingCheck(norm(direct.answer));
-      const played=p.recorded||checkNotice?playback(s,p,turn):null;
+      const played=p.recorded||checkNotice||p.confirmName?playback(s,p,turn):null;
       const {answer,...proof}=direct;
+      if(p.confirmName){
+        const e=evidence(turn,partial,s.prompt.issuedAt);
+        proof.fresh=e.fresh&&!timeout;
+        proof.refusal=e.refusal;
+        proof.conflict=e.conflict;
+      }
       if(options?.grimsbyTest&&(p.step==='TOWN'||jobTurn(p))){
         const readings=channels.flatMap(src=>finals[src].flatMap(row=>row.versions));
         const towns=readings.map(line=>{
@@ -331,7 +364,7 @@ function connect(s,number,library,send,options){
         }
       }
       if(m.transcriptType==='partial'){
-        if(partial.length>100){stop();return;}
+        if(partial.length>100)return v25?failClosed('partial-limit'):stop();
         partial.push({text:m.transcript||'',disputed:!!(m.interrupted||m.isFiltered||m.detectedThreats?.length||
           words.some(x=>norm(x)!==norm(m.transcript)))});
       }
@@ -353,10 +386,10 @@ function connect(s,number,library,send,options){
   function schedule(id,timeout,wait=9000){
     clearTimeout(timer);
     timer=setTimeout(()=>{
-      try{settle(id,timeout);}catch{stop();trace(s,'manager-error');}
+      try{settle(id,timeout);}catch{failClosed('manager-error');}
     },timeout?wait:ordinaryPrompt(manager.current())?maxPause+300:800);
   }
-  function stop(){stopped=true;clearTimeout(timer);}
+  function stop(){stopped=true;clearTurn();}
   return {accept,server,stop,snapshot:manager.snapshot};
 }
 module.exports={connect,playback,evidence,addressConflict};

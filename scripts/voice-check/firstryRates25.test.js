@@ -256,3 +256,149 @@ test('competing final towns still get one clarification on direct and volunteere
     assert.equal(c.turn('No'),'RATES_DECLINED');
   }
 });
+
+function atName(t){
+  const c=session(t);
+  for(const line of ['Ceiling fan repair','Yes','Yes','Grimsby','99 Cedar Street'])c.turn(line);
+  assert.equal(c.snapshot().step,'NAME');
+  c.question=()=>c.s.events.findLast(e=>e.kind==='order').text;
+  return c;
+}
+test('a noisy retry cannot replace a plausible first name, and a lost speech stop cannot stall scheduling',t=>{
+  clock(t);
+  const c=atName(t);
+  assert.equal(c.turn('Morgan.',{confidence:.741}),'CLARIFY_FIELD');
+  assert.match(c.question(),/first name Morgan\?/);
+  assert.equal(c.turn('Order.',{confidence:.769}),'WORKTIME');
+  assert.doesNotMatch(c.question(),/Order|Morgan|Nice to meet/);
+  assert.equal(c.turn('Nonsense.',{confidence:.586}),'CLARIFY_FIELD');
+  // No audio stop on either channel and no user final.
+  t.mock.timers.tick(15000);
+  assert.equal(c.snapshot().step,'CALLBACKTIME');
+  assert.match(c.question(),/call you back/);
+  assert.equal(c.turn('8 PM'),'RECAP');
+  assert.doesNotMatch(c.question(),/Preferred start|Order|Nonsense/);
+  assert.equal(c.turn('Yes'),'OFFER');
+  const {note,testConsent}=c.snapshot();
+  assert.equal(note.details.name,undefined);
+  assert.equal(note.details.callerWords.name,'Morgan');
+  assert.equal(note.unverified.name,'Unverified');
+  assert.equal(note.unverified.workTime,'Unverified');
+  assert.equal(testConsent,undefined);
+  assert.equal(c.turn('No'),'NO_TEXTS');
+});
+test('only an answer to a played confirmation can reuse the proposed first name',t=>{
+  clock(t);
+  for(const [line,opts,expected] of [
+    ['Yes.',{},'Morgan'],['Yes.',{read:'Please repeat your name.'},null],
+    ['Yes?',{},null],['No.',{},null],['Yes.',{other:'No.'},null],
+    ['Morgan.',{confidence:.68},'Morgan'],['M O R G A N.',{},'Morgan'],
+    ['Taylor',{},null],['Actually, Taylor.',{},'Taylor'],['My name is Robin.',{},'Robin']
+  ]){
+    const c=atName(t);
+    c.turn('Morgan',{confidence:.74});
+    assert.equal(c.turn(line,opts),'WORKTIME',line);
+    if(expected)assert.ok(c.question().includes('Nice to meet you, '+expected+'!'),line+' '+c.question());
+    else assert.doesNotMatch(c.question(),/Nice to meet/,line);
+  }
+});
+test('ordinary retry memory stays in the same call, field and prompt',t=>{
+  clock(t);
+  const a=atName(t);
+  a.turn('Morgan',{confidence:.71});
+  a.turn('Yes');
+  assert.match(a.question(),/Morgan/);
+  a.turn('Next week',{confidence:.7});
+  assert.equal(a.turn('Sometime next week.',{confidence:.7}),'CALLBACKTIME');
+  a.turn('6 PM',{confidence:.74});
+  assert.equal(a.turn('7 PM'),'RECAP');
+  assert.match(a.question(),/start, next week/i);
+  assert.doesNotMatch(a.question(),/6 PM|7 PM|Requested callback/);
+  a.s.manager.stop();
+  const b=atName(t);
+  b.turn('Taylor',{confidence:.72});
+  b.turn('Yes');
+  assert.match(b.question(),/Taylor/);
+  assert.doesNotMatch(b.question(),/Morgan/);
+  b.turn('Tuesday',{confidence:.67});
+  b.turn('Actually Wednesday');
+  b.turn('8 PM');
+  assert.match(b.question(),/Wednesday/);
+  assert.doesNotMatch(b.question(),/Tuesday|next week/i);
+});
+test('timeouts are bounded even if partials keep arriving and are cancelled on close',t=>{
+  clock(t);
+  const c=atName(t);
+  c.turn('Morgan');
+  for(let i=0;i<6;i++){
+    t.mock.timers.tick(2000);
+    c.s.manager.server({role:'user',type:'transcript',transcriptType:'partial',transcript:'hmm',timestamp:Date.now()});
+  }
+  t.mock.timers.tick(3000);
+  assert.equal(c.snapshot().step,'CLARIFY_FIELD');
+  const id=c.s.prompt.id;
+  c.s.manager.stop();
+  t.mock.timers.tick(32000);
+  assert.equal(c.s.prompt.id,id);
+});
+test('missing playback never approves a price, callback, recap or text',t=>{
+  clock(t);
+  const c=session(t);
+  c.turn('Ceiling fan repair');
+  for(let i=0;i<2;i++)t.mock.timers.tick(24000);
+  assert.equal(c.snapshot().step,'HOLD');
+  assert.equal(c.snapshot().paid,false);
+  const b=session(t);
+  b.turn('Repair a pool pump');
+  for(let i=0;i<2;i++)t.mock.timers.tick(16000);
+  assert.equal(b.snapshot().step,'NO_CALLBACK');
+  assert.equal(b.snapshot().callbackVerified,false);
+  for(const confirm of [true,false]){
+    const a=atName(t);
+    for(const line of ['Sam','Monday','8 PM'])a.turn(line);
+    if(confirm)a.turn('Yeah');
+    t.mock.timers.tick(24000);
+    assert.equal(a.snapshot().step,confirm?'NO_TEXTS':'HOLD');
+    assert.equal(a.snapshot().testConsent,undefined);
+  }
+});
+test('a retry never masks danger, cancellation, exceeded evidence limits or a stopped call',t=>{
+  clock(t);
+  for(const [reply,step] of [['The outlet is sparking','DANGER'],['Cancel','CANCELLED']]){
+    const c=atName(t);
+    c.turn('Morgan',{confidence:.7});
+    assert.equal(c.turn(reply),step);
+    t.mock.timers.tick(32000);
+    assert.equal(c.snapshot().step,step);
+    assert.equal(c.snapshot().testConsent,undefined);
+  }
+  const c=atName(t);
+  c.s.events.length=470;
+  t.mock.timers.tick(16000);
+  assert.equal(c.snapshot().step,'HOLD');
+  assert.equal(c.snapshot().testConsent,undefined);
+});
+test('a street retry respects abbreviations, partial numbers, changed numbers and explicit corrections',t=>{
+  clock(t);
+  for(const [first,second,expected] of [
+    ['99 Cedar Street','99 Cedar St','99 Cedar St'],
+    ['99','99 Cedar Street','99 Cedar Street'],
+    ['Cedar Street','99 Cedar St','99 Cedar St'],
+    ['99','89 Cedar Street',undefined],
+    ['99 Cedar Street','89 Cedar Street',undefined],
+    ['99 Cedar Street','Actually, 89 Cedar Street','89 Cedar Street']
+  ]){
+    const c=session(t);
+    for(const line of ['Ceiling fan repair','Yes','Yes','Grimsby'])c.turn(line);
+    assert.equal(c.turn(first,{confidence:.69}),'CLARIFY_FIELD');
+    assert.equal(c.turn(second),'NAME',second);
+    for(const line of ['Sam','Monday','8 PM'])c.turn(line);
+    assert.equal(c.snapshot().step,'RECAP');
+    assert.equal(c.turn('Yes'),'OFFER');
+    const {note}=c.snapshot();
+    assert.equal(note.details.streetAddress,expected,first+' then '+second);
+    assert.equal(note.unverified.address,expected?undefined:'Unverified');
+    assert.equal(note.city,'Grimsby');
+    c.s.manager.stop();
+  }
+});

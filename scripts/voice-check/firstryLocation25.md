@@ -14,6 +14,12 @@ Above 75% confidence, a fresh answer to the recap can advance without matching a
 
 V2.5 plays the standard service rate recording immediately after a ceiling fan repair request, starting with the minimum visit fee. Accepting these rates still requires a separate callback number check and service area decision before they apply. The single-text question and earlier lab profiles keep their original audio.
 
+## One retry for an unclear detail
+
+A clean, low-confidence name, address or time can supply a candidate for the next question about that detail on this call. Firstry can ask the caller to confirm a single plausible first name. A repeated answer can corroborate the first one, and an explicit high-confidence correction can replace it. A higher score alone cannot settle a disagreement. After one unsuccessful retry Firstry flags that detail for follow-up, leaves it out of the spoken recap and continues.
+
+A separate deadline starts when each prompt is issued. It allows 15 seconds for ordinary prompts and 22 for recordings and the recap. It covers missing speech-stop events and repeated partial transcripts. A timeout supplies no answer. It cannot authorize pricing, a callback or a text. The timer is cleared on the next question or when the call ends.
+
 ## Recorded rates
 
 On the registered V2.5 line, both the conditional ceiling fan rates and the standard service rates use the complete audio stream for the current question. Firstry checks the captured packets against the approved recording and verifies start and stop timing on both feeds. Missing or inaccurate transcripts of the bot's own rate recording no longer cause a repeat. An interruption, incomplete playback or unclear caller response still blocks approval. The caller must agree after playback, and SMS consent remains a separate question.

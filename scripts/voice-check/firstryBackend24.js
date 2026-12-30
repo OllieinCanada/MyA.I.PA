@@ -10,6 +10,7 @@ const interpret=require('./firstryOrdinary24');
 const region=require('./firstryLocation25');
 const prompts=require('./firstryPrompts25');
 const replies=require('./firstryReplies25');
+const retry25=require('./firstryRetry25');
 const catalog=require('./firstryAudio22/manifest.json');
 const fanRecording=require('./firstryFanRates24.json');
 const fixed=step=>catalog.find(x=>x.step===step).text;
@@ -195,8 +196,15 @@ function create(number,options={}){
     if(options.testText!==true)return refuse();
     return issue('OFFER',require('./firstryText24.json').text,{recorded:true});
   }
-  function retry(key){
-    if(m.tryAgain(key))return issue('CLARIFY_FIELD',job.explain(key),{field:key});
+  function retry(key,prior,clean){
+    if(m.tryAgain(key)){
+      const prompt=book&&retry25.question(key,prior,clean);
+      return issue('CLARIFY_FIELD',prompt?.text||job.explain(key),{field:key,
+        ...(prior?{prior:Object.freeze(prior)}:{}),...(prompt?.confirmName?{confirmName:true}:{})});
+    }
+    // A disputed value stays out of the recap, eligibility and receipt.
+    // Retain only a parsed candidate as a lead for follow-up.
+    if(book&&key===current.field&&current.prior?.[key])remember(key,current.prior[key]);
     m.defer(key,fields);
     return advance();
   }
@@ -287,12 +295,13 @@ function create(number,options={}){
   function next(id,raw,proof={}){
     const {played=false,fresh=false,conflict=false,split=false,ordinary=false,refusal=false,addressDisputed=false,questioned=false,equipmentReply=false}=proof;
     if(hazard(raw))return stopForHazard();
-    if(current.end||current.id!==id||seq>24)return;
+    if(current.end||current.id!==id)return;
+    if(seq>24)return book?hold():undefined;
     const {step,field,recorded}=current;
     const direct=confident(current,proof)&&!!raw.trim();
     const low=ordinaryPrompt(current)&&measured(proof)&&proof.confidence<=0.75;
     const value=norm(raw),yes=fresh&&played&&!conflict&&!/[?？]/.test(raw);
-    const parseDetail=(key,line)=>direct?interpret.detail(key,line,detail):detail(key,line);
+    const parseDetail=(key,line)=>(direct||book&&low)?interpret.detail(key,line,detail):detail(key,line);
     const readDetail=(key,line)=>parseDetail(key,line)||(book&&region.directionalDetail(key,line,parseDetail));
     const locate=()=>{
       if(book&&direct){
@@ -451,7 +460,15 @@ function create(number,options={}){
         else if(direct)m.defer('freeQuote',fields);
         else return m.tryAgain(field)?repeat():hold();
       }
-      if(low)return retry(field);
+      const retrying=book&&step==='CLARIFY_FIELD';
+      const clean=played&&fresh&&!conflict&&!declined&&!questioned&&!split&&!addressDisputed&&!/[?？]/.test(raw);
+      // The name confirmation is scoped to one spoken question. A bare
+      // yes cannot confirm an unspoken candidate or any later decision.
+      if(current.confirmName&&clean&&/^(?:yes|yeah|yep|correct|thats right|yes it is)$/.test(value)){
+        fields.name=current.prior.name;
+        return advance();
+      }
+      if(low&&!book)return retry(field);
       const address=['streetAddress','houseNumber','streetName'].includes(field);
       const revisedAddress=address&&ordinary&&!declined&&!questioned&&!/[?？]/.test(raw);
       if(!direct&&(!played||addressDisputed||job.needsHelp(value)||
@@ -460,9 +477,22 @@ function create(number,options={}){
       // Recognition may insert a full stop during a short pause.
       const detailText=direct||groupedAnswer?raw.replace(/([a-z0-9])\. +(?=[a-z])/ig,'$1 '):raw;
       const parts=detailText.split(/(?:,\s*|\s+and\s+)(?=(?:my |the )?(?:address|work date|callback time) is )/i);
-      const answer=readDetail(field,parts[0]);
+      const revision=retrying?retry25.correction(field,parts[0]):{text:parts[0]};
+      const answer=readDetail(field,revision.text);
+      const plausible=answer&&(!book||!answer.name||retry25.plausibleName(answer.name));
+      if(book&&low&&!retrying){
+        const candidate=plausible&&clean&&parts.length===1?answer:undefined;
+        return retry(field,candidate,ordinary&&clean);
+      }
+      if(retrying){
+        const agrees=plausible&&retry25.agree(current.prior,answer);
+        // Repeating the same structured answer corroborates it. A better
+        // score on a different word, number or time is not a correction.
+        if(!plausible||low&&!(clean&&agrees)||
+           current.prior&&!agrees&&!(direct&&revision.explicit))return retry(field);
+      }
       const unresolved=()=>{
-        if(!direct)return retry(field);
+        if(!direct||retrying)return retry(field);
         retain(field,raw);
         return advance();
       };
@@ -481,7 +511,7 @@ function create(number,options={}){
         }
         Object.assign(fields,extra);
       }
-      if(!answer)return unresolved();
+      if(!plausible)return unresolved();
       if(direct&&norm(Object.values(answer).join(' '))!==norm(parts[0]))remember(field,raw);
       Object.assign(fields,answer);
       if(fields.houseNumber&&fields.streetName)fields.streetAddress=fields.houseNumber+' '+fields.streetName;
@@ -549,7 +579,12 @@ function create(number,options={}){
     return hold();
   }
   issue('OPEN',book?greeting25:greeting);
-  return {current:()=>current,next,stopForHazard,revoke:()=>{sms=false;},
+  function stopUnverified(){
+    if(current.end)return;
+    sms=false;m.cancel();
+    return hold();
+  }
+  return {current:()=>current,next,stopForHazard,stopUnverified,revoke:()=>{sms=false;},
     snapshot:()=>({step:current.step,note:report(),callbackVerified:m.verified(),
       safetyStatus:current.step==='DANGER'?'hazard':'unverified',paid,recapped,smsPreview:sms&&!consent,sent:0,
       ...(recapDeferred?{deferredRecapId:recapDeferred.id}:{}),
