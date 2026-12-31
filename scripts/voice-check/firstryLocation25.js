@@ -81,7 +81,7 @@ function resolve(input,book,address){
   // An exact civic match can disambiguate the municipality of Grimsby.
   // A Lincoln address alone cannot distinguish Beamsville from Vineland.
   if(input.explicit||input.exact&&(!pair||name==='Grimsby'&&status==='matched'))return {city:name};
-  if(input.suggested)return {suggestion:name,question:'Did you mean '+name+'? If not, please say the correct town.'};
+  if(input.suggested)return {suggestion:name,question:'Did you mean '+name+'?'};
   return {offerCues:true,choices,question:'Is the job in '+choices[0]+', '+choices[1]+', or somewhere else?'};
 }
 // Let the legacy parser validate the civic number and street, retaining
@@ -115,6 +115,10 @@ function choice(prompt,raw){
 }
 function clarify(prompt,raw,scored=false){
   if(/[?？]/.test(raw))return;
+  // "No, you're right" withdraws an objection to a single town. Never
+  // use this interpretation for a choice, a bare no, or any permission.
+  if(scored&&prompt.suggestion&&!prompt.choices&&
+     /^no (?:youre|you are|thats|that is) (?:right|correct)$/.test(key(raw)))return prompt.suggestion;
   if(!scored&&prompt.suggestion&&/^(?:yes|yeah|yep|right|correct|thats right|yes please|yes thats correct|yes it is)$/.test(key(raw)))
     return prompt.suggestion;
   const corrected=raw.replace(/^(?:no[, ]+|actually[, ]+|i meant |i said )/i,'');

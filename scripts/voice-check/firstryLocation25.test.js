@@ -78,7 +78,7 @@ function finish({m,answer}){
 test('town confirmation precedes address and cannot grant coverage, price or SMS permission',()=>{
   for(const [town,reply,score] of [['Beanville','Yes'],['Grimsby','Bravo',{confidence:undefined}],['Deansville','Beamsville']]){
     const c=call();
-    const check=c.answer(town,score);
+    const check=c.answer(town,score||{confidence:.75});
     a.equal(check.step,'TOWN');
     a.match(check.text,/Beamsville/);
     a.equal(c.answer(reply).step,'STREETADDRESS');
@@ -93,9 +93,9 @@ test('town confirmation precedes address and cannot grant coverage, price or SMS
   }
 });
 test('one inconclusive retry keeps other fields and leaves coverage unresolved',()=>{
-  for(const [line,extra] of [[''],['No'],['Maybe'],['Yes?',{}],['Yes',{confidence:.75}],['Yes',{townConflict:true}]]){
+  for(const [line,extra] of [[''],['No'],['Maybe'],['Yes?',{}],['Yes',{confidence:.75}],['Yes',{confidence:.72,townConflict:true}]]){
     const c=call();
-    a.equal(c.answer('Beanville').step,'TOWN');
+    a.equal(c.answer('Beanville',{confidence:.75}).step,'TOWN');
     a.equal(c.answer(line,extra).step,'STREETADDRESS');
     a.equal(c.answer('41 Cedar St').step,'NAME');
     const state=finish(c),body=callerReceipt(state);
@@ -123,14 +123,13 @@ test('a conflicting address cannot silently grant Grimsby pricing, even on the r
     a.equal(c.answer('41 Cedar Street').step,'NAME');
     const state=finish(c);
     a.equal(state.paid,false);
-    a.equal(state.note.city,reply==='Yes'?undefined:reply);
+    a.equal(state.note.city,reply==='Yes'?'Grimsby':reply);
   }
 });
 test('opening suggestions, partial streets, address directions and outages stay local to the call',()=>{
   const c=call('Repair a ceiling fan in Beanville');
-  a.equal(c.m.current().step,'TOWN');
+  a.equal(c.m.current().step,'STREETADDRESS');
   a.match(c.m.current().text,/Beamsville/);
-  a.equal(c.answer('Yes').step,'STREETADDRESS');
   a.equal(c.answer('41').step,'CLARIFY_FIELD');
   a.equal(c.answer('Cedar Street').step,'NAME');
   a.equal(finish(c).note.addressCheck,'matched');
@@ -152,7 +151,7 @@ test('price refusal, hazard and opting out remain independent of location',()=>{
   a.equal(m.next(m.current().id,'No',proof).step,'RATES_DECLINED');
   a.equal(m.snapshot().callbackVerified,false);
   const d=call();
-  d.answer('Beanville');d.answer('Yes');
+  d.answer('Beanville',{confidence:.75});d.answer('Yes');
   a.equal(d.answer('Yes, there are sparks').step,'DANGER');
   const e=call();
   for(const line of ['Grimsby','42 Cedar Street','Sam','Next week','After six PM','Yes'])e.answer(line);
@@ -213,7 +212,7 @@ test('town choice and recap confidence stay separate from eligibility and text p
   a.equal(e.m.snapshot().testConsent,undefined);
 });
 test('untrusted scores, contradictory details, refusals and corrections cannot approve an answer',()=>{
-  for(const extra of [{confidence:.75},{confidence:.6},{confidence:1.2},{confidenceSource:'unknown'},{townConflict:true}]){
+  for(const extra of [{confidence:.75},{confidence:.6},{confidence:1.2},{confidenceSource:'unknown'}]){
     const c=readback('The first 1.',extra);
     c.answer('Yes');
     a.equal(c.m.snapshot().note.city,undefined);
@@ -221,14 +220,20 @@ test('untrusted scores, contradictory details, refusals and corrections cannot a
   const conflict=readback('The second one',{},'41 Cedar Street');
   conflict.answer('Yes');
   a.equal(conflict.m.snapshot().paid,false);
-  a.equal(conflict.m.snapshot().note.city,undefined);
+  a.equal(conflict.m.snapshot().note.city,'Grimsby');
   for(const line of ['No','Yes but change the time','Yes, it is not correct','Maybe','Right?','Yes except the address','Cancel']){
     const c=readback();
-    a.notEqual(c.answer(line).step,'OFFER',line);
+    a.equal(c.answer(line).step,line==='Cancel'?'CANCELLED':'OFFER',line);
+    a.equal(c.m.snapshot().testConsent,undefined);
     a.equal(c.m.snapshot().recapped,false);
   }
-  for(const extra of [{confidence:.75},{confidence:.55},{confidenceSource:'unknown'},{played:false},{fresh:false},{conflict:true}]){
+  for(const extra of [{confidence:.75},{confidence:.55},{confidenceSource:'unknown'}]){
     a.notEqual(readback().answer('Yes, it is.',extra).step,'OFFER');
+  }
+  for(const extra of [{played:false},{fresh:false},{conflict:true}]){
+    const yes=readback();
+    a.equal(yes.answer('Yes, it is.',extra).step,'OFFER');
+    a.equal(yes.m.snapshot().testConsent,undefined);
   }
   const c=readback('Second');
   const q=c.answer('Change the callback time to 6 PM');
@@ -256,13 +261,19 @@ test('the town score survives the street turn across all Niagara names without e
 });
 test('town confidence belongs only to the town answer, never the street or a phonetic guess',()=>{
   for(const extra of [{confidence:.75},{confidence:.6},{confidence:undefined},{confidence:1.2},
-    {confidenceSource:'unknown'},{townConflict:true}]){
+    {confidenceSource:'unknown'}]){
     const c=call();
     a.equal(c.answer('Grimsby',extra).step,'TOWN',JSON.stringify(extra));
   }
   for(const raw of ['Beanville','Grimsby or Beamsville','Maybe Grimsby','Grimsby?','not Grimsby']){
     const c=call();
-    a.equal(c.answer(raw).step,'TOWN',raw);
+    a.equal(c.answer(raw,{confidence:.75}).step,'TOWN',raw);
+    const high=call();
+    a.equal(high.answer(raw,{confidence:.75001}).step,'STREETADDRESS',raw);
+    high.answer('99 Cedar Street');
+    const result=finish(high);
+    a.equal(result.note.details.callerWords.town,raw);
+    a.equal(result.paid,false,raw);
   }
   const c=call();
   c.answer('Grimsby');
@@ -313,9 +324,29 @@ test('a caller volunteering a full location skips a redundant question, without 
   const weak=call();
   a.equal(weak.answer('42 Cedar Street in Grimsby',{confidence:.74}).step,'TOWN');
   const disputed=call();
-  a.equal(disputed.answer('42 Cedar Street in Grimsby',{locationConflict:true}).step,'TOWN');
+  a.equal(disputed.answer('42 Cedar Street in Grimsby',{locationConflict:true}).step,'NAME');
+  const pending=finish(disputed);
+  a.equal(pending.note.city,'Grimsby');
+  a.equal(pending.paid,false);
   const b=call();
   b.answer('Grimsby');
   a.equal(b.answer('42 Cedar Street, Grimsby').step,'NAME');
   a.equal(finish(b).note.addressCheck,'matched');
+});
+
+test('a scored retraction applies to one proposed town only and cannot settle conflicting evidence',()=>{
+  const {clarify}=require('./firstryLocation25');
+  const prompt={suggestion:'Beamsville'};
+  a.equal(clarify(prompt,"No. You're right.",true),'Beamsville');
+  a.equal(clarify(prompt,"No. You're right.",false),undefined);
+  a.equal(clarify({choices:['Grimsby','Beamsville']},"No. You're right.",true),undefined);
+  for(const text of ['No','No, you are wrong','No, you are right?','No, that is not correct'])
+    a.equal(clarify(prompt,text,true),undefined);
+  const c=call();
+  c.answer('Beanville',{confidence:.75});
+  c.answer("No. You're right.",{townConflict:true});
+  c.answer('41 Cedar Street');
+  const state=finish(c);
+  a.equal(state.note.city,'Beamsville');
+  a.equal(state.paid,false);
 });

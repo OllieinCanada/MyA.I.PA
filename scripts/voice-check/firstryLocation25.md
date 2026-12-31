@@ -3,7 +3,7 @@
 The registered inbound repeat line uses the V2.4 manager and voice transport with the V2.5 location check. Other profiles retain their original flow. This version keeps the Nova-3 vocabulary, conditional ceiling fan disclosure, callback check, safety stops and separate SMS decision.
 
 1. The manager asks which town the work is in, then collects the street before asking for a name. A town volunteered with the job can fill the first step. A clear, exact town with a trusted score above 75% carries forward with its own score. A later street answer cannot supply that score.
-2. It compares the name with the 24 supported Niagara place names using normalized spelling, edit distance and English consonant groups. Similarity can propose a question only.
+2. It compares the name with the 24 supported Niagara place names using normalized spelling, edit distance and English consonant groups. A qualifying answer can resolve a unique local spelling. An uncertain reading can suggest a question.
 3. The manager checks the exact civic number and normalized street, including type and direction. An unlisted street, a directory outage or multiple compatible entries leave a confident town in place. An entry only in another municipality goes to internal review. An exact, confident spoken town is kept, and automatic pricing for the disputed location stays off. An uncertain town still gets one clarification. For an unscored answer a unique Grimsby match can corroborate Grimsby. A Lincoln match alone cannot establish Beamsville.
 4. An uncertain town gets one clarification. A single proposed town permits an affirmative. When Firstry asks about Beamsville and Grimsby, a caller can name the town, use the previous Bravo or Golf cue, or refer to its position. A trusted score above 75% lets “the first one” and “the second one” follow the order in that question. Conflicting civic evidence cannot grant coverage. An unresolved town alone stays unverified. If the directory is unavailable or the address is unlisted, the manager retains the caller’s street for readback and flags it for follow-up. The caller sees the supplied street without the directory warning. Missing or disputed details use `To confirm`.
 5. Service eligibility remains separate. The lookup never approves pricing, authorizes texts, schedules work or verifies a unit.
@@ -18,7 +18,7 @@ The registered lab uses a trusted final score above 75% for ordinary answers, pr
 | Rates or installation quote | Advance after the full disclosure on a clear reply. “Yes” and “Yeah” can agree. If the wording gives no clear approval, flag pricing for follow-up and omit the price and free-quote claim from the text. |
 | Callback number | Compare the intent of the replies about the calling number. A refusal or a request to use another number cannot verify this one. |
 | Town and street | Keep a directly stated town and address. Check geographic eligibility separately. |
-| Name, address and preferences | A trusted retry replaces the low-score candidate without a correction phrase. Only a reply to a played name confirmation can reuse a proposed name. |
+| Name, address and preferences | A trusted retry replaces the low-score candidate without a correction phrase. Only a reply to the current name confirmation can reuse a proposed name. |
 | Recap | Apply explicit corrections to a new recap. A confident unfamiliar reply can advance with the recap marked unverified. |
 | SMS | Require separate affirmative consent after the complete offer. Apply the same interpretation in the final sender check. |
 
@@ -26,7 +26,9 @@ The score never authorizes an action from an old turn. Hazard reports, withdrawa
 
 ## Recap and speech
 
-Above 75% confidence, a fresh answer to the recap can advance without matching a script. “Yes, it is” confirms the recap. An unfamiliar reply without clear agreement leaves the recap unverified and allows the separate SMS question. A correction, refusal or conflicting answers cannot confirm the recap. Firstry still needs a separate opt-in before sending a text. At or below 75%, or without a trusted score, the original rules apply.
+With a trusted final above 75%, a reply to the current recap advances even if the bot's own transcript differs, playback evidence is missing or a second feed disagrees. A clear affirmative confirms the recap. Otherwise the manager leaves it unconfirmed and asks separately for text permission. A specific correction generates an updated recap. Withdrawal still stops the flow.
+
+The sender verifies that the score belongs to the matching recap turn. It checks separate evidence for pricing, the callback number and permission for one text. At or below 75%, or without a trusted score, the original recap checks apply.
 
 V2.5 plays the standard service rate recording immediately after a ceiling fan repair request, starting with the minimum visit fee. Accepting these rates still requires a separate callback number check and service area decision before they apply. The single-text question and earlier lab profiles keep their original audio.
 
@@ -44,7 +46,9 @@ Only the registered V2.5 line uses a trusted score of 70% or higher to recognize
 
 For a trusted final above 75%, the manager uses familiar formats to clean up the answer. When a format misses, it can keep the caller’s own words for a job description, town, street, name, preferred start or callback. The recap and receipt use those same saved details. For example, “6 PM today would be nice” becomes “6 PM today”. A trusted correction gets a new recap.
 
-At 75% or lower the existing retry rules apply. Questions, unclear alternatives, conflicting corrections and unsafe text stay out of the fallback. An unfamiliar job description can appear on the receipt while its pricing category remains unresolved. Service eligibility, safety, phone number confirmation, rate approval and text permission remain separate decisions.
+The manager saves the original answer in the private call note before formatting. Only safe, short values go into speech and text. An alternate transcript, a format miss, a prior candidate or the bot’s playback check cannot force another ordinary verification. An answer that supplies only part of an address can still leave the other part to collect.
+
+At 75% or lower the existing retry rules apply. After a low score on equipment the manager can ask once about a close match. Only the caller can confirm the suggestion. An unfamiliar job description can appear on the receipt while its pricing category remains unresolved. Service eligibility, safety, phone number confirmation, rate approval and text permission remain separate decisions.
 
 Run `node --test firstryAnswers25.test.js firstryRates25.test.js` to test ordinary answers and the speech queue offline.
 
@@ -63,6 +67,10 @@ For a Vapi call, compute the log filter with `node -e "console.log(require('./fi
 `queued` and `sent` leave delivery open. Only `delivered` confirms a carrier delivery report. `undelivered`, `failed` and `canceled` indicate unsuccessful delivery. Missing or inconsistent records require review. A delivery report cannot prove a person read the text. The carrier record and service logs are subject to their respective retention periods. Calls before this update have no reference in these logs.
 
 ## One retry for an unclear detail
+
+After a category such as repair, a low-scoring two-word device can produce a single sound-alike question in place of the general retry. Only one nearby item in the device list can be suggested. A clear scored confirmation of the spoken question or a directly named device can lead to a separate pricing prompt. If the second reading exceeds 75% but names an unknown item, the summary keeps the category and the caller’s words. No price is inferred.
+
+A caller can say “No, you’re right” after a single town suggestion. This applies only to that town question above 75% and never grants any permission. A bare “no” cannot confirm the proposed town. A competing town or conflicting address can block pricing without removing the caller’s stated town. A tentative preference such as “maybe tomorrow” retains its qualifier when there is one recognizable date or time.
 
 A clean, low-confidence name, address or time can supply a candidate for the next question about that detail on this call. Firstry can ask the caller to confirm a single plausible first name. A repeated answer can corroborate the first one. A trusted, usable retry replaces the earlier candidate even when the caller omits words such as “actually”. After one unsuccessful retry Firstry flags that detail for follow-up, leaves it out of the spoken recap and continues.
 

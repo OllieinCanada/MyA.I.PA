@@ -95,7 +95,7 @@ test('the opening stays on the right question and does not turn an answer into a
 test('a name is spoken only after acceptance, and never borrowed from another call',()=>{
   function nameTurn(){
     const c=call();
-    for(const reply of ['Ceiling fan repair','Yes','Yes','Beanville','Yes','12 Maple Street'])c.answer(reply);
+    for(const reply of ['Ceiling fan repair','Yes','Yes','Beanville','12 Maple Street'])c.answer(reply);
     a.equal(c.m.current().step,'NAME');
     return c;
   }
@@ -186,10 +186,10 @@ test('a clear introduction carries through a repair without an extra name prompt
   a.equal(c.m.snapshot().note.details.name,'Morgan');
   a.equal(c.answer('No').step,'NO_TEXTS');
 });
-test('no self-introduction is inferred from a low score, conflict, mood or a third party',()=>{
+test('no self-introduction is inferred from a low score, mood or a third party',()=>{
   for(const [opening,opts] of [
     ["I'm worried and my ceiling fan needs repair.",{}],
-    ["My name is Jo and I need a ceiling fan repair.",{disputedIntro:true}],
+    ["My name is Jo and I need a ceiling fan repair.",{confidence:undefined}],
     ["I'm calling and I need a ceiling fan repair.",{}],
     ['My neighbour is Jane and I need a ceiling fan repair.',{}]
   ]){
@@ -220,13 +220,11 @@ test('bundled ordinary answers skip only supplied details, including outside the
   }
 });
 
-test('clarification resolves conflicting towns before street and a job change cannot inherit approval',()=>{
+test('conflicting volunteered towns keep the latest answer without applying rates',()=>{
   const c=call();
   a.equal(c.answer('Repair in Grimsby').step,'OPEN');
-  a.equal(c.answer('A ceiling fan in Beamsville').step,'RATES');
-  a.equal(c.answer('Yes').step,'CONTACT');
-  a.equal(c.answer('Yes').step,'TOWN');
-  a.equal(c.answer('Grimsby').step,'STREETADDRESS');
+  a.equal(c.answer('A ceiling fan in Beamsville').step,'CONTACT');
+  a.match(c.answer('Yes').text,/Beamsville/);
   a.equal(c.answer('Actually I want a new ceiling fan installation').step,'HOLD');
   a.equal(c.m.snapshot().paid,false);
   a.equal(c.m.snapshot().testConsent,undefined);

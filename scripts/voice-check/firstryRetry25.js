@@ -4,7 +4,31 @@
 const {norm}=require('./copyPolicy');
 const {firstName}=require('./firstryPrompts25');
 const {sameDetail}=require('./firstryMemory');
-const {streetKey}=require('./location');
+const {streetKey,distance}=require('./location');
+const {knownEquipment}=require('./firstryUnderstanding23');
+const {uncertain}=require('./firstryReplies25');
+
+// A sound-alike can shape the existing retry, never the stored job.
+// Restrict suggestions to two-word devices recognized by the job parser.
+const devices=['ceiling fan','exhaust fan','attic fan','bathroom fan','wall fan',
+  'light fixture','light switch','circuit breaker','electrical panel','garage outlet',
+  'water heater','smoke detector','surge protector','baseboard heater','dryer plug',
+  ...require('./firstryVocabulary23').map(norm)].filter(d=>/^[a-z]+ [a-z]+$/.test(d)&&knownEquipment(d));
+function sound(word){
+  return word.replace(/^c(?=[eiy])/,'s').replace(/ee|ei|ie|ea/g,'i')
+    .replace(/[rl]/g,'l').replace(/^[fpbv]/,'p').replace(/(.)\1+/g,'$1');
+}
+function equipmentSuggestion(raw){
+  if(!raw||raw.length>60||uncertain(raw))return;
+  const input=norm(raw).replace(/^(?:my|the|an?) /,'');
+  if(!/^[a-z]{3,16} [a-z]{3,16}$/.test(input)||knownEquipment(input))return;
+  const parts=input.split(' ').map(sound);
+  const matches=devices.filter(d=>d.split(' ').every((word,i)=>{
+    const expected=sound(word);
+    return expected[0]===parts[i][0]&&distance(parts[i],expected)<=1;
+  }));
+  if(matches.length===1)return matches[0];
+}
 
 const instruction=/\b(?:order|request|booking|repair|service|maintenance|installation|ceiling|fan|electrician|electrical|callback|address|quote|confirm|rates?|tomorrow|today|next week|morning|afternoon|evening|repeat|right|actually|instead|hello|speaking|thanks|please|okay|yeah|yep|yup|private|anonymous|unverified)\b/;
 function plausibleName(value){
@@ -50,4 +74,4 @@ function agree(first,second){
   if(key==='streetAddress'||key==='streetName')return streetKey(a)===streetKey(b);
   return sameDetail(a,b);
 }
-module.exports={plausibleName,question,correction,agree};
+module.exports={equipmentSuggestion,plausibleName,question,correction,agree};

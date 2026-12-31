@@ -8,7 +8,7 @@ const {clean,corroborated,timed}=require('./firstryRecap24');
 const {corroborates}=require('./firstryPromptProof');
 const {denied}=require('./firstry');
 const understanding=require('./firstryUnderstanding23');
-const {create,singleOffer,hazard,refuses,detail,openingCheck,ordinaryPrompt,confident,measured,highConfidence,smsConfidence,callbackYes,confirmationYes,priceReply,cancelled}=require('./firstryBackend24');
+const {create,singleOffer,hazard,refuses,detail,openingCheck,ordinaryPrompt,confident,scoredIntake,measured,highConfidence,smsConfidence,callbackYes,confirmationYes,priceReply,cancelled}=require('./firstryBackend24');
 const {contact}=require('./firstryManager23');
 const {trace,observe}=require('./labStream');
 const channels=['socket','server'];
@@ -69,10 +69,10 @@ function addressConflict(partial,answer){
 const maxPause=900;
 // Keep each feed independent. Prefer a qualifying server answer, then socket.
 // A split answer is only as confident as its lowest-scoring fragment.
-function directAnswer(p,finals){
+function directAnswer(p,finals,v25){
   for(const src of ['server','socket']){
     const rows=finals[src];
-    if(!rows.length||!rows.every(row=>confident(p,row)))continue;
+    if(!rows.length||!rows.every(row=>v25?scoredIntake(p,row):confident(p,row)))continue;
     const weakest=rows.reduce((a,b)=>a.confidence<=b.confidence?a:b);
     const answer=rows.map(({text},i)=>i===rows.length-1?text:text.replace(/[.,!]+$/,'')).join(' ');
     return {answer,confidence:weakest.confidence,confidenceSource:weakest.confidenceSource,src,split:rows.length>1};
@@ -193,9 +193,9 @@ function connect(s,number,library,send,options){
   const confirmation=p=>options?.grimsbyTest===true&&
     (p.step==='RECAP'||p.step==='OFFER'&&options.testText===true&&p.text===singleOffer(v25).text);
   const jobTurn=p=>options?.grimsbyTest&&options.niagara&&['OPEN','TASK'].includes(p.step);
-  const decision=p=>p.confirmName?'NAME':p.step;
+  const decision=p=>p.confirmName?'NAME':p.confirmEquipment?'TASK':p.step;
   const confirmationTurn=p=>confirmation(p)||p.step==='CONTACT'||v25&&p.step==='RATES';
-  const compareVersions=p=>confirmation(p)||v25&&(p.step==='CONTACT'||p.step==='RATES'||p.equipment||p.confirmName);
+  const compareVersions=p=>confirmation(p)||v25&&(p.step==='CONTACT'||p.step==='RATES'||p.equipment||p.confirmName||p.confirmEquipment);
   const scoredYes=(p,text)=>p.step==='CONTACT'&&!v25?callbackYes(text):
     confirmationYes(decision(p),text,true,v25);
   const canRoute=(p,text)=>v25&&p.step==='RATES'?priceReply(text):scoredYes(p,text);
@@ -252,29 +252,32 @@ function connect(s,number,library,send,options){
     if(stopped||id!==p.id||p.end)return;
     const turn=s.events.slice(s.prompt.index);
     if(s.events.length>=470)return v25?failClosed('evidence-limit'):undefined;
-    const direct=directAnswer(p,finals);
+    const direct=directAnswer(p,finals,v25);
     if(s.play?.length){
       // A synthetic caller clip may still be draining after its final arrived.
       if(direct)schedule(id,false);
       return;
     }
     if(direct){
+      if(p.step==='RECAP'){
+        // Keep a truthful evidence trail. No assertion about playback
+        // is required or manufactured for a scored ordinary readback.
+        const {answer,...proof}=direct;
+        proof.withdrawn=partial.some(w=>denied.test(norm(w.text)))||
+          channels.some(src=>finals[src].some(r=>denied.test(norm(r.text))));
+        trace(s,'evidence',{step:p.step,id,path:'recap-confidence',played:null,...proof});
+        issue(manager.next(id,answer,proof));
+        return;
+      }
       // The installation name prompt also contains a recorded price disclosure.
       // Check that separately without rejecting or repeating the name.
       // For a line check, playback determines whether to restore the notice.
       const checkNotice=p.step==='OPEN'&&openingCheck(norm(direct.answer));
-      const played=p.recorded||checkNotice||p.confirmName?playback(s,p,turn):null;
+      const played=p.recorded||checkNotice?playback(s,p,turn):null;
       const {answer:original,...proof}=direct;
       const answer=v25&&(p.equipmentPrompt||p.equipment)?equipmentReading(original,finals[proof.src]):original;
-      if(p.confirmName||v25&&p.equipment){
-        const e=evidence(turn,partial,s.prompt.issuedAt);
-        const assent=!timeout&&scoredAnswer(finals,turn,partial.filter(w=>!w.equivalent),
-          line=>scoredYes(p,line),highConfidence,decision(p));
-        proof.fresh=!!assent||e.fresh&&!timeout;
-        proof.refusal=e.refusal;
-        proof.conflict=!assent&&e.conflict;
-        if(p.equipment)proof.equipmentAssent=!!assent;
-      }
+      if(v25&&(p.equipment||p.confirmEquipment))proof.refusal=partial.some(w=>refuses(w.text))||
+        channels.some(src=>finals[src].some(r=>refuses(r.text)));
       if(v25&&['TOWN','STREETADDRESS'].includes(p.step)){
         proof.locationConflict=channels.some(src=>finals[src].some(r=>r.versions.some(v=>norm(v)!==norm(answer))));
       }
@@ -378,7 +381,7 @@ function connect(s,number,library,send,options){
           else if(current.step==='TOWN'||jobTurn(current)||v25&&current.step==='STREETADDRESS')row.versions=words.filter(w=>w.length<=500);
           // A cumulative revision replaces the same words, it isn't another burst.
           const previous=rows.at(-1);
-          if(previous&&confident(manager.current(),row)&&
+          if(previous&&(v25?scoredIntake(current,row):confident(current,row))&&
              (norm(text)+' ').startsWith(norm(previous.text)+' '))rows.pop();
           rows.push(row);
         }
@@ -410,7 +413,7 @@ function connect(s,number,library,send,options){
       return;
     }
     const turn=s.events.slice(s.prompt.index);
-    if(directAnswer(p,finals)){
+    if(directAnswer(p,finals,v25)){
       // A new burst after a final means the caller is still answering.
       // Don't commit the first fragment while the second is in progress.
       // Keep the independent deadline armed if its final never arrives.

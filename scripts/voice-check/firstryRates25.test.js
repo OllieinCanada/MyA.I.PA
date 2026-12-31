@@ -252,19 +252,24 @@ test('a clear Grimsby answer goes straight from street to name and still needs s
   assert.equal(c.turn('No'),'NO_TEXTS');
   assert.equal(c.snapshot().testConsent,undefined);
 });
-test('competing final towns still get one clarification on direct and volunteered answers',t=>{
+test('competing town readings retain the scored answer and block pricing independently',t=>{
   clock(t);
   for(const [volunteered,other] of [[false,'Beamsville'],[false,'Not Grimsby'],[true,'Repair a pool pump in Beamsville']]){
     const c=session(t);
-    assert.equal(volunteered?c.turn('Repair a pool pump in Grimsby',{other}):c.turn('Repair a pool pump'),'RATES');
-    assert.equal(c.turn('Yes'),'CONTACT');
-    assert.equal(c.turn('Yes'),'TOWN');
-    if(!volunteered)assert.equal(c.turn('Grimsby',{other}),'TOWN');
+    if(volunteered)assert.equal(c.turn('Repair a pool pump in Grimsby',{other}),'CONTACT');
+    else{
+      assert.equal(c.turn('Repair a pool pump'),'RATES');
+      assert.equal(c.turn('Yes'),'CONTACT');
+    }
+    assert.equal(c.turn('Yes'),volunteered?'STREETADDRESS':'TOWN');
+    if(!volunteered)assert.equal(c.turn('Grimsby',{other}),'STREETADDRESS');
     assert.equal(c.snapshot().paid,false);
-    assert.equal(c.turn('Grimsby'),'STREETADDRESS');
     assert.equal(c.turn('99 Cedar Street'),'NAME');
-    assert.equal(c.snapshot().paid,true);
-    assert.equal(c.s.recordings.filter(r=>r.step==='RATES').length,1);
+    assert.equal(c.snapshot().paid,false);
+    assert.equal(c.s.recordings.filter(r=>r.step==='RATES').length,volunteered?0:1);
+    for(const x of ['Alex','Friday','10 AM','Yes','Yes'])c.turn(x);
+    assert.equal(c.snapshot().note.city,'Grimsby');
+    assert.equal(c.snapshot().testConsent.unpriced,true);
   }
 });
 
@@ -275,13 +280,13 @@ function atName(t){
   c.question=()=>c.s.events.findLast(e=>e.kind==='order').text;
   return c;
 }
-test('a noisy retry cannot replace a plausible first name, and a lost speech stop cannot stall scheduling',t=>{
+test('a scored retry replaces a plausible first name, and a lost speech stop cannot stall scheduling',t=>{
   clock(t);
   const c=atName(t);
   assert.equal(c.turn('Morgan.',{confidence:.741}),'CLARIFY_FIELD');
   assert.match(c.question(),/first name Morgan\?/);
   assert.equal(c.turn('Order.',{confidence:.769}),'WORKTIME');
-  assert.doesNotMatch(c.question(),/Order|Morgan|Nice to meet/);
+  assert.match(c.question(),/clearing that up, Order/);
   assert.equal(c.turn('Nonsense.',{confidence:.586}),'CLARIFY_FIELD');
   // No audio stop on either channel and no user final.
   t.mock.timers.tick(15000);
@@ -291,18 +296,18 @@ test('a noisy retry cannot replace a plausible first name, and a lost speech sto
   assert.doesNotMatch(c.question(),/Preferred start|Order|Nonsense/);
   assert.equal(c.turn('Yes'),'OFFER');
   const {note,testConsent}=c.snapshot();
-  assert.equal(note.details.name,undefined);
-  assert.equal(note.details.callerWords.name,'Morgan');
-  assert.equal(note.unverified.name,'Unverified');
+  assert.equal(note.details.name,'Order');
+  assert.equal(note.details.callerWords.name,'Order.');
+  assert.equal(note.unverified.name,undefined);
   assert.equal(note.unverified.workTime,'Unverified');
   assert.equal(testConsent,undefined);
   assert.equal(c.turn('No'),'NO_TEXTS');
 });
-test('only an answer to a played confirmation can reuse the proposed first name',t=>{
+test('a high score confirms the current name even when the bot transcript or alternate feed differs',t=>{
   clock(t);
   for(const [line,opts,expected] of [
-    ['Yes.',{},'Morgan'],['Yes.',{read:'Please repeat your name.'},null],
-    ['Yes?',{},null],['No.',{},null],['Yes.',{other:'No.'},null],
+    ['Yes.',{},'Morgan'],['Yes.',{read:'Please repeat your name.'},'Morgan'],
+    ['Yes?',{},null],['No.',{},null],['Yes.',{other:'No.'},'Morgan'],
     ['Morgan.',{confidence:.68},'Morgan'],['M O R G A N.',{},'Morgan'],
     ['Absolutely.',{metadata:{llmConsumedTranscript:'Yeah.'}},'Morgan'],
     ['Taylor',{confidence:.73},null],['Taylor',{},'Taylor'],['Actually, Taylor.',{},'Taylor'],['My name is Robin.',{},'Robin']
@@ -727,4 +732,181 @@ test('a scored answer outside approval wording advances without granting a price
     assert.doesNotMatch(bodies[0],/Pricing:|quote|\$|hourly/i);
     c.s.manager.stop();
   }
+});
+
+test('a low scoring device can suggest one item, never approve the rate or the number',t=>{
+  clock(t);
+  const {equipmentSuggestion}=require('./firstryRetry25');
+  assert.equal(equipmentSuggestion('A steering pad.'),'ceiling fan');
+  assert.equal(equipmentSuggestion('bathroom van'),'bathroom fan');
+  assert.equal(equipmentSuggestion('surge protecter'),'surge protector');
+  for(const raw of ['a steering wheel','my desk chair','no steering pad','ceiling fan','a steering pad?'])
+    assert.equal(equipmentSuggestion(raw),undefined);
+  for(const [answer,options,next] of [
+    ['Yes.',{confidence:.93},'RATES'],
+    ['Yeah.',{confidence:.84,originalTranscript:'Yes.'},'RATES'],
+    ['A pool pump.',{},'RATES'],
+    ["No, it's a pool pump.",{},'RATES'],
+    ['Yes, the ceiling fan.',{},'RATES'],
+    ['No, the ceiling fan.',{},'CONTACT'],
+    ['Yes.',{read:'Did you mean the light fixture?'},'RATES'],
+    ['Yes.',{read:null},'RATES'],
+    ['Yes.',{confidence:.75},'CONTACT'],
+    ['Yes.',{other:'No.'},'CONTACT'],
+    ['No.',{},'CONTACT'],
+    ['Yes, but wait.',{},'CONTACT'],
+    ['Yes, there are sparks.',{},'DANGER']
+  ]){
+    const c=session(t);
+    c.turn('A repair, please.',{confidence:.93774414});
+    assert.equal(c.turn('A steering pad.',{confidence:.70996094}),'OPEN');
+    assert.equal(c.s.events.findLast(e=>e.kind==='order').text,'Did you mean the ceiling fan?');
+    assert.equal(c.turn(answer,options),next,JSON.stringify({answer,options}));
+    assert.equal(c.snapshot().paid,false);
+    assert.equal(c.snapshot().callbackVerified,false);
+    assert.equal(c.snapshot().testConsent,undefined);
+    if(next==='RATES'){
+      assert.equal(c.turn('Yes',{confidence:.79}),'CONTACT');
+      assert.match(c.s.events.findLast(e=>e.kind==='order').text,answer.includes('pool')?/pool pump/:/ceiling fan/);
+      assert.equal(c.s.recordings.length,1);
+    }
+    c.s.manager.stop();
+  }
+});
+
+test('a disputed device leaves the repair category, one town and tentative preference intact',async t=>{
+  clock(t);
+  const c=session(t),q=()=>c.s.events.findLast(e=>e.kind==='order').text;
+  c.turn('A repair, please.',{confidence:.93774414});
+  c.turn('A steering pad.',{confidence:.70996094});
+  assert.equal(c.turn('A cherry pan.',{confidence:.90722656,metadata:{llmConsumedTranscript:'A steering pan.'}}),'CONTACT');
+  assert.equal(c.s.recordings.length,0);
+  c.turn('Yes.');
+  c.turn('Beanville.',{confidence:.75286865,metadata:{llmConsumedTranscript:'Bean.'}});
+  assert.equal(c.snapshot().step,'STREETADDRESS');
+  assert.match(q(),/Beamsville/);
+  c.turn('12 Cedar Street');
+  c.turn('Alex');
+  c.turn('Maybe tomorrow.',{confidence:.8798828});
+  assert.equal(c.turn('9 PM would be good tonight.'),'RECAP');
+  assert.match(q(),/A cherry pan at 12 Cedar Street, Beamsville\. Preferred start, Maybe tomorrow\./);
+  assert.doesNotMatch(q(),/steering|ceiling fan/i);
+  const heard=q().replace('A cherry pan','Achiri Pan');
+  assert.equal(c.turn('Yeah. You got it.',{confidence:.9970703,metadata:{llmConsumedTranscript:'Yeah. Yeah.'},read:heard}),'OFFER');
+  const proof=c.proof();
+  assert.equal(proof.path,'recap-confidence');
+  assert.equal(proof.played,null);
+  assert.equal(c.s.events.filter(e=>e.kind==='order'&&e.step==='RECAP').length,1);
+  assert.equal(c.snapshot().recapped,true);
+  assert.equal(c.snapshot().testConsent,undefined);
+  assert.equal(c.snapshot().note.details.jobDescription,'A cherry pan');
+  assert.equal(c.snapshot().note.details.callerWords.equipment,'A cherry pan.');
+  assert.equal(c.snapshot().note.work,undefined);
+  assert.equal(c.turn('Yes. You may.',{confidence:.888916}),'SMS_PENDING');
+  const {s}=c;
+  s.done='socket-1005';s.id='synthetic';
+  const {sender}=require('./grimsbyText24');
+  const sid='AC'+'1'.repeat(32),bodies=[];
+  const final={id:s.id,type:'vapi.websocketCall',status:'ended',endedReason:'assistant-ended-call-after-message-spoken',
+    artifact:{messages:[{role:'bot',message:require('./firstryAudio25.json').single.text,endTime:100},
+      {role:'user',message:'Yes. You may.',time:300}]}};
+  const deliver=sender({sid,vapi:async()=>final,twilio:async(_,p)=>{
+    bodies.push(p.Body);
+    return {account_sid:sid,from:p.From,to:p.To,sid:'SM'+'1'.repeat(32),status:'queued'};
+  }},async()=>({From:'+19055550100',To:'+19055550101'}));
+  proof.confidenceSource='untrusted';
+  assert.equal(await deliver({call:s}),'held');
+  proof.confidenceSource='provider';
+  proof.confidence=.75;
+  assert.equal(await deliver({call:s}),'held');
+  proof.confidence=.9970703;
+  const request={call:s};
+  assert.equal(await deliver(request),'queued');
+  assert.equal(await deliver(request),'duplicate');
+  assert.equal(bodies.length,1);
+  assert.match(bodies[0],/Job type: Repair\nJob: A cherry pan\nLocation: 12 Cedar Street, Beamsville\nPreferred start date: Maybe tomorrow/);
+  assert.doesNotMatch(bodies[0],/steering|ceiling fan|Pricing:|\$/i);
+});
+
+test('recap playback, timing and alternate text cannot veto the scored answer or grant text consent',t=>{
+  clock(t);
+  for(const [reply,options,expected] of [
+    ['Yes',{confidence:.75},'RECAP'],['Yes',{confidenceSource:'untrusted'},'RECAP'],
+    ['No',{},'OFFER'],['Yes',{other:'No'},'OFFER'],['Yes?',{},'OFFER'],
+    ['Yes',{originalTranscript:'Not correct'},'OFFER'],
+    ['Yes',{mutate:s=>s.voiced+=1500},'OFFER'],
+    ['Yes',{confidence:.75001},'OFFER']
+  ]){
+    const c=atName(t);
+    for(const line of ['Alex','Tomorrow','6 PM'])c.turn(line);
+    assert.equal(c.snapshot().step,'RECAP');
+    const read=c.question().replace('Tomorrow','Friday');
+    assert.equal(c.turn(reply,{...options,read}),expected,JSON.stringify({reply,options}));
+    assert.equal(c.snapshot().recapped,expected==='OFFER'&&reply==='Yes');
+    assert.equal(c.snapshot().testConsent,undefined);
+    if(expected==='OFFER'){
+      assert.equal(c.snapshot().note.details.workTime,'Tomorrow');
+      assert.equal(c.turn('No.'),'NO_TEXTS');
+    }
+    c.s.manager.stop();
+  }
+});
+
+test('trusted V2.5 fields bypass competing words, timing, readback and format checks together',t=>{
+  clock(t);
+  const c=session(t),input=(answer,other)=>c.turn(answer,{read:null,confidence:.75001,other,
+    mutate:s=>{s.voiced=0;}});
+  assert.equal(input('Repair','Maintenance'),'OPEN');
+  assert.equal(input('A pool pump','An outlet'),'RATES');
+  assert.equal(c.snapshot().paid,false);
+  assert.equal(c.turn('Yes'),'CONTACT');
+  assert.equal(c.turn('Yes'),'TOWN');
+  assert.equal(input('Beanville','Grimsby'),'STREETADDRESS');
+  assert.equal(input('The blue cottage beside the park','2 West Street'),'NAME');
+  assert.equal(input('Taylor Morgan Lee Jackson Reed','Jordan'),'WORKTIME');
+  assert.equal(input('I think next month or possibly June','Sunday'),'CALLBACKTIME');
+  assert.equal(input('6 PM today would be nice','Morning'),'RECAP');
+  assert.equal(input('Yeah. You got it.','Maybe'),'OFFER');
+  const state=c.snapshot();
+  assert.equal(state.testConsent,undefined);
+  assert.equal(state.note.city,'Beamsville');
+  assert.equal(state.note.work,'pool pump repair');
+  assert.equal(state.note.details.streetAddress,'The blue cottage beside the park');
+  assert.equal(state.note.details.name,'Taylor Morgan Lee Jackson Reed');
+  assert.equal(state.note.details.workTime,'I think next month or possibly June');
+  assert.equal(state.note.details.callbackTime,'6 PM today');
+  assert.equal(state.note.details.callerWords.callbackTime,'6 PM today would be nice');
+  assert.equal(state.note.details.callerWords.recap,'Yeah. You got it.');
+  assert.equal(state.paid,false);
+  assert.equal(c.turn('Yes',{confidence:1,read:null}),'NO_TEXTS');
+  assert.equal(c.snapshot().testConsent,undefined);
+});
+
+test('a single qualifying source is enough for intake, and neither the score nor a recap overrides withdrawal',t=>{
+  clock(t);
+  const c=atName(t);
+  c.send('user',{type:'transcript',transcriptType:'final',transcript:'Alex Morgan',
+    confidence:.99,confidenceSource:'provider'},'socket');
+  t.mock.timers.tick(1220);
+  assert.equal(c.snapshot().step,'WORKTIME');
+  c.turn('Tuesday');c.turn('Morning');
+  assert.equal(c.turn('Yes',{other:'No texts',confidence:.999}),'NO_TEXTS');
+  assert.equal(c.snapshot().testConsent,undefined);
+  const hazard=atName(t);
+  assert.equal(hazard.turn('Robin',{confidence:1,other:'The wiring is sparking'}),'DANGER');
+  assert.equal(hazard.snapshot().testConsent,undefined);
+});
+
+test('a trusted reply can settle a pending equipment question without a matching self-transcript',t=>{
+  clock(t);
+  const c=session(t);
+  assert.equal(c.turn('I need my full pump hooked up'),'TASK');
+  assert.match(c.s.events.findLast(e=>e.kind==='order').text,/Is it a pool pump/);
+  assert.equal(c.turn('Yes',{confidence:.75001,read:null,other:'Yeah'}),'TASK');
+  assert.match(c.s.events.findLast(e=>e.kind==='order').text,/pool pump.*installed, repaired or checked/);
+  assert.equal(c.turn('Repair'),'RATES');
+  assert.equal(c.snapshot().paid,false);
+  assert.equal(c.snapshot().callbackVerified,false);
+  assert.equal(c.snapshot().testConsent,undefined);
+  c.s.manager.stop();
 });

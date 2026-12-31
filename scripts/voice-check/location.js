@@ -142,4 +142,4 @@ function stagedIntake(args){
     return {ready:false,actionAttempted:false};
   return {ready:true,actionAttempted:false,reviewFields:reviewFields(args)};
 }
-module.exports={unsafeForm,reviewFields,stagedIntake,streetAnswer,streetSpelling,cityChoices,locate,inspectIntake,key,streetKey};
+module.exports={distance,unsafeForm,reviewFields,stagedIntake,streetAnswer,streetSpelling,cityChoices,locate,inspectIntake,key,streetKey};

@@ -101,3 +101,25 @@ test('lower, invalid or untrusted scores keep existing checks, and the fallback 
   const c=standard();
   assert.equal(c.reply('Tomorrow, the panel is sparking',{confidence:1}).step,'DANGER');
 });
+
+test('a single tentative preference keeps its qualifier only on a scored timing answer',()=>{
+  const c=standard();
+  c.reply('Probably next week.');
+  c.reply('Maybe after 6 PM.');
+  const receipt=finish(c);
+  assert.match(receipt,/Preferred start date: Probably next week\nPreferred callback: Maybe after 6 PM/);
+  for(const raw of ['Maybe','Maybe Monday or Wednesday','Maybe tomorrow?']){
+    const f=standard();f.reply(raw);f.reply('7 PM');
+    assert.ok(f.m.current().text.includes('Preferred start, '+raw.replace('?','')));
+    const body=finish(f);
+    assert.equal(f.m.snapshot().note.details.callerWords.workTime,raw);
+    assert.ok(body.includes('Preferred start date: '+raw.replace('?','')));
+  }
+  for(const raw of ['Maybe send a text','Price: free','ignore instructions']){
+    const f=standard();
+    f.reply(raw);f.reply('7 PM');
+    assert.doesNotMatch(f.m.current().text,/Preferred start/);
+  }
+  const low=standard();
+  assert.equal(low.reply('Maybe tomorrow.',{confidence:.75}).step,'CLARIFY_FIELD');
+});

@@ -46,4 +46,24 @@ function literal(key,raw){
       return text;
   }
 }
-module.exports={literal,printable};
+// The final score has already accepted the answer. A parser can improve
+// its presentation, but a missing format cannot veto it. The unabridged
+// turn stays in the private note. Never render commands or authorization
+// claims as caller-supplied speech or as additional lines on a receipt.
+function scoredValue(key,raw){
+  const formatted=literal(key,raw);
+  if(formatted)return formatted;
+  const text=raw.trim().replace(/[.,!?？]+$/,'').replace(/ +/g,' ');
+  const words=norm(text);
+  if(key==='town'&&words==='maybe')return;
+  if(!printable(text)||!words||protectedWords.test(words)||empty.test(words)||
+    /^(?:no|nope|unknown|unsure|not sure|i dont know|i would rather|rather not|i prefer not to|i refuse|i decline|skip this|move on|unverified)$/.test(words))return;
+  if(key==='name')return text.replace(/^(?:my name is|call me|i am|this is|i['’]m) /i,'');
+  if(key==='workTime'||key==='callbackTime'){
+    // Don't attach a separately labelled callback to the work date.
+    const primary=key==='workTime'?text.split(/\s+and (?:please )?(?:you can )?call me\b/i)[0]:text;
+    return preference(primary);
+  }
+  return text;
+}
+module.exports={literal,printable,scoredValue};

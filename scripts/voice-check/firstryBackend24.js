@@ -8,7 +8,7 @@ const understanding=require('./firstryUnderstanding23');
 const {create:memory,contact}=require('./firstryManager23');
 const interpret=require('./firstryOrdinary24');
 const region=require('./firstryLocation25');
-const {literal}=require('./firstryAnswers25');
+const {scoredValue}=require('./firstryAnswers25');
 const prompts=require('./firstryPrompts25');
 const conversation=require('./firstryConversation25');
 const replies=require('./firstryReplies25');
@@ -29,6 +29,9 @@ const highConfidence=proof=>measured(proof)&&proof.confidence>0.75;
 // Only the registered single-text offer includes the exact boundary.
 const smsConfidence=(proof,v25=false)=>measured(proof)&&proof.confidence>=(v25===true?0.70:0.75);
 const confident=(p,proof)=>ordinaryPrompt(p)&&highConfidence(proof);
+// Only the V2.5 lab treats the recap as an ordinary answer. Authorization
+// to use a phone number, approve rates or send a text is always separate.
+const scoredIntake=(p,proof)=>!p.recorded&&(ordinaryPrompt(p)||p.step==='RECAP')&&highConfidence(proof);
 // A score measures recognition. Require the whole reply to mean yes to
 // this number, never just an affirmative prefix before a qualification.
 function callbackYes(raw){
@@ -139,7 +142,14 @@ function create(number,options={}){
   const m=memory(number),job=understanding.create(),fields={};
   let current,seq=0,paid=false,free=false,city,work,recapped=false,sms=false;
   const conflictAtAddress=()=>book&&region.checkAddress(book,fields.streetAddress,city)==='conflict';
-  const covered=()=>(eligible(city)||grimsby())&&!conflictAtAddress();
+  let coverageDisputed=false;
+  const covered=()=>!coverageDisputed&&(eligible(city)||grimsby())&&!conflictAtAddress();
+  function saveTown(name,disputed){
+    city=name;
+    townChecked=true;
+    coverageDisputed=!!disputed;
+    if(!city)m.defer('town',fields);
+  }
   function issue(step,text,extra={}){
     current=Object.freeze({id:++seq,step,text,...extra});
     return current;
@@ -171,6 +181,8 @@ function create(number,options={}){
       callbackTime:!note.details.callbackTime};
     note.unverified=Object.fromEntries(Object.keys(missing).filter(k=>missing[k]).map(k=>[k,'Unverified']));
     if(book){
+      if(!note.work&&job.categoryOnly())note.jobCategory=job.categoryOnly();
+      if(coverageDisputed)note.coverageDisputed=true;
       note.addressCheck=region.checkAddress(book,note.details.streetAddress,note.city);
       // Preserve the caller's street for readback. Flag the independent
       // directory check separately from a missing or disputed answer.
@@ -188,7 +200,8 @@ function create(number,options={}){
     return note;
   }
   function summary(){
-    const description=work||fields.jobDescription;
+    const category=book&&({repair:'Repair',install:'Installation',service:'Maintenance'})[job.categoryOnly()];
+    const description=work||fields.jobDescription||(category&&category+' request');
     if(description&&city)return m.summary(description,city,fields);
     const street=!m.skipped('streetAddress')&&fields.streetAddress;
     const lines=[description,street&&'Address, '+street,city&&'Town, '+city,
@@ -337,11 +350,12 @@ function create(number,options={}){
     const value=norm(raw),yes=fresh&&played&&!conflict&&!/[?？]/.test(raw);
     // Standardize familiar answers first. A format miss on a trusted V2.5
     // final keeps the caller's wording in the same slot, including corrections.
-    const supplied=book&&!questioned&&(direct||step==='RECAP'&&highConfidence(proof))?literal:undefined;
+    const scored=!!book&&scoredIntake(current,proof)&&!!raw.trim();
+    const supplied=scored?scoredValue:undefined;
     function readDetail(key,line){
       const parse=(k,v)=>(supplied||direct||book&&low)?interpret.detail(k,v,detail):detail(k,v);
       const known=parse(key,line)||(book&&region.directionalDetail(key,line,parse));
-      if(!supplied||known&&(!known.name||retry25.plausibleName(known.name)))return known;
+      if(!supplied||known)return known;
       const text=supplied(key,line);
       return text?{[key]:text}:undefined;
     }
@@ -350,11 +364,7 @@ function create(number,options={}){
       if(book&&direct){
         const found=region.jobTown(primary);
         if(found){
-          if(proof.townConflict||replies.uncertain(raw)){
-            proposed={disputed:true};
-            return {subject:found.subject};
-          }
-          if(found.city.suggested){proposed=found.city;return {subject:found.subject};}
+          coverageDisputed||=!!(proof.townConflict||found.city.suggested);
           volunteeredTown=found.city.name;
           return {city:volunteeredTown,subject:found.subject};
         }
@@ -383,8 +393,12 @@ function create(number,options={}){
       }
     }
     const jobTurn=step==='OPEN'||step==='TASK';
-    if(book&&direct&&!questioned&&!declined&&!conflict&&!split&&!proof.disputedIntro&&
-       !proof.townConflict&&!proof.locationConflict&&!current.townRetry&&
+    if(scored){
+      const slot=field||(step==='OPEN'?(current.equipmentPrompt?'equipment':'opening'):
+        step==='TASK'?(current.equipment?'equipment':'jobKind'):step.toLowerCase());
+      remember(slot,raw);
+    }
+    if(scored&&!current.townRetry&&
        (jobTurn||['TOWN','STREETADDRESS','NAME','WORKTIME'].includes(step))){
       const extra=conversation.volunteered(raw,jobTurn,readDetail);
       if(extra&&Object.keys(extra.details).every(k=>k!==field&&!fields[k]&&!m.skipped(k))){
@@ -404,8 +418,32 @@ function create(number,options={}){
         const reminder=current.equipmentPrompt||played&&!repeatRequested?'':'This is First Try Electrical. This test call is recorded. ';
         return retryOpening(intro+reminder);
       }
+      if(book&&current.confirmEquipment){
+        if(scored&&!declined&&confirmationYes('TASK',raw,true,true)){
+          job.read(current.confirmEquipment);
+          return advance();
+        }
+        // A named replacement supersedes the suggestion. A rejection
+        // never authorizes the suggested job or any charge.
+        const item=value.replace(/^(?:no |yes |yeah |actually )?(?:its |it is )?(?:my |an? |the )?/,'');
+        if(direct&&!questioned&&!/[?？]/.test(raw)&&understanding.knownEquipment(item)&&
+           (!declined||value.startsWith('no ')&&item!==current.confirmEquipment&&!proof.disputedIntro)){
+          job.read(item);
+          return advance();
+        }
+        if(!direct||declined||replies.assent(raw)){
+          retain('equipment',raw);
+          return advance();
+        }
+      }
       if(low){
-        if(m.tryAgain('openingScore'))return retryOpening('');
+        if(m.tryAgain('openingScore')){
+          const suggestion=book&&current.equipmentPrompt&&played&&fresh&&!conflict&&!declined&&!split&&
+            retry25.equipmentSuggestion(raw);
+          if(suggestion)return issue('OPEN','Did you mean the '+suggestion+'?',
+            {equipmentPrompt:current.equipmentPrompt,confirmEquipment:suggestion});
+          return retryOpening('');
+        }
         retain('equipment',raw);
         return book?advance():issue('CONTACT',m.contact());
       }
@@ -415,7 +453,7 @@ function create(number,options={}){
         const task=book?subject.replace(/\binstallations\b/g,'installation'):subject;
         job.read(direct?interpret.job(task):task);
         if(book&&location&&city&&location.city!==city){
-          city=undefined;proposed={disputed:true};
+          city=location.city;coverageDisputed=true;
         }else if(location)city=location.city;
         // A category can guide the next question, never authorize a rate.
         // Keep OPEN so the item can complete the same job before CONTACT.
@@ -423,18 +461,19 @@ function create(number,options={}){
           const prompt=prompts.equipment[job.categoryOnly()];
           if(prompt)return issue('OPEN',prompt.intro+prompt.question,{equipmentPrompt:prompt.question});
         }
-        if(direct&&!job.job().label)remember('opening',raw);
-        if(supplied&&!declined&&(!job.job().label||!job.job().kind)){
+        if(supplied&&(!job.job().label||!job.job().kind)){
           // A description may be read back even when equipment is outside
           // the catalog. Only the classifier can establish priced work.
           const description=supplied('jobDescription',primary);
-          if(description){
+          if(description&&!/^(?:an? )?(?:repairs?|maintenance|installations?)$/.test(value)){
             fields.jobDescription=description;
             // The caller already answered the category's equipment question.
             // Keep an unfamiliar item in the recap without asking for it again
             // or treating an unclassified job as automatically priced.
-            if(current.equipmentPrompt&&!job.job().label)retain('equipment',primary);
+            if(!job.job().label&&(current.equipmentPrompt||/\b(?:repair|maintenance|install|installation|fix)\b/.test(value)))
+              m.defer('equipment',fields);
           }
+          if(current.equipmentPrompt&&!job.job().label&&!description)m.defer('equipment',fields);
         }
       }
       if(book)return advance();
@@ -463,20 +502,19 @@ function create(number,options={}){
       const location=locate();
       if(location&&(direct||played&&(groupedAnswer||!conflict&&!/[?？]/.test(raw)))){
         if(city&&city!==location.city){
-          city=undefined;
-          if(book)proposed={disputed:true};
+          city=book?location.city:undefined;
+          if(book)coverageDisputed=true;
         }else city=location.city;
       }
       if(direct){
         const task=location?.subject||norm(primary);
         // The legacy parser only understands a few literal confirmations.
         // Canonicalize assent only for the pending equipment check.
-        const confirms=book&&current.equipment&&!declined&&
-          (proof.equipmentAssent??(yes&&confirmationYes('TASK',raw,true,true)));
+        const confirms=scored&&current.equipment&&!declined&&confirmationYes('TASK',raw,true,true);
         job.read(confirms?'yes':interpret.job(task),{},!book||!current.equipment||!!confirms);
         const {label,kind}=job.job();
         // If we learned the device we may still need the type of work.
-        if(supplied&&!declined&&(!label||!kind)){
+        if(supplied&&(!label||!kind)){
           const description=supplied('jobDescription',primary);
           if(description){
             const combined=label&&!norm(description).includes(label)?label+', '+description:description;
@@ -510,41 +548,41 @@ function create(number,options={}){
       retain('workChange',raw);
       if(book){m.save(work,city,fields);return hold();}
     }
-    if(book&&direct&&!proof.townConflict&&!proof.locationConflict&&!declined&&!questioned&&
-       (step==='TOWN'||step==='STREETADDRESS')){
-      // A caller may give the street first. Keep a complete civic address
-      // while asking for the missing town, without guessing from a lookup.
-      if(step==='TOWN'&&!fields.streetAddress){
-        const street=interpret.detail('streetAddress',primary,detail)?.streetAddress;
-        if(street)fields.streetAddress=street;
-      }
+    if(scored&&(step==='TOWN'||step==='STREETADDRESS')){
       const both=region.fullLocation(primary,readDetail);
       if(both){
-        if(step==='TOWN'){city=both.town.name;townChecked=true;}
-        else if(city&&city!==both.town.name){city=undefined;m.defer('town',fields);}
+        const dispute=proof.townConflict||proof.locationConflict||city&&city!==both.town.name;
+        saveTown(both.town.name,coverageDisputed||dispute);
         fields.streetAddress=both.street;
         return advance();
       }
     }
     if(step==='TOWN'){
+      if(scored){
+        // A street volunteered before the town fills the street, leaving
+        // a genuinely missing question. Never ask for the same town twice.
+        const street=interpret.detail('streetAddress',primary,detail)?.streetAddress;
+        if(street&&!current.townRetry&&!fields.streetAddress){
+          fields.streetAddress=street;
+          return advance();
+        }
+        const match=region.matchTown(primary,true);
+        const choice=current.townRetry&&region.clarify(current,primary,true);
+        const name=choice||match?.name||supplied('town',primary);
+        saveTown(name,proof.townConflict||match?.suggested||(!choice&&!match?.exact&&!match?.explicit));
+        return advance();
+      }
       const usable=!low&&(direct||played&&(!conflict||ordinary&&!/[?？]/.test(raw)));
       if(book){
-        // Keep a caller-supplied town outside the vocabulary distinct from
-        // a phonetic suggestion. Coverage still uses the service list.
-        const match=region.matchTown(primary,direct);
-        const stated=!match&&supplied&&!proof.townConflict&&!proof.locationConflict&&!declined&&supplied('town',primary);
         if(!current.townRetry){
-          proposed=proof.townConflict?{disputed:true}:match||
-            (stated?{name:stated,exact:true,confident:true}:{});
+          proposed=region.matchTown(primary)||{};
           if(!usable)proposed={...proposed,exact:false,explicit:false,suggested:!!proposed.name};
           return advance();
         }
-        const answer=usable&&!proof.townConflict&&region.clarify(current,raw,direct);
+        const answer=usable&&region.clarify(current,raw);
         townChecked=true;
-        const named=direct&&match?.exact;
-        indirectTown=answer&&!named;
-        if(answer&&(named||region.checkAddress(book,fields.streetAddress,answer)!=='conflict'))city=answer;
-        else if(!answer&&stated)city=stated;
+        indirectTown=answer;
+        if(answer&&region.checkAddress(book,fields.streetAddress,answer)!=='conflict')city=answer;
         else m.defer('town',fields);
         return advance();
       }
@@ -592,6 +630,20 @@ function create(number,options={}){
         else return m.tryAgain(field)?repeat():hold();
       }
       const retrying=book&&step==='CLARIFY_FIELD';
+      if(scored){
+        // This branch is terminal for the field. Legacy playback, shape,
+        // previous-candidate and agreement checks cannot run afterwards.
+        const line=retrying?retry25.correction(field,primary):primary;
+        const nameYes=current.confirmName&&replies.assent(raw);
+        const answer=nameYes?current.prior:readDetail(field,line);
+        // A partial street supplies one part of the address. Ask only
+        // for the missing part, without asking to verify what we have.
+        if(answer)Object.assign(fields,answer);
+        else m.defer(field,fields);
+        if(fields.houseNumber&&fields.streetName)fields.streetAddress=fields.houseNumber+' '+fields.streetName;
+        if(fields.streetAddress){delete fields.houseNumber;delete fields.streetName;}
+        return advance();
+      }
       const clean=played&&fresh&&!conflict&&!declined&&!questioned&&!split&&!addressDisputed&&!/[?？]/.test(raw);
       // The name confirmation is scoped to one spoken question. A bare
       // yes cannot confirm an unspoken candidate or any later decision.
@@ -648,15 +700,15 @@ function create(number,options={}){
       return advance();
     }
     if(step==='RECAP'){
-      const scored=book&&highConfidence(proof);
       const clear=yes&&!declined&&!split&&!questioned;
-      const confirmed=clear&&(scored?replies.assent(raw):recapApproval(raw)||value==='yes that is correct');
-      if(lab&&(current.recheck||proof.recapMismatch)){
+      const confirmed=clear&&(recapApproval(raw)||value==='yes that is correct');
+      if(scored&&(proof.withdrawn||denied.test(value)))return refuse();
+      if(!scored&&lab&&(current.recheck||proof.recapMismatch)){
         if(denied.test(value))return refuse();
         const disputed=proof.recapFields??[proof.recapMismatch].filter(Boolean);
         if(!current.recheck)return recheck(proof.recapMismatch,disputed);
         if(!confirmed||proof.recapMismatch){
-          const fieldsToCheck=[...new Set([...current.recapFields,...disputed])];
+          const fieldsToCheck=[...new Set([...(current.recapFields||[]),...disputed])];
           recapDeferred={id,fields:fieldsToCheck};
           m.defer('recap',fields);
           if(fieldsToCheck.includes('address')&&fields.streetAddress)retain('streetAddress',fields.streetAddress);
@@ -665,17 +717,25 @@ function create(number,options={}){
       }
       // A correction always creates a new readback. Never consume it as yes.
       const change=/^(?:no[,.]? |actually[,.]? )?(?:change (?:the |my )?|(?:the |my )?)(address|work date|callback time) (?:is|to) (.+)$/i.exec(raw);
-      if(change&&fresh&&played&&!conflict&&!m.incomplete()&&m.tryAgain('correction')){
+      if(change&&(scored||fresh&&played&&!conflict&&!m.incomplete())&&m.tryAgain('correction')){
         const key=({'address':'streetAddress','work date':'workTime','callback time':'callbackTime'})[norm(change[1])];
         const corrected=supplied?readDetail(key,change[2]):detail(key,change[2]);
         if(!corrected?.[key])return hold();
-        if(book&&key==='streetAddress'&&region.checkAddress(book,corrected[key],city)==='conflict')return hold();
+        if(book&&key==='streetAddress'&&region.checkAddress(book,corrected[key],city)==='conflict'){
+          if(!scored)return hold();
+          paid=free=false;
+          m.defer('serviceArea',fields);
+        }
         fields[key]=corrected[key];return advance();
       }
-      if(!confirmed&&scored&&clear&&replies.canAdvance(raw)){
-        // Don't turn unfamiliar wording into an affirmative in the note.
-        recapDeferred={id,fields:[]};
-        m.defer('recap',fields);
+      if(scored){
+        // The recap is never consent to send a text or approve a rate.
+        // Keep the caller's answers even when the bot's transcript differs.
+        if(replies.assent(raw))recapped=true;
+        else{
+          recapDeferred={id,fields:[]};
+          m.defer('recap',fields);
+        }
         return afterRecap();
       }
       if(!confirmed){
@@ -723,4 +783,4 @@ function create(number,options={}){
       ...(recapDeferred?{deferredRecapId:recapDeferred.id}:{}),
       ...(sms&&current.step==='SMS_PENDING'?{testConsent:{...consent,...(book?{v25:true,approval25,...(deferredRates?{deferredRates}:{})}:{})}}:{})})};
 }
-module.exports={create,singleOffer,hazard,greeting,greeting25,detail,refuses,openingCheck,ordinaryPrompt,confident,measured,highConfidence,smsConfidence,callbackYes,confirmationYes,priceReply,cancelled};
+module.exports={create,singleOffer,hazard,greeting,greeting25,detail,refuses,openingCheck,ordinaryPrompt,confident,scoredIntake,measured,highConfidence,smsConfidence,callbackYes,confirmationYes,priceReply,cancelled};

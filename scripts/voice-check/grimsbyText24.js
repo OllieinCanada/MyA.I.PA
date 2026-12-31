@@ -36,13 +36,15 @@ function callerReceipt({note,paid,recapped,testConsent}){
   const description=v25&&!note.work?field('job',note.details.jobDescription):missing;
   const kind=/ (repair|installation|service visit)$/i.exec(work)?.[1].toLowerCase();
   const type={repair:'Repair',installation:'New installation','service visit':'Service call'}[kind];
+  const category=v25&&!note.unverified?.jobKind&&
+    ({repair:'Repair',install:'New installation',service:'Service call'})[note.jobCategory];
   const street=field('address',note.details.streetAddress),town=field('town',note.city);
   const location=street===missing&&town===missing?missing:street+', '+town;
   const name=v25&&!note.unverified?.name&&typeof note.details.name==='string'&&firstName(note.details.name);
   const lines=[
     label.toUpperCase(),
     ...(v25?[name?'Thanks for calling, '+name+'!':'Thanks for calling!']:[]),
-    'Job type: '+(type||missing),
+    'Job type: '+(type||category||missing),
     'Job: '+(type?work[0].toUpperCase()+work.slice(1):description),
     'Location: '+location,
     'Preferred start date: '+field('workTime',note.details.workTime),
@@ -67,7 +69,7 @@ function approved(s){
   const state=s.manager.snapshot(),c=state.testConsent;
   if(!c||state.step!=='SMS_PENDING'||!state.callbackVerified||
      !['partial intake','confirmed intake'].includes(state.note?.status))return;
-  const note=state.note,covered=(note.city==='Grimsby'||eligible(note.city))&&note.addressCheck!=='conflict';
+  const note=state.note,covered=!note.coverageDisputed&&(note.city==='Grimsby'||eligible(note.city))&&note.addressCheck!=='conflict';
   if(note.followUp.some(x=>['workChange','freeQuote'].includes(x.field)))return;
   const deferred=!!c.deferredRates;
   if(deferred&&(!s.v25||!c.unpriced||c.approval25||c.fanApproval||note.unverified?.pricing!=='Unverified'||
@@ -85,15 +87,18 @@ function approved(s){
   const price=evidence(!s.v25&&c.free?'NAME':'RATES'),recap=evidence('RECAP'),sms=evidence('OFFER');
   const verified=e=>e?.played&&e.fresh&&!e.split&&!e.conflict&&!e.refusal&&!e.questioned&&!e.timeout;
   if(!recap||!verified(sms))return;
+  // V2.5 routes a scored recap directly. Require its actual score and
+  // ordered turn. Nothing on this path can substitute for consent or price.
+  const directRecap=s.v25&&recap.path==='recap-confidence'&&highConfidence(recap)&&
+    recap.id+1===sms.id&&s.events.some(e=>e.kind==='order'&&e.id===recap.id&&e.step==='RECAP');
   if(state.recapped){
-    if(!verified(recap))return;
+    if(!directRecap&&!verified(recap))return;
   }else{
     // A partial receipt still needs separate, verified SMS consent. An
     // unclassified V2.5 reply must be bound to the actual scored recap.
     if(state.deferredRecapId!==recap.id||note.status!=='partial intake'||
        note.unverified?.recap!=='Unverified')return;
-    const scored=s.v25&&verified(recap)&&recap.path==='confirmation-confidence'&&highConfidence(recap);
-    if(!scored){
+    if(!directRecap){
       const previous=s.events.find(e=>e.kind==='evidence'&&e.id===recap.id-1);
       if(previous?.step!=='RECAP'||!previous.recapMismatch||previous.played)return;
     }
