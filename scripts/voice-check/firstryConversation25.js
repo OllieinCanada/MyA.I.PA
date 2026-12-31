@@ -98,7 +98,7 @@ function volunteered(raw,jobTurn,parse){
 
 // Brief factual detours return to the SAME question, with no inferred answer.
 // Don't echo unparsed speech or answer an unrelated question from memory.
-function aside(raw,p,{city,job,fields,paid,free}){
+function aside(raw,p,{city,job,fields,paid,free,work}){
   const words=norm(raw);
   if(/^(?:sorry )?(?:what was (?:that|the question)|(?:can|could|would) you (?:please )?(?:repeat (?:the question|that)|say (?:it|that) again)|please repeat(?: that)?|repeat|pardon)$/.test(words))return 'Of course.';
   if(/^(?:is (?:this|that|it|my appointment) (?:already )?(?:booked|confirmed|scheduled)|did you book (?:it|that)|am i booked(?: in)?)$/.test(words))
@@ -118,7 +118,7 @@ function aside(raw,p,{city,job,fields,paid,free}){
   if(/^(?:what (?:town|city) (?:did i (?:say|give you)|do you have)|where did i say the job was)$/.test(words))
     return city?'You said '+city+'.':"I don't have a confirmed town yet.";
   if(/^(?:what (?:job|work) (?:did i (?:ask for|mention)|do you have)|what did i call about)$/.test(words)){
-    const item=workPhrase(job);
+    const item=fields.quantity&&knownEquipment(job.label)?work:workPhrase(job);
     return item?"I've got your "+item+' here.':"I'm still getting the job details.";
   }
   if(/^(?:what(?:s| is) my name|what name (?:do you have|did i give you))$/.test(words)){

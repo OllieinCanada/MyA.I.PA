@@ -283,7 +283,11 @@ function create(number,options={}){
       if(work&&!approval25&&!deferredRates&&(!city||covered()))return quote25();
       const name=fields.name&&prompts.firstName(fields.name);
       const subject=work&&understanding.knownEquipment(job.job().label)?"I've got your "+work+". ":'';
-      return issue('CONTACT',(name?'Thanks, '+name+'! ':'')+subject+m.contact());
+      const text=(name?'Thanks, '+name+'! ':'')+subject+m.contact();
+      // Only allow the exact spoken form of this count in the optional intro.
+      const alternate=hearing&&subject&&fields.quantity?
+        text.replace('your '+fields.quantity+' ','your '+hearing.spellCount(fields.quantity)+' '):undefined;
+      return issue('CONTACT',text,alternate?{alternate}:{});
     }
     if(!townChecked){
       if(!proposed&&!city)return issue('TOWN','Great! Which town is the work in?');
@@ -324,7 +328,9 @@ function create(number,options={}){
       m.defer(key,fields);
     }
     if(label&&kind){
-      work=label+' '+({repair:'repair',install:'installation',service:'service visit'})[kind];
+      const action=({repair:'repair',install:'installation',service:'service visit'})[kind];
+      work=hearing&&fields.quantity?
+        hearing.counted(label,fields.quantity)+(kind==='service'?' for a ':' for ')+action:label+' '+action;
       delete fields.jobDescription;
     }
     if(book)return orderedIntake(kind);
@@ -383,13 +389,38 @@ function create(number,options={}){
     const retryOnce=()=>m.tryAgain(step)&&repeat();
     const groupedAnswer=split&&ordinary&&!/[?？]/.test(raw);
     const declined=refusal||refuses(raw);
+    const clearItem=hearing&&scored&&(step==='OPEN'||step==='TASK')&&!refusal&&!questioned&&hearing.clearItem(raw);
+    // Only the lab can carry an explicit count across a type clarification.
+    // Keep the classifier's bare label for matching and pricing decisions.
+    function readJob(text,canConfirm=false){
+      const previous=job.job().label;
+      job.read(text,{},canConfirm);
+      if(!hearing||!scored)return;
+      const {label}=job.job();
+      const sameNoun=current.noun&&label&&label.split(' ').at(-1).replace(/s$/,'')===current.noun.replace(/s$/,'');
+      if(!sameNoun&&label!==previous)delete fields.quantity;
+      if(clearItem&&!proof.disputedIntro&&!/[$#]|\d\s*[-–—./:]\s*\d/.test(primary)){
+        const count=hearing.quantity(text,label);
+        if(count)fields.quantity=count;
+      }
+    }
+    function askType(){
+      if(!clearItem||current.noun)return;
+      const {label,kind}=job.job();
+      const followup=hearing.clarification(label,kind);
+      if(!followup||!m.tryAgain('equipmentType'))return;
+      // Keep what was clear for an unpriced partial recap on silence.
+      fields.jobDescription=hearing.counted(label,fields.quantity);
+      job.refineEquipment();
+      return issue('OPEN',followup.text,{noun:label,equipmentPrompt:prompts.equipment[kind].question});
+    }
     const repeatRequested=/^(please repeat that|please repeat|repeat|say that again|pardon)$/.test(value);
     if(cancelled(value)){
       m.cancel();return finish('CANCELLED','I have stopped this test. No texts were sent.');
     }
     if(book&&!recorded&&!current.prior&&!current.townRetry&&
        ['NAME','TOWN','STREETADDRESS','WORKTIME','CALLBACKTIME'].includes(step)){
-      const reply=conversation.aside(raw,current,{city,job:job.job(),fields,paid,free});
+      const reply=conversation.aside(raw,current,{city,job:job.job(),fields,paid,free,work});
       if(reply){
         if(m.tryAgain('aside-'+step)){
           const question=field?questions[field]:'Which town is the work in?';
@@ -402,7 +433,7 @@ function create(number,options={}){
     }
     const jobTurn=step==='OPEN'||step==='TASK';
     if(scored){
-      const slot=field||(step==='OPEN'?(current.equipmentPrompt?'equipment':'opening'):
+      const slot=field||(step==='OPEN'?(current.noun?'equipmentType':current.equipmentPrompt?'equipment':'opening'):
         step==='TASK'?(current.equipment?'equipment':'jobKind'):step.toLowerCase());
       remember(slot,raw);
     }
@@ -419,9 +450,9 @@ function create(number,options={}){
       const retryOpening=prefix=>issue('OPEN',prefix+request,current.equipmentPrompt?{equipmentPrompt:request}:{});
       // Recognition confidence tells us what was said, not whether the
       // caller got through the greeting or described a job.
-      if(listening&&current.noun&&!value){
-        // A targeted low-score retry already played. Do not repeat the
-        // question or promote the tentative noun when there is silence.
+      if(listening&&current.noun&&(!value||low||declined||questioned||proof.disputedIntro||replies.uncertain(raw))){
+        // One type question is enough. On silence or disagreement keep
+        // only facts from the earlier trusted turn, without inferring rates.
         m.defer('equipment',fields);
         return advance();
       }
@@ -470,10 +501,16 @@ function create(number,options={}){
         const location=locate();
         const subject=resolveJob(location?.subject||norm(primary));
         const task=book?subject.replace(/\binstallations\b/g,'installation'):subject;
-        job.read(direct?interpret.job(task):task);
+        readJob(direct?interpret.job(task):task);
         if(book&&location&&city&&location.city!==city){
           city=location.city;coverageDisputed=true;
         }else if(location)city=location.city;
+        const followup=askType();
+        if(followup)return followup;
+        if(current.noun&&!job.job().label&&fields.jobDescription){
+          m.defer('equipment',fields);
+          return advance();
+        }
         // A category can guide the next question, never authorize a rate.
         // Keep OPEN so the item can complete the same job before CONTACT.
         if(book&&!current.equipmentPrompt&&!declined){
@@ -530,7 +567,9 @@ function create(number,options={}){
         // The legacy parser only understands a few literal confirmations.
         // Canonicalize assent only for the pending equipment check.
         const confirms=scored&&current.equipment&&!declined&&confirmationYes('TASK',raw,true,true);
-        job.read(confirms?'yes':interpret.job(task),{},!book||!current.equipment||!!confirms);
+        readJob(confirms?'yes':interpret.job(task),!book||!current.equipment||!!confirms);
+        const followup=askType();
+        if(followup)return followup;
         const {label,kind}=job.job();
         // If we learned the device we may still need the type of work.
         if(supplied&&(!label||!kind)){

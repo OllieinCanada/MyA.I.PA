@@ -260,7 +260,13 @@ function create() {
     if (specific && action !== kind && ['repair','service','install','connection'].includes(action)) return true;
     return negate.test(text) || Boolean(d.label && action === 'unsure');
   }
-  return {read, question, explain, workChanged, pumpUnresolved:()=>possiblePump&&round>=3,
+  // The V2.6 lab may ask for a more specific device after learning the
+  // category. Leave the category in place, just like a category-only reply.
+  function refineEquipment(){
+    label=undefined;
+    verified=false;
+  }
+  return {read, question, explain, workChanged, refineEquipment, pumpUnresolved:()=>possiblePump&&round>=3,
     needsHelp:(s,h)=>Boolean(help.test(norm(s)) || h?.conversationSignal),
     categoryOnly:()=>!label?kind:undefined,
     job:()=>({label,kind:label && verified ? kind : undefined})};

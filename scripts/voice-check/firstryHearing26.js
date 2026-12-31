@@ -72,7 +72,84 @@ function category(text){
   return choice===one[1]?text:choice;
 }
 const jobTerms=[...categories,...devices.map(norm)];
-const exactTerms=text=>jobTerms.filter(term=>(' '+text+' ').includes(' '+term+' '));
+const exactTerms=text=>jobTerms.filter(term=>(' '+text+' ').includes(' '+term+' ')||
+  (' '+text+' ').includes(' '+term+'s '));
+// Only a type question supplies the missing noun. Match the whole answer
+// against catalog equipment, so a stray modifier cannot create a new job.
+function typeWords(text){
+  return text.replace(/^(?:actually |its |theyre |they are )?(?:the )?/,'')
+    .replace(/ (?:please|thanks|thank you)$/,'')
+    .replace(/^ones? (?:that (?:go|goes) )?(?:on|in) the /,'')
+    .replace(/^([a-z]+|[1-9]\d?) of the /,'$1 ')
+    .replace(/ (?:ones?|type|kind)$/,'');
+}
+function refinement(text,noun){
+  const reply=typeWords(text);
+  const match=/^(?:([a-z]+|[1-9]\d?) )?([a-z]+)$/.exec(reply);
+  if(!match)return text;
+  const candidate=equipment(match[2]+' '+noun);
+  if(!knownEquipment(candidate))return text;
+  if(!match[1])return candidate;
+  const phrase=match[1]+' '+candidate;
+  return quantity(phrase,candidate)?phrase:text;
+}
+
+// A short reply and its expanded wording can identify the same item.
+// Require exact catalog words on both feeds. No sound-alike or vote here.
+function sameEquipment(noun,readings){
+  const labels=new Set();
+  for(const line of readings){
+    if(line.length>90||uncertain(line))return false;
+    const text=norm(line).replace(/\b[1-9]\d?\b/g,digits=>spellCount(Number(digits)));
+    if(!noun){
+      labels.add(text);
+      continue;
+    }
+    const words=typeWords(text);
+    const label=words.endsWith(' '+noun)?words:words+' '+noun;
+    if(!knownEquipment(label))return false;
+    labels.add(label);
+  }
+  return labels.size===1;
+}
+
+// Counts belong to a particular device, never to the address, time, or
+// rate. Do not convert a homophone ("to fans"), range or conflicting count.
+const units='zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
+const tens='twenty thirty forty fifty sixty seventy eighty ninety'.split(' ');
+function spellCount(n){
+  if(n<20)return units[n];
+  return tens[Math.floor(n/10)-2]+(n%10?' '+units[n%10]:'');
+}
+// A fault describes the equipment. Never strip a refusal of work, rates,
+// or consent. This check only decides whether to keep a count or ask a type.
+function clearItem(line){
+  if(/[?？]/.test(line))return false;
+  const item=norm(line).replace(/\b(?:do not|does not|dont|doesnt|is not|are not|isnt|arent|wont|not) (?:work(?:ing)?|spin(?:ning)?|turn(?:ing)? on)$/,'');
+  return !uncertain(item)&&!/\b(?:refuse|decline|withdraw|disagree|unsubscribe)\b/.test(item);
+}
+function quantity(text,label){
+  if(!knownEquipment(label)||text.length>240||!clearItem(text))return;
+  const parts=(' '+text+' ').split(' '+label+' ');
+  if(parts.length!==2)return;
+  const words=parts[0].trim().replace(/ (?:new|broken|faulty)$/,'').split(' ');
+  const last=words.pop();
+  let count=units.indexOf(last);
+  if(/^[1-9]\d?$/.test(last))count=Number(last);
+  else if(tens.includes(last))count=(tens.indexOf(last)+2)*10;
+  else if(count>0&&count<10&&tens.includes(words.at(-1)))count+=(tens.indexOf(words.pop())+2)*10;
+  if(count<1||words.some(w=>/\d/.test(w)||units.includes(w)||tens.includes(w))||
+    /^(?:through|about|approximately|around|hundred|thousand|minus|point|least|most|under|over)$/.test(words.at(-1)))return;
+  return count;
+}
+
+// A type answer may be singular even when the caller already gave a count.
+function counted(label,count){
+  if(!count)return label;
+  if(count===1)label=label.replace(/switches$/,'switch').replace(/s$/,'');
+  else if(!label.endsWith('s'))label+=label.endsWith('switch')?'es':'s';
+  return count+' '+label;
+}
 function listen(prompt){
   const scope=jobScope(prompt);
   // Retain only in-vocabulary hypotheses for this turn. A partial can
@@ -86,10 +163,7 @@ function listen(prompt){
     if(!scope||proof.disputedIntro||proof.refusal||uncertain(text)||text.length>240)return text;
     let result=scope==='equipment'?text:category(text);
     if(scope!=='category')result=equipment(result);
-    if(prompt.noun&&/^[a-z]+(?: ones?)?$/.test(result)){
-      const phrase=equipment(result.split(' ')[0]+' '+prompt.noun);
-      if(knownEquipment(phrase))result=phrase;
-    }
+    if(scope==='equipment'&&prompt.noun)result=refinement(result,prompt.noun);
     if(result===text)return text;
     const terms=exactTerms(result);
     return [...heard].every(term=>terms.includes(term))?result:text;
@@ -124,13 +198,16 @@ function detail(key,line){
   return line;
 }
 
-function retry(prompt,raw,kind){
-  if(!prompt.equipmentPrompt||uncertain(raw)||raw.length>90)return;
-  const match=/^(?:i need |i want ){0,2}(?:a |an |the |my |to |two |2 )?(fans?|pumps?|lights?|outlets?)(?: though| please)?$/.exec(norm(raw));
-  if(!match)return;
-  const noun=match[1],verb={install:'would you like installed',repair:'need repairing',service:'need maintenance'}[kind];
+function clarification(noun,kind){
+  if(!/^(?:fans?|pumps?|lights?|outlets?)$/.test(noun))return;
+  const verb={install:'would you like installed',repair:'need repairing',service:'need maintenance'}[kind];
   if(!verb)return;
   const action=kind==='install'||noun.endsWith('s')?verb:verb.replace(/^need /,'needs ');
   return {text:'What kind of '+noun+' '+action+'?',noun};
 }
-module.exports={transcriber,listen,detail,retry};
+function retry(prompt,raw,kind){
+  if(!prompt.equipmentPrompt||uncertain(raw)||raw.length>90)return;
+  const match=/^(?:i need |i want ){0,2}(?:a |an |the |my |to |two |2 )?(fans?|pumps?|lights?|outlets?)(?: though| please)?$/.exec(norm(raw));
+  if(match)return clarification(match[1],kind);
+}
+module.exports={transcriber,listen,detail,retry,clarification,quantity,counted,spellCount,sameEquipment,clearItem};

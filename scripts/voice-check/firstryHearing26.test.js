@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {listen,detail}=require('./firstryHearing26');
+const {listen,detail,quantity,counted}=require('./firstryHearing26');
 const {plan}=require('./firstryLab24');
 
 test('V2.6 extends only the signed lab vocabulary and keeps the existing transport and voice',()=>{
@@ -48,4 +48,32 @@ test('no cross-question substitutions, manufactured name, house number or affirm
   assert.equal(detail('callbackTime','too PM'),'two PM');
   assert.equal(detail('workTime','not next weak'),'not next weak');
   assert.equal(detail('workTime','next weak'),'next week');
+});
+
+test('equipment type answers need a matching question and a single catalog interpretation',()=>{
+  const p={step:'OPEN',equipmentPrompt:'What would you like installed?',noun:'fans'};
+  const followup=listen(p);
+  for(const text of ['the ceiling ones','ceiling please','the ceiling type','the ones that go on the ceiling',
+    'theyre the sealing ones thanks'])assert.equal(followup.job(text,{}),'ceiling fans');
+  assert.equal(followup.job('the exhaust ones',{}),'exhaust fans');
+  assert.equal(followup.job('three ceiling ones',{}),'three ceiling fans');
+  for(const text of ['not ceiling','exhaust or ceiling','the ceiling ones maybe','the pool ones','yes','send it'])
+    assert.equal(followup.job(text,{}),text);
+  assert.equal(listen({...p,noun:'pumps'}).job('ceiling please',{}),'ceiling please');
+  assert.equal(listen({...p,noun:undefined}).job('the ceiling ones',{}),'the ceiling ones');
+  followup.interim('Exhaust fans');
+  assert.equal(followup.job('the ceiling ones',{}),'the ceiling ones');
+});
+
+test('an explicit quantity must modify a known device and have a single reading',()=>{
+  for(const [line,n] of [['two ceiling fans',2],['i need to install 2 ceiling fans',2],
+    ['install twelve new ceiling fans',12],['twenty four ceiling fans',24]])
+    assert.equal(quantity(line,'ceiling fans'),n);
+  for(const line of ['to ceiling fans','too ceiling fans','about two ceiling fans','two or three ceiling fans',
+    '2 to 4 ceiling fans','ceiling fans at 24 pine road','two ceiling fans and three ceiling fans',
+    'two hundred ceiling fans','zero ceiling fans','5551234 ceiling fans'])
+    assert.equal(quantity(line,'ceiling fans'),undefined);
+  assert.equal(counted('ceiling fan',2),'2 ceiling fans');
+  assert.equal(counted('light switch',2),'2 light switches');
+  assert.equal(counted('light switches',1),'1 light switch');
 });

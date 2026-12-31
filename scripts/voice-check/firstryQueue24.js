@@ -47,7 +47,8 @@ function playback(s,p,events,diagnosis){
   return channels.every(src=>{
     const r=events.filter(e=>e.src===src&&e.role==='assistant');
     const words=r.filter(e=>e.kind==='transcript'&&e.final).map(e=>e.words).join(' ');
-    if(p.step==='CONTACT')return !r.some(e=>e.kind==='transcript'&&!e.final)&&contactPlayback(p.text,words);
+    if(p.step==='CONTACT')return !r.some(e=>e.kind==='transcript'&&!e.final)&&
+      (contactPlayback(p.text,words)||!!p.alternate&&contactPlayback(p.alternate,words));
     return clean(words)===clean(p.text);
   });
 }
@@ -283,7 +284,10 @@ function connect(s,number,library,send,options){
       }
       if(options?.grimsbyTest&&(p.step==='TOWN'||jobTurn(p))){
         const readings=channels.flatMap(src=>finals[src].flatMap(row=>row.versions));
-        if(v25&&jobTurn(p)&&readings.some(line=>norm(line)!==norm(answer)))proof.disputedIntro=true;
+        if(v25&&jobTurn(p)&&readings.some(line=>norm(line)!==norm(answer))){
+          const equivalent=options.v26===true&&require('./firstryHearing26').sameEquipment(p.noun,[answer,...readings]);
+          if(!equivalent)proof.disputedIntro=true;
+        }
         const towns=readings.map(line=>{
           if(!options.niagara)return townChoice(line,p.offerCues)||place(line,true);
           if(jobTurn(p))return region.jobTown(line)?.city.name;
