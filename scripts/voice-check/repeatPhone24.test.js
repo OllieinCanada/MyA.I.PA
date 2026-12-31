@@ -41,7 +41,11 @@ function fixture(checkInbound,region){
     a.equal(path,'call');a.equal(method,'POST');a.equal(body.transport.provider,'vapi.websocket');
     a.equal(body.customer,undefined);a.equal(body.phoneNumberId,undefined);
     a.ok(!JSON.stringify(body).includes(from));
-    if(region)a.match(body.assistant.name,/V2\.5/);
+    if(region){
+      a.match(body.assistant.name,/V2\.6/);
+      for(const term of ['maintenance','installation','repair','ceiling fan','Smithville','next week'])
+        a.ok(body.assistant.transcriber.keyterm.includes(term));
+    }
     hooks.push(body.assistant.server.headers['x-private-call']);
     return {type:'vapi.websocketCall',id:'lab-'+hooks.length,transport:{provider:'vapi.websocket',websocketCallUrl:'wss://fixture.vapi.ai/test'}};
   }
@@ -134,7 +138,7 @@ test('real receipt needs the active caller binding, SMS capability and clean inb
   a.equal((await f.bind()).sms,false);
   a.equal(checked.length,2);
 });
-test('V2.5 binds the directory only to the isolated repeat lab and health reveals only totals',async t=>{
+test('V2.6 binds the directory only to the isolated repeat lab and health reveals only totals',async t=>{
   const saved=global.WebSocket;
   global.WebSocket=class {constructor(){this.readyState=1;}send(){}close(){this.readyState=3;}};
   t.after(()=>{global.WebSocket=saved;});
@@ -142,7 +146,7 @@ test('V2.5 binds the directory only to the isolated repeat lab and health reveal
   await f.bind();await f.op({action:'arm'});
   const {local,phone}=await listen(t,f.op,f.line);
   const {boot,now,...publicStatus}=await (await fetch(local+'/health')).json();
-  a.deepEqual(publicStatus,{version:'2.5',directory:'ready',records:12345});
+  a.deepEqual(publicStatus,{version:'2.6',directory:'ready',records:12345});
   const hangup=await phone('d');
   a.equal(f.hooks.length,1);
   await hangup();

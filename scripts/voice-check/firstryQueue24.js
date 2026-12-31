@@ -401,6 +401,9 @@ function connect(s,number,library,send,options){
         }
       }
       if(m.transcriptType==='partial'){
+        if(!m.interrupted&&!m.isFiltered&&!m.detectedThreats?.length&&
+           Number.isFinite(m.timestamp)&&m.timestamp>=s.prompt.issuedAt&&m.timestamp<=Date.now()+1000)
+          manager.interim(m.transcript);
         if(partial.length>100)return v25?failClosed('partial-limit'):stop();
         partial.push({text:m.transcript||'',disputed:!!(m.interrupted||m.isFiltered||m.detectedThreats?.length||
           words.some(x=>norm(x)!==norm(m.transcript)))});

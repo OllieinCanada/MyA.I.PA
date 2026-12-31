@@ -8,10 +8,10 @@ const legacyFan=require('./firstryFanRates24.json');
 const rates=require('./firstryAudio22/manifest.json').find(a=>a.step==='RATES');
 
 // Replay the real prompt asset with two simulated feeds. No carrier or provider.
-function session(t,v25=true){
+function session(t,v25=true,v26=false){
   const s={events:[],start:Date.now(),end:0,recordings:[],telemetry:{parseErrors:0}};
   const library=fixedLibrary('https://fixture.onrender.com',true,true,v25);
-  const options={grimsbyTest:true,testText:true,niagara:v25?{lookup:()=>[]}:undefined};
+  const options={grimsbyTest:true,testText:true,v26,niagara:v25?{lookup:()=>[]}:undefined};
   let url;
   const manager=connect(s,'+19055550101',library,m=>{url=m.content;},options);
   t.after(manager.stop);
@@ -909,4 +909,109 @@ test('a trusted reply can settle a pending equipment question without a matching
   assert.equal(c.snapshot().callbackVerified,false);
   assert.equal(c.snapshot().testConsent,undefined);
   c.s.manager.stop();
+});
+
+test('V2.6 opening sound-alike and unclear fans get one focused question, never an inferred price',t=>{
+  clock(t);
+  for(const reply of ['Ceiling ones.',null,'There are sparks.']){
+    const c=session(t,true,true);
+    const prompt=()=>c.s.events.findLast(e=>e.kind==='order').text;
+    assert.equal(c.turn('Insulation.',{confidence:.9584961}),'OPEN');
+    assert.equal(prompt(),'Great! What would you like installed?');
+    assert.equal(c.turn('I need I need to fans, though.',{confidence:.5786133,confidenceSource:'derived'}),'OPEN');
+    assert.equal(prompt(),'What kind of fans would you like installed?');
+    assert.equal(c.snapshot().paid,false);
+    assert.equal(c.snapshot().testConsent,undefined);
+    if(!reply){
+      t.mock.timers.tick(16000);
+      assert.equal(c.snapshot().step,'CONTACT');
+      assert.equal(c.s.recordings.length,0);
+    }else if(reply.includes('sparks'))assert.equal(c.turn(reply),'DANGER');
+    else{
+      assert.equal(c.turn(reply),'RATES');
+      assert.equal(c.s.prompt.content,require('./firstryAudio25.json').installation.text);
+      assert.equal(c.turn('No.'),'RATES_DECLINED');
+    }
+    assert.equal(c.snapshot().testConsent,undefined);
+  }
+});
+
+test('V2.6 trusted sound-alikes apply to the intended slot through correction and receipt',t=>{
+  clock(t);
+  for(const [opening,kind] of [['Repair','repair'],['Installation','installation'],['Maintenance','service visit']]){
+    const c=session(t,true,true);
+    assert.equal(c.turn(opening),'OPEN');
+    assert.equal(c.turn('Feeling fan.',{confidence:.7788086}),'RATES');
+    assert.equal(c.s.prompt.content,kind==='installation'?require('./firstryAudio25.json').installation.text:rates.text);
+    for(const answer of ['Yes','Yes','Smithville','42 Pine rode','Spelled jay ay why','Next weak','For PM today'])c.turn(answer);
+    assert.equal(c.snapshot().step,'RECAP');
+    const recap=()=>c.s.events.findLast(e=>e.kind==='order').text;
+    assert.ok(recap().includes('ceiling fan '+kind));
+    assert.match(recap(),/four PM today/i);
+    assert.equal(c.turn('Change my callback time to ate PM.'),'RECAP');
+    assert.match(recap(),/eight PM/i);
+    assert.equal(c.turn('Yes, it is.'),'OFFER');
+    assert.equal(c.snapshot().testConsent,undefined);
+    assert.equal(c.turn('Yes, please.'),'SMS_PENDING');
+    const state=c.snapshot(),{details}=state.note;
+    assert.equal(state.paid,false);
+    assert.equal(details.callerWords.equipment,'Feeling fan.');
+    assert.equal(details.callerWords.streetAddress,'42 Pine rode');
+    assert.equal(details.name,'Jay');
+    assert.equal(details.workTime,'Next week');
+    const body=require('./grimsbyText24').callerReceipt(state);
+    assert.match(body,/ceiling fan/i);
+    assert.match(body,/42 Pine Road, Smithville/);
+    assert.doesNotMatch(body,/Scheduling:|No visit or callback|\$[0-9]|Feeling/i);
+  }
+});
+
+test('V2.6 requires a trusted ordinary final above 75 percent and keeps disputed originals',t=>{
+  clock(t);
+  for(const [score,source] of [[.75,'provider'],[.9,'untrusted'],[.2,'derived']]){
+    const c=session(t,true,true);
+    c.turn('Insulation.',{confidence:score,confidenceSource:source});
+    assert.doesNotMatch(c.s.events.findLast(e=>e.kind==='order').text,/like installed/);
+  }
+  const alt=session(t,true,true);
+  alt.turn('Insulation.',{other:'Repair.'});
+  assert.doesNotMatch(alt.s.events.findLast(e=>e.kind==='order').text,/like installed/);
+  const correction=session(t,true,true);
+  assert.equal(correction.turn('Ceiling fan.'),'TASK');
+  assert.equal(correction.turn('Insulation.',{confidence:.75001}),'RATES');
+  assert.equal(correction.s.prompt.content,require('./firstryAudio25.json').installation.text);
+  const legacy=session(t);
+  assert.equal(legacy.turn('Insulation.'),'TASK');
+});
+
+test('V2.6 hints never confirm pricing, a callback number or text permission',t=>{
+  clock(t);
+  for(const stop of ['RATES','CONTACT','OFFER']){
+    const c=session(t,true,true);
+    for(const answer of ['Repair','Sealing fan','Yes','Yes','Grimsby','42 Pine Street','Alex','Tomorrow','6 PM','Yes']){
+      if(c.turn(answer)===stop)break;
+    }
+    assert.equal(c.snapshot().step,stop);
+    c.turn('Yes, please.',{confidence:1,other:'No.'});
+    assert.equal(c.snapshot().testConsent,undefined);
+    if(stop==='RATES')assert.notEqual(c.snapshot().step,'CONTACT');
+    if(stop==='CONTACT')assert.equal(c.snapshot().callbackVerified,false);
+  }
+  const c=session(t,true,true);
+  c.turn('Repair');
+  c.send('user',{type:'transcript',transcriptType:'partial',transcript:'Sparks from the wiring'});
+  assert.equal(c.snapshot().step,'DANGER');
+});
+
+test('V2.6 a phonetic Niagara match cannot establish service eligibility',t=>{
+  clock(t);
+  const c=session(t,true,true);
+  for(const answer of ['Repair','Feeling fan','Yes','Yes','Grims bee','42 Birch Street','Alex','Tomorrow','6 PM','Yes'])c.turn(answer);
+  const state=c.snapshot();
+  assert.equal(state.step,'OFFER');
+  assert.equal(state.note.city,'Grimsby');
+  assert.equal(state.note.coverageDisputed,true);
+  assert.equal(state.paid,false);
+  assert.equal(c.turn('No.'),'NO_TEXTS');
+  assert.equal(c.snapshot().testConsent,undefined);
 });

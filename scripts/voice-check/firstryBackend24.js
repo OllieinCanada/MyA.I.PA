@@ -136,6 +136,8 @@ function acknowledge({label,kind},value,categorySelected=false){
 function create(number,options={}){
   const lab=options.grimsbyTest===true;
   const book=lab&&options.niagara;
+  const hearing=book&&options.v26===true?require('./firstryHearing26'):undefined;
+  let listening;
   let proposed,volunteeredTown,indirectTown;
   const grimsby=()=>lab&&city==='Grimsby';
   let consent,fanApproval,approval25,deferredRates,recapDeferred,townChecked=false;
@@ -152,6 +154,7 @@ function create(number,options={}){
   }
   function issue(step,text,extra={}){
     current=Object.freeze({id:++seq,step,text,...extra});
+    listening=hearing&&!current.end&&!current.recorded?hearing.listen(current):undefined;
     return current;
   }
   // The conditional rate recording may precede the location check.
@@ -352,7 +355,12 @@ function create(number,options={}){
     // final keeps the caller's wording in the same slot, including corrections.
     const scored=!!book&&scoredIntake(current,proof)&&!!raw.trim();
     const supplied=scored?scoredValue:undefined;
+    // A score can unlock an interpretation, never a permission. Preserve
+    // the original reply for declines, safety checks and the private note.
+    const resolveJob=text=>listening&&scored&&!refusal&&!questioned&&!replies.uncertain(raw)?
+      listening.job(text,proof):text;
     function readDetail(key,line){
+      if(listening&&scored)line=hearing.detail(key,line);
       const parse=(k,v)=>(supplied||direct||book&&low)?interpret.detail(k,v,detail):detail(k,v);
       const known=parse(key,line)||(book&&region.directionalDetail(key,line,parse));
       if(!supplied||known)return known;
@@ -411,6 +419,12 @@ function create(number,options={}){
       const retryOpening=prefix=>issue('OPEN',prefix+request,current.equipmentPrompt?{equipmentPrompt:request}:{});
       // Recognition confidence tells us what was said, not whether the
       // caller got through the greeting or described a job.
+      if(listening&&current.noun&&!value){
+        // A targeted low-score retry already played. Do not repeat the
+        // question or promote the tentative noun when there is silence.
+        m.defer('equipment',fields);
+        return advance();
+      }
       if(openingCheck(value)||repeatRequested){
         if(!m.tryAgain(value?'openingCheck':'openingSilence'))
           return finish('NO_REQUEST',"I couldn't hear a service request. Please call back.");
@@ -438,6 +452,11 @@ function create(number,options={}){
       }
       if(low){
         if(m.tryAgain('openingScore')){
+          // A noncommittal question can use an agreed noun even if our
+          // own speech transcript differs. It saves nothing about the job.
+          const followup=listening&&fresh&&!conflict&&!declined&&!split&&
+            hearing.retry(current,raw,job.categoryOnly());
+          if(followup)return issue('OPEN',followup.text,{noun:followup.noun,equipmentPrompt:request});
           const suggestion=book&&current.equipmentPrompt&&played&&fresh&&!conflict&&!declined&&!split&&
             retry25.equipmentSuggestion(raw);
           if(suggestion)return issue('OPEN','Did you mean the '+suggestion+'?',
@@ -449,7 +468,7 @@ function create(number,options={}){
       }
       if(direct||!conflict||ordinary){
         const location=locate();
-        const subject=location?.subject||norm(primary);
+        const subject=resolveJob(location?.subject||norm(primary));
         const task=book?subject.replace(/\binstallations\b/g,'installation'):subject;
         job.read(direct?interpret.job(task):task);
         if(book&&location&&city&&location.city!==city){
@@ -507,7 +526,7 @@ function create(number,options={}){
         }else city=location.city;
       }
       if(direct){
-        const task=location?.subject||norm(primary);
+        const task=resolveJob(location?.subject||norm(primary));
         // The legacy parser only understands a few literal confirmations.
         // Canonicalize assent only for the pending equipment check.
         const confirms=scored&&current.equipment&&!declined&&confirmationYes('TASK',raw,true,true);
@@ -777,7 +796,7 @@ function create(number,options={}){
     sms=false;m.cancel();
     return hold();
   }
-  return {current:()=>current,next,stopForHazard,stopUnverified,revoke:()=>{sms=false;},
+  return {current:()=>current,next,interim:line=>listening?.interim(line),stopForHazard,stopUnverified,revoke:()=>{sms=false;},
     snapshot:()=>({step:current.step,note:report(),callbackVerified:m.verified(),
       safetyStatus:current.step==='DANGER'?'hazard':'unverified',paid,recapped,smsPreview:sms&&!consent,sent:0,
       ...(recapDeferred?{deferredRecapId:recapDeferred.id}:{}),

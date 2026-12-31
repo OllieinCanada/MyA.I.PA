@@ -167,7 +167,7 @@ function create(profile,host,{sid,twilio,vapi,checkInbound,region},token){
         s.lab=lab.create({host,number:'+19055550101',backend24:true,firstryHybrid:true},host,vapi,start=>{
           begin=start;
           return {shutdown(){}};
-        },{grimsbyTest,testText:!!s.receipt,niagara:region?.()});
+        },{grimsbyTest,testText:!!s.receipt,niagara:region?.(),v26:grimsbyTest});
         await begin(bridge);
       },()=>active===s&&!closed,()=>{},call=>{s.call=call;});
     });
@@ -175,7 +175,7 @@ function create(profile,host,{sid,twilio,vapi,checkInbound,region},token){
   return Object.assign(run,{inbound,upgrade,delivery25:tracking?.callback,
     regionStatus(){
       const book=region?.();
-      return book?{version:'2.5',directory:book.status,records:book.count}:{};
+      return book?{version:grimsbyTest?'2.6':'2.5',directory:book.status,records:book.count}:{};
     },
     prompts:{serve:(...args)=>active?.lab?.prompts.serve(...args)},
     silent:key=>active?.lab?.silent(key),
