@@ -70,8 +70,20 @@ function smsIntent(raw){
   }
   return consent;
 }
+// The score selects the route. The caller's words still determine which
+// permissions, if any, the manager can record on that route.
+function priceReply(raw){
+  return replies.canAdvance(raw)&&!refuses(raw)&&!hazard(raw);
+}
 function confirmationYes(step,raw,scored=false,v25=false){
-  if(v25&&step==='RECAP'&&scored)return replies.canAdvance(raw)&&!refuses(raw);
+  if(v25&&scored){
+    if(typeof raw!=='string'||refuses(raw)||hazard(raw))return false;
+    if(step==='RECAP')return replies.canAdvance(raw);
+    if(step==='OFFER'&&replies.agreement(raw,step))return true;
+    if(step==='CONTACT')return callbackYes(raw)||replies.agreement(raw,step);
+    if(step==='RATES')return priceReply(raw)&&(priceApproval(raw)||replies.agreement(raw,step));
+    if(step==='NAME'||step==='TASK')return replies.agreement(raw,step);
+  }
   if(typeof raw!=='string'||!/^[a-z\s.,!'’]+$/i.test(raw))return false;
   if(step==='OFFER')return scored?smsIntent(raw):permission(raw);
   return step==='RECAP'&&(recapApproval(raw)||norm(raw)==='yes that is correct');
@@ -123,7 +135,7 @@ function create(number,options={}){
   const book=lab&&options.niagara;
   let proposed,volunteeredTown,indirectTown;
   const grimsby=()=>lab&&city==='Grimsby';
-  let consent,fanApproval,approval25,recapDeferred,townChecked=false;
+  let consent,fanApproval,approval25,deferredRates,recapDeferred,townChecked=false;
   const m=memory(number),job=understanding.create(),fields={};
   let current,seq=0,paid=false,free=false,city,work,recapped=false,sms=false;
   const conflictAtAddress=()=>book&&region.checkAddress(book,fields.streetAddress,city)==='conflict';
@@ -167,6 +179,7 @@ function create(number,options={}){
         note.followUp.push({field:'streetAddress',status:'Unverified'});
       }
     }
+    if(deferredRates)note.unverified.pricing='Unverified';
     if(note.followUp.length)note.status='partial intake';
     if(recapDeferred){
       note.unverified.recap='Unverified';
@@ -232,7 +245,7 @@ function create(number,options={}){
       return issue(key.toUpperCase(),intro+questions[key],{field:key});
     }
     // Never downgrade a failed disclosure or a changed quote to unpriced.
-    if(m.skipped('freeQuote')||m.skipped('workChange')||(work&&covered()&&!paid&&!free)){
+    if(m.skipped('freeQuote')||m.skipped('workChange')||(work&&covered()&&!paid&&!free&&!deferredRates)){
       m.save(work,city,fields);
       return hold();
     }
@@ -251,7 +264,7 @@ function create(number,options={}){
   // permission, recap and SMS each require a reply to their own prompt.
   function orderedIntake(kind){
     if(!m.verified()){
-      if(work&&!approval25&&(!city||covered()))return quote25();
+      if(work&&!approval25&&!deferredRates&&(!city||covered()))return quote25();
       const name=fields.name&&prompts.firstName(fields.name);
       const subject=work&&understanding.knownEquipment(job.job().label)?"I've got your "+work+". ":'';
       return issue('CONTACT',(name?'Thanks, '+name+'! ':'')+subject+m.contact());
@@ -320,7 +333,7 @@ function create(number,options={}){
     if(seq>24)return book?hold():undefined;
     const {step,field,recorded}=current;
     const direct=confident(current,proof)&&!!raw.trim();
-    const low=ordinaryPrompt(current)&&measured(proof)&&proof.confidence<=0.75;
+    const low=ordinaryPrompt(current)&&measured(proof)&&!highConfidence(proof);
     const value=norm(raw),yes=fresh&&played&&!conflict&&!/[?？]/.test(raw);
     // Standardize familiar answers first. A format miss on a trusted V2.5
     // final keeps the caller's wording in the same slot, including corrections.
@@ -415,7 +428,13 @@ function create(number,options={}){
           // A description may be read back even when equipment is outside
           // the catalog. Only the classifier can establish priced work.
           const description=supplied('jobDescription',primary);
-          if(description)fields.jobDescription=description;
+          if(description){
+            fields.jobDescription=description;
+            // The caller already answered the category's equipment question.
+            // Keep an unfamiliar item in the recap without asking for it again
+            // or treating an unclassified job as automatically priced.
+            if(current.equipmentPrompt&&!job.job().label)retain('equipment',primary);
+          }
         }
       }
       if(book)return advance();
@@ -425,7 +444,7 @@ function create(number,options={}){
     }
     if(step==='CONTACT'){
       const confirmed=/^(?:yes|yes it is|yes you can|yes thats fine)$/.test(value)||
-        highConfidence(proof)&&callbackYes(raw);
+        highConfidence(proof)&&(book?confirmationYes(step,raw,true,true):callbackYes(raw));
       if(!declined&&yes&&!split&&!questioned&&confirmed){
         m.verify();return advance();
       }
@@ -449,7 +468,12 @@ function create(number,options={}){
         }else city=location.city;
       }
       if(direct){
-        job.read(interpret.job(location?.subject||norm(primary)),{},true);
+        const task=location?.subject||norm(primary);
+        // The legacy parser only understands a few literal confirmations.
+        // Canonicalize assent only for the pending equipment check.
+        const confirms=book&&current.equipment&&!declined&&
+          (proof.equipmentAssent??(yes&&confirmationYes('TASK',raw,true,true)));
+        job.read(confirms?'yes':interpret.job(task),{},!book||!current.equipment||!!confirms);
         const {label,kind}=job.job();
         // If we learned the device we may still need the type of work.
         if(supplied&&!declined&&(!label||!kind)){
@@ -543,7 +567,17 @@ function create(number,options={}){
     }
     if(step==='RATES'){
       if(declined)return finish('RATES_DECLINED','I will leave it there. No work has been booked.');
-      if(!yes||split||questioned||!priceApproval(raw))return retryOnce()||hold();
+      if(!yes||split||questioned)return retryOnce()||hold();
+      if(book&&highConfidence(proof)){
+        if(!priceReply(raw))return retryOnce()||hold();
+        // Wording never forces another rate playback on a clean scored
+        // response. Keep progressing even when it grants no permission.
+        if(proof.deferRates||!confirmationYes(step,raw,true,true)){
+          deferredRates=id;
+          m.defer('pricing',fields);
+          return advance();
+        }
+      }else if(!priceApproval(raw))return retryOnce()||hold();
       if(book){approval25=current.id;return advance();}
       if(current.beforeCoverage){
         fanApproval=current.id;
@@ -561,7 +595,9 @@ function create(number,options={}){
       const clean=played&&fresh&&!conflict&&!declined&&!questioned&&!split&&!addressDisputed&&!/[?？]/.test(raw);
       // The name confirmation is scoped to one spoken question. A bare
       // yes cannot confirm an unspoken candidate or any later decision.
-      if(current.confirmName&&clean&&/^(?:yes|yeah|yep|correct|thats right|yes it is)$/.test(value)){
+      if(current.confirmName&&(direct&&confirmationYes('NAME',raw,true,true)||
+         /^(?:yes|yeah|yep|correct|thats right|yes it is)$/.test(value))){
+        if(!clean)return retry(field);
         fields.name=current.prior.name;
         return advance();
       }
@@ -574,20 +610,16 @@ function create(number,options={}){
       // Recognition may insert a full stop during a short pause.
       const detailText=direct||groupedAnswer?primary.replace(/([a-z0-9])\. +(?=[a-z])/ig,'$1 '):raw;
       const parts=detailText.split(/(?:,\s*|\s+and\s+)(?=(?:my |the )?(?:address|work date|callback time) is )/i);
-      const revision=retrying?retry25.correction(field,parts[0]):{text:parts[0]};
-      const answer=readDetail(field,revision.text);
+      const answer=readDetail(field,retrying?retry25.correction(field,parts[0]):parts[0]);
       const plausible=answer&&(!book||!answer.name||retry25.plausibleName(answer.name));
       if(book&&low&&!retrying){
         const candidate=plausible&&clean&&parts.length===1?answer:undefined;
         return retry(field,candidate,ordinary&&clean);
       }
-      if(retrying){
-        const agrees=plausible&&retry25.agree(current.prior,answer);
-        // Repeating the same structured answer corroborates it. A better
-        // score on a different word, number or time is not a correction.
-        if(!plausible||low&&!(clean&&agrees)||
-           current.prior&&!agrees&&!(direct&&revision.explicit))return retry(field);
-      }
+      // A trusted retry replaces a low-score candidate without having to
+      // repeat it or use correction keywords. Only compare weaker replies.
+      if(retrying&&!direct&&(low||current.prior)&&
+         !(clean&&plausible&&retry25.agree(current.prior,answer)))return retry(field);
       const unresolved=()=>{
         if(!direct||retrying)return retry(field);
         retain(field,raw);
@@ -657,10 +689,10 @@ function create(number,options={}){
       if(lab){
         if(step!=='OFFER'||options.testText!==true)return refuse();
         const scored=smsConfidence(proof,!!book);
-        if(!yes||split||questioned||!confirmationYes(step,raw,scored)){
+        if(!yes||split||questioned||!confirmationYes(step,raw,scored,!!book)){
           return repeatRequested&&m.tryAgain('sms')?repeat():refuse();
         }
-        consent={answer:value,offer:id,scored,free,unpriced:!work||!covered(),fanApproval};
+        consent={answer:value,offer:id,scored,free,unpriced:!work||!covered()||!!deferredRates,fanApproval};
         sms=true;
         if(book){
           const name=fields.name&&prompts.firstName(fields.name);
@@ -689,6 +721,6 @@ function create(number,options={}){
     snapshot:()=>({step:current.step,note:report(),callbackVerified:m.verified(),
       safetyStatus:current.step==='DANGER'?'hazard':'unverified',paid,recapped,smsPreview:sms&&!consent,sent:0,
       ...(recapDeferred?{deferredRecapId:recapDeferred.id}:{}),
-      ...(sms&&current.step==='SMS_PENDING'?{testConsent:{...consent,...(book?{v25:true,approval25}:{})}}:{})})};
+      ...(sms&&current.step==='SMS_PENDING'?{testConsent:{...consent,...(book?{v25:true,approval25,...(deferredRates?{deferredRates}:{})}:{})}}:{})})};
 }
-module.exports={create,singleOffer,hazard,greeting,greeting25,detail,refuses,openingCheck,ordinaryPrompt,confident,measured,highConfidence,smsConfidence,callbackYes,confirmationYes,cancelled};
+module.exports={create,singleOffer,hazard,greeting,greeting25,detail,refuses,openingCheck,ordinaryPrompt,confident,measured,highConfidence,smsConfidence,callbackYes,confirmationYes,priceReply,cancelled};

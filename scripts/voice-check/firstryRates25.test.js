@@ -22,7 +22,7 @@ function session(t,v25=true){
     if(only!=='server'){observe(s,m,'socket');manager.accept(m,'socket');}
   }
   const speech=(role,status)=>send(role,{type:'speech-update',status});
-  function turn(answer,{read,mutate,confidence=.99,other,extra,wait=1220}={}){
+  function turn(answer,{read,mutate,confidence=.99,confidenceSource='provider',other,extra,metadata,originalTranscript,wait=1220}={}){
     const prompt=s.prompt;
     tick(100);speech('assistant','started');
     if(prompt.digest){
@@ -42,7 +42,7 @@ function session(t,v25=true){
     if(text!==null)send('assistant',{type:'transcript',transcriptType:'final',transcript:text,...extra});
     mutate?.(s);
     tick(1010);speech('user','started');tick(400);speech('user','stopped');tick(30);
-    const reply={type:'transcript',transcriptType:'final',confidence,confidenceSource:'provider'};
+    const reply={type:'transcript',transcriptType:'final',confidence,confidenceSource,metadata,originalTranscript};
     send('user',{...reply,transcript:answer},'server');
     send('user',{...reply,transcript:other??answer},'socket');
     tick(wait);
@@ -304,7 +304,8 @@ test('only an answer to a played confirmation can reuse the proposed first name'
     ['Yes.',{},'Morgan'],['Yes.',{read:'Please repeat your name.'},null],
     ['Yes?',{},null],['No.',{},null],['Yes.',{other:'No.'},null],
     ['Morgan.',{confidence:.68},'Morgan'],['M O R G A N.',{},'Morgan'],
-    ['Taylor',{},null],['Actually, Taylor.',{},'Taylor'],['My name is Robin.',{},'Robin']
+    ['Absolutely.',{metadata:{llmConsumedTranscript:'Yeah.'}},'Morgan'],
+    ['Taylor',{confidence:.73},null],['Taylor',{},'Taylor'],['Actually, Taylor.',{},'Taylor'],['My name is Robin.',{},'Robin']
   ]){
     const c=atName(t);
     c.turn('Morgan',{confidence:.74});
@@ -324,7 +325,8 @@ test('ordinary retry memory stays in the same call, field and prompt',t=>{
   a.turn('6 PM',{confidence:.74});
   assert.equal(a.turn('7 PM'),'RECAP');
   assert.match(a.question(),/start, next week/i);
-  assert.doesNotMatch(a.question(),/6 PM|7 PM|Requested callback/);
+  assert.match(a.question(),/Requested callback, 7 PM/);
+  assert.doesNotMatch(a.question(),/6 PM/);
   a.s.manager.stop();
   const b=atName(t);
   b.turn('Taylor',{confidence:.72});
@@ -396,8 +398,8 @@ test('a street retry respects abbreviations, partial numbers, changed numbers an
     ['99 Cedar Street','99 Cedar St','99 Cedar St'],
     ['99','99 Cedar Street','99 Cedar Street'],
     ['Cedar Street','99 Cedar St','99 Cedar St'],
-    ['99','89 Cedar Street',undefined],
-    ['99 Cedar Street','89 Cedar Street',undefined],
+    ['99','89 Cedar Street','89 Cedar Street'],
+    ['99 Cedar Street','89 Cedar Street','89 Cedar Street'],
     ['99 Cedar Street','Actually, 89 Cedar Street','89 Cedar Street']
   ]){
     const c=session(t);
@@ -519,7 +521,7 @@ test('the separate installation disclosure cannot be skipped, accepted by a name
   clock(t);
   const c=session(t);
   assert.equal(c.turn('Install a ceiling fan'),'RATES');
-  assert.equal(c.turn('Alex'),'RATES');
+  assert.equal(c.turn('Alex',{confidence:.74}),'RATES');
   assert.equal(c.turn('Yes',{mutate:s=>s.audio.fill(0)}),'HOLD');
   const b=session(t);
   assert.equal(b.turn('Install a ceiling fan'),'RATES');
@@ -536,6 +538,9 @@ test('the V2.5 handoff is one spoken question with its own consent decision',t=>
   for(const [reply,opts,expected] of [
     ['Yes. Give me.',{confidence:.72021484},'SMS_PENDING'],
     ['Yes. Give me.',{confidence:.70},'SMS_PENDING'],
+    ['Please go right ahead.',{confidence:.70,originalTranscript:'Yeah.'},'SMS_PENDING'],
+    ['Please go right ahead.',{confidence:.69},'NO_TEXTS'],
+    ['Yes. Please use my other number.',{confidence:.99},'NO_TEXTS'],
     ['Yes. Give me.',{confidence:.699999},'NO_TEXTS'],
     ['Yes. Give me.',{confidence:null},'NO_TEXTS'],
     ['Yes.',{confidence:.69},'SMS_PENDING'],
@@ -616,4 +621,110 @@ test('carrier submission requires the entire offer even when the transcript spli
   assert.equal(await deliver({call:s}),'queued');
   assert.equal(bodies.length,1);
   assert.doesNotMatch(bodies[0],/forwarding|they.ll get back/i);
+});
+
+test('V2.5 trusts a scored equipment answer and Yes/Yeah without replaying prices',t=>{
+  clock(t);
+  const c=session(t);
+  assert.equal(c.turn('Repair.',{confidence:.83618164}),'OPEN');
+  assert.equal(c.turn('Steel fan.',{confidence:.7161865,metadata:{llmConsumedTranscript:'Steeling fan.'}}),'OPEN');
+  assert.equal(c.turn('Stealing fan.',{confidence:.80249023,metadata:{llmConsumedTranscript:'Ceiling fan.'}}),'RATES');
+  assert.equal(c.turn('Yes.',{confidence:.78759766,metadata:{llmConsumedTranscript:'Yeah.'}}),'CONTACT');
+  assert.equal(c.proof().path,'rates-confidence');
+  assert.equal(c.proof().deferRates,false);
+  assert.equal(c.s.recordings.filter(r=>r.step==='RATES').length,1);
+  assert.equal(c.snapshot().callbackVerified,false);
+  assert.equal(c.turn("Yes, that's my number.",{confidence:.81,metadata:{llmConsumedTranscript:'Yeah.'}}),'TOWN');
+  for(const line of ['Grimsby','12 Maple Street','Alex','Next week','6 PM today'])c.turn(line);
+  const recap=c.s.events.findLast(e=>e.kind==='order').text;
+  assert.match(recap,/ceiling fan repair at 12 Maple Street, Grimsby/i);
+  assert.equal(c.turn('Yes, it is.',{confidence:.78,originalTranscript:'Absolutely.'}),'OFFER');
+  assert.equal(c.snapshot().paid,true);
+  assert.equal(c.snapshot().testConsent,undefined);
+  assert.equal(c.turn('Yes. Give me.',{confidence:.70,originalTranscript:'Yeah.'}),'SMS_PENDING');
+});
+
+test('V2.5 uses the score after each category even for equipment outside the vocabulary',t=>{
+  clock(t);
+  for(const category of ['Repair','Maintenance','Installation']){
+    const c=session(t);
+    c.turn(category);
+    assert.equal(c.turn('A pottery kiln controller.',{confidence:.82}),'CONTACT');
+    for(const line of ['Yes','Grimsby','12 Maple Street','Sam','Tomorrow','6 PM'])c.turn(line);
+    assert.equal(c.snapshot().step,'RECAP');
+    assert.match(c.s.events.findLast(e=>e.kind==='order').text,/pottery kiln controller/i);
+    c.turn('Yes');
+    assert.equal(c.snapshot().note.details.jobDescription,'A pottery kiln controller');
+    assert.equal(c.snapshot().paid,false);
+    c.s.manager.stop();
+  }
+  const c=session(t);
+  c.turn('Repair');
+  assert.equal(c.turn('A ceiling fan.',{confidence:.75001}),'RATES');
+});
+
+test('V2.5 scored rates respect polarity, playback, score provenance and the old lab boundary',t=>{
+  clock(t);
+  for(const [line,opts,expected] of [
+    ['Yeah.',{other:'Yes.',confidence:.75001},'CONTACT'],
+    ['Those rates work for me.',{confidence:.82,confidenceSource:'derived'},'CONTACT'],
+    ['Absolutely, please proceed.',{originalTranscript:'Yes.'},'CONTACT'],
+    ['Yes.',{originalTranscript:'Yeah.',confidence:.75},'RATES'],
+    ['Yes.',{originalTranscript:'Yeah.',confidenceSource:'untrusted'},'RATES'],
+    ['Yes.',{other:'Yeah.',confidence:1.02},'RATES'],
+    ['Yes.',{metadata:{llmConsumedTranscript:'No.'}},'RATES_DECLINED'],
+    ['Yes.',{other:'Maybe.'},'RATES'],
+    ['Yes.',{originalTranscript:'Yeah?'},'RATES'],
+    ['Yes, but only if it costs less.',{},'RATES'],
+    ['Yes.',{other:'Yeah.',mutate:s=>s.audio.fill(0)},'RATES'],
+    ['No.',{confidence:1},'RATES_DECLINED']
+  ]){
+    const c=session(t);
+    c.turn('Ceiling fan repair');
+    assert.equal(c.turn(line,opts),expected,line+' '+JSON.stringify(opts));
+    assert.equal(c.snapshot().paid,false);
+    assert.equal(c.snapshot().callbackVerified,false);
+    assert.equal(c.snapshot().testConsent,undefined);
+    c.s.manager.stop();
+  }
+  const legacy=session(t,false);
+  legacy.turn('Ceiling fan repair');
+  assert.equal(legacy.turn('Yes',{metadata:{llmConsumedTranscript:'Yeah'}}),'RATES');
+});
+
+test('a scored answer outside approval wording advances without granting a price or SMS',async t=>{
+  clock(t);
+  for(const [job,reply] of [['Repair the fan','I hear you.'],['Install a fan','Alex']]){
+    const c=session(t);
+    assert.equal(c.turn(job),'RATES');
+    assert.equal(c.turn(reply,{confidence:.85}),'CONTACT');
+    const price=c.proof();
+    assert.equal(price.deferRates,true);
+    for(const line of ['Yes','Grimsby','12 Maple Street','Alex','Tuesday','6 PM','Yes'])c.turn(line);
+    assert.equal(c.snapshot().step,'OFFER');
+    assert.equal(c.snapshot().testConsent,undefined);
+    assert.equal(c.snapshot().note.unverified.pricing,'Unverified');
+    assert.equal(c.snapshot().paid,false);
+    assert.equal(c.turn('Please go right ahead.',{confidence:.70}),'SMS_PENDING');
+    const {unpriced,approval25,free,deferredRates}=c.snapshot().testConsent;
+    assert.ok(unpriced&&!free&&!approval25&&deferredRates===price.id);
+    const s=c.s;
+    s.done='socket-1005';s.id='synthetic';
+    const {sender}=require('./grimsbyText24');
+    const sid='AC'+'2'.repeat(32),bodies=[];
+    const final={id:s.id,type:'vapi.websocketCall',status:'ended',endedReason:'assistant-ended-call-after-message-spoken',
+      artifact:{messages:[{role:'bot',message:require('./firstryAudio25.json').single.text,endTime:400},
+        {role:'user',message:'Please go right ahead.',metadata:{llmConsumedTranscript:'Yes.'},time:500}]}};
+    const deliver=sender({sid,vapi:async()=>final,twilio:async(_,p)=>{
+      bodies.push(p.Body);
+      return {account_sid:sid,from:p.From,to:p.To,sid:'SM'+'1'.repeat(32),status:'queued'};
+    }},async()=>({From:'+19055550100',To:'+19055550101'}));
+    price.confidence=.4;
+    assert.equal(await deliver({call:s}),'held');
+    price.confidence=.85;
+    assert.equal(await deliver({call:s}),'queued');
+    assert.equal(bodies.length,1);
+    assert.doesNotMatch(bodies[0],/Pricing:|quote|\$|hourly/i);
+    c.s.manager.stop();
+  }
 });

@@ -69,11 +69,15 @@ function approved(s){
      !['partial intake','confirmed intake'].includes(state.note?.status))return;
   const note=state.note,covered=(note.city==='Grimsby'||eligible(note.city))&&note.addressCheck!=='conflict';
   if(note.followUp.some(x=>['workChange','freeQuote'].includes(x.field)))return;
+  const deferred=!!c.deferredRates;
+  if(deferred&&(!s.v25||!c.unpriced||c.approval25||c.fanApproval||note.unverified?.pricing!=='Unverified'||
+     !note.followUp.some(x=>x.field==='pricing')))return;
   if(c.unpriced){
-    // Never bypass an attempted price decision or infer prices for uncovered work.
-    if(state.paid||c.free||note.status!=='partial intake'||(note.work&&covered)||
+    // A deferred decision still needs the full recording and scored
+    // reply below. The receipt must omit prices and any free-quote claim.
+    if(state.paid||c.free||note.status!=='partial intake'||(note.work&&covered&&!deferred)||
        s.recordings.some(r=>r.step==='NAME'))return;
-    if(!c.fanApproval&&!c.approval25&&(s.events.some(e=>e.kind==='order'&&e.step==='RATES')||
+    if(!deferred&&!c.fanApproval&&!c.approval25&&(s.events.some(e=>e.kind==='order'&&e.step==='RATES')||
        s.recordings.some(r=>r.step==='RATES')))return;
   }else if(!note.work||!covered||state.paid===c.free)return;
   const last=s.events.findLast(e=>e.kind==='order');
@@ -101,10 +105,11 @@ function approved(s){
   if(s.v25){
     const contact=evidence('CONTACT');
     if(!c.v25||!verified(contact)||contact.id>=recap.id)return;
-    if(!c.unpriced||c.approval25){
+    if(!c.unpriced||c.approval25||deferred){
       const install=/ installation$/.test(note.work);
       const expected=install?clips.installation:clips.fan;
-      if(!note.work||!c.unpriced&&c.free!==install||!verified(price)||price.id!==c.approval25||
+      if(!note.work||!c.unpriced&&c.free!==install||!verified(price)||price.id!==(c.deferredRates||c.approval25)||
+         !!price.deferRates!==deferred||deferred&&(price.path!=='rates-confidence'||!highConfidence(price))||
          price.id>=contact.id||!s.recordings.some(r=>r.step==='RATES'&&r.id===price.id&&r.digest===expected.sha256))return;
     }
   }else if(c.fanApproval){
@@ -140,7 +145,7 @@ function finalConsent(s,call,c){
   return i>0&&q.role!=='user'&&clean(q)&&clean(a)&&(c.scored||!disputed([q,a]))&&
     Number.isFinite(a.time)&&Number.isFinite(q.endTime)&&a.time>=q.endTime&&
     recordedOffer(rows,i,s.v25)&&
-    versions(a).every(v=>confirmationYes('OFFER',v,c.scored===true)&&(c.scored||norm(v)===c.answer))&&
+    versions(a).every(v=>confirmationYes('OFFER',v,c.scored===true,s.v25)&&(c.scored||norm(v)===c.answer))&&
     rows.filter(r=>r.role==='user').every(r=>clean(r)&&versions(r).every(v=>!blocked(v)&&!hazard(v)));
 }
 

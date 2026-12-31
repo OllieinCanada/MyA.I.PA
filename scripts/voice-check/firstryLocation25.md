@@ -8,6 +8,22 @@ The registered inbound repeat line uses the V2.4 manager and voice transport wit
 4. An uncertain town gets one clarification. A single proposed town permits an affirmative. When Firstry asks about Beamsville and Grimsby, a caller can name the town, use the previous Bravo or Golf cue, or refer to its position. A trusted score above 75% lets “the first one” and “the second one” follow the order in that question. Conflicting civic evidence cannot grant coverage. An unresolved town alone stays unverified. If the directory is unavailable or the address is unlisted, the manager retains the caller’s street for readback and flags it for follow-up. The caller sees the supplied street without the directory warning. Missing or disputed details use `To confirm`.
 5. Service eligibility remains separate. The lookup never approves pricing, authorizes texts, schedules work or verifies a unit.
 
+## How V2.5 uses confidence
+
+The registered lab uses a trusted final score above 75% for ordinary answers, price replies, callback confirmation and the recap. The text offer has its own inclusive 70% threshold. Scores come from the provider or a derived reading, must be finite and within 0–1, and apply only to the current question. A split ordinary answer uses the weakest fragment on the selected feed.
+
+| Question | What the manager does with a qualifying answer |
+| --- | --- |
+| Job category and equipment | Keep the category while asking for the item. Use a more specific equipment name only when a version of that same reply contains it. Keep an unfamiliar description in the recap and leave pricing open. |
+| Rates or installation quote | Advance after the full disclosure on a clear reply. “Yes” and “Yeah” can agree. If the wording gives no clear approval, flag pricing for follow-up and omit the price and free-quote claim from the text. |
+| Callback number | Compare the intent of the replies about the calling number. A refusal or a request to use another number cannot verify this one. |
+| Town and street | Keep a directly stated town and address. Check geographic eligibility separately. |
+| Name, address and preferences | A trusted retry replaces the low-score candidate without a correction phrase. Only a reply to a played name confirmation can reuse a proposed name. |
+| Recap | Apply explicit corrections to a new recap. A confident unfamiliar reply can advance with the recap marked unverified. |
+| SMS | Require separate affirmative consent after the complete offer. Apply the same interpretation in the final sender check. |
+
+The score never authorizes an action from an old turn. Hazard reports, withdrawal, incomplete disclosures, questions and contradictory permission decisions retain their own checks.
+
 ## Recap and speech
 
 Above 75% confidence, a fresh answer to the recap can advance without matching a script. “Yes, it is” confirms the recap. An unfamiliar reply without clear agreement leaves the recap unverified and allows the separate SMS question. A correction, refusal or conflicting answers cannot confirm the recap. Firstry still needs a separate opt-in before sending a text. At or below 75%, or without a trusted score, the original rules apply.
@@ -48,13 +64,13 @@ For a Vapi call, compute the log filter with `node -e "console.log(require('./fi
 
 ## One retry for an unclear detail
 
-A clean, low-confidence name, address or time can supply a candidate for the next question about that detail on this call. Firstry can ask the caller to confirm a single plausible first name. A repeated answer can corroborate the first one, and an explicit high-confidence correction can replace it. A higher score alone cannot settle a disagreement. After one unsuccessful retry Firstry flags that detail for follow-up, leaves it out of the spoken recap and continues.
+A clean, low-confidence name, address or time can supply a candidate for the next question about that detail on this call. Firstry can ask the caller to confirm a single plausible first name. A repeated answer can corroborate the first one. A trusted, usable retry replaces the earlier candidate even when the caller omits words such as “actually”. After one unsuccessful retry Firstry flags that detail for follow-up, leaves it out of the spoken recap and continues.
 
 A separate deadline starts when each prompt is issued. It allows 15 seconds for ordinary prompts and 22 for recordings and the recap. It covers missing speech-stop events and repeated partial transcripts. A timeout supplies no answer. It cannot authorize pricing, a callback or a text. The timer is cleared on the next question or when the call ends.
 
 ## Recorded rates
 
-On the registered V2.5 line, both the conditional ceiling fan rates and the standard service rates use the complete audio stream for the current question. Firstry checks the captured packets against the approved recording and verifies start and stop timing on both feeds. Missing or inaccurate transcripts of the bot's own rate recording no longer cause a repeat. An interruption, incomplete playback or unclear caller response still blocks approval. The caller must agree after playback, and SMS consent remains a separate question.
+On the registered V2.5 line, both the conditional ceiling fan rates and the standard service rates use the complete audio stream for the current question. Firstry checks the captured packets against the approved recording and verifies start and stop timing on both feeds. Missing or inaccurate transcripts of the bot's own rate recording no longer cause a repeat. An interruption, incomplete playback or unclear caller response still blocks approval. The caller must agree after playback. For an unrecognized but clear high-confidence price response, the manager retains the disclosure ID and records pricing as unverified. The sender checks that ID, the score, the playback evidence and the absence of any approved price before it allows an unpriced summary. SMS consent remains a separate question.
 
 Run `node --test firstryRates25.test.js firstryLocation25.test.js` to replay these checks offline.
 

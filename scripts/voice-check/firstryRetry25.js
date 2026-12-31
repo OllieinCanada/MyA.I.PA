@@ -24,19 +24,17 @@ function question(key,prior,ordinary){
 function correction(key,raw){
   const value=raw.trim().replace(/[.!]+$/,'');
   const revised=value.replace(/^(?:no[, ]+)?(?:actually|i meant|make that|sorry|correction)[, ]+/i,'');
-  let text=revised,explicit=revised!==value;
+  let text=revised;
   if(key==='name'){
     if(/^(?:no[, ]+)?(?:my name is|this is|i['’]m|i am|call me|you can call me|it['’]s|it is) /i.test(text)){
       text=text.replace(/^no[, ]+/i,'');
-      explicit=true;
     }
     if(/^[a-z](?:[-. ]+[a-z]){1,29}$/i.test(text)){
       const letters=text.replace(/[-. ]/g,'').toLowerCase();
       text=letters[0].toUpperCase()+letters.slice(1);
-      explicit=true;
     }
   }
-  return {text,explicit};
+  return text;
 }
 function agree(first,second){
   if(!first||!second)return false;

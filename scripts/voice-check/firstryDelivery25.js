@@ -10,7 +10,7 @@ const terminal=status=>states.indexOf(status)>=4;
 const isMessage=id=>/^SM[a-f0-9]{32}$/i.test(id);
 const prefix='/delivery25/';
 const reviewFields=new Set(['town','streetAddress','addressCheck','address','name','workTime','callbackTime',
-  'job','serviceArea','jobKind','equipment','recap','workChange','freeQuote','houseNumber','streetName']);
+  'job','pricing','serviceArea','jobKind','equipment','recap','workChange','freeQuote','houseNumber','streetName']);
 function review(note){
   const fields=[...Object.keys(note?.unverified||{}),...(note?.followUp||[]).map(r=>r.field)];
   return [...new Set(fields.filter(k=>reviewFields.has(k)))].sort();

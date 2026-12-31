@@ -42,7 +42,7 @@ function literal(key,raw){
       if(/\b(?:callback|work date|address|name|town|call me|my number)\b/.test(words))return;
       return text;
     case 'jobDescription':
-      if(/^(?:i need |i want )?(?:an? )?(?:electrician|help|repair|installation|maintenance|service|inspection|electrical work)$/.test(words))return;
+      if(/^(?:i need |i want )?(?:an? )?(?:electrician|help|repairs?|installations?|maintenance|service|inspection|electrical work)$/.test(words))return;
       return text;
   }
 }
