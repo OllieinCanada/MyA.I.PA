@@ -60,10 +60,15 @@ test('choose a category then give an item, or describe the whole job immediately
     a.equal(recap.text,'ceiling fan '+kind+' at 12 Maple Street, Fort Erie. Preferred start, Thursday. Requested callback, After six PM. Is that correct?');
     a.equal(answer('Yes').text,offer.text);
     a.equal(m.snapshot().testConsent,undefined);
-    a.equal(answer('Yes').step,'SMS_PENDING');
+    const closing=answer('Yes');
+    a.equal(closing.step,'SMS_PENDING');
+    a.equal(closing.text,"Thanks, Alex! I'll try to send your test summary now. Have a great day!");
     a.equal(m.snapshot().note.details.name,'Alex Smith');
     const text=callerReceipt(m.snapshot());
     a.match(text,/Thanks for calling, Alex!/);
+    a.doesNotMatch(text,/Scheduling:|No visit or callback was booked/i);
+    a.match(text,/Preferred callback: After six PM\n/);
+    a.match(text,/Have a great day!\nReply STOP to opt out\.$/);
     a.doesNotMatch(text,/Smith|Nice to meet|Unverified|5550101/);
     if(kind==='installation'){
       a.match(text,/Free installation quote/);
@@ -142,7 +147,7 @@ test('volunteered times are kept distinct and not asked twice, with an independe
   a.equal(m.snapshot().testConsent,undefined);
   const closing=answer('Yes');
   a.equal(closing.step,'SMS_PENDING');
-  a.match(closing.text,/Jordan.*try to send.*No visit or callback was booked/);
+  a.match(closing.text,/Jordan.*try to send.*Have a great day!/);
   a.doesNotMatch(closing.text,/forwarded|we.ll get back|text was sent|delivered/);
   a.match(callerReceipt(m.snapshot()),/Thanks for calling, Jordan!.*23 Birch Street, Grimsby.*\$500.*\$50\/hour/s);
   const b=atName();

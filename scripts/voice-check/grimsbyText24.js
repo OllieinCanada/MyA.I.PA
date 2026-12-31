@@ -58,8 +58,8 @@ function callerReceipt({note,paid,recapped,testConsent}){
     lines.push('Pricing: Final price confirmed after assessment, before work starts.');
   }
   if(recapped&&testConsent.free)lines.push('Pricing: Free installation quote.');
-  lines.push('Scheduling: No visit or callback was booked.',
-    v25?'Have a great day!':'Thanks for calling Firstry Electrical. Have a great day!',
+  if(!v25)lines.push('Scheduling: No visit or callback was booked.');
+  lines.push(v25?'Have a great day!':'Thanks for calling Firstry Electrical. Have a great day!',
     'Reply STOP to opt out.');
   return lines.join('\n');
 }

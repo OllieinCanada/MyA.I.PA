@@ -756,7 +756,7 @@ function create(number,options={}){
         sms=true;
         if(book){
           const name=fields.name&&prompts.firstName(fields.name);
-          return finish('SMS_PENDING',"Thanks"+(name?', '+name:'')+"! I'll try to send your test summary now. No visit or callback was booked. Have a great day!");
+          return finish('SMS_PENDING',"Thanks"+(name?', '+name:'')+"! I'll try to send your test summary now. Have a great day!");
         }
         // Older V2.4 script preview.
         return finish('SMS_PENDING',"Thank you for calling First Try Electrical. We've forwarded your request to our team, and we'll get back to you as soon as possible. Have a great day!");
