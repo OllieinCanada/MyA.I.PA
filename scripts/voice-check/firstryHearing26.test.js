@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const {listen,detail,quantity,counted}=require('./firstryHearing26');
 const {plan}=require('./firstryLab24');
 
-test('V2.6 extends only the signed lab vocabulary and keeps the existing transport and voice',()=>{
+test('V2.6 fixes the greeting and temperature while preserving the signed lab transport and voice',()=>{
   const get=(...flags)=>plan('https://fixture.onrender.com','fixture',...flags);
   assert.deepEqual(get(false,true),get(false,false));
   const base=get(true),lab=get(true,true);
@@ -13,7 +13,10 @@ test('V2.6 extends only the signed lab vocabulary and keeps the existing transpo
   assert.ok(keyterm.every(word=>!/^(yes|no|insulation|feeling|consent|send|text|agree|price)$/i.test(word)));
   for(const term of [...base.assistant.transcriber.keyterm,'installation','maintenance','repair',
     'ceiling fan','Grimsby','Beamsville','next week','road'])assert.ok(keyterm.includes(term));
+  assert.equal(lab.assistant.firstMessage,"This test call is recorded. Welcome to Dave's Electrical. We specialize in commercial and residential electrical. Are you looking for a new installation, maintenance or repairs?");
+  assert.deepEqual(lab.assistant.model,{...base.assistant.model,temperature:0});
   assert.deepEqual({...lab,assistant:{...lab.assistant,name:base.assistant.name,
+    firstMessage:base.assistant.firstMessage,model:base.assistant.model,
     transcriber:{...lab.assistant.transcriber,keyterm:base.assistant.transcriber.keyterm}}},base);
 });
 

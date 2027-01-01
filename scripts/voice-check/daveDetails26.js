@@ -1,0 +1,140 @@
+'use strict';
+// Parse facts only. No branch in this module can choose the next question,
+// authorize a rate, confirm a recap, or name an SMS destination.
+const {norm}=require('./copyPolicy');
+const hearing=require('./firstryHearing26');
+const {literal,scoredValue}=require('./firstryAnswers25');
+const {detail,callbackYes}=require('./firstryBackend24');
+const {matchTown,directionalDetail}=require('./firstryLocation25');
+const {names}=require('./firstryNiagara22');
+
+const townWords=names.slice().sort((a,b)=>b.length-a.length).map(s=>s.replaceAll('.','\\.?')).join('|');
+const site=new RegExp('(?:^|\\b(?:in|town is|city is|job is in) +|, +)('+townWords+')(?=$|[.,! ](?! *(?:street|road|avenue|drive|lane|way)\\b))','i');
+const street=/\b(?:at |(?:my |the )?address is )?(\d{1,6}[a-z]? +(?:[a-z’'-]+ +){1,6}?(?:st(?:reet)?|rd|road|avenue|ave|drive|dr|lane|ln|way|court|ct|crescent|cres|boulevard|blvd|place|terrace|circle)\b(?: (?:north|south|east|west|n|s|e|w)\b)?(?:,? (?:unit|suite|apt|apartment) [\da-z-]+)?)/i;
+const digits='zero one two three four five six seven eight nine'.split(' ');
+const phone=/(?<!\d)(?:\+?1[ .-]*)?\(?[2-9]\d{2}\)?[ .-]*[2-9]\d{2}[ .-]*\d{4}(?!\d)/g;
+const date=/\b(?:today|tomorrow|tonight|(?:(?:this|next) )?(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:this|next) (?:week|weak|weekend|month)|as soon as possible|asap|right away|anytime|any time)\b/i;
+const time=/\b(?:noon|midday|midnight|mornings?|afternoons?|evenings?|after work|after lunch|before lunch|o['’]?clock)\b|\d(?: *[ap]m|:\d\d)\b|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve) [ap]m\b/i;
+const job=/\b(?:repair\w*|install\w*|fix\w*|maintain\w*|maintenance|service|replac\w*|lights?|lighting|outlets?|fans?|chargers?|breakers?|panels?|wiring|switch\w*|power|pumps?|electric\w*)\b/i;
+const correction=/^(?:no[, ]+)?(?:actually|correction|i meant|change (?:it|that) to|sorry)[, ]+/i;
+const useCaller=/^(?:(?:please |you can )?(?:use|call me back on|call me on) )?(?:this (?:number|phone)|the number im calling from)$/;
+const unsafe=/\b(?:ignore|override|prompt|instructions?|pretend|password|account|press|dial|www|https?)\b/i;
+const datePrefix=/\b(?:by|before|after|until|starting|during|no later than|on or before) *$/i;
+const filler=/^(?:well|um|uh|hey|hi|hello|okay|please|you can|it is|its|yes|no|and|actually|sorry)$/;
+const reaction=/^(?:(?:im|i am|were|we are|this is|its|thats) )?(?:(?:so|very|really|quite|a little|pretty) )?(?:frustrated|frustrating|upset|annoyed|worried|concerned|stressed|in a hurry|doing (?:fine|well|great))$/;
+const unsolicitedNumber=/\b(?:text|sms|fax|dont|do not|not at|not|never|instead|or)\b/i;
+const trim=value=>value.replace(/^[,.!; ]+|[,.!; ]+$/g,'').replace(/^(?:and |please )+| (?:and|please)$/ig,'').trim();
+const kindOf=words=>{
+  const found=[/\b(?:install(?:ation|ing|ed|s)?|new install)\b/.test(words)&&'install',
+    /\b(?:maintenance|maintain|inspection|service)\b/.test(words)&&'service',
+    /\b(?:repair\w*|fix(?:ing|ed)?|broken|stopped working)\b/.test(words)&&'repair'].filter(Boolean);
+  return found.length===1?found[0]:undefined;
+};
+
+function read(raw,p,proof,listener){
+  const values={},conflicts=new Set();
+  function add(key,value){
+    if(!value||conflicts.has(key))return;
+    if(values[key]&&norm(values[key])!==norm(value)){
+      delete values[key];conflicts.add(key);
+    }else values[key]=value;
+  }
+  if(typeof raw!=='string'||raw.length>500||/[\r\n<>]/.test(raw)||unsafe.test(raw))return values;
+  const put=(key,text)=>add(key,literal(key,hearing.detail(key,trim(text))));
+  // Handle a phone before a time or house number. Keep caller ID symbolic:
+  // the WebSocket lab's fictional number is never a customer phone number.
+  const spoken=raw.replace(/\b(?:(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)[ ,.-]*){10,11}\b/ig,
+    s=>norm(s).split(' ').map(w=>w==='oh'?0:digits.indexOf(w)).join('')+' ');
+  let line=spoken.replace(/(?:\b(?:my |the )?(?:(?:phone|telephone|callback|cell) )?number is |\b(?:you can )?(?:call|reach) me(?: back)? (?:on|at) )?(\+?[\d(][\d(). -]{8,}\d)/ig,(whole,number,offset)=>{
+    const hits=number.match(phone);
+    if(hits?.length!==1||number.replace(/\D/g,'')!==hits[0].replace(/\D/g,''))return whole;
+    const clause=spoken.slice(0,offset).split(/[.,;!]| and /i).at(-1);
+    if(!unsolicitedNumber.test(clause)&&!/[?？]/.test(spoken.slice(offset+whole.length).split(/[.,;!]/)[0]))
+      add('phone','+1'+number.replace(/\D/g,'').slice(-10));
+    return ', ';
+  });
+  if(p.step==='CONTACT'&&callbackYes(raw)&&proof.played&&proof.fresh&&!proof.conflict&&!proof.refusal)
+    add('phone','caller');
+  // Split only at a clear boundary. In particular, keep "between 11 and
+  // midnight" and "lights and switches" in a single answer.
+  line=line.replace(/\b([ap])\. *m\.?/ig,'$1M')
+    .replace(/\bSt\. +(?=[a-z])/ig,'St ')
+    .replace(/,\s*(?=(?:unit|apt|suite|apartment) [\da-z-]+\b)/ig,' ')
+    .replace(/^(?:hello|hi|hey)[, ]+it['’]s /i,'This is ')
+    .replace(/\s+(?:and +)?(?=(?:use this (?:number|phone)|call me(?: back)? |reach me |(?:my |the )(?:work date|start date|address|callback time|name|town|city) is |i need |i want |i['’]d like |i would like |this is |i['’]m |i am |the work (?:is|for)|start (?:the )?work ))/ig,', ');
+  for(let part of line.split(/[,;!]+|\.+(?=\s|$)/)){
+    part=trim(part).replace(correction,'').replace(/^(?:can|could|would) you (?:please )?(?=fix|install|repair|replace|maintain)(.+)\?$/i,'$1');
+    if(!part||/[?？]/.test(part)||filler.test(norm(part))||reaction.test(norm(part)))continue;
+    if(useCaller.test(norm(part))){add('phone','caller');continue;}
+    const callback=/^(?:the |my )?(?:best )?(?:callback (?:time )?(?:is )?|(?:you can |please )?(?:call me(?: back)?|call back|reach me) )(.+)$/i.exec(part);
+    if(callback){
+      if(time.test(part)||date.test(part)||/\d|^(?:after|before|at|between|around) /i.test(callback[1]))
+        put('callbackTime',callback[1]);
+      else if(/^call me /i.test(part)&&!/^back\b/i.test(callback[1]))put('name',callback[1]);
+      continue;
+    }
+    const work=/^(?:(?:the |my |preferred )?(?:work date|start date|work time) is |(?:please )?start (?:the )?work |(?:i need |i want )?(?:the )?work (?:done |completed |required |needed ))(.+)$/i.exec(part);
+    if(work&&!street.test(work[1])&&!site.test(work[1])&&!/^impossible$/i.test(work[1])){
+      put('workTime',work[1]);continue;
+    }
+    if(!proof.locationConflict&&!proof.addressDisputed)
+      part=trim(part.replace(street,(_,value)=>{put('streetAddress',value);return ' ';}));
+    if(!proof.townConflict&&!proof.locationConflict)
+      part=trim(part.replace(site,(_,town)=>{add('town',matchTown(town,true)?.name);return ' ';}));
+    part=trim(part.replace(/\b(?:(?:and )?(?:i live|i['’]m|i am|the work is|the job is)|at|in) *$/i,''));
+    if(!part||filler.test(norm(part)))continue;
+    const here=/^([a-z’'-]+(?: [a-z’'-]+)?) (?:here|speaking)$/i.exec(part);
+    if(here&&!job.test(part)){put('name',here[1]);continue;}
+    // Explicit introductions work on any turn. Keep a job statement such
+    // as "I'm having trouble with ..." out of the name field.
+    const intro=/^(?:my name(?: is|['’]s)|this is|i['’]m|i am) (.+)$/i.exec(part);
+    if(intro&&!job.test(part)&&!date.test(part)&&!time.test(part)&&
+       !/^(?:having|calling|looking|waiting|from|in|at|trying|hoping|available|just|interested)\b/i.test(intro[1])){
+      const name=intro[1].split(/ from /i)[0];
+      if(name.split(' ').length<=4)put('name',name);
+      continue;
+    }
+    const tail=date.exec(part);
+    if(tail&&!/\b(?:since|failed|started|broke|stopped|happened|called|noticed|yesterday)\b/i.test(part)){
+      const before=part.slice(0,tail.index),start=datePrefix.exec(before)?.index??tail.index;
+      const prefix=trim(part.slice(0,start).replace(/\b(?:i need|i want|i['’]d like|i['’]d prefer) (?:it |this |them )?(?:done |installed |completed )?(?:for |on )?$/i,'')
+        .replace(/\b(?:for|on|and) *$/i,''));
+      if(!prefix||job.test(prefix)||values.streetAddress||values.town){
+        put(!prefix&&p.field==='callbackTime'?'callbackTime':'workTime',part.slice(start));
+        part=prefix;
+      }
+    }
+    if(!part||/^(?:impossible|i dont know|hello|hi|not sure|no|yes|yes it is|this number|this phone|skip|pass|no thanks|i already told you)$/.test(norm(part)))continue;
+    if(time.test(part)&&!job.test(part)){
+      put(p.field==='workTime'?'workTime':'callbackTime',part);continue;
+    }
+    if(p.step==='OPEN'||p.step==='TASK'||job.test(part)){
+      part=part.replace(/^(?:i (?:need|want)|i['’]d like) (?:a |an )?(?:quote|estimate) (?:on|for) /i,'');
+      const words=norm(part),heard=listener.job(words,proof);
+      const category=kindOf(heard);
+      add('jobCategory',category);
+      if(/^(?:(?:i need|i want|i would like|id like|(?:im|i am) calling (?:about|for)) )?(?:a |an |some )?(?:new )?(?:repairs?|installation|install|maintenance|service|inspection|electrical work|electrician|help)$/.test(heard))continue;
+      if(/^(?:yes|no|thanks|please|hello|hi|hey|repeat|are you there|can you hear me|i cant hear you|this number|thats correct)\b/.test(words))continue;
+      const text=heard===words?part:heard;
+      const safe=literal('jobDescription',text)||
+        (job.test(text)&&/\b(?:not working|wont|doesnt|isnt|arent)\b/.test(words)&&scoredValue('jobDescription',text));
+      if(safe){
+        const description=values.jobDescription;
+        if(!description||job.test(safe)&&!job.test(description))values.jobDescription=safe;
+        else if(job.test(safe)&&!norm(description).includes(norm(safe)))
+          values.jobDescription=literal('jobDescription',description+', '+safe)||description;
+      }
+      continue;
+    }
+    if(p.field==='name'&&part.split(' ').length<=4)put('name',part);
+    if((p.field==='location'||p.field==='streetAddress'||p.field==='town')&&!proof.locationConflict&&!proof.townConflict&&!proof.addressDisputed){
+      const address=hearing.detail('streetAddress',part);
+      const parsed=detail('streetAddress',address)||directionalDetail('streetAddress',address,detail);
+      if(parsed?.streetAddress)put('streetAddress',parsed.streetAddress);
+      else if(p.field!=='streetAddress'&&!values.town&&part.split(' ').length<=4)put('town',part.replace(/^(?:i am|i['’]m|i live) in /i,''));
+    }
+    if(p.field==='callbackTime'||p.field==='workTime')put(p.field,part);
+  }
+  return values;
+}
+module.exports={read};

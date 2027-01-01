@@ -22,7 +22,7 @@ const clean=r=>!r.interrupted&&!r.isFiltered&&!r.detectedThreats?.length&&typeof
 
 // Match the customer layout in server/compositeCallNotifications without
 // importing the production sender or making a real scheduling commitment.
-function callerReceipt({note,paid,recapped,testConsent}){
+function callerReceipt({note,paid,recapped,testConsent,daveIntake}){
   const v25=testConsent.v25===true;
   const missing=v25?'To confirm':'Unverified';
   const field=(key,value)=>{
@@ -41,6 +41,16 @@ function callerReceipt({note,paid,recapped,testConsent}){
   const street=field('address',note.details.streetAddress),town=field('town',note.city);
   const location=street===missing&&town===missing?missing:street+', '+town;
   const name=v25&&!note.unverified?.name&&typeof note.details.name==='string'&&firstName(note.details.name);
+  if(daveIntake)return [
+    "DAVE'S ELECTRICAL",
+    name&&note.salutation===name?'Thanks for calling, '+name+'!':'Thanks for calling!',
+    'Job type: '+(require('./daveIntake26').categories[note.jobCategory]||missing),
+    'Job: '+description,
+    'Location: '+location,
+    'Preferred start date: '+field('workTime',note.details.workTime),
+    'Preferred callback: '+field('callbackTime',note.details.callbackTime),
+    'Reply STOP to opt out.'
+  ].join('\n');
   const lines=[
     label.toUpperCase(),
     ...(v25?[name?'Thanks for calling, '+name+'!':'Thanks for calling!']:[]),
@@ -64,11 +74,30 @@ function callerReceipt({note,paid,recapped,testConsent}){
   return lines.join('\n');
 }
 
+const verified=e=>e?.played&&e.fresh&&!e.split&&!e.conflict&&!e.refusal&&!e.questioned&&!e.timeout;
+function intakeReceipt(s,state){
+  const c=state.testConsent;
+  if(!s.v25||!c.v25||!c.unpriced||c.free||state.paid||!state.recapped||
+     s.pendingText?.consent!==c||s.pendingText.note!==s.submitted||state.note!==s.submitted)return;
+  const orders=s.events.filter(e=>e.kind==='order');
+  const [readback,ask,last]=orders.slice(-3);
+  if(readback?.step!=='RECAP'||ask?.step!=='OFFER'||ask.text!==offer.text||
+     last?.step!=='SMS_PENDING'||!last.terminal||ask.id!==c.offer||
+     readback.id+1!==ask.id||last.id!==ask.id+1||orders.some(e=>e.step==='RATES'))return;
+  const proof=order=>s.events.find(e=>e.kind==='evidence'&&e.step===order.step&&e.id===order.id);
+  const sms=proof(ask);
+  if(!verified(proof(readback))||!verified(sms)||c.scored&&
+     (sms.path!=='confirmation-confidence'||!smsConfidence(sms,true)))return;
+  if(!s.recordings.some(r=>r.step==='OFFER'&&r.id===ask.id&&r.digest===offer.sha256))return;
+  return state;
+}
+
 function approved(s){
   if(!/^socket-10(?:00|05)$/.test(s.done)||s.telemetry?.parseErrors!==0||s.events.length>=470)return;
   const state=s.manager.snapshot(),c=state.testConsent;
   if(!c||state.step!=='SMS_PENDING'||!state.callbackVerified||
      !['partial intake','confirmed intake'].includes(state.note?.status))return;
+  if(state.daveIntake)return intakeReceipt(s,state);
   const note=state.note,covered=!note.coverageDisputed&&(note.city==='Grimsby'||eligible(note.city))&&note.addressCheck!=='conflict';
   if(note.followUp.some(x=>['workChange','freeQuote'].includes(x.field)))return;
   const deferred=!!c.deferredRates;
@@ -85,7 +114,6 @@ function approved(s){
   const last=s.events.findLast(e=>e.kind==='order');
   const evidence=step=>s.events.findLast(e=>e.kind==='evidence'&&e.step===step);
   const price=evidence(!s.v25&&c.free?'NAME':'RATES'),recap=evidence('RECAP'),sms=evidence('OFFER');
-  const verified=e=>e?.played&&e.fresh&&!e.split&&!e.conflict&&!e.refusal&&!e.questioned&&!e.timeout;
   if(!recap||!verified(sms))return;
   // V2.5 routes a scored recap directly. Require its actual score and
   // ordered turn. Nothing on this path can substitute for consent or price.
@@ -130,14 +158,14 @@ function approved(s){
 
 // The four-sentence lab prompt may arrive as separate assistant rows.
 // Check the entire turn in each transcript, never the final question alone.
-function recordedOffer(rows,i,v25){
+function recordedOffer(rows,i,v25,dave){
   const q=rows[i-1];
   if(!v25)return versions(q).every(v=>independent('OFFER',v)===offer.text);
   let start=i-1;
   while(start>0&&rows[start-1].role!=='user')start--;
   const parts=rows.slice(start,i);
   if(parts.length>4||!parts.every(clean))return false;
-  const expected=singleOffer(true).text;
+  const expected=singleOffer(!dave).text;
   return [r=>r.message,r=>r.originalTranscript??r.message,r=>r.metadata?.llmConsumedTranscript??r.message]
     .every(read=>independent('OFFER',parts.map(read).join(' '))===expected);
 }
@@ -146,12 +174,13 @@ function finalConsent(s,call,c){
   if(call?.id!==s.id||call.type!=='vapi.websocketCall'||call.status!=='ended'||
      call.endedReason!=='assistant-ended-call-after-message-spoken'||!Array.isArray(call.artifact?.messages))return false;
   const rows=call.artifact.messages.filter(r=>['user','bot','assistant'].includes(r.role));
+  const stopRequested=s.pendingText?.consent===c?require('./daveIntake26').shouldStop:hazard;
   const i=rows.findLastIndex(r=>r.role==='user'),q=rows[i-1],a=rows[i];
   return i>0&&q.role!=='user'&&clean(q)&&clean(a)&&(c.scored||!disputed([q,a]))&&
     Number.isFinite(a.time)&&Number.isFinite(q.endTime)&&a.time>=q.endTime&&
-    recordedOffer(rows,i,s.v25)&&
+    recordedOffer(rows,i,s.v25,s.pendingText?.consent===c)&&
     versions(a).every(v=>confirmationYes('OFFER',v,c.scored===true,s.v25)&&(c.scored||norm(v)===c.answer))&&
-    rows.filter(r=>r.role==='user').every(r=>clean(r)&&versions(r).every(v=>!blocked(v)&&!hazard(v)));
+    rows.filter(r=>r.role==='user').every(r=>clean(r)&&versions(r).every(v=>!blocked(v)&&!stopRequested(v)));
 }
 
 function sender({sid,vapi,twilio},verifyRoute,tracking){

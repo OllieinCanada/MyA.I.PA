@@ -153,8 +153,11 @@ const variants={
   conflict:{confidence:0.99,server:'No',held:true},both:{confidence:0.99,server:'Sure.'}
 };
 const fan={...script,RECAP:'Yep.',OFFER:'Yeah.'};
+const dave={OPEN:'Repair.',TASK:"Well, I'm having some trouble with my lighting in my garage.",
+  NAME:'Sam Green.',CONTACT:'Yes. It is.',LOCATION:'Fonthill.',STREETADDRESS:'12 Maple Street.',
+  WORKTIME:'Impossible.',CALLBACKTIME:"Between 11 o'clock and midnight.",RECAP:'Yes. It is.',OFFER:'Yes.'};
 for(const [scenario,turns] of Object.entries({...Object.fromEntries(Object.keys(variants).map(k=>[k,fan])),
-  complete:script,unpriced:allMissing,
+  complete:script,unpriced:allMissing,dave,
   niagara:{...script,TOWN:'Grimsby.',CALLBACKTIME:'Thank you.'},
   conflictingTowns:{...script,TOWN:'Grimsby.'},
   resolved:{...script,STREETADDRESS:'310 Cedar Avenue.'},
@@ -181,7 +184,7 @@ test('one receipt only after verified consent and a new carrier check / '+scenar
     async(path,method,{assistant})=>{
       key=assistant.server.headers['x-private-call'];
       return {...call,transport:{provider:'vapi.websocket',websocketCallUrl:'wss://test.vapi.ai/local'}};
-    },begin=>{start=begin;return {shutdown(){}};},options);
+    },begin=>{start=begin;return {shutdown(){}};},turns===dave?{...options,niagara:{},v26:true}:options);
   t.after(()=>{lab.close();global.WebSocket=original;});
   await start({attach(x){s=x;},take:()=>Buffer.alloc(640),send(){},end(){}});
   ws.onopen();
@@ -201,6 +204,14 @@ test('one receipt only after verified consent and a new carrier check / '+scenar
   for(const [step,answer] of sequence){
     const q=s.events.findLast(e=>e.kind==='order');
     a.equal(q.step,step);
+    if(turns===dave){
+      a.equal(!!s.submitted,step==='OFFER');
+      a.equal(s.pendingText,undefined);
+      if(step==='RECAP'){
+        a.match(q.text,/You're having trouble with the lights in your garage/);
+        a.doesNotMatch(q.text,/impossible|pricing|555/i);
+      }
+    }
     tick(100);speech('assistant','started');
     let pcm=Buffer.alloc(32000,17);
     if(ws.content?.startsWith('https://')){
@@ -270,7 +281,11 @@ test('one receipt only after verified consent and a new carrier check / '+scenar
   if(variant)for(const step of ['RECAP','OFFER'])
     a.equal(s.events.find(e=>e.kind==='evidence'&&e.step===step).path,'confirmation-confidence');
   a.equal(s.manager.snapshot().step,'SMS_PENDING');
-  a.equal(endings[0],"Thank you for calling First Try Electrical. We've forwarded your request to our team, and we'll get back to you as soon as possible. Have a great day!");
+  if(turns===dave){
+    a.equal(endings[0],"Thank you for calling Dave's Electrical, Sam. Have a great day!");
+    a.equal(s.pendingText.note,s.submitted);
+    a.deepEqual(s.manager.snapshot().stages,[1,2,3,4,5,6,7,8,9,10]);
+  }else a.equal(endings[0],"Thank you for calling First Try Electrical. We've forwarded your request to our team, and we'll get back to you as soon as possible. Have a great day!");
   ws.onclose({code:1005});
   const sid='AC'+'1'.repeat(32),route={From:'+12895550100',To:number},posts=[];
   let final={...call,status:'ended',endedReason:'assistant-ended-call-after-message-spoken',artifact:{messages}};
@@ -288,7 +303,14 @@ test('one receipt only after verified consent and a new carrier check / '+scenar
     a.equal(await deliver({call:s}),'held');
     first.recapMismatch='address';
   }
-  if(scenario==='unpriced'){
+  if(turns===dave){
+    const entry=s.recordings.at(-1);
+    entry.digest='wrong';a.equal(await deliver({call:s}),'held');entry.digest=offer.sha256;
+    const e=s.events.find(e=>e.kind==='evidence'&&e.step==='RECAP');
+    e.played=false;a.equal(await deliver({call:s}),'held');e.played=true;
+    const note=s.submitted;
+    s.submitted={...note};a.equal(await deliver({call:s}),'held');s.submitted=note;
+  }else if(scenario==='unpriced'){
     s.events.unshift({kind:'order',step:'RATES'});
     a.equal(await deliver({call:s}),'held');
     s.events.shift();
@@ -315,7 +337,13 @@ test('one receipt only after verified consent and a new carrier check / '+scenar
   a.deepEqual(destination,route);
   a.doesNotMatch(Body,/Sam Green|5550101|caller confirmation|team copy/i);
   a.match(Body,/Reply STOP to opt out\.$/);
-  if(scenario==='unresolved'){
+  if(turns===dave){
+    a.match(Body,/^DAVE'S ELECTRICAL\nThanks for calling, Sam!/);
+    a.match(Body,/lighting in my garage/);
+    a.match(Body,/Location: 12 Maple Street, Fonthill/);
+    a.match(Body,/Preferred start date: To confirm\nPreferred callback: Between 11 o'clock and midnight/);
+    a.doesNotMatch(Body,/pricing|quote|scheduled|scheduling|impossible|forwarded/i);
+  }else if(scenario==='unresolved'){
     a.equal(Body,expectedSummary.replace('12 Maple Street','Unverified').replace(/Pricing: .*\n/,''));
   }else if(scenario==='unpriced'){
     a.equal(Body.match(/Unverified/g)?.length,5);

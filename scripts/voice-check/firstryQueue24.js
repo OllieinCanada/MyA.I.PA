@@ -14,14 +14,14 @@ const {trace,observe}=require('./labStream');
 const channels=['socket','server'];
 // A recognizer can drop words from the optional acknowledgement. Only
 // allow omissions from that issued prefix, never additions or substitutions.
-function contactPlayback(issued,heard){
+function contactPlayback(issued,heard,question=contact){
   const spoken=text=>norm(text).replace(/\bcall back\b/g,'callback');
   const actual=spoken(heard);
-  if(!issued.endsWith(contact)||issued===contact)return actual===spoken(issued);
-  const required=spoken(contact);
+  if(!issued.endsWith(question)||issued===question)return actual===spoken(issued);
+  const required=spoken(question);
   if(actual===required)return true;
   if(!actual.endsWith(' '+required))return false;
-  const intro=spoken(issued.slice(0,-contact.length)).split(' ');
+  const intro=spoken(issued.slice(0,-question.length)).split(' ');
   const prefix=actual.slice(0,-required.length-1).split(' ');
   let i=0;
   for(const word of prefix){
@@ -48,7 +48,7 @@ function playback(s,p,events,diagnosis){
     const r=events.filter(e=>e.src===src&&e.role==='assistant');
     const words=r.filter(e=>e.kind==='transcript'&&e.final).map(e=>e.words).join(' ');
     if(p.step==='CONTACT')return !r.some(e=>e.kind==='transcript'&&!e.final)&&
-      (contactPlayback(p.text,words)||!!p.alternate&&contactPlayback(p.alternate,words));
+      (contactPlayback(p.text,words,p.contactQuestion)||!!p.alternate&&contactPlayback(p.alternate,words));
     return clean(words)===clean(p.text);
   });
 }
@@ -71,6 +71,7 @@ const maxPause=900;
 // Keep each feed independent. Prefer a qualifying server answer, then socket.
 // A split answer is only as confident as its lowest-scoring fragment.
 function directAnswer(p,finals,v25){
+  if(p.requirePlayback)return;
   for(const src of ['server','socket']){
     const rows=finals[src];
     if(!rows.length||!rows.every(row=>v25?scoredIntake(p,row):confident(p,row)))continue;
@@ -189,15 +190,19 @@ function evidence(events,partials,issuedAt){
   return {answer,split,conflict,fresh:fresh&&!conflict,ordinary,questioned,changed,refusal,equipmentReply};
 }
 function connect(s,number,library,send,options){
-  const manager=create(number,options);
   const v25=options?.grimsbyTest===true&&!!options.niagara;
+  const dave=v25&&options.v26===true&&options.daveIntake===true;
+  const intake=dave&&require('./daveIntake26');
+  const manager=dave?intake.create(options,s):create(number,options);
+  const stopRequested=dave?intake.shouldStop:hazard;
   const confirmation=p=>options?.grimsbyTest===true&&
-    (p.step==='RECAP'||p.step==='OFFER'&&options.testText===true&&p.text===singleOffer(v25).text);
+    (p.step==='RECAP'||p.step==='OFFER'&&options.testText===true&&p.text===singleOffer(v25&&!dave).text);
   const jobTurn=p=>options?.grimsbyTest&&options.niagara&&['OPEN','TASK'].includes(p.step);
   const decision=p=>p.confirmName?'NAME':p.confirmEquipment?'TASK':p.step;
   const confirmationTurn=p=>confirmation(p)||p.step==='CONTACT'||v25&&p.step==='RATES';
   const compareVersions=p=>confirmation(p)||v25&&(p.step==='CONTACT'||p.step==='RATES'||p.equipment||p.confirmName||p.confirmEquipment);
-  const scoredYes=(p,text)=>p.step==='CONTACT'&&!v25?callbackYes(text):
+  const scoredYes=(p,text)=>dave&&p.step==='RECAP'?intake.approves(text):
+    p.step==='CONTACT'&&!v25?callbackYes(text):
     confirmationYes(decision(p),text,true,v25);
   const canRoute=(p,text)=>v25&&p.step==='RATES'?priceReply(text):scoredYes(p,text);
   const qualifiesForSms=proof=>smsConfidence(proof,v25);
@@ -240,7 +245,7 @@ function connect(s,number,library,send,options){
       s.prompt.rateAudio25=true;
     if(fixed)s.recordings.push(s.prompt);
     if(v25&&!p.end){
-      const wait=p.recorded||p.step==='RECAP'?22000:15000;
+      const wait=dave&&p.step==='RECAP'?35000:p.recorded||p.step==='RECAP'||dave&&p.step==='OPEN'?22000:15000;
       deadline=setTimeout(()=>expire(p.id),wait);
     }
     // Vapi plays only the first greeting. Send a recovery like any other turn.
@@ -322,8 +327,8 @@ function connect(s,number,library,send,options){
       return;
     }
     const e=evidence(turn,partial,s.prompt.issuedAt);
-    // A rejected scored SMS answer must not retry through the phrase list.
-    if(confirmation(p)&&p.step==='OFFER'&&[...finals.server,...finals.socket].some(qualifiesForSms)){
+    // A failed scored decision must not fall back to a phrase-only approval.
+    if(confirmation(p)&&(p.step==='OFFER'||dave)&&[...finals.server,...finals.socket].some(dave?measured:qualifiesForSms)){
       e.fresh=false;e.conflict=true;
     }
     // Missing scores still use timing and agreement checks.
@@ -345,7 +350,7 @@ function connect(s,number,library,send,options){
     // the new window. Still act on a reported hazard or withdrawn consent.
     if(m.role==='user'&&Number.isFinite(m.timestamp)&&m.timestamp<s.prompt.issuedAt){
       const words=versions(m);
-      if(words.some(hazard))issue(manager.stopForHazard());
+      if(words.some(stopRequested))issue(manager.stopForHazard());
       if(words.some(refuses)){
         manager.revoke();
         if(['CONTACT','RATES','OFFER','CLARIFY_SMS','RECAP'].includes(manager.current().step))
@@ -367,10 +372,11 @@ function connect(s,number,library,send,options){
       const words=versions(m);
       const prefix=s.events.slice(s.prompt.index).filter(e=>e.kind==='transcript'&&e.src===src&&e.role==='user');
       if(m.transcriptType==='final')prefix.pop(); // observe already recorded this final
-      if(words.some(w=>hazard(w)||prefix.length&&hazard([...prefix.map(e=>e.words),w].join(' ')))){
+      if(words.some(w=>stopRequested(w)||prefix.length&&stopRequested([...prefix.map(e=>e.words),w].join(' ')))){
         issue(manager.stopForHazard());return;
       }
       if(words.some(refuses))manager.revoke();
+      if(dave)words.forEach(manager.checkOptOut);
       const current=manager.current();
       if(m.transcriptType==='final'&&(ordinaryPrompt(current)||confirmationTurn(current))&&!current.end){
         const text=typeof m.transcript==='string'?m.transcript.trim():'';

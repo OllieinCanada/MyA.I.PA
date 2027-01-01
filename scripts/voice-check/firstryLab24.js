@@ -14,7 +14,7 @@ function plan(host,key,v25=false,v26=false){
   const transcriber=v25&&v26?require('./firstryHearing26').transcriber(base):base;
   const events=['speech-update','transcript','status-update','voice-input'];
   return {transport,assistant:{name:v25&&v26?'Firstry V2.6 isolated voice QA':v25?'Firstry V2.5 isolated voice QA':'Firstry V2.4 isolated voice QA',voice,transcriber,
-    firstMessage:v25?greeting25:greeting,firstMessageMode:'assistant-speaks-first',
+    firstMessage:v25&&v26?require('./daveIntake26').greeting:v25?greeting25:greeting,firstMessageMode:'assistant-speaks-first',
     // A brief noise on the phone must not cut off the recorded-call notice.
     // Explicit hazard stops are still sent by the manager on partial speech.
     firstMessageInterruptionsEnabled:false,
@@ -23,7 +23,7 @@ function plan(host,key,v25=false,v26=false){
     clientMessages:events,serverMessages:[...events,'user-interrupted'],
     server:{url:host+'/private-live',headers:{'x-private-call':key}},
     model:{provider:'custom-llm',model:'firstry-24',url:host+'/silent24',
-      headers:{'x-lab-session':key},metadataSendMode:'off'}}};
+      ...(v25&&v26?{temperature:0}:{}),headers:{'x-lab-session':key},metadataSendMode:'off'}}};
 }
 function create(c,host,vapi,visitor,options){
   const inbound=visitor&&options?.grimsbyTest===true?options:undefined;
@@ -31,7 +31,10 @@ function create(c,host,vapi,visitor,options){
     c.backend24===true&&require('./firstryManager23').valid(c.number)&&
     Object.keys(c).every(k=>['host','backend24','firstryHybrid','number','clips'].includes(k)));
   const v25=!!inbound?.niagara;
-  const prompts=require('./firstryFixed22').fixedLibrary(host,inbound?.testText===true,!!inbound,v25);
+  const daveIntake=v25&&inbound?.v26===true;
+  // This intake uses only the reviewed single-test-text recording. The
+  // lab has no office inbox to which it can promise to forward a message.
+  const prompts=require('./firstryFixed22').fixedLibrary(host,inbound?.testText===true,!!inbound,v25&&!daveIntake);
   const sessions=new Map(),attempts=new Set(),clips=new Map();
   let closed=false,pending=0;
   async function simulate(scenario){
@@ -54,7 +57,7 @@ function create(c,host,vapi,visitor,options){
     s.manager=connect(s,c.number,prompts,draft=>{
       check(!closed&&!s.done&&s.socket?.readyState===1,'socket');
       s.socket.send(JSON.stringify(draft));
-    },inbound);
+    },daveIntake?{...inbound,daveIntake}:inbound);
     s.window={finish(){s.manager.stop();}};
     sessions.set(s.id,s);
     if(media){

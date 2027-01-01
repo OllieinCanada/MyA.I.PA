@@ -181,7 +181,8 @@ function create(profile,host,{sid,twilio,vapi,checkInbound,region,secondCallerDi
         s.lab=lab.create({host,number:'+19055550101',backend24:true,firstryHybrid:true},host,vapi,start=>{
           begin=start;
           return {shutdown(){}};
-        },{grimsbyTest,testText:!!s.receipt,niagara:region?.(),v26:grimsbyTest});
+        },{grimsbyTest,testText:!!s.receipt,niagara:region?.(),v26:grimsbyTest,
+          matchesCaller:number=>!!s.receipt&&number===s.receipt.recipient});
         await begin(bridge);
       },()=>active===s&&!closed,()=>{},call=>{s.call=call;});
     });

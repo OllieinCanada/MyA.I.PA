@@ -44,6 +44,8 @@ function fixture(checkInbound,region,secondCallerDigest){
     a.ok(!JSON.stringify(body).includes(live.from));
     if(region){
       a.match(body.assistant.name,/V2\.6/);
+      a.equal(body.assistant.firstMessage,require('./daveIntake26').greeting);
+      a.equal(body.assistant.model.temperature,0);
       for(const term of ['maintenance','installation','repair','ceiling fan','Smithville','next week'])
         a.ok(body.assistant.transcriber.keyterm.includes(term));
     }
