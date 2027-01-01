@@ -13,7 +13,7 @@ test('V2.6 fixes the greeting and temperature while preserving the signed lab tr
   assert.ok(keyterm.every(word=>!/^(yes|no|insulation|feeling|consent|send|text|agree|price)$/i.test(word)));
   for(const term of [...base.assistant.transcriber.keyterm,'installation','maintenance','repair',
     'ceiling fan','Grimsby','Beamsville','next week','road'])assert.ok(keyterm.includes(term));
-  assert.equal(lab.assistant.firstMessage,"This test call is recorded. Hi, thanks for calling. How are you today?");
+  assert.equal(lab.assistant.firstMessage,"This test call is recorded. Thanks for calling Dave's Electrical. We handle commercial and residential electrical. Are you calling about a new installation, maintenance or repair?");
   assert.deepEqual(lab.assistant.model,{...base.assistant.model,temperature:0});
   assert.deepEqual({...lab,assistant:{...lab.assistant,name:base.assistant.name,
     firstMessage:base.assistant.firstMessage,model:base.assistant.model,

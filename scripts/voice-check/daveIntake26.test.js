@@ -27,7 +27,7 @@ function start(overrides={}){
 
 test('July repair example follows the original questions in order with separate lab consent',()=>{
   const {m,s,answer}=start();
-  assert.equal(m.current().text,'This test call is recorded. Hi, thanks for calling. How are you today?');
+  assert.equal(m.current().text,"This test call is recorded. Thanks for calling Dave's Electrical. We handle commercial and residential electrical. Are you calling about a new installation, maintenance or repair?");
   assert.equal(answer('I am good. I need an electrical repair.').text,pricing('repair').text);
   assert.equal(answer('Yes.').text,'Can I get your name?');
   assert.equal(answer('Avery Stone.').text,'What is the best mobile number for the callback?');
