@@ -6,7 +6,7 @@ const {names}=require('./firstryNiagara22');
 const streets={st:'street',ave:'avenue',rd:'road',ln:'lane',dr:'drive',blvd:'boulevard',ct:'court',cres:'crescent'};
 const digits='zero one two three four five six seven eight nine ten eleven twelve'.split(' ');
 const towns=names.map(normalize).sort((a,b)=>b.length-a.length);
-const address=/\b(\d+(?: \d+)*[a-z]?) ([a-z]+(?: [a-z]+){0,7}? (?:street|avenue|road|lane|drive|boulevard|court|way|crescent))\b/g;
+const address=/\b(\d+(?: \d+)*[a-z]?) ([a-z]+(?: [a-z]+){0,7}? (?:street|avenue|road|lane|drive|boulevard|court|way|crescent|ridge|rdg))\b/g;
 function normalize(text){
   return norm(text).replace(/\bcall back\b/g,'callback').replace(/\b([ap]) m\b/g,'$1m')
     .replace(/\b(\d+)(am|pm)\b/g,'$1 $2').replace(/\b0?([1-9]|1[012]) 00 (am|pm)\b/g,'$1 $2')

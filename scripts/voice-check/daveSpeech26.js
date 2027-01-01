@@ -34,8 +34,11 @@ function workSummary({jobDescription:line,jobCategory:kind}){
   if(room)return "You're having trouble with the "+(norm(room[1])==='lighting'?'lights':norm(room[1]))+' in your '+norm(room[2]);
   const fault=/^(?:the|my|our) (.+?) (is|are|isn['’]t|aren['’]t|won['’]t|doesn['’]t|don['’]t) (flickering|working|not working|turn on|work|spinning)$/i.exec(line);
   if(fault)return 'Your '+fault.slice(1).join(' ').replace(/\b(?:my|our)\b/ig,'your');
+  const service=/^(?:i|we) (?:need|want|would like) (?:you to do )?(?:some )?maintenance on (?:a |the )?(.+) in (?:my|our) (office|garage|house|kitchen|shop|basement|bedroom|bathroom)$/i.exec(line);
+  if(service&&knownEquipment(norm(service[1])))return "You'd like maintenance on the "+service[1]+' in your '+service[2];
   const request=/^(?:i|we) (need|want|would like) (.+)$/i.exec(line);
-  if(request)return (request[1].toLowerCase()==='need'?'You need ':"You'd like ")+request[2].replace(/^(?:my|our) /i,'your ');
+  if(request)return (request[1].toLowerCase()==='need'?'You need ':"You'd like ")+
+    request[2].replace(/^you to /i,'us to ').replace(/\b(?:my|our) /ig,'your ');
   const action=/^(?:install|repair|fix|service) (.+)$/i.exec(line);
   let item=(action?.[1]||line).replace(/^(?:my|our) /i,'your ');
   const noun=norm(item).replace(/^(?:a|an|the|your|one|two|three|four|five|six|seven|eight|nine|ten|\d+) /,'');
@@ -73,8 +76,8 @@ function question(step,previous,fields,answer,name,raw){
   }
   return intro+questions[step];
 }
-function recap(f){
-  const lines=['Let me make sure I have that right.'];
+function recap(f,correction=false){
+  const lines=[correction?'Thanks for catching that.':'Let me make sure I have that right.'];
   const work=workSummary(f);
   if(work)lines.push(work+'.');
   else{
@@ -86,7 +89,7 @@ function recap(f){
   if(f.phone==='caller')lines.push('This is the best number to reach you.');
   else if(f.phone)lines.push('Your number ends in '+f.phone.slice(-4).split('').join(' ')+'.');
   if(f.streetAddress||f.town)lines.push('The work is '+[f.streetAddress&&'at '+f.streetAddress,f.town&&'in '+f.town].filter(Boolean).join(' ')+'.');
-  if(f.workTime)lines.push('Your preferred start is '+lower(f.workTime)+'.');
+  if(f.workTime)lines.push((correction?"You'd like the work to start ":'Your preferred start is ')+lower(f.workTime)+'.');
   if(f.callbackTime){
     const time=lower(f.callbackTime);
     lines.push("You'd like a callback "+(/^\d|^(?:noon|midnight|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b/i.test(time)?'at ':'')+time+'.');
@@ -100,4 +103,6 @@ function closing(step,name){
     HOLD:"I couldn't confirm those details, so I'll leave it there. "}[step]||'';
   return prefix+"Thank you for calling Dave's Electrical"+(name&&step!=='HOLD'&&step!=='CANCELLED'?', '+name:'')+'. Have a great day!';
 }
-module.exports={greeting,contact,task,question,recap,closing};
+const checkStart=when=>"You mentioned "+lower(when)+". Is that when you'd like the work to start?";
+const otherStart="Of course. What day would work better for you?";
+module.exports={greeting,contact,task,question,recap,checkStart,otherStart,closing};

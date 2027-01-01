@@ -48,7 +48,14 @@ function noteFor(f,book,name){
 }
 function create(options,session){
   const fields={},stages=[];
-  let current,listener,name,seq=0,cursor=0,optedOut=false;
+  let current,listener,name,tentativeStart,seq=0,cursor=0,optedOut=false;
+  function remember(details,proof){
+    // Keep the full answer in the recap. Avoid nicknames from uncertain
+    // multi-word transcriptions, including when a name is corrected.
+    if(details.name)name=highConfidence(proof)&&(!details.name.includes(' ')||proof.confidence>=0.9)
+      ?firstName(details.name):undefined;
+    Object.assign(fields,details);
+  }
   function enter(stage){
     if(stages.at(-1)!==stage)stages.push(stage);
   }
@@ -79,6 +86,8 @@ function create(options,session){
   }
   function advance(answer,raw){
     function ask(stage,step,field){
+      if(step==='WORKTIME'&&tentativeStart)
+        return issue(stage,step,speech.checkStart(tentativeStart),{field});
       const text=speech.question(step,current,fields,answer,name,raw);
       return issue(stage,step,text,{field,...(step==='CONTACT'?{requirePlayback:true,contactQuestion:speech.contact}:{})});
     }
@@ -109,12 +118,22 @@ function create(options,session){
     if(step==='RECAP'||step==='OFFER'){
       const yes=verified(proof);
       const edits=read(raw,current,proof,listener);
-      const changed=Object.keys(edits).some(key=>norm(fields[key])!==norm(edits[key]));
+      const changes=Object.fromEntries(Object.entries(edits).filter(([key,value])=>norm(fields[key])!==norm(value)));
+      const changed=Object.keys(changes).length>0;
+      // Keep the interview cursor in place. Only a fresh reply to this
+      // new prompt can confirm the revision. Invalidate any older offer.
+      if(changed){
+        cancel();
+        if(!proof.editEligible&&!(verified({...proof,refusal:false})&&highConfidence(proof)))return finish('HOLD');
+        if(step==='OFFER'&&/^(?:no|nope|nah)\b/.test(norm(raw)))optedOut=true;
+        remember(changes,proof);
+        return issue(current.stage,'RECAP',speech.recap(changes,true),{requirePlayback:true});
+      }
       const confidentRecap=step==='RECAP'&&highConfidence(proof);
-      if(step==='RECAP'&&yes&&!changed&&(!measured(proof)||confidentRecap)&&approves(raw,confidentRecap)){
+      if(step==='RECAP'&&yes&&(!measured(proof)||confidentRecap)&&approves(raw,confidentRecap)){
         // The lab's handoff is session-local. Never persist customer values
         // in delivery logs, call an office API, approve a price or book work.
-        enter(8);
+        if(current.stage===7)enter(8);
         session.submitted=noteFor(fields,options.niagara,name);
         enter(9);
         if(options.testText!==true||optedOut||!fields.phone||
@@ -130,24 +149,31 @@ function create(options,session){
         session.pendingText=Object.freeze({note:session.submitted,consent});
         return finish('SMS_PENDING');
       }
-      // A late edit belongs to the draft. It cannot confirm the previous
-      // version or authorize a text, and never sends the caller around again.
-      if(changed){
-        Object.assign(fields,edits);cancel();
-        return finish('HOLD');
-      }
       return step==='RECAP'?stopUnverified():finish('NO_TEXTS');
     }
     let details={};
     if(!proof.timeout&&(highConfidence(proof)||proof.played&&proof.ordinary||step==='CONTACT'&&verified(proof))){
-      details=read(raw,current,proof,listener);
-      // Keep the full answer in the recap. A less certain multi-word
-      // transcription needn't become the caller's nickname all call long.
-      if(details.name)name=highConfidence(proof)&&(!details.name.includes(' ')||proof.confidence>=0.9)
-        ?firstName(details.name):undefined;
-      Object.assign(fields,details);
+      // On a date check, an affirmative such as "Yep. You got it."
+      // must not be saved as a free-form date. Still parse explicit edits.
+      const affirmingStart=step==='WORKTIME'&&tentativeStart&&approves(raw,highConfidence(proof));
+      details=read(raw,affirmingStart?{...current,affirmingStart}:current,proof,listener);
+      // "Maintenance today" may describe the reason for today's call.
+      // Save a hint for step five. An explicit start date always wins.
+      if(step==='OPEN'&&details.workTime&&!details.jobDescription&&
+          /^(?:new installation|installation|maintenance|repairs?) today$/.test(norm(raw))){
+        tentativeStart=details.workTime;
+        delete details.workTime;
+      }
+      if(step==='WORKTIME'&&tentativeStart&&!details.workTime){
+        if(affirmingStart)details.workTime=tentativeStart;
+        else if(/^(?:no|nope|nah|not today|no not today)$/.test(norm(raw))){
+          tentativeStart=undefined;
+          return issue(5,'WORKTIME',speech.otherStart,{field:'workTime'});
+        }
+      }
+      remember(details,proof);
     }
-    if(step==='OPEN'&&!fields.jobDescription&&!proof.timeout)
+    if((step==='OPEN'||step==='TASK'&&!current.equipment&&fields.jobCategory)&&!fields.jobDescription&&!proof.timeout)
       return issue(1,'TASK',speech.task(fields.jobCategory,raw),{equipment:!!fields.jobCategory});
     return advance(details,raw);
   }

@@ -8,10 +8,10 @@ const legacyFan=require('./firstryFanRates24.json');
 const rates=require('./firstryAudio22/manifest.json').find(a=>a.step==='RATES');
 
 // Replay the real prompt asset with two simulated feeds. No carrier or provider.
-function session(t,v25=true,v26=false){
+function session(t,v25=true,v26=false,daveIntake=false){
   const s={events:[],start:Date.now(),end:0,recordings:[],telemetry:{parseErrors:0}};
-  const library=fixedLibrary('https://fixture.onrender.com',true,true,v25);
-  const options={grimsbyTest:true,testText:true,v26,niagara:v25?{lookup:()=>[]}:undefined};
+  const library=fixedLibrary('https://fixture.onrender.com',true,true,v25&&!daveIntake);
+  const options={grimsbyTest:true,testText:true,v26,daveIntake,niagara:v25?{lookup:()=>[]}:undefined};
   let url;
   const manager=connect(s,'+19055550101',library,m=>{url=m.content;},options);
   t.after(manager.stop);
@@ -52,6 +52,40 @@ function session(t,v25=true,v26=false){
   return {turn,send,speech,proof:()=>s.events.findLast(e=>e.kind==='evidence'),snapshot:manager.snapshot,s};
 }
 function clock(t){t.mock.timers.enable({apis:['Date','setTimeout'],now:100000});}
+
+test('Dave V2.6 accepts a reliable correction only for the current recap and asks before texting',t=>{
+  clock(t);
+  for(const [opts,valid] of [[{confidence:.7895508},true],[{confidence:.75001},true],
+    [{confidence:.75},false],[{confidenceSource:'guess'},false],[{other:'Tomorrow.'},false],
+    [{originalTranscript:'Actually, tomorrow.'},false],[{read:'The work is in Grimsby.'},false]]){
+    const c=session(t,true,true,true);
+    assert.equal(c.turn('Maintenance today.'),'TASK');
+    assert.equal(c.turn('A ceiling fan.'),'NAME');
+    assert.equal(c.turn('Sam.'),'CONTACT');
+    assert.equal(c.turn('Well, yes, it is.',{confidence:.988}),'LOCATION');
+    assert.equal(c.turn('3 10 Birch Ridge.'),'TOWN');
+    assert.equal(c.turn('Welland.'),'WORKTIME');
+    assert.equal(c.turn('Yes.'),'CALLBACKTIME');
+    assert.equal(c.turn('9 PM.'),'RECAP');
+    const before=c.snapshot().draft;
+    assert.equal(before.workTime,'today');
+    assert.equal(before.phone,'caller');
+    const next=c.turn('No. I wanted, uh, next week. Actually, not today.',opts);
+    assert.equal(next,valid?'RECAP':'HOLD',JSON.stringify(opts));
+    assert.equal(c.s.submitted,undefined);
+    assert.equal(c.s.pendingText,undefined);
+    assert.deepEqual(c.snapshot().draft,valid?{...before,workTime:'next week'}:before);
+    if(!valid)continue;
+    assert.equal(c.s.events.findLast(e=>e.kind==='order').text,
+      "Thanks for catching that. You'd like the work to start next week. Is that right?");
+    assert.equal(c.turn('Yep. You got it.'),'OFFER');
+    assert.equal(c.s.submitted.details.callbackTime,'9 PM');
+    assert.equal(c.s.submitted.details.workTime,'next week');
+    assert.equal(c.s.pendingText,undefined);
+    assert.equal(c.turn('No thanks.'),'NO_TEXTS');
+    assert.equal(c.s.pendingText,undefined);
+  }
+});
 
 test('V2.5 accepts a clear price answer after complete audio despite a faulty or missing self-transcript',t=>{
   clock(t);

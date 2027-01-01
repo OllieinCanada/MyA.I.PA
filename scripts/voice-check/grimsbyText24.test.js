@@ -157,7 +157,7 @@ const dave={OPEN:'Repair.',TASK:"Well, I'm having some trouble with my lighting 
   NAME:'Sam Green.',CONTACT:'Yes. It is.',LOCATION:'Fonthill.',STREETADDRESS:'12 Maple Street.',
   WORKTIME:'Impossible.',CALLBACKTIME:"Between 11 o'clock and midnight.",RECAP:'Yep. You got it.',OFFER:'Yes.'};
 for(const [scenario,turns] of Object.entries({...Object.fromEntries(Object.keys(variants).map(k=>[k,fan])),
-  complete:script,unpriced:allMissing,dave,
+  complete:script,unpriced:allMissing,dave,daveRevision:dave,
   niagara:{...script,TOWN:'Grimsby.',CALLBACKTIME:'Thank you.'},
   conflictingTowns:{...script,TOWN:'Grimsby.'},
   resolved:{...script,STREETADDRESS:'310 Cedar Avenue.'},
@@ -198,6 +198,8 @@ test('one receipt only after verified consent and a new carrier check / '+scenar
   const messages=[];
   const recheck=['resolved','unresolved'].includes(scenario);
   const sequence=Object.entries(turns);
+  const revised=scenario==='daveRevision';
+  if(revised)sequence.splice(-2,0,['RECAP','No. I wanted next week, not today.']);
   if(['niagara','conflictingTowns'].includes(scenario))sequence.splice(4,0,['TOWN','Bravo']);
   if(recheck)sequence.splice(-1,0,['RECAP','Yep.']);
   let recaps=0;
@@ -207,8 +209,10 @@ test('one receipt only after verified consent and a new carrier check / '+scenar
     if(turns===dave){
       a.equal(!!s.submitted,step==='OFFER');
       a.equal(s.pendingText,undefined);
-      if(step==='OFFER')a.equal(s.events.find(e=>e.kind==='evidence'&&e.step==='RECAP').path,'confirmation-confidence');
-      if(step==='RECAP'){
+      if(step==='OFFER')a.equal(s.events.findLast(e=>e.kind==='evidence'&&e.step==='RECAP').path,'confirmation-confidence');
+      if(step==='RECAP'&&revised&&answer===dave.RECAP){
+        a.equal(q.text,"Thanks for catching that. You'd like the work to start next week. Is that right?");
+      }else if(step==='RECAP'){
         a.match(q.text,/You're having trouble with the lights in your garage/);
         a.doesNotMatch(q.text,/impossible|pricing|555/i);
       }
@@ -261,7 +265,7 @@ test('one receipt only after verified consent and a new carrier check / '+scenar
     tick(1220);
   }
   for(const step of ['RECAP','OFFER'])a.equal(s.events.filter(e=>e.kind==='order'&&e.step===step).length,
-    step==='RECAP'&&recheck?2:1);
+    step==='RECAP'&&(recheck||revised)?2:1);
   if(recheck){
     const state=s.manager.snapshot();
     a.equal(state.recapped,scenario==='resolved');
@@ -307,7 +311,7 @@ test('one receipt only after verified consent and a new carrier check / '+scenar
   if(turns===dave){
     const entry=s.recordings.at(-1);
     entry.digest='wrong';a.equal(await deliver({call:s}),'held');entry.digest=offer.sha256;
-    const e=s.events.find(e=>e.kind==='evidence'&&e.step==='RECAP');
+    const e=s.events.findLast(e=>e.kind==='evidence'&&e.step==='RECAP');
     e.played=false;a.equal(await deliver({call:s}),'held');e.played=true;
     const note=s.submitted;
     s.submitted={...note};a.equal(await deliver({call:s}),'held');s.submitted=note;
@@ -342,7 +346,7 @@ test('one receipt only after verified consent and a new carrier check / '+scenar
     a.match(Body,/^DAVE'S ELECTRICAL\nThanks for calling, Sam!/);
     a.match(Body,/lighting in my garage/);
     a.match(Body,/Location: 12 Maple Street, Fonthill/);
-    a.match(Body,/Preferred start date: To confirm\nPreferred callback: Between 11 o'clock and midnight/);
+    a.ok(Body.includes('Preferred start date: '+(revised?'next week':'To confirm')+"\nPreferred callback: Between 11 o'clock and midnight"));
     a.doesNotMatch(Body,/pricing|quote|scheduled|scheduling|impossible|forwarded/i);
   }else if(scenario==='unresolved'){
     a.equal(Body,expectedSummary.replace('12 Maple Street','Unverified').replace(/Pricing: .*\n/,''));

@@ -4,19 +4,21 @@
 const {norm}=require('./copyPolicy');
 const hearing=require('./firstryHearing26');
 const {literal,scoredValue}=require('./firstryAnswers25');
-const {detail,callbackYes}=require('./firstryBackend24');
+const {detail,callbackYes,confirmationYes,highConfidence}=require('./firstryBackend24');
 const {matchTown,directionalDetail}=require('./firstryLocation25');
 const {names}=require('./firstryNiagara22');
 
 const townWords=names.slice().sort((a,b)=>b.length-a.length).map(s=>s.replaceAll('.','\\.?')).join('|');
 const site=new RegExp('(?:^|\\b(?:in|town is|city is|job is in) +|, +)('+townWords+')(?=$|[.,! ](?! *(?:street|road|avenue|drive|lane|way)\\b))','i');
-const street=/\b(?:at |(?:my |the )?address is )?(\d{1,6}[a-z]? +(?:[a-z’'-]+ +){1,6}?(?:st(?:reet)?|rd|road|avenue|ave|drive|dr|lane|ln|way|court|ct|crescent|cres|boulevard|blvd|place|terrace|circle)\b(?: (?:north|south|east|west|n|s|e|w)\b)?(?:,? (?:unit|suite|apt|apartment) [\da-z-]+)?)/i;
+// Match the whole civic number before literal() joins digit groups. A
+// split like "2 80" must never match just "80". Keep "Ridge Road" intact.
+const street=/\b(?:at |(?:my |the )?address is )?(\d(?: *\d){0,5}[a-z]? +(?:[a-z’'-]+ +){1,6}?(?:st(?:reet)?|rd|road|avenue|ave|drive|dr|lane|ln|way|court|ct|crescent|cres|boulevard|blvd|place|terrace|circle|(?:ridge|rdg)(?! +(?:road|rd|lane|drive|dr|way|court|street|st|avenue|ave|crescent|boulevard)\b))\b(?: (?:north|south|east|west|n|s|e|w)\b)?(?:,? (?:unit|suite|apt|apartment) [\da-z-]+)?)/i;
 const digits='zero one two three four five six seven eight nine'.split(' ');
 const phone=/(?<!\d)(?:\+?1[ .-]*)?\(?[2-9]\d{2}\)?[ .-]*[2-9]\d{2}[ .-]*\d{4}(?!\d)/g;
 const date=/\b(?:today|tomorrow|tonight|(?:(?:this|next) )?(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:this|next) (?:week|weak|weekend|month)|as soon as possible|asap|right away|anytime|any time)\b/i;
 const time=/\b(?:noon|midday|midnight|mornings?|afternoons?|evenings?|after work|after lunch|before lunch|o['’]?clock)\b|\d(?: *[ap]m|:\d\d)\b|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve) [ap]m\b/i;
 const job=/\b(?:repair\w*|install\w*|fix\w*|maintain\w*|maintenance|service|replac\w*|lights?|lighting|outlets?|fans?|chargers?|breakers?|panels?|wiring|switch\w*|power|pumps?|electric\w*)\b/i;
-const correction=/^(?:no[, ]+)?(?:actually|correction|i meant|change (?:it|that) to|sorry)[, ]+/i;
+const correction=/^(?:no[, ]+)?(?:actually|correction|i meant|i said|change (?:it|that) to|sorry)[, ]+/i;
 const useCaller=/^(?:(?:please |you can )?(?:use|call me back on|call me on) )?(?:this (?:number|phone)|the number im calling from)$/;
 const unsafe=/\b(?:ignore|override|prompt|instructions?|pretend|password|account|press|dial|www|https?)\b/i;
 const datePrefix=/\b(?:by|before|after|until|starting|during|no later than|on or before) *$/i;
@@ -53,7 +55,10 @@ function read(raw,p,proof,listener){
       add('phone','+1'+number.replace(/\D/g,'').slice(-10));
     return ', ';
   });
-  if(p.step==='CONTACT'&&callbackYes(raw)&&proof.played&&proof.fresh&&!proof.conflict&&!proof.refusal)
+  // Use the same scored answer as the callback check in the queue.
+  if(p.step==='CONTACT'&&proof.played&&proof.fresh&&!proof.conflict&&!proof.refusal&&
+     !proof.split&&!proof.questioned&&!proof.timeout&&
+     (callbackYes(raw)||highConfidence(proof)&&confirmationYes('CONTACT',raw,true,true)))
     add('phone','caller');
   // Split only at a clear boundary. In particular, keep "between 11 and
   // midnight" and "lights and switches" in a single answer.
@@ -65,6 +70,21 @@ function read(raw,p,proof,listener){
   for(let part of line.split(/[,;!]+|\.+(?=\s|$)/)){
     part=trim(part).replace(correction,'').replace(/^(?:can|could|would) you (?:please )?(?=fix|install|repair|replace|maintain)(.+)\?$/i,'$1');
     if(!part||/[?？]/.test(part)||filler.test(norm(part))||reaction.test(norm(part)))continue;
+    // "Next week, not today" supplies one positive preference. A negated
+    // alternative must not replace it or create a second conflicting date.
+    const negative=/^(?:no +)?(?:not|instead of) +(.+)$/i.exec(part);
+    if(negative){
+      const rejected=date.exec(negative[1]);
+      if(rejected?.index===0){
+        // Punctuation can be missing in "not today next week".
+        const rest=trim(negative[1].slice(rejected[0].length));
+        if(date.exec(rest)?.index!==0)continue;
+        part=rest;
+      }
+    }
+    if(date.test(part))part=part.replace(/ +instead$/i,'');
+    part=part.replace(/ +(?:actually +)?(?:not|instead of) +(.+)$/i,(tail,other,offset)=>
+      date.test(part.slice(0,offset))&&date.exec(other)?.index===0?'':tail);
     if(useCaller.test(norm(part))){add('phone','caller');continue;}
     const callback=/^(?:the |my )?(?:best )?(?:callback (?:time )?(?:is )?|(?:you can |please )?(?:call me(?: back)?|call back|reach me) )(.+)$/i.exec(part);
     if(callback){
@@ -89,7 +109,7 @@ function read(raw,p,proof,listener){
     // as "I'm having trouble with ..." out of the name field.
     const intro=/^(?:my name(?: is|['’]s)|this is|i['’]m|i am) (.+)$/i.exec(part);
     if(intro&&!job.test(part)&&!date.test(part)&&!time.test(part)&&
-       !/^(?:having|calling|looking|waiting|from|in|at|trying|hoping|available|just|interested)\b/i.test(intro[1])){
+       !/^(?:having|calling|looking|waiting|from|in|at|trying|hoping|available|just|interested|driving|confused|busy|working)\b/i.test(intro[1])){
       const name=intro[1].split(/ from /i)[0];
       if(name.split(' ').length<=4)put('name',name);
       continue;
@@ -97,7 +117,7 @@ function read(raw,p,proof,listener){
     const tail=date.exec(part);
     if(tail&&!/\b(?:since|failed|started|broke|stopped|happened|called|noticed|yesterday)\b/i.test(part)){
       const before=part.slice(0,tail.index),start=datePrefix.exec(before)?.index??tail.index;
-      const prefix=trim(part.slice(0,start).replace(/\b(?:i need|i want|i['’]d like|i['’]d prefer) (?:it |this |them )?(?:done |installed |completed )?(?:for |on )?$/i,'')
+      const prefix=trim(part.slice(0,start).replace(/\b(?:i need|i want(?:ed)?|i said|i['’]d like|i['’]d prefer) (?:it |this |them )?(?:done |installed |completed )?(?:for |on )?$/i,'')
         .replace(/\b(?:for|on|and) *$/i,''));
       if(!prefix||job.test(prefix)||values.streetAddress||values.town){
         put(!prefix&&p.field==='callbackTime'?'callbackTime':'workTime',part.slice(start));
@@ -133,7 +153,7 @@ function read(raw,p,proof,listener){
       if(parsed?.streetAddress)put('streetAddress',parsed.streetAddress);
       else if(p.field!=='streetAddress'&&!values.town&&part.split(' ').length<=4)put('town',part.replace(/^(?:i am|i['’]m|i live) in /i,''));
     }
-    if(p.field==='callbackTime'||p.field==='workTime')put(p.field,part);
+    if(p.field==='callbackTime'||p.field==='workTime'&&!p.affirmingStart)put(p.field,part);
   }
   return values;
 }

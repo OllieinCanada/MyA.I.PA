@@ -141,10 +141,17 @@ test('late fields and explicit corrections update one draft without restarting t
   answer('23 St. Paul Street in St. Catharines.');
   assert.equal(answer('Next Thursday. My name is Jo Li. Call me at 6 PM today.').step,'RECAP');
   assert.match(m.current().text,/Jo Li.*23 St Paul Street in St. Catharines.*next Thursday.*6 PM today/);
-  assert.equal(answer('No, actually my name is Jo Lee.').step,'HOLD');
+  const old=m.current();
+  const revision=answer('No, actually my name is Jo Lee.',{refusal:true});
+  assert.equal(revision.step,'RECAP');
+  assert.equal(revision.stage,7);
+  assert.equal(revision.text,'Thanks for catching that. I have your name as Jo Lee. Is that right?');
+  assert.equal(m.next(old.id,'Yes.',proof),undefined);
   assert.equal(m.snapshot().draft.name,'Jo Lee');
   assert.equal(m.snapshot().note,undefined);
   assert.equal(m.snapshot().testConsent,undefined);
+  assert.equal(answer('Yes.').step,'OFFER');
+  assert.equal(m.snapshot().note.details.name,'Jo Lee');
 });
 test('one answer may include all six fields with a phone spoken digit by digit',()=>{
   const {answer,m}=start();
@@ -211,6 +218,45 @@ test('ambiguous details, silence, and stale replies never repeat a prompt or gra
   assert.equal(answer('',{timeout:true}).step,'HOLD');
   assert.equal(m.snapshot().note,undefined);
 });
+test('a day in the menu answer is a hint until step five, an explicit start always wins',()=>{
+  for(const [address,expected] of [['3 10 Birch Ridge','310 Birch Ridge'],['3 1 0 Birch Ridge Road','310 Birch Ridge Road'],
+    ['3 10 Birch Avenue','310 Birch Avenue']]){
+    const {m,answer}=start();
+    assert.equal(answer('Maintenance today.').step,'TASK');
+    assert.equal(m.snapshot().draft.workTime,undefined);
+    assert.equal(answer('I need you to do some maintenance on ceiling fan in my office.').text,
+      "Got it. You'd like maintenance on the ceiling fan in your office. May I have your name?");
+    answer('Sam.');
+    assert.equal(answer('Well, yes, it is.',{confidence:.988}).step,'LOCATION');
+    assert.equal(m.snapshot().draft.phone,'caller');
+    assert.equal(answer(address).step,'TOWN');
+    assert.equal(m.snapshot().draft.streetAddress,expected);
+    assert.equal(answer('Welland.').text,"You mentioned today. Is that when you'd like the work to start?");
+    assert.equal(answer('No.').text,'Of course. What day would work better for you?');
+    assert.equal(answer('Next week.').step,'CALLBACKTIME');
+    const recap=answer('9 PM.');
+    assert.match(recap.text,/next week.*9 PM/);
+    assert.doesNotMatch(recap.text,/today/);
+    assert.deepEqual(m.snapshot().stages,[1,2,3,4,5,6,7]);
+  }
+  const {answer,m,until}=start();
+  answer('Maintenance today.');
+  answer('Ceiling fan. My start date is tomorrow.');
+  until('CALLBACKTIME');
+  assert.equal(m.snapshot().draft.workTime,'tomorrow');
+});
+test('the start check distinguishes an affirmation from a date, including unpunctuated speech',()=>{
+  for(const [line,date] of [['Yep. You got it.','today'],["Yes, that's right.",'today'],
+    ['No. Next week instead.','Next week'],['No not today next week','next week'],
+    ['Yes, I want next week.','next week'],['No, I wanted next week actually not today.','next week']]){
+    const {answer,m,until}=start();
+    answer('Maintenance today.');
+    answer('A ceiling fan.');
+    until('WORKTIME');
+    assert.equal(answer(line).step,'CALLBACKTIME');
+    assert.equal(m.snapshot().draft.workTime,date,line);
+  }
+});
 test('a confident natural confirmation moves to the separate SMS question exactly once',()=>{
   for(const [line,confidence] of [['Yep. You got it.',1],['You got it.',.75001],
     ['Yeah. You got it.',.9970703],['Everything sounds good.',.94],['You nailed it.',.91],
@@ -227,7 +273,26 @@ test('a confident natural confirmation moves to the separate SMS question exactl
     assert.equal(s.pendingText,undefined);
   }
 });
-test('recap confidence never turns uncertainty, a correction or a stale reply into approval',()=>{
+test('an affirmative with new details is an edit, never an approval',()=>{
+  for(const [line,field,expected] of [['Yep, my name is Jamie.','name','Jamie'],
+    ['Yes, call me tomorrow.','callbackTime','tomorrow'],['Yes, I said Tuesday.','workTime','Tuesday'],
+    ['Actually, next week instead of today.','workTime','next week'],
+    ['My number is 905-555-0123.','phone','+19055550123'],['Actually, Welland.','town','Welland']]){
+    const {m,answer,until,s}=start();
+    answer(job);until('RECAP');
+    const before=m.snapshot().draft;
+    const revision=answer(line);
+    assert.equal(revision.step,'RECAP',line);
+    assert.equal(revision.stage,7);
+    assert.doesNotMatch(revision.text,/Sam Green|12 Maple Street|905|555|ceiling fans/);
+    assert.deepEqual(m.snapshot().draft,{...before,[field]:expected});
+    assert.equal(s.submitted,undefined);
+    assert.equal(s.pendingText,undefined);
+    assert.equal(answer('Yep. You got it.').step,'OFFER');
+    assert.deepEqual(s.submitted.details,m.snapshot().draft);
+  }
+});
+test('recap confidence never turns uncertainty or a stale reply into approval',()=>{
   for(const extra of [{confidence:.75},{confidence:.749},{confidence:undefined},
     {confidenceSource:'guess'},{conflict:true},{played:false},{fresh:false},{timeout:true}]){
     const {answer,until,s}=start();
@@ -236,9 +301,9 @@ test('recap confidence never turns uncertainty, a correction or a stale reply in
     assert.equal(s.submitted,undefined);
   }
   for(const line of ['Yep. You got it?','Yep, except for the address.','You got it wrong.',
-    'Yep, my name is Jamie.','Yes, call me tomorrow.','Right now I am driving.',
+    'Right now I am driving.',
     'Yep, you missed a digit.','You got the number right, you left out my street.',
-    'Yes, I said Tuesday.','I am not sure.','Yep, send the text.','The price is right.',
+    'I am not sure.','Yep, send the text.','The price is right.',
     'Sure, but change the number.','I can hear you.','No.']){
     const {answer,until,s}=start();
     answer(job);until('RECAP');
@@ -270,14 +335,43 @@ test('confirmed details, safety, pricing and permission stay separate even at fu
 test('late edits and revoked permission cannot reuse the previous approved note',()=>{
   const {m,answer,until,s}=start();
   answer(job);until('OFFER');
-  assert.equal(answer('Yes, actually my address is 82 Birch Street.').step,'HOLD');
+  const original=m.current();
+  const revision=answer('Yes, actually my address is 82 Birch Street.');
+  assert.equal(revision.step,'RECAP');
+  assert.equal(revision.stage,9);
+  assert.equal(revision.text,'Thanks for catching that. The work is at 82 Birch Street. Is that right?');
   assert.equal(m.snapshot().draft.streetAddress,'82 Birch Street');
   assert.equal(s.submitted,undefined);assert.equal(s.pendingText,undefined);
+  assert.equal(answer('Yes.').step,'OFFER');
+  assert.equal(m.next(original.id,'Yes.',proof),undefined);
+  assert.equal(s.pendingText,undefined);
+  assert.equal(answer('Yes.').step,'SMS_PENDING');
+  assert.equal(s.pendingText.note.details.streetAddress,'82 Birch Street');
+  assert.deepEqual(m.snapshot().stages,[1,2,3,4,5,6,7,8,9,10]);
   const second=start();
   second.answer(job);second.until('SMS_PENDING');
   second.m.revoke();
   assert.equal(second.s.pendingText,undefined);
   assert.equal(second.m.snapshot().testConsent,undefined);
+});
+test('repeated corrections update only the changed fields and preserve a text refusal',()=>{
+  const {m,answer,until,s}=start();
+  answer(job);until('RECAP');
+  const date=answer('No I said next week.');
+  assert.equal(date.stage,7);
+  const edit=answer('Actually, next Friday. Call me after 7 PM.');
+  assert.equal(edit.stage,7);
+  assert.match(edit.text,/next Friday.*after 7 PM/);
+  assert.doesNotMatch(edit.text,/next week|6 PM|Sam|Maple/);
+  assert.equal(m.next(date.id,'Yes.',proof),undefined);
+  assert.equal(s.submitted,undefined);
+  assert.equal(answer('Yes.').step,'OFFER');
+  assert.equal(answer('No texts. Actually, my name is Kim.').stage,9);
+  assert.equal(s.submitted,undefined);
+  assert.equal(answer('Yes.').step,'CLOSED');
+  assert.equal(s.submitted.details.name,'Kim');
+  assert.equal(s.pendingText,undefined);
+  assert.deepEqual(m.snapshot().stages,[1,2,3,4,5,6,7,8,9,10]);
 });
 test('the old lab and unregistered calls retain the original dialog and model',()=>{
   for(const [v25,v26] of [[false,false],[false,true],[true,false]]){

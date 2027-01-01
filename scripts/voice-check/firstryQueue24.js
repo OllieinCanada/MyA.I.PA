@@ -327,6 +327,13 @@ function connect(s,number,library,send,options){
       return;
     }
     const e=evidence(turn,partial,s.prompt.issuedAt);
+    // A correction can start with "no". Preserve its evidence separately
+    // before invalidating the failed approval. It cannot grant consent.
+    if(dave&&confirmation(p)&&played&&!timeout&&e.fresh&&!e.conflict&&!e.split&&!e.questioned){
+      const rows=[...finals.server,...finals.socket];
+      e.editEligible=rows.some(highConfidence)&&rows.every(r=>
+        (!measured(r)||highConfidence(r))&&norm(r.text)===norm(e.answer));
+    }
     // A failed scored decision must not fall back to a phrase-only approval.
     if(confirmation(p)&&(p.step==='OFFER'||dave)&&[...finals.server,...finals.socket].some(dave?measured:qualifiesForSms)){
       e.fresh=false;e.conflict=true;
