@@ -157,7 +157,7 @@ const dave={OPEN:'I am good. I need an electrical repair.',RATES:'Yes.',
   NAME:'Avery Stone.',CONTACT:'+1 905 555 0101.',LOCATION:'42 King Street in Hamilton.',
   TECHNICIAN:'The panel is buzzing and some outlets stopped working. Call me this afternoon.',OFFER:'Yes.'};
 for(const [scenario,turns] of Object.entries({...Object.fromEntries(Object.keys(variants).map(k=>[k,fan])),
-  complete:script,unpriced:allMissing,dave,daveRevision:dave,daveQuestion:dave,
+  complete:script,unpriced:allMissing,dave,daveFree:dave,daveRevision:dave,daveQuestion:dave,
   niagara:{...script,TOWN:'Grimsby.',CALLBACKTIME:'Thank you.'},
   conflictingTowns:{...script,TOWN:'Grimsby.'},
   resolved:{...script,STREETADDRESS:'310 Cedar Avenue.'},
@@ -197,7 +197,9 @@ test('receipt submission only after verified consent and a new carrier check / '
     transcript,confidence:0.95,confidenceSource:'provider'});
   const messages=[];
   const recheck=['resolved','unresolved'].includes(scenario);
-  const sequence=Object.entries(turns);
+  const free=scenario==='daveFree';
+  const sequence=Object.entries(free?{...dave,OPEN:'New installation.',RATES:'Yeah. Sure.',
+    TECHNICIAN:'Install two ceiling fans. Call me this afternoon.'}:turns);
   const revised=scenario==='daveRevision';
   const questionAtOffer=scenario==='daveQuestion';
   if(questionAtOffer)sequence.splice(-1,0,['OFFER','What is in the text?']);
@@ -221,7 +223,7 @@ test('receipt submission only after verified consent and a new carrier check / '
     if(turns===dave){
       a.equal(!!s.submitted,step==='OFFER');
       a.equal(s.pendingText,undefined);
-      if(step==='OFFER')a.equal(s.events.findLast(e=>e.kind==='evidence'&&e.step==='RATES').path,'rates-confidence');
+      if(step==='OFFER')a.equal(s.events.findLast(e=>e.kind==='evidence'&&e.step==='RATES').path,free?'free-quote-confidence':'rates-confidence');
       if(step==='TECHNICIAN')a.equal(q.text,'What should the technician know?');
     }
     tick(100);speech('assistant','started');
@@ -229,6 +231,7 @@ test('receipt submission only after verified consent and a new carrier check / '
     if(ws.content?.startsWith('https://')){
       a.ok(lab.prompts.serve(new URL(ws.content).pathname,{writeHead(){},end(wav){pcm=wav.subarray(44);}},false));
     }
+    if(free&&step==='RATES')pcm=Buffer.alloc(pcm.length,17);
     for(let j=0;j<pcm.length;j+=640){ws.onmessage({data:pcm.subarray(j,j+640)});tick(20);}
     if(variant&&step==='OFFER'){
       if(variant.early)speech('user','started');
@@ -329,7 +332,16 @@ test('receipt submission only after verified consent and a new carrier check / '
     const price=s.recordings.find(r=>r.step==='RATES'),digest=price.digest;
     price.digest='wrong';a.equal(await deliver({call:s}),'held');price.digest=digest;
     const e=s.events.findLast(e=>e.kind==='evidence'&&e.step==='RATES');
-    e.played=false;a.equal(await deliver({call:s}),'held');e.played=true;
+    if(free){
+      a.equal(e.played,false);
+      const score=e.confidence;
+      e.confidence=.75;a.equal(await deliver({call:s}),'held');e.confidence=score;
+      e.conflict=true;a.equal(await deliver({call:s}),'held');e.conflict=false;
+      const sms=s.events.findLast(e=>e.kind==='evidence'&&e.step==='OFFER');
+      sms.played=false;a.equal(await deliver({call:s}),'held');sms.played=true;
+    }else{
+      e.played=false;a.equal(await deliver({call:s}),'held');e.played=true;
+    }
     const note=s.submitted;
     s.submitted={...note};a.equal(await deliver({call:s}),'held');s.submitted=note;
   }else if(scenario==='unpriced'){
@@ -380,7 +392,7 @@ test('receipt submission only after verified consent and a new carrier check / '
     a.deepEqual(second,route);
     a.match(business,/Business copy \(test\)\nCustomer: Avery Stone\nCallback: This number/);
     for(const text of [Body,business]){
-      a.match(text,/The panel is buzzing and some outlets stopped working/);
+      a.match(text,free?/two ceiling fans/i:/The panel is buzzing and some outlets stopped working/);
       a.match(text,/Location: 42 King Street, Hamilton/);
       a.match(text,/Preferred callback: this afternoon/);
       a.equal(text.includes('Preferred start date: next week'),revised);

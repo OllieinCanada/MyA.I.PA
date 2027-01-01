@@ -24,6 +24,12 @@ function shouldStop(raw){
     /^(?:please )?(?:911|9 1 1|nine one one|nine eleven)(?: please| now)?$/.test(words);
 }
 const verified=e=>e.played===true&&e.fresh===true&&!e.conflict&&!e.split&&!e.refusal&&!e.questioned&&!e.timeout;
+// Continuing a free quote grants neither paid approval nor permission to text.
+// A split reply is eligible only when the queue checked every reading for assent.
+function confidentFreeQuote(kind,e){
+  return kind==='install'&&highConfidence(e)&&e.fresh===true&&(!e.split||e.unanimous===true)&&
+    !e.conflict&&!e.refusal&&!e.questioned&&!e.timeout&&!e.deferRates;
+}
 const optOut=/\b(?:no (?:more )?(?:texts?|messages?|sms)|(?:dont|do not|never|stop) (?:send|text|message|contact)|unsubscribe|opt out|withdraw|no sms)\b/;
 function noteFor(f,book,name){
   const missing=['name','phone','town','streetAddress'].filter(k=>!f[k]);
@@ -85,7 +91,7 @@ function create(options,session){
     if(optOut.test(norm(raw))){optedOut=true;revoke();}
   }
   function rates(prelude){
-    return issue(3,'RATES',speech.pricing(fields.jobCategory).text,{recorded:true,prelude});
+    return issue(3,'RATES',speech.pricing(fields.jobCategory).text,{recorded:true,prelude,freeQuote:fields.jobCategory==='install'});
   }
   function offer(prelude){
     // Both QA copies use the registered handset. Never promote a supplied
@@ -153,7 +159,7 @@ function create(options,session){
     const question=!proof.timeout&&inquiry(raw,step);
     if(question)return interrupt(question,proof);
     if(step==='RATES'){
-      const clear=verified(proof)&&!proof.deferRates;
+      const clear=confidentFreeQuote(fields.jobCategory,proof)||verified(proof)&&!proof.deferRates;
       const approved=measured(proof)?highConfidence(proof)&&confirmationYes('RATES',raw,true,true):priceApproval(raw);
       if(!clear||!approved){
         // Other details can accompany a price reply. Keep them, but do
@@ -204,4 +210,4 @@ function create(options,session){
       safetyStatus:current.step==='DANGER'?'hazard':'unverified',callbackVerified:!!session.submitted?.details.phone,
       testConsent:session.pendingText?.consent})};
 }
-module.exports={create,greeting:speech.greeting,categories,shouldStop};
+module.exports={create,greeting:speech.greeting,categories,shouldStop,confidentFreeQuote};

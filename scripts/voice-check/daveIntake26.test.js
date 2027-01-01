@@ -122,10 +122,27 @@ test('caller ID requires an explicit reference or matching mobile number, never 
     assert.equal(s.pendingText,undefined);
   }
 });
-test('a stale or disputed approval, low confidence, a refusal or silence cannot authorize rates',()=>{
+test('only a current, clear free-quote yes above 75% can skip playback verification',()=>{
+  for(const extra of [{confidence:.75},{confidence:.749},{confidence:1.1},{confidenceSource:'unknown'},
+    {fresh:false},{timeout:true},{conflict:true},{split:true},{refusal:true},{questioned:true},{deferRates:true}]){
+    const {m,answer,until}=start();until('RATES');
+    assert.equal(answer('Yeah. Sure.',{played:false,...extra}).step,extra.refusal?'RATES_DECLINED':'HOLD');
+    assert.equal(m.snapshot().rateApproval,undefined);
+  }
+  const {m,s,answer,until}=start();until('RATES');
+  assert.equal(answer('Yeah. Sure.',{played:false,confidence:.75001}).text,'Can I get your name?');
+  assert.equal(m.snapshot().paid,false);
+  assert.equal(s.pendingText,undefined);
+  until('TECHNICIAN');
+  assert.equal(answer('Actually I need a repair.').text,pricing('repair').text);
+  assert.equal(m.snapshot().rateApproval,undefined);
+  assert.equal(answer('Yes.',{confidence:1,played:false}).step,'HOLD');
+  assert.equal(s.pendingText,undefined);
+});
+test('a stale or disputed approval, low confidence, a refusal or silence cannot authorize paid rates',()=>{
   for(const [raw,extra] of [['Maybe.'],['No.'],['Yes, but later.'],['Yes.',{played:false}],['Yes.',{deferRates:true}],
     ['Yes.',{split:true}],['Yes.',{fresh:false}],['Yes.',{timeout:true}],['Yes.',{conflict:true}],['Yes.',{confidence:.75}]]){
-    const {m,s,answer,until}=start();until('RATES');
+    const {m,s,answer}=start();answer('Repair.');
     assert.equal(m.next(m.current().id-1,'Yes.',proof),undefined);
     assert.equal(answer(raw,extra).end,true);
     assert.equal(m.snapshot().rateApproval,undefined);

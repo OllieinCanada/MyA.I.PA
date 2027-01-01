@@ -90,8 +90,10 @@ function intakeReceipt(s,state){
     r.step===o.step&&r.id===o.id&&r.digest===clip.sha256);
   const proof=order=>s.events.find(e=>e.kind==='evidence'&&e.step===order.step&&e.id===order.id);
   const rate=proof(price),sms=proof(ask);
-  if(!recorded(price,dave.pricing(state.note.jobCategory))||!verified(rate)||rate.deferRates||
-     rate.path==='rates-confidence'&&!highConfidence(rate))return;
+  if(!recorded(price,dave.pricing(state.note.jobCategory)))return;
+  if(rate?.path==='free-quote-confidence'){
+    if(!rate.unanimous||!require('./daveIntake26').confidentFreeQuote(state.note.jobCategory,rate))return;
+  }else if(!verified(rate)||rate.deferRates||rate.path==='rates-confidence'&&!highConfidence(rate))return;
   // Repeated offers cannot reuse the previous permission or recording.
   const offers=orders.filter(o=>o.step==='OFFER'&&o.id>price.id);
   if(offers.some((o,i)=>!recorded(o,dave.offer)||i&&!s.events.some(e=>

@@ -92,26 +92,36 @@ function equipmentReading(answer,rows){
   const labels=new Set(rows[0].versions.map(norm).filter(v=>v.endsWith(' '+noun)&&understanding.knownEquipment(v)));
   return labels.size===1?[...labels][0]:answer;
 }
+// Either feed can mark the end of the current free-quote question. Never
+// borrow an earlier turn's stop, or waive a known early answer.
+function promptStop(events,src,freeQuote){
+  const stopped=e=>e.role==='assistant'&&e.status==='stopped';
+  return events.findLast(e=>e.src===src&&stopped(e))||(freeQuote&&events.findLast(stopped));
+}
 // A single scored final can confirm an explicit yes after the question played.
 // The second feed may be absent or use another affirmative. Neither feed
 // may indicate a refusal, a question, an interruption or another answer.
-function scoredAnswer(finals,events,partials,affirmative,qualifies,step){
+function scoredAnswer(finals,events,partials,affirmative,qualifies,step,freeQuote=false){
   const scored=[...finals.server,...finals.socket].find(qualifies);
   if(!scored||!affirmative(scored.text))return;
   if(partials.some(w=>w.disputed||refuses(w.text)||/[?？]/.test(w.text)||
     !(norm(scored.text).startsWith(norm(w.text))||affirmative(w.text))))return;
   for(const src of channels){
     const rows=events.filter(e=>e.src===src&&e.role==='user');
-    const stop=events.findLast(e=>e.src===src&&e.role==='assistant'&&e.status==='stopped');
+    const stop=promptStop(events,src,freeQuote);
     const replies=rows.filter(e=>e.kind==='transcript');
     const edges=rows.filter(e=>e.kind==='speech');
+    // A free quote may get a separate final for each affirmative ("Yeah. Sure.").
+    // Keep the reply bound to this prompt even when its audio cannot be verified.
+    if(freeQuote&&!rows.length)continue;
+    const pair=freeQuote&&replies.length===2;
     // Two near-simultaneous final versions of a single recap yes are
     // common. Both must be assent. Never apply this to money or consent.
     const overlap=step==='RECAP'&&replies.length===2&&edges.length===2&&
       edges[0].status==='started'&&edges[1].status==='stopped'&&
       Math.abs(replies[1].ms-replies[0].ms)<=150&&Math.abs(replies[1].at-replies[0].at)<=150;
-    if(!stop||(replies.length>1&&!overlap)||replies.length!==finals[src].length||
-       edges.length>2||edges.at(-1)?.status==='started'||
+    if(!stop||(replies.length>1&&!overlap&&!pair)||replies.length!==finals[src].length||
+       (edges.length>2&&!(pair&&grouped(src,stop,edges,replies,stop.at)))||edges.at(-1)?.status==='started'||
        rows.some(e=>e.disputed||e.ms<=stop.ms||
          src==='server'&&(!Number.isFinite(e.at)||!Number.isFinite(stop.at)||e.at<=stop.at||e.at>Date.now()+1000))||
        replies.some(e=>!e.final||!affirmative(e.words)))return;
@@ -336,7 +346,22 @@ function connect(s,number,library,send,options){
     const diagnosis={};
     const played=playback(s,p,turn,diagnosis);
     const check=confirmationTurn(p)?text=>canRoute(p,text):null;
-    const accepted=check&&played&&!timeout&&scoredAnswer(finals,turn,partial.filter(w=>!w.equivalent),check,threshold(p),p.step);
+    const readings=partial.filter(w=>!w.equivalent);
+    const free=dave&&p.step==='RATES'&&p.freeQuote&&s.prompt.id===id&&s.prompt.rateAudio25&&
+      s.prompt.digest===require('./daveSpeech26').pricing('install').sha256;
+    if(free&&!timeout&&!s.telemetry?.parseErrors&&!turn.some(e=>e.kind==='interrupt'||e.disputed)){
+      const yes=text=>scoredYes(p,text);
+      const assent=channels.every(src=>finals[src].every(row=>row.versions.every(yes)))&&
+        scoredAnswer(finals,turn,readings,yes,highConfidence,p.step,true);
+      if(assent){
+        const {answer,...score}=assent;
+        const proof={...score,played,fresh:true,unanimous:true,split:channels.some(src=>finals[src].length>1)};
+        trace(s,'evidence',{step:p.step,id,path:'free-quote-confidence',...proof});
+        issue(manager.next(id,answer,proof));
+        return;
+      }
+    }
+    const accepted=check&&played&&!timeout&&scoredAnswer(finals,turn,readings,check,threshold(p),p.step);
     if(accepted){
       const {answer,...score}=accepted;
       const proof={...score,played,fresh:true,conflict:false,refusal:false,split:false};
@@ -455,7 +480,7 @@ function connect(s,number,library,send,options){
       }
       if(m.transcriptType==='final'||m.transcriptType==='partial'){
         if(confirmation(current)||v25&&confirmationTurn(current)){
-          const stop=s.events.slice(s.prompt.index).findLast(e=>e.src===src&&e.role==='assistant'&&e.status==='stopped');
+          const stop=promptStop(s.events.slice(s.prompt.index),src,dave&&current.freeQuote);
           if(!stop||Number.isFinite(m.timestamp)&&(m.timestamp<=stop.at||m.timestamp<s.prompt.issuedAt||m.timestamp>Date.now()+1000))
             partial.push({text:'',disputed:true});
         }

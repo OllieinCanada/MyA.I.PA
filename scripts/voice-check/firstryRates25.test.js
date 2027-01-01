@@ -53,7 +53,75 @@ function session(t,v25=true,v26=false,daveIntake=false){
 }
 function clock(t){t.mock.timers.enable({apis:['Date','setTimeout'],now:100000});}
 
-test('Dave V2.6 needs verified rate audio and a clear approval before asking for personal details',t=>{
+test('Dave V2.6 accepts the free quote on a clear scored yes, including two affirmative finals',t=>{
+  clock(t);
+  for(const split of [false,true]){
+    const c=session(t,true,true,true);
+    assert.equal(c.turn('New installation.',{confidence:.9880371}),'RATES');
+    assert.equal(c.s.prompt.content,'We offer a free quote for new installations. Would you like to continue?');
+    if(split){
+      c.turn('Yeah.',{confidence:.7207031,wait:100});
+      c.send('user',{type:'transcript',transcriptType:'final',transcript:'Sure.',confidence:.9995117,confidenceSource:'provider'});
+      t.mock.timers.tick(1220);
+    }else c.turn('Yeah. Sure.',{confidence:.9995117,mutate:s=>s.audio.fill(0)});
+    assert.equal(c.snapshot().step,'NAME');
+    assert.equal(c.proof().path,'free-quote-confidence');
+    assert.equal(c.proof().confidence,.9995117);
+    assert.equal(c.proof().played,split);
+    assert.equal(c.proof().split,split);
+    assert.equal(c.s.submitted,undefined);
+    assert.equal(c.s.pendingText,undefined);
+  }
+});
+
+test('the other feed can mark the end of the free quote, but cannot excuse an early answer',t=>{
+  clock(t);
+  for(const missing of ['socket','server']){
+    const c=session(t,true,true,true);
+    c.turn('New installation.');
+    assert.equal(c.turn('Yes.',{confidence:.75001,confidenceSource:'derived',mutate:s=>{
+      const index=s.events.findLastIndex(e=>e.src===missing&&e.role==='assistant'&&e.status==='stopped');
+      s.events.splice(index,1);
+    }}),'NAME');
+    assert.equal(c.proof().played,false);
+  }
+  const c=session(t,true,true,true);
+  c.turn('New installation.');
+  c.send('user',{type:'transcript',transcriptType:'final',transcript:'Yes.',confidence:1,confidenceSource:'provider'});
+  t.mock.timers.tick(1220);
+  assert.equal(c.snapshot().step,'HOLD');
+  assert.equal(c.snapshot().rateApproval,undefined);
+});
+
+test('Dave V2.6 does not infer a free-quote yes from disputed, qualified or stale answers',t=>{
+  clock(t);
+  for(const [line,opts,second] of [
+    ['Yes.',{confidence:.75}],['Yes.',{confidenceSource:'untrusted'}],
+    ['Yeah. Sure.',{originalTranscript:'No.'}],['Yes.',{metadata:{llmConsumedTranscript:'Maybe.'}}],
+    ['Sure.',{other:'Sure?'}],['Yes, but only if it is free.',{}],['Yes. What are your hours?',{}],
+    ['Yes.',{},{transcript:'No.'}],['Yes.',{},{transcript:'Maybe.'}],
+    ['Yes.',{},{transcript:'Yes?',transcriptType:'partial'}],
+    ['Yes.',{},{transcript:'Sure.',interrupted:true}],
+    ['Yes.',{},{transcript:'Sure.',isFiltered:true}]
+  ]){
+    const c=session(t,true,true,true);
+    assert.equal(c.turn('New installation.'),'RATES');
+    c.turn(line,{...opts,wait:100,mutate:s=>s.audio.fill(0)});
+    if(second)c.send('user',{type:'transcript',transcriptType:'final',confidence:1,confidenceSource:'provider',...second});
+    t.mock.timers.tick(1220);
+    assert.equal(c.snapshot().rateApproval,undefined,line);
+    assert.equal(c.s.pendingText,undefined);
+  }
+  const c=session(t,true,true,true);
+  c.turn('New installation.');
+  c.send('user',{type:'transcript',transcriptType:'final',transcript:'Yes.',timestamp:c.s.prompt.issuedAt-1,
+    confidence:1,confidenceSource:'provider'});
+  t.mock.timers.tick(22000);
+  assert.equal(c.snapshot().step,'HOLD');
+  assert.equal(c.snapshot().rateApproval,undefined);
+});
+
+test('Dave V2.6 needs verified paid rate audio and a clear approval before asking for personal details',t=>{
   clock(t);
   for(const [opts,valid] of [[{confidence:.7895508},true],[{confidence:.75001},true],
     [{confidence:.75},false],[{other:'Maybe.'},false],[{other:'No.'},false],
