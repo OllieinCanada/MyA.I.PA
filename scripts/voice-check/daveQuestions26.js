@@ -23,6 +23,8 @@ const uncertain=/^(?:(?:yes|yep|yeah|no|okay|sure|right|correct|you got it|it is
 const repeat=/^(?:can you (?:please )?(?:repeat|say) that(?: again)?|what did you (?:ask|say)|what was that|repeat(?: that)?(?: please)?)$/;
 function answer(words,step){
   if(words==='how are you')return "I'm doing well, thanks for asking.";
+  if(step==='CONTACT'&&/^(?:can i use )?(?:this (?:number|phone)|the (?:number|one|1|phone) (?:im|i am) (?:calling ){1,2}from)$/.test(words))
+    return "You can use the number you're calling from.";
   if(payment.test(words))return 'Please check our website for payment options.';
   if(hours.test(words)&&!/\b(?:open|close) (?:a|the|my)\b/.test(words))return 'Please check our website for our current hours.';
   if(/\b(?:website|web address|url)\b/.test(words))return 'I don’t have a verified web address to give you.';

@@ -11,8 +11,9 @@ const {names}=require('./firstryNiagara22');
 const townWords=names.slice().sort((a,b)=>b.length-a.length).map(s=>s.replaceAll('.','\\.?')).join('|');
 const site=new RegExp('(?:^|\\b(?:in|town is|city is|job is in) +|, +)('+townWords+')(?=$|[.,! ](?! *(?:street|road|avenue|drive|lane|way)\\b))','i');
 // Match the whole civic number before literal() joins digit groups. A
-// split like "2 80" must never match just "80". Keep "Ridge Road" intact.
-const street=/\b(?:at |(?:my |the )?address is )?(\d(?: *\d){0,5}[a-z]? +(?:[a-z’'-]+ +){1,6}?(?:st(?:reet)?|rd|road|avenue|ave|drive|dr|lane|ln|way|court|ct|crescent|cres|boulevard|blvd|place|terrace|circle|(?:ridge|rdg)(?! +(?:road|rd|lane|drive|dr|way|court|street|st|avenue|ave|crescent|boulevard)\b))\b(?: (?:north|south|east|west|n|s|e|w)\b)?(?:,? (?:unit|suite|apt|apartment) [\da-z-]+)?)/i;
+// split like "2 80" must never match just "80". Preserve both endings in
+// "Ridge Road" or "Street Avenue" without inferring a directory match.
+const street=/\b(?:at |(?:my |the )?address is )?(\d(?: *\d){0,5}[a-z]? +(?:[a-z’'-]+ +){0,5}?[a-z’'-]+(?: +(?:st(?:reet)?|rd|road|avenue|ave|drive|dr|lane|ln|way|court|ct|crescent|cres|boulevard|blvd|place|terrace|circle|ridge|rdg)\b){1,2}(?: (?:north|south|east|west|n|s|e|w)\b)?(?:,? (?:unit|suite|apt|apartment) [\da-z-]+)?)/i;
 const digits='zero one two three four five six seven eight nine'.split(' ');
 const phone=/(?<!\d)(?:\+?1[ .-]*)?\(?[2-9]\d{2}\)?[ .-]*[2-9]\d{2}[ .-]*\d{4}(?!\d)/g;
 const date=/\b(?:today|tomorrow|tonight|(?:(?:this|next) )?(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:this|next) (?:week|weak|weekend|month)|as soon as possible|asap|right away|anytime|any time)\b/i;
@@ -20,6 +21,11 @@ const time=/\b(?:noon|midday|midnight|mornings?|afternoons?|evenings?|after work
 const job=/\b(?:repair\w*|install\w*|fix\w*|maintain\w*|maintenance|service|replac\w*|lights?|lighting|outlets?|fans?|chargers?|breakers?|panels?|wiring|switch\w*|power|pumps?|electric\w*)\b/i;
 const correction=/^(?:no[, ]+)?(?:actually|correction|i meant|i said|change (?:it|that) to|sorry)[, ]+/i;
 const useCaller=/^(?:(?:please |you can )?(?:use|call me back on|call me on) )?(?:this (?:number|phone|one)|(?:the )?same number|(?:im|i am) calling from this number)(?: is fine| is best| works| please)?$/;
+// Normalize explicit references before the general "I'm ..." clause split.
+// A number for the intake is never a destination or permission to text.
+const fromThisLine=/\b(?:(?:it is|it['’]s) )?the (?:number|one|1|phone) (?:that )?(?:i am|i['’]?m) (?:calling ){1,2}(?:you )?from(?: right now)?\b/ig;
+const speakingOn=/\bthe (?:one|1|number|phone) (?:that )?(?:you are|you['’]re)[, ]+(?:(?:um|uh)[, ]+)?(?:talking|speaking) to(?: me on)?(?: right now)?\b/ig;
+const differentPhone=/\b(?:(?:dont|do not|never|cannot|cant|not) (?:use|call|contact|reach|text|this|the (?:same|one|1|number|phone))|(?:different|another|wrong) (?:number|phone)|or (?:\d+|the (?:other|one|number)|this number|my (?:cell|phone)))\b/;
 const unsafe=/\b(?:ignore|override|prompt|instructions?|pretend|password|account|press|dial|www|https?)\b/i;
 const datePrefix=/\b(?:by|before|after|until|starting|during|no later than|on or before) *$/i;
 const filler=/^(?:well|um|uh|hey|hi|hello|okay|please|you can|it is|its|yes|no|and|actually|sorry)$/;
@@ -70,7 +76,8 @@ function read(raw,p,proof,listener){
   line=line.replace(/\b([ap])\. *m\.?/ig,'$1M')
     .replace(/\bSt\. +(?=[a-z])/ig,'St ')
     .replace(/,\s*(?=(?:unit|apt|suite|apartment) [\da-z-]+\b)/ig,' ')
-    .replace(/\bthe number (?:i am|i['’]m) calling from\b/ig,'this number')
+    .replace(fromThisLine,'this number')
+    .replace(speakingOn,words=>p.step==='CONTACT'?'this number':words)
     .replace(/^(?:hello|hi|hey)[, ]+it['’]s /i,'This is ')
     .replace(/\s+(?:and +)?(?=(?:use this (?:number|phone)|call me(?: back)? |reach me |(?:my |the )(?:work date|start date|address|callback time|name|town|city) is |i need |i want |i['’]d like |i would like |this is |i['’]m |i am |the work (?:is|for)|start (?:the )?work ))/ig,', ');
   for(let part of line.split(/[,;!]+|\.+(?=\s|$)/)){
@@ -92,8 +99,7 @@ function read(raw,p,proof,listener){
     part=part.replace(/ +(?:actually +)?(?:not|instead of) +(.+)$/i,(tail,other,offset)=>
       date.test(part.slice(0,offset))&&date.exec(other)?.index===0?'':tail);
     if(useCaller.test(norm(part))){
-      if(!/\b(?:dont|do not|never|cannot|cant|not) (?:use|call|contact|reach|text|this|the same)\b/.test(norm(raw)))
-        add('phone','caller');
+      if(!differentPhone.test(norm(spoken)))add('phone','caller');
       continue;
     }
     const callback=/^(?:the |my )?(?:best )?(?:callback (?:time )?(?:is )?|(?:you can |please )?(?:call me(?: back)?|call back|reach me) )(.+)$/i.exec(part);
@@ -177,4 +183,17 @@ function read(raw,p,proof,listener){
   }
   return values;
 }
-module.exports={read};
+// An ASR restart may give "Beams" and then "Beamsville". Require the
+// whole registered town in the selected answer and only prefixes elsewhere.
+function completedTown(answer,readings){
+  const words=norm(answer);
+  for(const name of names){
+    const full=norm(name);
+    if(words!==full&&!words.endsWith(' '+full))continue;
+    const prefix=value=>value.length>=3&&full.startsWith(value)&&!names.some(n=>norm(n)===value);
+    const agrees=value=>value===full||prefix(value)||
+      value.endsWith(' '+full)&&prefix(value.slice(0,-full.length-1));
+    if(agrees(words)&&readings.every(v=>!/[?？]/.test(v)&&agrees(norm(v))))return name;
+  }
+}
+module.exports={read,completedTown};

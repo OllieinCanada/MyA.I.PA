@@ -53,6 +53,31 @@ function session(t,v25=true,v26=false,daveIntake=false){
 }
 function clock(t){t.mock.timers.enable({apis:['Date','setTimeout'],now:100000});}
 
+test('Dave V2.6 retains the full town after a partial name, without choosing between two towns',t=>{
+  clock(t);
+  for(const prefix of ['Beams.','Grimsby.']){
+    const c=session(t,true,true,true);
+    assert.equal(c.turn('Installation.',{confidence:.52526855}),'RATES');
+    assert.equal(c.turn('Sure.',{confidence:.9980469}),'NAME');
+    assert.equal(c.turn('Avery.'),'CONTACT');
+    assert.equal(c.turn("The 1 that you're, uh, talking to right now, the 1 I'm calling calling from.",
+      {confidence:.93847656}),'LOCATION');
+    assert.equal(c.turn('3 40 Birch Street Avenue.'),'TOWN');
+    c.turn(prefix,{confidence:.79296875,wait:100});
+    c.send('user',{type:'transcript',transcriptType:'final',transcript:'Beamsville.',confidence:.75668335,confidenceSource:'provider'});
+    t.mock.timers.tick(1220);
+    assert.equal(c.snapshot().step,'TECHNICIAN');
+    assert.equal(c.snapshot().draft.town,prefix==='Beams.'?'Beamsville':undefined);
+    assert.equal(c.turn('Not sure.'),'OFFER');
+    assert.equal(c.s.pendingText,undefined);
+    assert.equal(c.turn('Yes.'),'SMS_PENDING');
+    assert.equal(c.s.pendingText.note.details.phone,'caller');
+    assert.equal(c.s.pendingText.note.details.streetAddress,'340 Birch Street Avenue');
+    assert.deepEqual(c.s.events.filter(e=>e.kind==='order').map(e=>e.step),
+      ['OPEN','RATES','NAME','CONTACT','LOCATION','TOWN','TECHNICIAN','OFFER','SMS_PENDING']);
+  }
+});
+
 test('Dave V2.6 accepts the free quote on a clear scored yes, including two affirmative finals',t=>{
   clock(t);
   for(const split of [false,true]){

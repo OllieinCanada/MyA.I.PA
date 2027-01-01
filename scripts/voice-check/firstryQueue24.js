@@ -316,7 +316,7 @@ function connect(s,number,library,send,options){
       const checkNotice=p.step==='OPEN'&&openingCheck(norm(direct.answer));
       const played=p.recorded||checkNotice?playback(s,p,turn):null;
       const {answer:original,...proof}=direct;
-      const answer=v25&&(p.equipmentPrompt||p.equipment)?equipmentReading(original,finals[proof.src]):original;
+      let answer=v25&&(p.equipmentPrompt||p.equipment)?equipmentReading(original,finals[proof.src]):original;
       if(v25&&(p.equipment||p.confirmEquipment))proof.refusal=partial.some(w=>refuses(w.text))||
         channels.some(src=>finals[src].some(r=>refuses(r.text)));
       if(v25&&['TOWN','STREETADDRESS'].includes(p.step)){
@@ -334,6 +334,10 @@ function connect(s,number,library,send,options){
           return p.townRetry?region.clarify(p,line,true):region.matchTown(line,true)?.name;
         });
         proof.townConflict=new Set(towns.filter(Boolean)).size>1;
+        if(dave&&p.step==='TOWN'&&!proof.townConflict){
+          const town=require('./daveDetails26').completedTown(answer,readings);
+          if(town){answer=town;proof.locationConflict=false;}
+        }
         // An incomplete feed may omit the town. A refusal on a town turn
         // still needs clarification unless it names a clear correction.
         if(options.niagara&&p.step==='TOWN'&&readings.some((line,i)=>refuses(line)&&!towns[i]))

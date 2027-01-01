@@ -27,7 +27,7 @@ function start(overrides={}){
 
 test('July repair example follows the original questions in order with separate lab consent',()=>{
   const {m,s,answer}=start();
-  assert.equal(m.current().text,"This test call is recorded. Thanks for calling Dave's Electrical. We handle commercial and residential electrical. Are you calling about a new installation, maintenance or repair?");
+  assert.equal(m.current().text,'This test call is recorded. Hi, thanks for calling. How are you today?');
   assert.equal(answer('I am good. I need an electrical repair.').text,pricing('repair').text);
   assert.equal(answer('Yes.').text,'Can I get your name?');
   assert.equal(answer('Avery Stone.').text,'What is the best mobile number for the callback?');
@@ -120,6 +120,56 @@ test('caller ID requires an explicit reference or matching mobile number, never 
   for(const value of ['Yes.', '905-555-0199','I do not know.','Text 905-555-0123.']){
     const {until,answer,s}=start();until('CONTACT');answer(value);until('CLOSED');
     assert.equal(s.pendingText,undefined);
+  }
+});
+test('July greeting and reason stay separate unless the caller volunteers the work',()=>{
+  const {m,s,answer}=start();
+  assert.equal(m.current().text,'This test call is recorded. Hi, thanks for calling. How are you today?');
+  assert.equal(answer('Pretty good, thanks.').step,'TASK');
+  assert.equal(answer('Installation.').text,pricing('install').text);
+  assert.equal(answer('Sure.').step,'NAME');
+  assert.equal(answer('Avery.').step,'CONTACT');
+  assert.equal(answer("The 1 that you're, uh, talking to right now, the 1 I'm calling calling from.").step,'LOCATION');
+  assert.equal(m.snapshot().draft.phone,'caller');
+  assert.equal(answer('3 40 Birch Street Avenue.').step,'TOWN');
+  assert.equal(answer('Beamsville.').text,'What should the technician know?');
+  assert.equal(answer('Not sure.').text,offer.text);
+  assert.equal(s.submitted.details.streetAddress,'340 Birch Street Avenue');
+  assert.equal(s.submitted.details.town,'Beamsville');
+  assert.equal(s.submitted.addressCheck,'unlisted');
+  assert.equal(s.submitted.details.technician,undefined);
+  assert.equal(s.pendingText,undefined);
+  assert.equal(answer('No.').step,'NO_TEXTS');
+  assert.equal(s.pendingText,undefined);
+});
+
+test('caller references accept natural speech but cannot provide SMS consent or change destinations',()=>{
+  for(const value of ["The one I'm calling from.",'The 1 I am calling from.',"The number I'm calling you from.",
+    "It's the one I'm calling from right now.","The one you're talking to me on.","The number I’m calling calling from.",
+    "Use the one im calling from. I'm not the homeowner. Call in the morning or afternoon."]){
+    const {until,answer,m,s}=start();until('CONTACT');answer(value);
+    assert.equal(m.snapshot().draft.phone,'caller',value);
+    until('OFFER');
+    assert.equal(s.pendingText,undefined);
+  }
+  const q=start();
+  q.until('CONTACT');
+  const response=q.answer("The one I'm calling from?");
+  assert.equal(response.step,'CONTACT');
+  assert.match(response.text,/can use the number/i);
+  assert.equal(q.m.snapshot().draft.phone,undefined);
+  assert.equal(q.s.pendingText,undefined);
+  const {answer,until,m}=start();
+  answer("I need a repair. Use the one I'm calling from. My name is Avery.");
+  assert.equal(m.snapshot().draft.phone,'caller');
+  assert.equal(answer('Yes.').step,'LOCATION');
+  until('OFFER');
+  for(const value of ["Not the one I'm calling from.","Don't use the number I'm calling from.",
+    "The 1 I am calling from, or 905-555-0199.","The one I'm calling about.",
+    "My neighbour's phone.",'The one.',"I'm calling from Hamilton.","Maybe the one I'm calling from."]){
+    const c=start();c.until('CONTACT');c.answer(value);
+    assert.notEqual(c.m.snapshot().draft.phone,'caller',value);
+    c.until('CLOSED');assert.equal(c.s.pendingText,undefined);
   }
 });
 test('only a current, clear free-quote yes above 75% can skip playback verification',()=>{

@@ -157,7 +157,7 @@ const dave={OPEN:'I am good. I need an electrical repair.',RATES:'Yes.',
   NAME:'Avery Stone.',CONTACT:'+1 905 555 0101.',LOCATION:'42 King Street in Hamilton.',
   TECHNICIAN:'The panel is buzzing and some outlets stopped working. Call me this afternoon.',OFFER:'Yes.'};
 for(const [scenario,turns] of Object.entries({...Object.fromEntries(Object.keys(variants).map(k=>[k,fan])),
-  complete:script,unpriced:allMissing,dave,daveFree:dave,daveRevision:dave,daveQuestion:dave,
+  complete:script,unpriced:allMissing,dave,daveFree:dave,daveCaller:dave,daveRevision:dave,daveQuestion:dave,
   niagara:{...script,TOWN:'Grimsby.',CALLBACKTIME:'Thank you.'},
   conflictingTowns:{...script,TOWN:'Grimsby.'},
   resolved:{...script,STREETADDRESS:'310 Cedar Avenue.'},
@@ -197,9 +197,11 @@ test('receipt submission only after verified consent and a new carrier check / '
     transcript,confidence:0.95,confidenceSource:'provider'});
   const messages=[];
   const recheck=['resolved','unresolved'].includes(scenario);
-  const free=scenario==='daveFree';
+  const caller=scenario==='daveCaller';
+  const free=scenario==='daveFree'||caller;
   const sequence=Object.entries(free?{...dave,OPEN:'New installation.',RATES:'Yeah. Sure.',
-    TECHNICIAN:'Install two ceiling fans. Call me this afternoon.'}:turns);
+    TECHNICIAN:'Install two ceiling fans. Call me this afternoon.',
+    ...(caller?{CONTACT:"The one I'm calling calling from.",TECHNICIAN:'Not sure.'}:{})}:turns);
   const revised=scenario==='daveRevision';
   const questionAtOffer=scenario==='daveQuestion';
   if(questionAtOffer)sequence.splice(-1,0,['OFFER','What is in the text?']);
@@ -392,9 +394,14 @@ test('receipt submission only after verified consent and a new carrier check / '
     a.deepEqual(second,route);
     a.match(business,/Business copy \(test\)\nCustomer: Avery Stone\nCallback: This number/);
     for(const text of [Body,business]){
-      a.match(text,free?/two ceiling fans/i:/The panel is buzzing and some outlets stopped working/);
+      if(caller){
+        a.match(text,/Job type: New installation/);
+        a.doesNotMatch(text,/Not sure|Technician notes:|Preferred callback:|calling from/i);
+      }else{
+        a.match(text,free?/two ceiling fans/i:/The panel is buzzing and some outlets stopped working/);
+        a.match(text,/Preferred callback: this afternoon/);
+      }
       a.match(text,/Location: 42 King Street, Hamilton/);
-      a.match(text,/Preferred callback: this afternoon/);
       a.equal(text.includes('Preferred start date: next week'),revised);
       a.doesNotMatch(text,/pricing|quote|scheduling|5550101|To confirm/i);
     }
