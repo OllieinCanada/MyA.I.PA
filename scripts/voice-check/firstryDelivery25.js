@@ -77,9 +77,10 @@ function tracker({host,sid,token,twilio,matches,write=event=>console.info(JSON.s
   function completed(session,status){
     const s=session.call;
     if(!s?.id)return;
-    const note=s.manager.snapshot().note;
+    const {note,daveIntake,testConsent}=s.manager.snapshot();
     const directory=note?.addressCheck;
     write({event:'firstry25.review',call:ref(s.id),check:review(note),
+      ...(daveIntake&&testConsent?{copies:2}:{}),
       ...(['matched','conflict','multiple','missing','unlisted','unconfirmed','unavailable'].includes(directory)?{directory}:{}),
       submission:states.includes(status)||['held','unconfirmed','unknown','no-submission'].includes(status)?status:'unknown'});
   }
@@ -88,22 +89,31 @@ function tracker({host,sid,token,twilio,matches,write=event=>console.info(JSON.s
 // Reduce private log rows in either order, including events straddling a
 // restart. A provider submission alone is never a delivery confirmation.
 function report(callId,events){
-  const call=ref(callId),messages=new Set(),outcomes=new Set();
+  const call=ref(callId),messages=new Map();
+  let copies=1;
   let check=[],status='unknown';
   for(const row of events){
     if(row?.call!==call)continue;
     if(row.event==='firstry25.review'){
+      if(row.copies===2)copies=2;
       if(Array.isArray(row.check))check=row.check.filter(k=>reviewFields.has(k));
       if(status==='unknown'&&['no-submission','held','unconfirmed'].includes(row.submission))
         status=row.submission;
       continue;
     }
     if(row.event!=='firstry25.delivery'||!states.includes(row.status)||!/^[a-f0-9]{20}$/.test(row.message))continue;
-    messages.add(row.message);
-    if(terminal(row.status))outcomes.add(row.status);
-    if(states.indexOf(row.status)>states.indexOf(status))status=row.status;
+    const previous=messages.get(row.message);
+    if(terminal(previous)&&terminal(row.status)&&previous!==row.status)
+      return {call,status:'inconsistent',check};
+    if(states.indexOf(row.status)>states.indexOf(previous))messages.set(row.message,row.status);
   }
-  if(messages.size>1||outcomes.size>1)status='inconsistent';
+  if(messages.size>copies)status='inconsistent';
+  else if(messages.size===copies){
+    // A pair is delivered only when both distinct receipts are delivered.
+    const values=[...messages.values()];
+    status=values.find(s=>['failed','undelivered','canceled'].includes(s))||
+      values.sort((a,b)=>states.indexOf(a)-states.indexOf(b))[0];
+  }else if(messages.size)status='partial';
   return {call,status,check};
 }
 module.exports={ref,tracker,report};

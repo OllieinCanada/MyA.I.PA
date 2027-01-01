@@ -102,3 +102,17 @@ test('reviewing a call across restarts isolates other calls and never infers del
   a.equal(report('call',[...data,{...row,status:'undelivered'}]).status,'inconsistent');
   a.equal(report('call',[...data,{...row,message:ref('another')}]).status,'inconsistent');
 });
+
+test('two-copy test calls need two independent deliveries, older calls still expect one',()=>{
+  const {report}=require('./firstryDelivery25');
+  const {events,delivery}=fixture();
+  delivery.completed({call:{id:'pair',manager:{snapshot:()=>({daveIntake:true,testConsent:{offer:7}})}}},'queued');
+  const one={event:'firstry25.delivery',call:ref('pair'),message:ref(id),status:'delivered'};
+  const two={...one,message:ref('second')};
+  a.equal(report('pair',[one,...events]).status,'partial');
+  a.equal(report('pair',[one,one,...events]).status,'partial');
+  a.equal(report('pair',[one,...events,{...two,status:'sent'}]).status,'sent');
+  a.equal(report('pair',[...events,one,{...two,status:'failed'}]).status,'failed');
+  a.equal(report('pair',[one,two,...events]).status,'delivered');
+  a.equal(report('pair',[one,two,...events,{...one,message:ref('third')}]).status,'inconsistent');
+});

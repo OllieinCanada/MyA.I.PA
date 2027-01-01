@@ -1,9 +1,9 @@
 'use strict';
-// Registered V2.6 repeat line only. The cursor never moves backwards.
-// Fields may arrive in any order, but never choose the next stage.
+// Registered V2.6 repeat line only. Keep the July intake order, skipping
+// supplied fields. A change of work always invalidates the earlier rate.
 const {norm}=require('./copyPolicy');
-const {singleOffer,hazard,cancelled,highConfidence,measured,smsConfidence,confirmationYes}=require('./firstryBackend24');
-const {agreement,assent}=require('./firstryReplies25');
+const {hazard,cancelled,highConfidence,measured,smsConfidence,confirmationYes}=require('./firstryBackend24');
+const {priceApproval}=require('./firstryDecision22');
 const {checkAddress}=require('./firstryLocation25');
 const {listen}=require('./firstryHearing26');
 const {read}=require('./daveDetails26');
@@ -12,19 +12,9 @@ const speech=require('./daveSpeech26');
 const {firstName}=require('./firstryPrompts25');
 const categories={install:'New installation',repair:'Repair',service:'Maintenance'};
 const questions=[
-  [2,'NAME','name'],[3,'CONTACT','phone'],[4,'LOCATION','location'],
-  [5,'WORKTIME','workTime'],[6,'CALLBACKTIME','callbackTime']
+  [4,'NAME','name'],[5,'CONTACT','phone'],[6,'LOCATION','location'],
+  [7,'TECHNICIAN','technician']
 ];
-// A reliable transcript can confirm the recap in natural language. Use
-// the existing assent detector, which rejects uncertainty and corrections.
-// A separate instruction or an edit is never confirmation of this draft.
-function approves(raw,scored=false){
-  if(agreement(raw,'RECAP')||confirmationYes('RECAP',raw))return true;
-  if(!scored||!assent(raw))return false;
-  const words=norm(raw);
-  if(/\b(?:i said|i told you|missed|missing|forgot|left out|right now|right away|right there|turn right)\b/.test(words))return false;
-  return !/\b(?:call me|price|pricing|rates?|cost|text|sms|send|book|schedule|withdraw|unsubscribe|opt out)\b/.test(words);
-}
 // Stop a distress request without ever turning the caller's words into
 // instructions for the voice or the text. Leave ordinary addresses intact.
 function shouldStop(raw){
@@ -36,25 +26,34 @@ function shouldStop(raw){
 const verified=e=>e.played===true&&e.fresh===true&&!e.conflict&&!e.split&&!e.refusal&&!e.questioned&&!e.timeout;
 const optOut=/\b(?:no (?:more )?(?:texts?|messages?|sms)|(?:dont|do not|never|stop) (?:send|text|message|contact)|unsubscribe|opt out|withdraw|no sms)\b/;
 function noteFor(f,book,name){
-  const missing=['name','phone','town','streetAddress','workTime','callbackTime'].filter(k=>!f[k]);
-  if(!f.jobDescription)missing.push('job');
+  const missing=['name','phone','town','streetAddress'].filter(k=>!f[k]);
+  if(!f.jobDescription&&!f.technician)missing.push('job');
   if(!f.jobCategory)missing.push('jobKind');
   const addressCheck=checkAddress(book,f.streetAddress,f.town);
   if(addressCheck!=='matched')missing.push('addressCheck');
   const details=Object.freeze({...f});
-  return Object.freeze({status:missing.length?'partial intake':'confirmed intake',details,
+  return Object.freeze({status:missing.length?'partial intake':'collected intake',details,
     city:f.town,jobCategory:f.jobCategory,addressCheck,salutation:name,
     unverified:Object.freeze(Object.fromEntries(missing.map(k=>[k,'Unverified']))),
     followUp:Object.freeze(missing.map(field=>Object.freeze({field,status:'To be confirmed'})))});
 }
 function create(options,session){
   const fields={},stages=[];
-  let current,listener,name,tentativeStart,seq=0,cursor=0,optedOut=false;
+  let current,listener,name,approval,seq=0,cursor=0,optedOut=false;
   function remember(details,proof){
-    // Keep the full answer in the recap. Avoid nicknames from uncertain
-    // multi-word transcriptions, including when a name is corrected.
     if(details.name)name=highConfidence(proof)&&(!details.name.includes(' ')||proof.confidence>=0.9)
       ?firstName(details.name):undefined;
+    if(details.jobCategory&&fields.jobCategory&&fields.jobCategory!==details.jobCategory){
+      approval=undefined;
+      delete fields.jobDescription;
+      delete fields.technician;
+    }
+    // Preserve the original scope when a technician note adds a symptom.
+    if(current.step==='TECHNICIAN'&&fields.jobDescription&&details.jobDescription&&
+       !details.technician&&norm(details.jobDescription)!==norm(fields.jobDescription)){
+      details.technician=details.jobDescription;
+      delete details.jobDescription;
+    }
     Object.assign(fields,details);
   }
   function enter(stage){
@@ -63,11 +62,11 @@ function create(options,session){
   function issue(stage,step,text,extras={}){
     enter(stage);
     current={id:++seq,step,stage,text,...extras};
-    listener=listen(current);
+    listener=listen(step==='TECHNICIAN'?{...current,step:'TASK',equipment:true}:current);
     return current;
   }
   function finish(step='CLOSED',prefix=''){
-    return issue(10,step,prefix+speech.closing(step,name),{end:true});
+    return issue(9,step,prefix+speech.closing(step),{end:true});
   }
   function revoke(){delete session.pendingText;}
   function cancel(){
@@ -85,84 +84,65 @@ function create(options,session){
   function checkOptOut(raw){
     if(optOut.test(norm(raw))){optedOut=true;revoke();}
   }
-  function review(text,prefix=''){
-    return issue(current.stage===9?9:7,'RECAP',prefix+text,{requirePlayback:true,reviewText:text});
+  function rates(prelude){
+    return issue(3,'RATES',speech.pricing(fields.jobCategory).text,{recorded:true,prelude});
   }
-  function advance(answer,raw,prefix=''){
-    function ask(stage,step,field){
-      if(step==='WORKTIME'&&tentativeStart)
-        return issue(stage,step,prefix+speech.checkStart(tentativeStart),{field});
-      const text=prefix?prefix+speech.resume({step},fields):speech.question(step,current,fields,answer,name,raw);
-      return issue(stage,step,text,{field,...(step==='CONTACT'?{requirePlayback:true,contactQuestion:speech.contact}:{})});
+  function offer(prelude){
+    // Both QA copies use the registered handset. Never promote a supplied
+    // callback number to a carrier destination.
+    session.submitted=noteFor(fields,options.niagara,name);
+    enter(8);
+    if(options.testText!==true||optedOut||!fields.phone||
+       fields.phone!=='caller'&&!options.matchesCaller?.(fields.phone))
+      return finish(optedOut?'NO_TEXTS':'CLOSED',prelude?prelude+' ':'');
+    return issue(8,'OFFER',speech.offer.text,{recorded:true,prelude});
+  }
+  function ask(stage,step,field,prelude){
+    return issue(stage,step,(prelude?prelude+' ':'')+speech.questions[step],{field});
+  }
+  function advance(raw,prelude){
+    if(current.step==='OPEN'||current.step==='TASK'){
+      enter(2);
+      if(!fields.jobCategory){
+        if(current.step==='TASK'&&!prelude)return stopUnverified();
+        return issue(2,'TASK',prelude?prelude+' '+speech.questions.TASK:speech.reason(raw));
+      }
     }
-    // One location step, with at most one question for a missing component.
+    if(!approval)return rates(prelude);
     if(current.step==='LOCATION'){
-      if(fields.town&&!fields.streetAddress)return ask(4,'STREETADDRESS','streetAddress');
-      if(fields.streetAddress&&!fields.town)return ask(4,'TOWN','town');
+      if(fields.town&&!fields.streetAddress)return ask(6,'STREETADDRESS','streetAddress',prelude);
+      if(fields.streetAddress&&!fields.town)return ask(6,'TOWN','town',prelude);
     }
     while(cursor<questions.length){
       const [stage,step,field]=questions[cursor++];
       enter(stage);
       if(field==='location'){
         if(fields.streetAddress&&fields.town)continue;
-        if(fields.streetAddress)return ask(4,'TOWN','town');
-        if(fields.town)return ask(4,'STREETADDRESS','streetAddress');
+        if(fields.streetAddress)return ask(6,'TOWN','town',prelude);
+        if(fields.town)return ask(6,'STREETADDRESS','streetAddress',prelude);
       }
-      if(!fields[field])return ask(stage,step,field);
+      if(!fields[field])return ask(stage,step,field,prelude);
     }
-    if(!fields.jobCategory&&!fields.jobDescription)return stopUnverified();
-    return review(speech.recap(fields),prefix);
+    return offer(prelude);
   }
   function interrupt(q,proof){
-    const {stage,step,field,equipment,requirePlayback,contactQuestion}=current;
-    const prefix=q.reply+' ';
+    const {step,stage,field}=current;
     if(cancelled(norm(q.rest))){cancel();return finish('CANCELLED');}
-    // A question can accompany new facts, never permission or approval.
     const facts=proof.questionFacts||proof;
-    const reliable=highConfidence(facts)&&!facts.conflict&&!facts.split&&!facts.timeout;
-    const updates=q.rest&&reliable?collect(q.rest,facts):{};
-    if(step==='OFFER'||step==='RECAP'){
-      if(step==='OFFER'&&(proof.refusal||/\b(?:no|nope|nah|decline)\b/.test(norm(q.rest))))optedOut=true;
-      const changes=changesToDraft(updates);
-      if(Object.keys(changes).length){
-        cancel();remember(changes,facts);
-        return review(speech.recap(changes,true),prefix);
-      }
-      if(step==='OFFER'){
-        if(optedOut)return finish('NO_TEXTS',prefix);
-        // Speech and the verified recording have separate playback windows.
-        return issue(9,'OFFER',singleOffer(false).text,{recorded:true,prelude:q.reply});
-      }
-      // If the readback was cut short, the caller still needs to hear it.
-      return review(proof.played&&!q.repeat?'Do I have those details right?':current.reviewText,prefix);
-    }
+    const updates=q.rest&&highConfidence(facts)&&!facts.conflict&&!facts.split&&!facts.timeout
+      ?read(q.rest,current,facts,listener):{};
     remember(updates,facts);
-    if(stage===1){
-      if(fields.jobDescription)return advance(updates,q.rest,prefix);
-      if(fields.jobCategory)return issue(1,'TASK',prefix+speech.resume({step:'TASK'},fields),{equipment:true});
-    }else if(fields[field]||step==='LOCATION'&&(fields.town||fields.streetAddress)){
-      return advance(updates,q.rest,prefix);
+    // Questions never grant permission. Start a fresh, recorded turn
+    // after the answer, even when the caller also said "yes".
+    if(step==='RATES')return rates(q.reply);
+    if(step==='OFFER'){
+      if(proof.refusal||/\b(?:no|nope|nah|decline)\b/.test(norm(q.rest)))optedOut=true;
+      cancel();
+      return approval?offer(q.reply):rates(q.reply);
     }
-    return issue(stage,step,prefix+speech.resume(current,fields,tentativeStart),
-      {field,equipment,requirePlayback,contactQuestion});
-  }
-  function changesToDraft(values){
-    return Object.fromEntries(Object.entries(values).filter(([key,value])=>norm(fields[key])!==norm(value)));
-  }
-  // Interpret the same facts consistently, with or without a side question.
-  function collect(raw,proof){
-    const {step}=current;
-    const affirmingStart=step==='WORKTIME'&&tentativeStart&&approves(raw,highConfidence(proof));
-    const details=read(raw,affirmingStart?{...current,affirmingStart}:current,proof,listener);
-    // "Maintenance today" may describe the reason for today's call.
-    // Save a hint for step five. An explicit start date always wins.
-    if(step==='OPEN'&&details.workTime&&!details.jobDescription&&
-       /^(?:new installation|installation|maintenance|repairs?) today$/.test(norm(raw))){
-      tentativeStart=details.workTime;
-      delete details.workTime;
-    }
-    if(affirmingStart&&!details.workTime)details.workTime=tentativeStart;
-    return details;
+    if(!field||fields[field]||step==='LOCATION'&&(fields.streetAddress||fields.town)||
+       step==='TECHNICIAN'&&updates.jobDescription)return advance(q.rest,q.reply);
+    return ask(stage,step,field,q.reply);
   }
   function next(id,raw='',proof={}){
     if(current.end||current.id!==id)return;
@@ -172,61 +152,56 @@ function create(options,session){
     const {step}=current;
     const question=!proof.timeout&&inquiry(raw,step);
     if(question)return interrupt(question,proof);
-    if(step==='RECAP'||step==='OFFER'){
-      const yes=verified(proof);
-      const edits=read(raw,current,proof,listener);
-      const changes=changesToDraft(edits);
-      const changed=Object.keys(changes).length>0;
-      // Keep the interview cursor in place. Only a fresh reply to this
-      // new prompt can confirm the revision. Invalidate any older offer.
-      if(changed){
+    if(step==='RATES'){
+      const clear=verified(proof)&&!proof.deferRates;
+      const approved=measured(proof)?highConfidence(proof)&&confirmationYes('RATES',raw,true,true):priceApproval(raw);
+      if(!clear||!approved){
+        // Other details can accompany a price reply. Keep them, but do
+        // not strip qualifiers from a mixed reply to manufacture a yes.
+        if(verified(proof)&&highConfidence(proof)){
+          const extra=read(raw,current,proof,listener);
+          if(Object.keys(extra).some(k=>norm(fields[k])!==norm(extra[k]))){
+            remember(extra,proof);
+            return rates();
+          }
+        }
         cancel();
-        if(!proof.editEligible&&!(verified({...proof,refusal:false})&&highConfidence(proof)))return finish('HOLD');
-        if(step==='OFFER'&&/^(?:no|nope|nah)\b/.test(norm(raw)))optedOut=true;
-        remember(changes,proof);
-        return review(speech.recap(changes,true));
+        return finish(proof.refusal||/^(?:no|nope|nah|no thanks)$/.test(norm(raw))?'RATES_DECLINED':'HOLD');
       }
-      const confidentRecap=step==='RECAP'&&highConfidence(proof);
-      if(step==='RECAP'&&yes&&(!measured(proof)||confidentRecap)&&approves(raw,confidentRecap)){
-        // The lab's handoff is session-local. Never persist customer values
-        // in delivery logs, call an office API, approve a price or book work.
-        if(current.stage===7)enter(8);
-        session.submitted=noteFor(fields,options.niagara,name);
-        enter(9);
-        if(options.testText!==true||optedOut||!fields.phone||
-           fields.phone!=='caller'&&!options.matchesCaller?.(fields.phone))return finish();
-        return issue(9,'OFFER',singleOffer(false).text,{recorded:true});
-      }
+      approval=id;
+      return advance(raw);
+    }
+    if(step==='OFFER'){
       const scored=smsConfidence(proof,true);
-      if(step==='OFFER'&&yes&&!optedOut&&session.submitted&&(!measured(proof)||scored)&&
+      if(verified(proof)&&!optedOut&&session.submitted&&(!measured(proof)||scored)&&
          confirmationYes('OFFER',raw,scored,true)){
-        // Queue once before the thank-you. The existing sender still needs
-        // final transcript, audio, consent and carrier checks after hangup.
-        const consent=Object.freeze({offer:id,answer:norm(raw),scored,v25:true,unpriced:true,
+        // One permission covers the two test copies only. The transport
+        // still verifies the final transcript, recordings and carrier.
+        const consent=Object.freeze({offer:id,answer:norm(raw),scored,v25:true,approval,
           ...(current.prelude?{prelude:current.prelude}:{})});
         session.pendingText=Object.freeze({note:session.submitted,consent});
         return finish('SMS_PENDING');
       }
-      return step==='RECAP'?stopUnverified():finish('NO_TEXTS');
-    }
-    let details={};
-    if(!proof.timeout&&(highConfidence(proof)||proof.played&&proof.ordinary||step==='CONTACT'&&verified(proof))){
-      details=collect(raw,proof);
-      if(step==='WORKTIME'&&tentativeStart&&!details.workTime&&/^(?:no|nope|nah|not today|no not today)$/.test(norm(raw))){
-        tentativeStart=undefined;
-        return issue(5,'WORKTIME',speech.otherStart,{field:'workTime'});
+      if(!optedOut&&proof.editEligible&&!/^(?:no|nope|nah)\b/.test(norm(raw))){
+        const edits=read(raw,current,proof,listener);
+        if(Object.keys(edits).some(k=>norm(fields[k])!==norm(edits[k]))){
+          cancel();remember(edits,proof);
+          return approval?offer('Thanks for the correction.'):rates();
+        }
       }
+      return finish('NO_TEXTS');
+    }
+    if(!proof.timeout&&(highConfidence(proof)||proof.played&&proof.ordinary)){
+      const details=read(raw,current,proof,listener);
       remember(details,proof);
     }
-    if((step==='OPEN'||step==='TASK'&&!current.equipment&&fields.jobCategory)&&!fields.jobDescription&&!proof.timeout)
-      return issue(1,'TASK',speech.task(fields.jobCategory,raw),{equipment:!!fields.jobCategory});
-    return advance(details,raw);
+    return advance(raw);
   }
   issue(1,'OPEN',speech.greeting);
   return {current:()=>current,next,interim:line=>listener.interim(line),checkOptOut,stopForHazard,stopUnverified,revoke,
     snapshot:()=>({step:current.step,stages:[...stages],draft:{...fields},daveIntake:true,
-      note:session.submitted,recapped:!!session.submitted,paid:false,sent:0,smsPreview:false,
+      note:session.submitted,recapped:false,paid:false,rateApproval:approval,sent:0,smsPreview:false,
       safetyStatus:current.step==='DANGER'?'hazard':'unverified',callbackVerified:!!session.submitted?.details.phone,
       testConsent:session.pendingText?.consent})};
 }
-module.exports={create,greeting:speech.greeting,approves,categories,shouldStop};
+module.exports={create,greeting:speech.greeting,categories,shouldStop};

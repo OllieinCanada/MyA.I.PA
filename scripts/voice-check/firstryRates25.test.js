@@ -10,7 +10,7 @@ const rates=require('./firstryAudio22/manifest.json').find(a=>a.step==='RATES');
 // Replay the real prompt asset with two simulated feeds. No carrier or provider.
 function session(t,v25=true,v26=false,daveIntake=false){
   const s={events:[],start:Date.now(),end:0,recordings:[],telemetry:{parseErrors:0}};
-  const library=fixedLibrary('https://fixture.onrender.com',true,true,v25&&!daveIntake);
+  const library=fixedLibrary('https://fixture.onrender.com',true,true,v25);
   const options={grimsbyTest:true,testText:true,v26,daveIntake,niagara:v25?{lookup:()=>[]}:undefined};
   let url;
   const manager=connect(s,'+19055550101',library,m=>{url=m.content;},options);
@@ -53,34 +53,24 @@ function session(t,v25=true,v26=false,daveIntake=false){
 }
 function clock(t){t.mock.timers.enable({apis:['Date','setTimeout'],now:100000});}
 
-test('Dave V2.6 accepts a reliable correction only for the current recap and asks before texting',t=>{
+test('Dave V2.6 needs verified rate audio and a clear approval before asking for personal details',t=>{
   clock(t);
   for(const [opts,valid] of [[{confidence:.7895508},true],[{confidence:.75001},true],
-    [{confidence:.75},false],[{confidenceSource:'guess'},false],[{other:'Tomorrow.'},false],
-    [{originalTranscript:'Actually, tomorrow.'},false],[{read:'The work is in Grimsby.'},false]]){
+    [{confidence:.75},false],[{other:'Maybe.'},false],[{other:'No.'},false],
+    [{originalTranscript:'No.'},false],[{mutate:s=>s.audio.fill(0)},false]]){
     const c=session(t,true,true,true);
-    assert.equal(c.turn('Maintenance today.'),'TASK');
-    assert.equal(c.turn('A ceiling fan.'),'NAME');
-    assert.equal(c.turn('Sam.'),'CONTACT');
-    assert.equal(c.turn('Well, yes, it is.',{confidence:.988}),'LOCATION');
-    assert.equal(c.turn('3 10 Birch Ridge.'),'TOWN');
-    assert.equal(c.turn('Welland.'),'WORKTIME');
-    assert.equal(c.turn('Yes.'),'CALLBACKTIME');
-    assert.equal(c.turn('9 PM.'),'RECAP');
-    const before=c.snapshot().draft;
-    assert.equal(before.workTime,'today');
-    assert.equal(before.phone,'caller');
-    const next=c.turn('No. I wanted, uh, next week. Actually, not today.',opts);
-    assert.equal(next,valid?'RECAP':'HOLD',JSON.stringify(opts));
+    assert.equal(c.turn('Maintenance today.'),'RATES');
+    assert.equal(c.turn('Yes.',opts),valid?'NAME':opts.other==='No.'||opts.originalTranscript==='No.'?'RATES_DECLINED':'HOLD',JSON.stringify(opts));
     assert.equal(c.s.submitted,undefined);
     assert.equal(c.s.pendingText,undefined);
-    assert.deepEqual(c.snapshot().draft,valid?{...before,workTime:'next week'}:before);
     if(!valid)continue;
-    assert.equal(c.s.events.findLast(e=>e.kind==='order').text,
-      "Thanks for catching that. You'd like the work to start next week. Is that right?");
-    assert.equal(c.turn('Yep. You got it.'),'OFFER');
-    assert.equal(c.s.submitted.details.callbackTime,'9 PM');
-    assert.equal(c.s.submitted.details.workTime,'next week');
+    assert.equal(c.turn('Sam.'),'CONTACT');
+    assert.equal(c.turn('Use this number.'),'LOCATION');
+    assert.equal(c.turn('3 10 Birch Ridge.'),'TOWN');
+    assert.equal(c.turn('Welland.'),'TECHNICIAN');
+    assert.equal(c.turn('A ceiling fan. Please start next week. Call me at 9 PM.'),'OFFER');
+    assert.equal(c.s.submitted.details.callbackTime,'at 9 PM');
+    assert.equal(c.s.submitted.details.phone,'caller');
     assert.equal(c.s.pendingText,undefined);
     assert.equal(c.turn('No thanks.'),'NO_TEXTS');
     assert.equal(c.s.pendingText,undefined);
@@ -1211,27 +1201,26 @@ test('V2.6 routes duplicated payment fragments and closing time questions withou
   c.turn('With cash.',{confidence:.7524414,wait:20});
   c.send('user',{type:'transcript',transcriptType:'final',transcript:'With cash.',confidence:.6501465,confidenceSource:'provider'});
   t.mock.timers.tick(1220);
-  assert.equal(c.snapshot().step,'OPEN');
+  assert.equal(c.snapshot().step,'TASK');
   assert.match(prompt(),/website for payment options.*new installation/);
   assert.deepEqual(c.snapshot().draft,{});
-  assert.equal(c.turn('Maintenance.'),'TASK');
-  assert.equal(c.turn('A ceiling fan.'),'NAME');
+  assert.equal(c.turn('Maintenance.'),'RATES');
+  assert.equal(c.turn('Yes.'),'NAME');
   assert.equal(c.turn('Sam.'),'CONTACT');
   const before=c.snapshot().draft;
   assert.equal(c.turn('What time do you guys close at?',{confidence:.99902344}),'CONTACT');
-  assert.equal(prompt(),"Please check our website for our current hours. Is the number you're calling from the best number to reach you?");
+  assert.equal(prompt(),"Please check our website for our current hours. What is the best mobile number for the callback?");
   assert.deepEqual(c.snapshot().draft,before);
-  assert.equal(c.turn('Well, yes, it is.'),'LOCATION');
+  assert.equal(c.turn('Use this number.'),'LOCATION');
   assert.equal(c.snapshot().draft.phone,'caller');
   assert.equal(c.turn('Is this call recorded?'),'LOCATION');
-  assert.match(prompt(),/test call is recorded.*where/i);
-  assert.equal(c.turn('12 Maple Street in Fonthill.'),'WORKTIME');
-  assert.equal(c.turn('Next week. Do you take cash?'),'CALLBACKTIME');
-  assert.equal(c.snapshot().draft.workTime,'Next week');
-  assert.equal(c.turn('After six PM.'),'RECAP');
-  assert.equal(c.turn('What are your hours?'),'RECAP');
+  assert.match(prompt(),/test call is recorded.*service address/i);
+  assert.equal(c.turn('12 Maple Street in Fonthill.'),'TECHNICIAN');
+  assert.equal(c.turn('What are your hours?'),'TECHNICIAN');
   assert.equal(c.s.submitted,undefined);
-  assert.equal(c.turn('Yep. You got it.'),'OFFER');
+  assert.equal(c.turn('A ceiling fan. Next week. Call me after six PM.'),'OFFER');
+  assert.equal(c.snapshot().draft.workTime,'Next week');
+  assert.equal(c.snapshot().draft.callbackTime,'after six PM');
   assert.equal(c.turn('Yes. What is in the text?'),'OFFER');
   assert.equal(c.s.prompt.answering,true);
   assert.equal(c.s.pendingText,undefined);
@@ -1240,18 +1229,17 @@ test('V2.6 routes duplicated payment fragments and closing time questions withou
   assert.ok(c.s.prompt.digest);
   assert.equal(c.turn('No thanks.'),'NO_TEXTS');
   assert.equal(c.s.pendingText,undefined);
-  assert.deepEqual(c.snapshot().stages,[1,2,3,4,5,6,7,8,9,10]);
+  assert.deepEqual(c.snapshot().stages,[1,2,3,4,5,6,7,8,9]);
 });
 test('V2.6 never counts speech during a text explanation as agreement',t=>{
   clock(t);
   const c=session(t,true,true,true);
-  assert.equal(c.turn('Repair the lights.'),'NAME');
+  assert.equal(c.turn('Repair the lights.'),'RATES');
+  assert.equal(c.turn('Yes.'),'NAME');
   assert.equal(c.turn('Sam.'),'CONTACT');
-  assert.equal(c.turn('Yes.'),'LOCATION');
-  assert.equal(c.turn('12 Maple Street in Fonthill.'),'WORKTIME');
-  assert.equal(c.turn('Tomorrow.'),'CALLBACKTIME');
-  assert.equal(c.turn('After 6 PM.'),'RECAP');
-  assert.equal(c.turn('Yes.'),'OFFER');
+  assert.equal(c.turn('Use this number.'),'LOCATION');
+  assert.equal(c.turn('12 Maple Street in Fonthill.'),'TECHNICIAN');
+  assert.equal(c.turn('Tomorrow. Call me after 6 PM.'),'OFFER');
   assert.equal(c.turn('What is in the text?'),'OFFER');
   assert.equal(c.s.prompt.answering,true);
   c.speech('assistant','started');t.mock.timers.tick(250);
@@ -1265,7 +1253,7 @@ test('V2.6 never counts speech during a text explanation as agreement',t=>{
 test('V2.6 a competing refusal takes priority over replaying a text offer',t=>{
   clock(t);
   const c=session(t,true,true,true);
-  assert.equal(c.turn('Repair the lights. My name is Kim. Use this number. My address is 12 Maple Street in Fonthill. My start date is tomorrow. My callback time is after 6 PM.'),'RECAP');
+  assert.equal(c.turn('Repair the lights. My name is Kim. Use this number. My address is 12 Maple Street in Fonthill. My start date is tomorrow. My callback time is after 6 PM. Tell the technician to use the rear door.'),'RATES');
   assert.equal(c.turn('Yes.'),'OFFER');
   assert.equal(c.turn('What is in the message?',{other:'No.'}),'NO_TEXTS');
   assert.equal(c.s.pendingText,undefined);

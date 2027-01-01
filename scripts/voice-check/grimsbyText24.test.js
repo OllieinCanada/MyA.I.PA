@@ -3,7 +3,7 @@ const test=require('node:test'),a=require('node:assert/strict');
 const {create}=require('./firstryBackend24');
 const {clip}=require('./firstryCaller24');
 const {sender,callerReceipt}=require('./grimsbyText24');
-const offer=require('./firstryText24.json');
+const offer=require('./daveSpeech26').offer;
 const number='+19055550101',host='https://fixture.onrender.com';
 const options={grimsbyTest:true,testText:true};
 const script={OPEN:'I need my ceiling fan repaired.',RATES:clip.price,CONTACT:clip.contact,
@@ -35,7 +35,7 @@ test('coverage is local to Grimsby repeat calls and the simulated path stays sim
   const paid=run(options);
   a.equal(paid.step,'SMS_PENDING');
   a.deepEqual(paid.orders.map(p=>p.step),[...Object.keys(script),'SMS_PENDING']);
-  a.equal(paid.orders.at(-2).text,offer.text);
+  a.equal(paid.orders.at(-2).text,require('./firstryText24.json').text);
   a.match(paid.orders.at(-3).text,/Grimsby/);
   a.equal(paid.paid,true);
   a.equal(paid.smsPreview,false);
@@ -153,9 +153,9 @@ const variants={
   conflict:{confidence:0.99,server:'No',held:true},both:{confidence:0.99,server:'Sure.'}
 };
 const fan={...script,RECAP:'Yep.',OFFER:'Yeah.'};
-const dave={OPEN:'Repair.',TASK:"Well, I'm having some trouble with my lighting in my garage.",
-  NAME:'Sam Green.',CONTACT:'Yes. It is.',LOCATION:'Fonthill.',STREETADDRESS:'12 Maple Street.',
-  WORKTIME:'Impossible.',CALLBACKTIME:"Between 11 o'clock and midnight.",RECAP:'Yep. You got it.',OFFER:'Yes.'};
+const dave={OPEN:'I am good. I need an electrical repair.',RATES:'Yes.',
+  NAME:'Avery Stone.',CONTACT:'+1 905 555 0101.',LOCATION:'42 King Street in Hamilton.',
+  TECHNICIAN:'The panel is buzzing and some outlets stopped working. Call me this afternoon.',OFFER:'Yes.'};
 for(const [scenario,turns] of Object.entries({...Object.fromEntries(Object.keys(variants).map(k=>[k,fan])),
   complete:script,unpriced:allMissing,dave,daveRevision:dave,daveQuestion:dave,
   niagara:{...script,TOWN:'Grimsby.',CALLBACKTIME:'Thank you.'},
@@ -163,7 +163,7 @@ for(const [scenario,turns] of Object.entries({...Object.fromEntries(Object.keys(
   resolved:{...script,STREETADDRESS:'310 Cedar Avenue.'},
   unresolved:{...script,STREETADDRESS:'310 Cedar Avenue.'},
   outside:{...script,TOWN:'Welland.'},incomplete:{...script,STREETADDRESS:missing.STREETADDRESS}}))
-test('one receipt only after verified consent and a new carrier check / '+scenario,async t=>{
+test('receipt submission only after verified consent and a new carrier check / '+scenario,async t=>{
   const variant=variants[scenario];
   t.mock.timers.enable({apis:['Date','setTimeout','setInterval'],now:1000000});
   const tick=n=>t.mock.timers.tick(n);
@@ -184,7 +184,7 @@ test('one receipt only after verified consent and a new carrier check / '+scenar
     async(path,method,{assistant})=>{
       key=assistant.server.headers['x-private-call'];
       return {...call,transport:{provider:'vapi.websocket',websocketCallUrl:'wss://test.vapi.ai/local'}};
-    },begin=>{start=begin;return {shutdown(){}};},turns===dave?{...options,niagara:{},v26:true}:options);
+    },begin=>{start=begin;return {shutdown(){}};},turns===dave?{...options,niagara:{},v26:true,matchesCaller:n=>n===number}:options);
   t.after(()=>{lab.close();global.WebSocket=original;});
   await start({attach(x){s=x;},take:()=>Buffer.alloc(640),send(){},end(){}});
   ws.onopen();
@@ -201,15 +201,15 @@ test('one receipt only after verified consent and a new carrier check / '+scenar
   const revised=scenario==='daveRevision';
   const questionAtOffer=scenario==='daveQuestion';
   if(questionAtOffer)sequence.splice(-1,0,['OFFER','What is in the text?']);
-  if(revised)sequence.splice(-2,0,['RECAP','No. I wanted next week, not today.']);
+  if(revised)sequence.splice(-1,0,['OFFER','Actually, the start date is next week.']);
   if(['niagara','conflictingTowns'].includes(scenario))sequence.splice(4,0,['TOWN','Bravo']);
   if(recheck)sequence.splice(-1,0,['RECAP','Yep.']);
   let recaps=0;
   for(const [step,answer] of sequence){
     if(s.prompt.answering){
-      a.ok(questionAtOffer);
+      a.ok(questionAtOffer||revised);
       a.equal(s.pendingText,undefined);
-      a.equal(ws.content,'The optional test text contains a summary of your request.');
+      a.equal(ws.content,revised?'Thanks for the correction.':'Your confirmation and the business copy both go to this test number.');
       tick(100);speech('assistant','started');tick(1100);
       speech('assistant','stopped');say('assistant',ws.content);
       messages.push({role:'bot',message:ws.content,endTime:Date.now()});
@@ -221,13 +221,8 @@ test('one receipt only after verified consent and a new carrier check / '+scenar
     if(turns===dave){
       a.equal(!!s.submitted,step==='OFFER');
       a.equal(s.pendingText,undefined);
-      if(step==='OFFER')a.equal(s.events.findLast(e=>e.kind==='evidence'&&e.step==='RECAP').path,'confirmation-confidence');
-      if(step==='RECAP'&&revised&&answer===dave.RECAP){
-        a.equal(q.text,"Thanks for catching that. You'd like the work to start next week. Is that right?");
-      }else if(step==='RECAP'){
-        a.match(q.text,/You're having trouble with the lights in your garage/);
-        a.doesNotMatch(q.text,/impossible|pricing|555/i);
-      }
+      if(step==='OFFER')a.equal(s.events.findLast(e=>e.kind==='evidence'&&e.step==='RATES').path,'rates-confidence');
+      if(step==='TECHNICIAN')a.equal(q.text,'What should the technician know?');
     }
     tick(100);speech('assistant','started');
     let pcm=Buffer.alloc(32000,17);
@@ -277,7 +272,7 @@ test('one receipt only after verified consent and a new carrier check / '+scenar
     tick(1220);
   }
   for(const step of ['RECAP','OFFER'])a.equal(s.events.filter(e=>e.kind==='order'&&e.step===step).length,
-    (step==='RECAP'?recheck||revised:questionAtOffer)?2:1);
+    step==='RECAP'?(turns===dave?0:recheck?2:1):questionAtOffer||revised?2:1);
   if(recheck){
     const state=s.manager.snapshot();
     a.equal(state.recapped,scenario==='resolved');
@@ -299,9 +294,9 @@ test('one receipt only after verified consent and a new carrier check / '+scenar
     a.equal(s.events.find(e=>e.kind==='evidence'&&e.step===step).path,'confirmation-confidence');
   a.equal(s.manager.snapshot().step,'SMS_PENDING');
   if(turns===dave){
-    a.equal(endings[0],"Thank you for calling Dave's Electrical, Sam. Have a great day!");
+    a.equal(endings[0],"Thanks, I have everything I need. We'll follow up with you as soon as possible. Goodbye.");
     a.equal(s.pendingText.note,s.submitted);
-    a.deepEqual(s.manager.snapshot().stages,[1,2,3,4,5,6,7,8,9,10]);
+    a.deepEqual(s.manager.snapshot().stages,[1,2,3,4,5,6,7,8,9]);
   }else a.equal(endings[0],"Thank you for calling First Try Electrical. We've forwarded your request to our team, and we'll get back to you as soon as possible. Have a great day!");
   ws.onclose({code:1005});
   const sid='AC'+'1'.repeat(32),route={From:'+12895550100',To:number},posts=[];
@@ -310,7 +305,7 @@ test('one receipt only after verified consent and a new carrier check / '+scenar
   const deliver=sender({sid,vapi:async path=>{a.equal(path,'call/local');return final;},
     async twilio(path,p,post){
       a.equal(path,'Messages');a.equal(post,true);posts.push(p);
-      return {from:p.From,to:p.To,account_sid:sid,sid:'SM'+'a'.repeat(32),status:'queued'};
+      return {from:p.From,to:p.To,account_sid:sid,sid:'SM'+String(posts.length).repeat(32),status:'queued'};
     }},async()=>optOut?undefined:route);
   const session={call:s};
   if(scenario==='unresolved'){
@@ -331,7 +326,9 @@ test('one receipt only after verified consent and a new carrier check / '+scenar
     }
     const entry=s.recordings.at(-1);
     entry.digest='wrong';a.equal(await deliver({call:s}),'held');entry.digest=offer.sha256;
-    const e=s.events.findLast(e=>e.kind==='evidence'&&e.step==='RECAP');
+    const price=s.recordings.find(r=>r.step==='RATES'),digest=price.digest;
+    price.digest='wrong';a.equal(await deliver({call:s}),'held');price.digest=digest;
+    const e=s.events.findLast(e=>e.kind==='evidence'&&e.step==='RATES');
     e.played=false;a.equal(await deliver({call:s}),'held');e.played=true;
     const note=s.submitted;
     s.submitted={...note};a.equal(await deliver({call:s}),'held');s.submitted=note;
@@ -349,25 +346,46 @@ test('one receipt only after verified consent and a new carrier check / '+scenar
   optOut=true;a.equal(await deliver({call:s}),'held');optOut=false;
   const answer=messages.at(-1),question=messages.at(-2);
   for(const [row,change] of [[answer,{originalTranscript:'No'}],[answer,{time:1}],
-    [answer,{message:'Maybe'}],[answer,{message:'Yeah. Give me a minute.'}],[answer,{message:'Yes, actually no'}],[answer,{message:'Yes?'}],[question,{interrupted:true}],[question,{message:'Can I send you two text messages?'}],
+    [answer,{message:'Maybe'}],[answer,{message:'Yeah. Give me a minute.'}],[answer,{message:'Yes, actually no'}],[answer,{message:'Yes?'}],[question,{interrupted:true}],[question,{message:turns===dave?'May I send one test text message to this number?':'Can I send you two text messages?'}],
     [final,{id:'unrelated'}],[final,{endedReason:'customer-ended-call'}],[s,{done:'handset-ended'}]]){
     const backup={...row};Object.assign(row,change);
     a.equal(await deliver({call:s}),'held');delete row[Object.keys(change)[0]];Object.assign(row,backup);
   }
   messages.push({role:'user',message:'Stop.'});a.equal(await deliver({call:s}),'held');messages.pop();
   a.equal(posts.length,0);
+  if(scenario==='dave'){
+    // Simulate an opt-out or a replaced route between the two posts.
+    for(const second of [undefined,{...route,To:'+19055550102'}]){
+      let reads=0,submissions=0;
+      const guarded=sender({sid,vapi:async()=>final,twilio:async(path,p)=>{
+        submissions++;a.equal(p.To,number);a.doesNotMatch(p.Body,/Business copy/);
+        return {from:p.From,to:p.To,account_sid:sid,sid:'SM'+'a'.repeat(32),status:'queued'};
+      }},async()=>++reads===1?route:second);
+      const attempt={call:s};
+      a.equal(await guarded(attempt),'held');
+      a.equal(await guarded(attempt),'duplicate');
+      a.equal(submissions,1);
+    }
+  }
   a.deepEqual(await Promise.all([deliver(session),deliver(session)]),['queued','duplicate']);
-  a.equal(posts.length,1);
+  a.equal(posts.length,turns===dave?2:1);
   const [{Body,...destination}]=posts;
   a.deepEqual(destination,route);
   a.doesNotMatch(Body,/Sam Green|5550101|caller confirmation|team copy/i);
   a.match(Body,/Reply STOP to opt out\.$/);
   if(turns===dave){
-    a.match(Body,/^DAVE'S ELECTRICAL\nThanks for calling, Sam!/);
-    a.match(Body,/lighting in my garage/);
-    a.match(Body,/Location: 12 Maple Street, Fonthill/);
-    a.ok(Body.includes('Preferred start date: '+(revised?'next week':'To confirm')+"\nPreferred callback: Between 11 o'clock and midnight"));
-    a.doesNotMatch(Body,/pricing|quote|scheduled|scheduling|impossible|forwarded/i);
+    a.match(Body,/^DAVE'S ELECTRICAL\nThanks for calling, Avery!/);
+    a.doesNotMatch(Body,/Avery Stone|Business copy/);
+    const {Body:business,...second}=posts[1];
+    a.deepEqual(second,route);
+    a.match(business,/Business copy \(test\)\nCustomer: Avery Stone\nCallback: This number/);
+    for(const text of [Body,business]){
+      a.match(text,/The panel is buzzing and some outlets stopped working/);
+      a.match(text,/Location: 42 King Street, Hamilton/);
+      a.match(text,/Preferred callback: this afternoon/);
+      a.equal(text.includes('Preferred start date: next week'),revised);
+      a.doesNotMatch(text,/pricing|quote|scheduling|5550101|To confirm/i);
+    }
   }else if(scenario==='unresolved'){
     a.equal(Body,expectedSummary.replace('12 Maple Street','Unverified').replace(/Pricing: .*\n/,''));
   }else if(scenario==='unpriced'){

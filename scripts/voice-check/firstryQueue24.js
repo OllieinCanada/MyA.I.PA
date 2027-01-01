@@ -195,13 +195,14 @@ function connect(s,number,library,send,options){
   const intake=dave&&require('./daveIntake26');
   const manager=dave?intake.create(options,s):create(number,options);
   const stopRequested=dave?intake.shouldStop:hazard;
+  const textOffer=dave?require('./daveSpeech26').offer:singleOffer(v25);
   const confirmation=p=>options?.grimsbyTest===true&&
-    (p.step==='RECAP'||p.step==='OFFER'&&options.testText===true&&p.text===singleOffer(v25&&!dave).text);
+    (p.step==='RECAP'||p.step==='OFFER'&&options.testText===true&&p.text===textOffer.text);
   const jobTurn=p=>options?.grimsbyTest&&options.niagara&&['OPEN','TASK'].includes(p.step);
   const decision=p=>p.confirmName?'NAME':p.confirmEquipment?'TASK':p.step;
-  const confirmationTurn=p=>confirmation(p)||p.step==='CONTACT'||v25&&p.step==='RATES';
+  const confirmationTurn=p=>confirmation(p)||!dave&&p.step==='CONTACT'||v25&&p.step==='RATES';
   const compareVersions=p=>confirmation(p)||v25&&(p.step==='CONTACT'||p.step==='RATES'||p.equipment||p.confirmName||p.confirmEquipment);
-  const scoredYes=(p,text)=>dave&&p.step==='RECAP'?intake.approves(text,true):
+  const scoredYes=(p,text)=>
     p.step==='CONTACT'&&!v25?callbackYes(text):
     confirmationYes(decision(p),text,true,v25);
   const canRoute=(p,text)=>v25&&p.step==='RATES'?priceReply(text):scoredYes(p,text);
@@ -233,10 +234,10 @@ function connect(s,number,library,send,options){
   function issue(p){
     if(stopped||!p||p.id<=last)return;
     clearTurn();last=p.id;partial=[];finals={server:[],socket:[]};
-    if(dave&&p.step==='OFFER'&&p.prelude){
+    if(dave&&p.recorded&&p.prelude){
       // Finish the answer before opening a fresh recording/consent window.
       // Speech during this answer can stop the call but cannot grant consent.
-      trace(s,'offer-answer',{id:p.id,text:p.prelude});
+      trace(s,p.step==='OFFER'?'offer-answer':'rates-answer',{id:p.id,text:p.prelude});
       s.prompt={id:p.id,answering:true,issuedAt:Date.now(),index:s.events.length};
       deadline=setTimeout(()=>expire(p.id),15000);
       send({type:'say',content:p.prelude,endCallAfterSpoken:false,interruptionsEnabled:true});
@@ -252,12 +253,12 @@ function connect(s,number,library,send,options){
     s.prompt={id:p.id,orderedAt:s.events.at(-1).ms,index:s.events.length,issuedAt:Date.now(),offset:Math.max(s.end,32*(Date.now()-s.start)),
       ...fixed,...(fixed||p.field||p.step==='RECAP'?{frames:[]}:{})};
     if(p.step==='RECAP')s.prompt.recap24=true;
-    // Only the registered V2.5 line can use packet-backed rate playback.
+    // Only the registered Niagara lab can use packet-backed rate playback.
     if(options?.grimsbyTest===true&&options.niagara&&p.step==='RATES'&&fixed?.step==='RATES'&&fixed.content===p.text)
       s.prompt.rateAudio25=true;
     if(fixed)s.recordings.push(s.prompt);
     if(v25&&!p.end){
-      const wait=dave&&p.step==='RECAP'?35000:p.recorded||p.step==='RECAP'||dave&&p.step==='OPEN'?22000:15000;
+      const wait=p.recorded||p.step==='RECAP'||dave&&p.step==='OPEN'?22000:15000;
       deadline=setTimeout(()=>expire(p.id),wait);
     }
     // Vapi plays only the first greeting. Send a recovery like any other turn.
@@ -375,7 +376,8 @@ function connect(s,number,library,send,options){
         (!measured(r)||highConfidence(r))&&norm(r.text)===norm(e.answer));
     }
     // A failed scored decision must not fall back to a phrase-only approval.
-    if(confirmation(p)&&(p.step==='OFFER'||dave)&&[...finals.server,...finals.socket].some(dave?measured:qualifiesForSms)){
+    if((confirmation(p)&&p.step==='OFFER'||dave&&p.step==='RATES')&&
+       [...finals.server,...finals.socket].some(dave?measured:qualifiesForSms)){
       e.fresh=false;e.conflict=true;
     }
     // Missing scores still use timing and agreement checks.

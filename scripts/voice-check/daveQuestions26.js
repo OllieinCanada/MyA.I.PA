@@ -10,10 +10,9 @@ const purpose={
   LOCATION:'That tells us where the work is needed.',
   STREETADDRESS:'That tells us which property needs the work.',
   TOWN:'The town helps identify the service address.',
-  WORKTIME:'This is your preferred start time. It doesn’t book a visit.',
-  CALLBACKTIME:'This tells us when you prefer to be called.',
-  RECAP:'This is your chance to check the details or correct anything.',
-  OFFER:'The optional test text contains a summary of your request.'
+  RATES:'This lets you decide whether to continue before giving personal details.',
+  TECHNICIAN:'Anything about the work or access to the site will help.',
+  OFFER:'Your confirmation and the business copy both go to this test number.'
 };
 const hours=/\b(?:hours|open(?:ing)?|close[ds]?|closing)\b/;
 const payment=/\b(?:cash|payment[s]?|pay|debit|credit cards?|cards?|e transfer|cheques?)\b/;
@@ -64,7 +63,7 @@ function inquiry(raw,step){
     const half=words.slice(0,Math.floor(words.length/2));
     if(words===half+' '+half&&short.test(half))words=half;
     const question=ask.test(words)||short.test(words)||/[?？]/.test(part)&&words.split(' ').length>1;
-    if(!question||request.test(words)||uncertain.test(words)||step==='OPEN'&&words==='how are you'){
+    if(!question||request.test(words)||uncertain.test(words)){
       facts.push(part);continue;
     }
     replies.add(answer(words,step));

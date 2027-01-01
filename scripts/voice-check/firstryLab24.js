@@ -32,9 +32,9 @@ function create(c,host,vapi,visitor,options){
     Object.keys(c).every(k=>['host','backend24','firstryHybrid','number','clips'].includes(k)));
   const v25=!!inbound?.niagara;
   const daveIntake=v25&&inbound?.v26===true;
-  // This intake uses only the reviewed single-test-text recording. The
-  // lab has no office inbox to which it can promise to forward a message.
-  const prompts=require('./firstryFixed22').fixedLibrary(host,inbound?.testText===true,!!inbound,v25&&!daveIntake);
+  // V2.6 uses the same installation and service recordings, plus the
+  // original two-copy test offer from the fixed library.
+  const prompts=require('./firstryFixed22').fixedLibrary(host,inbound?.testText===true,!!inbound,v25);
   const sessions=new Map(),attempts=new Set(),clips=new Map();
   let closed=false,pending=0;
   async function simulate(scenario){

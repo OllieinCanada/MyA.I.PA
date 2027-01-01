@@ -1,6 +1,6 @@
 'use strict';
-// One caller summary. Only repeatPhone24 supplies the verified carrier route.
-// The owner copy, contact number and raw transcripts stay out of this message.
+// Only repeatPhone24 supplies the verified carrier route. On the V2.6
+// test line both copies are for that handset. Never use a spoken destination.
 const {setTimeout:wait}=require('node:timers/promises');
 const {norm}=require('./copyPolicy');
 const {singleOffer,confirmationYes,smsConfidence,highConfidence,hazard}=require('./firstryBackend24');
@@ -16,13 +16,14 @@ const clips25={
 const {label}=require('./firstryLive');
 const {firstName}=require('./firstryPrompts25');
 const {printable}=require('./firstryAnswers25');
+const dave=require('./daveSpeech26');
 const accepted=new Set(['queued','accepted','sending','sent','delivered']);
 const versions=r=>[r.message,r.originalTranscript,r.metadata?.llmConsumedTranscript].filter(v=>v!=null);
 const clean=r=>!r.interrupted&&!r.isFiltered&&!r.detectedThreats?.length&&typeof r.message==='string';
 
 // Match the customer layout in server/compositeCallNotifications without
 // importing the production sender or making a real scheduling commitment.
-function callerReceipt({note,paid,recapped,testConsent,daveIntake}){
+function callerReceipt({note,paid,recapped,testConsent,daveIntake},business=false){
   const v25=testConsent.v25===true;
   const missing=v25?'To confirm':'Unverified';
   const field=(key,value)=>{
@@ -43,12 +44,14 @@ function callerReceipt({note,paid,recapped,testConsent,daveIntake}){
   const name=v25&&!note.unverified?.name&&typeof note.details.name==='string'&&firstName(note.details.name);
   if(daveIntake)return [
     "DAVE'S ELECTRICAL",
-    name&&note.salutation===name?'Thanks for calling, '+name+'!':'Thanks for calling!',
+    ...(business?['Business copy (test)','Customer: '+field('name',note.details.name),'Callback: This number']:
+      [name&&note.salutation===name?'Thanks for calling, '+name+'!':'Thanks for calling!']),
     'Job type: '+(require('./daveIntake26').categories[note.jobCategory]||missing),
-    'Job: '+description,
+    ...(note.details.jobDescription?['Job: '+description]:[]),
     'Location: '+location,
-    'Preferred start date: '+field('workTime',note.details.workTime),
-    'Preferred callback: '+field('callbackTime',note.details.callbackTime),
+    ...(note.details.technician?['Technician notes: '+field('technician',note.details.technician)]:[]),
+    ...(note.details.workTime?['Preferred start date: '+field('workTime',note.details.workTime)]:[]),
+    ...(note.details.callbackTime?['Preferred callback: '+field('callbackTime',note.details.callbackTime)]:[]),
     'Reply STOP to opt out.'
   ].join('\n');
   const lines=[
@@ -77,23 +80,24 @@ function callerReceipt({note,paid,recapped,testConsent,daveIntake}){
 const verified=e=>e?.played&&e.fresh&&!e.split&&!e.conflict&&!e.refusal&&!e.questioned&&!e.timeout;
 function intakeReceipt(s,state){
   const c=state.testConsent;
-  if(!s.v25||!c.v25||!c.unpriced||c.free||state.paid||!state.recapped||
+  if(!s.v25||!c.v25||!c.approval||c.approval!==state.rateApproval||
      s.pendingText?.consent!==c||s.pendingText.note!==s.submitted||state.note!==s.submitted)return;
   const orders=s.events.filter(e=>e.kind==='order');
-  const readback=orders.findLast(e=>e.step==='RECAP'),[ask,last]=orders.slice(-2);
-  if(!readback||ask?.step!=='OFFER'||last?.step!=='SMS_PENDING'||!last.terminal||
-     ask.id!==c.offer||last.id!==ask.id+1||orders.some(e=>e.step==='RATES'))return;
-  // Each extra offer must follow a spoken answer and use the original
-  // recording. Only evidence from the final offer can authorize a message.
-  const offers=orders.slice(orders.indexOf(readback)+1,-1);
-  if(!offers.length||offers.some((o,i)=>o.step!=='OFFER'||o.id!==readback.id+i+1||
-      o.text!==offer.text||!s.recordings.some(r=>r.step==='OFFER'&&r.id===o.id&&r.digest===offer.sha256)||
-      i&&!s.events.some(e=>e.kind==='offer-answer'&&e.id===o.id&&e.text)))return;
-  if(c.prelude!==s.events.find(e=>e.kind==='offer-answer'&&e.id===ask.id)?.text)return;
+  const price=orders.findLast(e=>e.step==='RATES'),[ask,last]=orders.slice(-2);
+  if(!price||price.id!==c.approval||price.id>=c.offer||ask?.step!=='OFFER'||
+     last?.step!=='SMS_PENDING'||!last.terminal||ask.id!==c.offer||last.id!==ask.id+1)return;
+  const recorded=(o,clip)=>o.text===clip.text&&s.recordings.some(r=>
+    r.step===o.step&&r.id===o.id&&r.digest===clip.sha256);
   const proof=order=>s.events.find(e=>e.kind==='evidence'&&e.step===order.step&&e.id===order.id);
-  const sms=proof(ask);
-  if(!verified(proof(readback))||!verified(sms)||c.scored&&
-     (sms.path!=='confirmation-confidence'||!smsConfidence(sms,true)))return;
+  const rate=proof(price),sms=proof(ask);
+  if(!recorded(price,dave.pricing(state.note.jobCategory))||!verified(rate)||rate.deferRates||
+     rate.path==='rates-confidence'&&!highConfidence(rate))return;
+  // Repeated offers cannot reuse the previous permission or recording.
+  const offers=orders.filter(o=>o.step==='OFFER'&&o.id>price.id);
+  if(offers.some((o,i)=>!recorded(o,dave.offer)||i&&!s.events.some(e=>
+      e.kind==='offer-answer'&&e.id===o.id&&e.text)))return;
+  if(c.prelude!==s.events.find(e=>e.kind==='offer-answer'&&e.id===ask.id)?.text)return;
+  if(!verified(sms)||c.scored&&(sms.path!=='confirmation-confidence'||!smsConfidence(sms,true)))return;
   return state;
 }
 
@@ -101,7 +105,7 @@ function approved(s){
   if(!/^socket-10(?:00|05)$/.test(s.done)||s.telemetry?.parseErrors!==0||s.events.length>=470)return;
   const state=s.manager.snapshot(),c=state.testConsent;
   if(!c||state.step!=='SMS_PENDING'||!state.callbackVerified||
-     !['partial intake','confirmed intake'].includes(state.note?.status))return;
+     !['partial intake',state.daveIntake?'collected intake':'confirmed intake'].includes(state.note?.status))return;
   if(state.daveIntake)return intakeReceipt(s,state);
   const note=state.note,covered=!note.coverageDisputed&&(note.city==='Grimsby'||eligible(note.city))&&note.addressCheck!=='conflict';
   if(note.followUp.some(x=>['workChange','freeQuote'].includes(x.field)))return;
@@ -163,18 +167,18 @@ function approved(s){
 
 // The four-sentence lab prompt may arrive as separate assistant rows.
 // Check the entire turn in each transcript, never the final question alone.
-function recordedOffer(rows,i,v25,dave,prelude){
+function recordedOffer(rows,i,v25,pair,prelude){
   const q=rows[i-1];
   if(!v25)return versions(q).every(v=>independent('OFFER',v)===offer.text);
   let start=i-1;
   while(start>0&&rows[start-1].role!=='user')start--;
   const parts=rows.slice(start,i);
   if(parts.length>4||!parts.every(clean))return false;
-  const expected=singleOffer(!dave).text;
+  const expected=pair?dave.offer.text:singleOffer(true).text;
   return [r=>r.message,r=>r.originalTranscript??r.message,r=>r.metadata?.llmConsumedTranscript??r.message]
     .every(read=>{
       const lines=parts.map(read);
-      if(!dave||!prelude)return independent('OFFER',lines.join(' '))===expected;
+      if(!pair||!prelude)return independent('OFFER',lines.join(' '))===expected;
       // Match the entire approved answer separately. Never search for
       // a permission question as a substring of arbitrary speech.
       return lines.some((_,n)=>n>0&&norm(lines.slice(0,n).join(' '))===norm(prelude)&&
@@ -212,17 +216,26 @@ function sender({sid,vapi,twilio},verifyRoute,tracking){
       await wait(2000);
     }
     if(!finalConsent(s,call,state.testConsent))return 'held';
-    const route=await verifyRoute(session);
-    const latest=approved(s);
-    if(!route||!latest||Date.now()>=until)return 'held';
-    const Body=callerReceipt(latest);
-    if(Body!==callerReceipt(state))return 'held';
-    const {From,To}=route;
-    const receipt=s.v25&&tracking?.prepare(s.id,route);
-    const r=await twilio('Messages',{From,To,Body,...(receipt?{StatusCallback:receipt.url}:{})},true);
-    if(r.account_sid!==sid||r.from!==From||r.to!==To||!/^SM[a-f0-9]{32}$/i.test(r.sid))return 'unknown';
-    if(receipt)receipt.submitted(r);
-    return !r.error_code&&accepted.has(r.status)?r.status:'failed';
+    let prior,first,firstId;
+    for(const business of state.daveIntake?[false,true]:[false]){
+      // Recheck the signed route, opt-outs and note before each submission.
+      // A failure on either copy never retries an earlier carrier request.
+      const route=await verifyRoute(session);
+      const latest=approved(s);
+      if(!route||!latest||Date.now()>=until||
+         first&&(first.From!==route.From||first.To!==route.To))return 'held';
+      const Body=callerReceipt(latest,business);
+      if(Body!==callerReceipt(state,business))return 'held';
+      const {From,To}=route;
+      const receipt=s.v25&&tracking?.prepare(s.id,route);
+      const r=await twilio('Messages',{From,To,Body,...(receipt?{StatusCallback:receipt.url}:{})},true);
+      if(r.account_sid!==sid||r.from!==From||r.to!==To||!/^SM[a-f0-9]{32}$/i.test(r.sid)||r.sid===firstId)return 'unknown';
+      if(receipt)receipt.submitted(r);
+      if(r.error_code||!accepted.has(r.status))return 'failed';
+      first={From,To};firstId=r.sid;
+      if(!prior||[...accepted].indexOf(r.status)<[...accepted].indexOf(prior))prior=r.status;
+    }
+    return prior;
   };
 }
 module.exports={sender,callerReceipt};
