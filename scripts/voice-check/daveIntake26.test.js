@@ -211,6 +211,42 @@ test('ambiguous details, silence, and stale replies never repeat a prompt or gra
   assert.equal(answer('',{timeout:true}).step,'HOLD');
   assert.equal(m.snapshot().note,undefined);
 });
+test('a confident natural confirmation moves to the separate SMS question exactly once',()=>{
+  for(const [line,confidence] of [['Yep. You got it.',1],['You got it.',.75001],
+    ['Yeah. You got it.',.9970703],['Everything sounds good.',.94],['You nailed it.',.91],
+    ["That's absolutely right.",.86],['Looks good to me.',.8]]){
+    const {answer,m,until,s}=start();
+    answer(job);until('RECAP');
+    const recap=m.current();
+    assert.equal(answer(line,{confidence}).step,'OFFER',line);
+    assert.equal(m.next(recap.id,line,proof),undefined);
+    assert.ok(s.submitted);
+    assert.equal(s.pendingText,undefined);
+    assert.equal(m.snapshot().paid,false);
+    assert.equal(answer('Yep. You got it.',{confidence:1}).step,'NO_TEXTS');
+    assert.equal(s.pendingText,undefined);
+  }
+});
+test('recap confidence never turns uncertainty, a correction or a stale reply into approval',()=>{
+  for(const extra of [{confidence:.75},{confidence:.749},{confidence:undefined},
+    {confidenceSource:'guess'},{conflict:true},{played:false},{fresh:false},{timeout:true}]){
+    const {answer,until,s}=start();
+    answer(job);until('RECAP');
+    assert.equal(answer('Yep. You got it.',extra).step,'HOLD');
+    assert.equal(s.submitted,undefined);
+  }
+  for(const line of ['Yep. You got it?','Yep, except for the address.','You got it wrong.',
+    'Yep, my name is Jamie.','Yes, call me tomorrow.','Right now I am driving.',
+    'Yep, you missed a digit.','You got the number right, you left out my street.',
+    'Yes, I said Tuesday.','I am not sure.','Yep, send the text.','The price is right.',
+    'Sure, but change the number.','I can hear you.','No.']){
+    const {answer,until,s}=start();
+    answer(job);until('RECAP');
+    assert.equal(answer(line,{confidence:1}).step,'HOLD',line);
+    assert.equal(s.submitted,undefined);
+    assert.equal(s.pendingText,undefined);
+  }
+});
 test('confirmed details, safety, pricing and permission stay separate even at full confidence',()=>{
   for(const step of ['RECAP','OFFER']){
     for(const [line,extra] of [['Yes?',{}],['Sure, but not today.',{}],['Yes. Send it to a different number.',{}],

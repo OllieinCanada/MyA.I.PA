@@ -3,7 +3,7 @@
 // Fields may arrive in any order, but never choose the next stage.
 const {norm}=require('./copyPolicy');
 const {singleOffer,hazard,cancelled,highConfidence,measured,smsConfidence,confirmationYes}=require('./firstryBackend24');
-const {agreement}=require('./firstryReplies25');
+const {agreement,assent}=require('./firstryReplies25');
 const {checkAddress}=require('./firstryLocation25');
 const {listen}=require('./firstryHearing26');
 const {read}=require('./daveDetails26');
@@ -14,7 +14,16 @@ const questions=[
   [2,'NAME','name'],[3,'CONTACT','phone'],[4,'LOCATION','location'],
   [5,'WORKTIME','workTime'],[6,'CALLBACKTIME','callbackTime']
 ];
-const approves=raw=>agreement(raw,'RECAP')||confirmationYes('RECAP',raw);
+// A reliable transcript can confirm the recap in natural language. Use
+// the existing assent detector, which rejects uncertainty and corrections.
+// A separate instruction or an edit is never confirmation of this draft.
+function approves(raw,scored=false){
+  if(agreement(raw,'RECAP')||confirmationYes('RECAP',raw))return true;
+  if(!scored||!assent(raw))return false;
+  const words=norm(raw);
+  if(/\b(?:i said|i told you|missed|missing|forgot|left out|right now|right away|right there|turn right)\b/.test(words))return false;
+  return !/\b(?:call me|price|pricing|rates?|cost|text|sms|send|book|schedule|withdraw|unsubscribe|opt out)\b/.test(words);
+}
 // Stop a distress request without ever turning the caller's words into
 // instructions for the voice or the text. Leave ordinary addresses intact.
 function shouldStop(raw){
@@ -99,7 +108,10 @@ function create(options,session){
     const {step}=current;
     if(step==='RECAP'||step==='OFFER'){
       const yes=verified(proof);
-      if(step==='RECAP'&&yes&&approves(raw)&&(!measured(proof)||highConfidence(proof))){
+      const edits=read(raw,current,proof,listener);
+      const changed=Object.keys(edits).some(key=>norm(fields[key])!==norm(edits[key]));
+      const confidentRecap=step==='RECAP'&&highConfidence(proof);
+      if(step==='RECAP'&&yes&&!changed&&(!measured(proof)||confidentRecap)&&approves(raw,confidentRecap)){
         // The lab's handoff is session-local. Never persist customer values
         // in delivery logs, call an office API, approve a price or book work.
         enter(8);
@@ -120,8 +132,7 @@ function create(options,session){
       }
       // A late edit belongs to the draft. It cannot confirm the previous
       // version or authorize a text, and never sends the caller around again.
-      const edits=read(raw,current,proof,listener);
-      if(Object.keys(edits).some(key=>norm(fields[key])!==norm(edits[key]))){
+      if(changed){
         Object.assign(fields,edits);cancel();
         return finish('HOLD');
       }

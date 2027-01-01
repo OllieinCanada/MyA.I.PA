@@ -201,7 +201,7 @@ function connect(s,number,library,send,options){
   const decision=p=>p.confirmName?'NAME':p.confirmEquipment?'TASK':p.step;
   const confirmationTurn=p=>confirmation(p)||p.step==='CONTACT'||v25&&p.step==='RATES';
   const compareVersions=p=>confirmation(p)||v25&&(p.step==='CONTACT'||p.step==='RATES'||p.equipment||p.confirmName||p.confirmEquipment);
-  const scoredYes=(p,text)=>dave&&p.step==='RECAP'?intake.approves(text):
+  const scoredYes=(p,text)=>dave&&p.step==='RECAP'?intake.approves(text,true):
     p.step==='CONTACT'&&!v25?callbackYes(text):
     confirmationYes(decision(p),text,true,v25);
   const canRoute=(p,text)=>v25&&p.step==='RATES'?priceReply(text):scoredYes(p,text);

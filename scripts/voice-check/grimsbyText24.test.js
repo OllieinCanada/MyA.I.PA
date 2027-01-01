@@ -155,7 +155,7 @@ const variants={
 const fan={...script,RECAP:'Yep.',OFFER:'Yeah.'};
 const dave={OPEN:'Repair.',TASK:"Well, I'm having some trouble with my lighting in my garage.",
   NAME:'Sam Green.',CONTACT:'Yes. It is.',LOCATION:'Fonthill.',STREETADDRESS:'12 Maple Street.',
-  WORKTIME:'Impossible.',CALLBACKTIME:"Between 11 o'clock and midnight.",RECAP:'Yes. It is.',OFFER:'Yes.'};
+  WORKTIME:'Impossible.',CALLBACKTIME:"Between 11 o'clock and midnight.",RECAP:'Yep. You got it.',OFFER:'Yes.'};
 for(const [scenario,turns] of Object.entries({...Object.fromEntries(Object.keys(variants).map(k=>[k,fan])),
   complete:script,unpriced:allMissing,dave,
   niagara:{...script,TOWN:'Grimsby.',CALLBACKTIME:'Thank you.'},
@@ -207,6 +207,7 @@ test('one receipt only after verified consent and a new carrier check / '+scenar
     if(turns===dave){
       a.equal(!!s.submitted,step==='OFFER');
       a.equal(s.pendingText,undefined);
+      if(step==='OFFER')a.equal(s.events.find(e=>e.kind==='evidence'&&e.step==='RECAP').path,'confirmation-confidence');
       if(step==='RECAP'){
         a.match(q.text,/You're having trouble with the lights in your garage/);
         a.doesNotMatch(q.text,/impossible|pricing|555/i);
