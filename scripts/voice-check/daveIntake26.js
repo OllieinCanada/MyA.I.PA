@@ -7,6 +7,7 @@ const {agreement,assent}=require('./firstryReplies25');
 const {checkAddress}=require('./firstryLocation25');
 const {listen}=require('./firstryHearing26');
 const {read}=require('./daveDetails26');
+const {inquiry}=require('./daveQuestions26');
 const speech=require('./daveSpeech26');
 const {firstName}=require('./firstryPrompts25');
 const categories={install:'New installation',repair:'Repair',service:'Maintenance'};
@@ -65,8 +66,8 @@ function create(options,session){
     listener=listen(current);
     return current;
   }
-  function finish(step='CLOSED'){
-    return issue(10,step,speech.closing(step,name),{end:true});
+  function finish(step='CLOSED',prefix=''){
+    return issue(10,step,prefix+speech.closing(step,name),{end:true});
   }
   function revoke(){delete session.pendingText;}
   function cancel(){
@@ -84,11 +85,14 @@ function create(options,session){
   function checkOptOut(raw){
     if(optOut.test(norm(raw))){optedOut=true;revoke();}
   }
-  function advance(answer,raw){
+  function review(text,prefix=''){
+    return issue(current.stage===9?9:7,'RECAP',prefix+text,{requirePlayback:true,reviewText:text});
+  }
+  function advance(answer,raw,prefix=''){
     function ask(stage,step,field){
       if(step==='WORKTIME'&&tentativeStart)
-        return issue(stage,step,speech.checkStart(tentativeStart),{field});
-      const text=speech.question(step,current,fields,answer,name,raw);
+        return issue(stage,step,prefix+speech.checkStart(tentativeStart),{field});
+      const text=prefix?prefix+speech.resume({step},fields):speech.question(step,current,fields,answer,name,raw);
       return issue(stage,step,text,{field,...(step==='CONTACT'?{requirePlayback:true,contactQuestion:speech.contact}:{})});
     }
     // One location step, with at most one question for a missing component.
@@ -107,7 +111,58 @@ function create(options,session){
       if(!fields[field])return ask(stage,step,field);
     }
     if(!fields.jobCategory&&!fields.jobDescription)return stopUnverified();
-    return issue(7,'RECAP',speech.recap(fields),{requirePlayback:true});
+    return review(speech.recap(fields),prefix);
+  }
+  function interrupt(q,proof){
+    const {stage,step,field,equipment,requirePlayback,contactQuestion}=current;
+    const prefix=q.reply+' ';
+    if(cancelled(norm(q.rest))){cancel();return finish('CANCELLED');}
+    // A question can accompany new facts, never permission or approval.
+    const facts=proof.questionFacts||proof;
+    const reliable=highConfidence(facts)&&!facts.conflict&&!facts.split&&!facts.timeout;
+    const updates=q.rest&&reliable?collect(q.rest,facts):{};
+    if(step==='OFFER'||step==='RECAP'){
+      if(step==='OFFER'&&(proof.refusal||/\b(?:no|nope|nah|decline)\b/.test(norm(q.rest))))optedOut=true;
+      const changes=changesToDraft(updates);
+      if(Object.keys(changes).length){
+        cancel();remember(changes,facts);
+        return review(speech.recap(changes,true),prefix);
+      }
+      if(step==='OFFER'){
+        if(optedOut)return finish('NO_TEXTS',prefix);
+        // Speech and the verified recording have separate playback windows.
+        return issue(9,'OFFER',singleOffer(false).text,{recorded:true,prelude:q.reply});
+      }
+      // If the readback was cut short, the caller still needs to hear it.
+      return review(proof.played&&!q.repeat?'Do I have those details right?':current.reviewText,prefix);
+    }
+    remember(updates,facts);
+    if(stage===1){
+      if(fields.jobDescription)return advance(updates,q.rest,prefix);
+      if(fields.jobCategory)return issue(1,'TASK',prefix+speech.resume({step:'TASK'},fields),{equipment:true});
+    }else if(fields[field]||step==='LOCATION'&&(fields.town||fields.streetAddress)){
+      return advance(updates,q.rest,prefix);
+    }
+    return issue(stage,step,prefix+speech.resume(current,fields,tentativeStart),
+      {field,equipment,requirePlayback,contactQuestion});
+  }
+  function changesToDraft(values){
+    return Object.fromEntries(Object.entries(values).filter(([key,value])=>norm(fields[key])!==norm(value)));
+  }
+  // Interpret the same facts consistently, with or without a side question.
+  function collect(raw,proof){
+    const {step}=current;
+    const affirmingStart=step==='WORKTIME'&&tentativeStart&&approves(raw,highConfidence(proof));
+    const details=read(raw,affirmingStart?{...current,affirmingStart}:current,proof,listener);
+    // "Maintenance today" may describe the reason for today's call.
+    // Save a hint for step five. An explicit start date always wins.
+    if(step==='OPEN'&&details.workTime&&!details.jobDescription&&
+       /^(?:new installation|installation|maintenance|repairs?) today$/.test(norm(raw))){
+      tentativeStart=details.workTime;
+      delete details.workTime;
+    }
+    if(affirmingStart&&!details.workTime)details.workTime=tentativeStart;
+    return details;
   }
   function next(id,raw='',proof={}){
     if(current.end||current.id!==id)return;
@@ -115,10 +170,12 @@ function create(options,session){
     if(cancelled(norm(raw))){cancel();return finish('CANCELLED');}
     checkOptOut(raw);
     const {step}=current;
+    const question=!proof.timeout&&inquiry(raw,step);
+    if(question)return interrupt(question,proof);
     if(step==='RECAP'||step==='OFFER'){
       const yes=verified(proof);
       const edits=read(raw,current,proof,listener);
-      const changes=Object.fromEntries(Object.entries(edits).filter(([key,value])=>norm(fields[key])!==norm(value)));
+      const changes=changesToDraft(edits);
       const changed=Object.keys(changes).length>0;
       // Keep the interview cursor in place. Only a fresh reply to this
       // new prompt can confirm the revision. Invalidate any older offer.
@@ -127,7 +184,7 @@ function create(options,session){
         if(!proof.editEligible&&!(verified({...proof,refusal:false})&&highConfidence(proof)))return finish('HOLD');
         if(step==='OFFER'&&/^(?:no|nope|nah)\b/.test(norm(raw)))optedOut=true;
         remember(changes,proof);
-        return issue(current.stage,'RECAP',speech.recap(changes,true),{requirePlayback:true});
+        return review(speech.recap(changes,true));
       }
       const confidentRecap=step==='RECAP'&&highConfidence(proof);
       if(step==='RECAP'&&yes&&(!measured(proof)||confidentRecap)&&approves(raw,confidentRecap)){
@@ -145,7 +202,8 @@ function create(options,session){
          confirmationYes('OFFER',raw,scored,true)){
         // Queue once before the thank-you. The existing sender still needs
         // final transcript, audio, consent and carrier checks after hangup.
-        const consent=Object.freeze({offer:id,answer:norm(raw),scored,v25:true,unpriced:true});
+        const consent=Object.freeze({offer:id,answer:norm(raw),scored,v25:true,unpriced:true,
+          ...(current.prelude?{prelude:current.prelude}:{})});
         session.pendingText=Object.freeze({note:session.submitted,consent});
         return finish('SMS_PENDING');
       }
@@ -153,23 +211,10 @@ function create(options,session){
     }
     let details={};
     if(!proof.timeout&&(highConfidence(proof)||proof.played&&proof.ordinary||step==='CONTACT'&&verified(proof))){
-      // On a date check, an affirmative such as "Yep. You got it."
-      // must not be saved as a free-form date. Still parse explicit edits.
-      const affirmingStart=step==='WORKTIME'&&tentativeStart&&approves(raw,highConfidence(proof));
-      details=read(raw,affirmingStart?{...current,affirmingStart}:current,proof,listener);
-      // "Maintenance today" may describe the reason for today's call.
-      // Save a hint for step five. An explicit start date always wins.
-      if(step==='OPEN'&&details.workTime&&!details.jobDescription&&
-          /^(?:new installation|installation|maintenance|repairs?) today$/.test(norm(raw))){
-        tentativeStart=details.workTime;
-        delete details.workTime;
-      }
-      if(step==='WORKTIME'&&tentativeStart&&!details.workTime){
-        if(affirmingStart)details.workTime=tentativeStart;
-        else if(/^(?:no|nope|nah|not today|no not today)$/.test(norm(raw))){
-          tentativeStart=undefined;
-          return issue(5,'WORKTIME',speech.otherStart,{field:'workTime'});
-        }
+      details=collect(raw,proof);
+      if(step==='WORKTIME'&&tentativeStart&&!details.workTime&&/^(?:no|nope|nah|not today|no not today)$/.test(norm(raw))){
+        tentativeStart=undefined;
+        return issue(5,'WORKTIME',speech.otherStart,{field:'workTime'});
       }
       remember(details,proof);
     }

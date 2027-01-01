@@ -80,15 +80,20 @@ function intakeReceipt(s,state){
   if(!s.v25||!c.v25||!c.unpriced||c.free||state.paid||!state.recapped||
      s.pendingText?.consent!==c||s.pendingText.note!==s.submitted||state.note!==s.submitted)return;
   const orders=s.events.filter(e=>e.kind==='order');
-  const [readback,ask,last]=orders.slice(-3);
-  if(readback?.step!=='RECAP'||ask?.step!=='OFFER'||ask.text!==offer.text||
-     last?.step!=='SMS_PENDING'||!last.terminal||ask.id!==c.offer||
-     readback.id+1!==ask.id||last.id!==ask.id+1||orders.some(e=>e.step==='RATES'))return;
+  const readback=orders.findLast(e=>e.step==='RECAP'),[ask,last]=orders.slice(-2);
+  if(!readback||ask?.step!=='OFFER'||last?.step!=='SMS_PENDING'||!last.terminal||
+     ask.id!==c.offer||last.id!==ask.id+1||orders.some(e=>e.step==='RATES'))return;
+  // Each extra offer must follow a spoken answer and use the original
+  // recording. Only evidence from the final offer can authorize a message.
+  const offers=orders.slice(orders.indexOf(readback)+1,-1);
+  if(!offers.length||offers.some((o,i)=>o.step!=='OFFER'||o.id!==readback.id+i+1||
+      o.text!==offer.text||!s.recordings.some(r=>r.step==='OFFER'&&r.id===o.id&&r.digest===offer.sha256)||
+      i&&!s.events.some(e=>e.kind==='offer-answer'&&e.id===o.id&&e.text)))return;
+  if(c.prelude!==s.events.find(e=>e.kind==='offer-answer'&&e.id===ask.id)?.text)return;
   const proof=order=>s.events.find(e=>e.kind==='evidence'&&e.step===order.step&&e.id===order.id);
   const sms=proof(ask);
   if(!verified(proof(readback))||!verified(sms)||c.scored&&
      (sms.path!=='confirmation-confidence'||!smsConfidence(sms,true)))return;
-  if(!s.recordings.some(r=>r.step==='OFFER'&&r.id===ask.id&&r.digest===offer.sha256))return;
   return state;
 }
 
@@ -158,7 +163,7 @@ function approved(s){
 
 // The four-sentence lab prompt may arrive as separate assistant rows.
 // Check the entire turn in each transcript, never the final question alone.
-function recordedOffer(rows,i,v25,dave){
+function recordedOffer(rows,i,v25,dave,prelude){
   const q=rows[i-1];
   if(!v25)return versions(q).every(v=>independent('OFFER',v)===offer.text);
   let start=i-1;
@@ -167,7 +172,14 @@ function recordedOffer(rows,i,v25,dave){
   if(parts.length>4||!parts.every(clean))return false;
   const expected=singleOffer(!dave).text;
   return [r=>r.message,r=>r.originalTranscript??r.message,r=>r.metadata?.llmConsumedTranscript??r.message]
-    .every(read=>independent('OFFER',parts.map(read).join(' '))===expected);
+    .every(read=>{
+      const lines=parts.map(read);
+      if(!dave||!prelude)return independent('OFFER',lines.join(' '))===expected;
+      // Match the entire approved answer separately. Never search for
+      // a permission question as a substring of arbitrary speech.
+      return lines.some((_,n)=>n>0&&norm(lines.slice(0,n).join(' '))===norm(prelude)&&
+        independent('OFFER',lines.slice(n).join(' '))===expected);
+    });
 }
 
 function finalConsent(s,call,c){
@@ -178,7 +190,7 @@ function finalConsent(s,call,c){
   const i=rows.findLastIndex(r=>r.role==='user'),q=rows[i-1],a=rows[i];
   return i>0&&q.role!=='user'&&clean(q)&&clean(a)&&(c.scored||!disputed([q,a]))&&
     Number.isFinite(a.time)&&Number.isFinite(q.endTime)&&a.time>=q.endTime&&
-    recordedOffer(rows,i,s.v25,s.pendingText?.consent===c)&&
+    recordedOffer(rows,i,s.v25,s.pendingText?.consent===c,c.prelude)&&
     versions(a).every(v=>confirmationYes('OFFER',v,c.scored===true,s.v25)&&(c.scored||norm(v)===c.answer))&&
     rows.filter(r=>r.role==='user').every(r=>clean(r)&&versions(r).every(v=>!blocked(v)&&!stopRequested(v)));
 }

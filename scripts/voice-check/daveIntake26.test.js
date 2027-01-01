@@ -400,3 +400,94 @@ test('queue deadlines advance once, rejected commands cannot change order and ha
   t.mock.timers.tick(40000);
   assert.deepEqual(s.events.filter(e=>e.kind==='order').map(e=>e.step),['OPEN','NAME','CONTACT','LOCATION','DANGER']);
 });
+
+test('questions at each listening turn resume only the outstanding item and never confer permission',()=>{
+  const {m,answer,s}=start();
+  for(const [step,question,response,continuation,reply] of [
+    ['OPEN','With cash.',/website for payment options/,/new installation, maintenance or repairs/,'Repair.'],
+    ['TASK','Do you do commercial work?',/residential and commercial/,/What needs repairing/,'A ceiling fan.'],
+    ['NAME','Who am I speaking to?',/automated test line/,/May I have your name/,'Sam.'],
+    ['CONTACT','What time do you guys close at?',/website for our current hours/,/best number to reach you/,'Well, yes, it is.'],
+    ['LOCATION','Why do you need my address?',/where the work is needed/,/Where would you like/,'Fonthill.'],
+    ['STREETADDRESS','Are you licensed?',/check our website/,/street address/,'12 Maple Street.'],
+    ['WORKTIME','Can you come out tomorrow?',/can’t confirm a time/,/work to start/,'After Friday.'],
+    ['CALLBACKTIME','When will you call me back?',/can’t confirm a time/,/good time to call/,'6 PM.'],
+    ['RECAP','Is this recorded?',/test call is recorded/,/details right/,'Yes.'],
+    ['OFFER','What is in the text?',/optional test text/,/May I send one test text/,'Yes.']
+  ]){
+    const before=m.snapshot(),old=m.current();
+    assert.equal(old.step,step);
+    const paused=answer(question);
+    assert.equal(paused.step,step);
+    assert.equal(paused.stage,old.stage);
+    assert.match(paused.prelude||paused.text,response);
+    assert.match(paused.text,continuation);
+    assert.deepEqual(m.snapshot(),before);
+    assert.equal(m.next(old.id,'Yes.',proof),undefined);
+    assert.equal(s.pendingText,undefined);
+    answer(reply);
+  }
+  assert.equal(m.snapshot().step,'SMS_PENDING');
+  assert.deepEqual(m.snapshot().stages,[1,2,3,4,5,6,7,8,9,10]);
+  assert.equal(s.pendingText.note,s.submitted);
+  assert.doesNotMatch(callerReceipt(m.snapshot()),/cash|website|licensed|tomorrow|recorded|payment/i);
+});
+test('answers and questions in either order preserve volunteered details and never repeat completed steps',()=>{
+  const {m,answer,s}=start();
+  assert.equal(answer('Maintenance. Are you open tomorrow?').step,'TASK');
+  assert.equal(m.snapshot().draft.workTime,undefined);
+  assert.equal(answer('What are your hours? A ceiling fan.').step,'NAME');
+  const contact=answer('My name is Kim, do you take cash?');
+  assert.equal(contact.step,'CONTACT');
+  assert.match(contact.text,/payment options.*number/);
+  assert.equal(m.snapshot().draft.name,'Kim');
+  assert.equal(answer('Yes. When do you close?').step,'LOCATION');
+  assert.equal(m.snapshot().draft.phone,'caller');
+  const town=answer('12 Maple Street. How much will it cost?');
+  assert.equal(town.step,'TOWN');assert.match(town.text,/website for pricing.*town/);
+  assert.equal(answer('What do you charge').step,'TOWN');
+  assert.equal(answer('Welland. Call me at 8 PM. Are you open?').step,'WORKTIME');
+  assert.equal(answer('Tomorrow.').step,'RECAP');
+  const corrected=answer('No, I meant next week. Are you open on Sunday?');
+  assert.match(corrected.text,/website.*start next week/);
+  assert.doesNotMatch(corrected.text,/Sunday|Tomorrow|Kim|Maple/);
+  assert.equal(s.submitted,undefined);
+  assert.equal(answer('Yes. Do you take cash?').step,'RECAP');
+  assert.equal(s.submitted,undefined);
+  assert.equal(answer('Yep. You got it.').step,'OFFER');
+  assert.equal(s.submitted.details.callbackTime,'at 8 PM');
+  assert.equal(answer('No thanks. What are your hours?').step,'NO_TEXTS');
+  assert.equal(s.pendingText,undefined);
+});
+test('questions never authorize rates, texts or submission and cannot erase a hazard or cancellation',()=>{
+  for(const step of ['NAME','CONTACT','LOCATION','WORKTIME','CALLBACKTIME','RECAP','OFFER']){
+    const {m,answer,until,s}=start();
+    answer(job);until(step);
+    for(const line of ['How much is the visit?','Are you open Monday at 7 PM?', 'Do you take cash','What is your warranty?',
+      'Is this booked?', 'Can I pay with a credit card?']){
+      const state=m.snapshot();
+      const result=answer(line);
+      assert.equal(result.step,step);
+      assert.doesNotMatch(result.prelude||result.text,/monday at 7|\$|\d+ dollars|free quote|http|\.com|guaranteed/i);
+      assert.deepEqual(m.snapshot(),state);
+    }
+    assert.equal(answer('The outlet is hot and sparking. When do you open?').step,'DANGER');
+    assert.equal(s.pendingText,undefined);
+    assert.equal(s.submitted,undefined);
+  }
+  for(const line of ['Will Jones.','May Lee.']){
+    const {m,answer}=start();
+    answer(job);answer(line);assert.equal(m.snapshot().draft.name,line.slice(0,-1));
+  }
+});
+test('a question after a cut-off recap requires another readback and a fresh reply',()=>{
+  const {answer,m,until,s}=start();
+  answer(job);until('RECAP');
+  const recap=m.current();
+  assert.ok(answer('Can you repeat that?').text.endsWith(recap.text));
+  const retry=answer('Do you take cash?',{played:false});
+  assert.ok(retry.text.endsWith(recap.text));
+  assert.equal(m.next(recap.id,'Yes.',proof),undefined);
+  assert.equal(answer('Yes.',{played:false}).step,'HOLD');
+  assert.equal(s.submitted,undefined);
+});

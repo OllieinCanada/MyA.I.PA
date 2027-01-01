@@ -233,6 +233,18 @@ function connect(s,number,library,send,options){
   function issue(p){
     if(stopped||!p||p.id<=last)return;
     clearTurn();last=p.id;partial=[];finals={server:[],socket:[]};
+    if(dave&&p.step==='OFFER'&&p.prelude){
+      // Finish the answer before opening a fresh recording/consent window.
+      // Speech during this answer can stop the call but cannot grant consent.
+      trace(s,'offer-answer',{id:p.id,text:p.prelude});
+      s.prompt={id:p.id,answering:true,issuedAt:Date.now(),index:s.events.length};
+      deadline=setTimeout(()=>expire(p.id),15000);
+      send({type:'say',content:p.prelude,endCallAfterSpoken:false,interruptionsEnabled:true});
+      return;
+    }
+    speak(p);
+  }
+  function speak(p){
     const message={type:'request-complete',role:'assistant',content:p.text,endCallAfterSpokenEnabled:false};
     const fixed=p.recorded?library.issue({result:p.step,message}):null;
     if(p.recorded&&!fixed)throw Error('missing recording');
@@ -251,6 +263,18 @@ function connect(s,number,library,send,options){
     // Vapi plays only the first greeting. Send a recovery like any other turn.
     if(p.id!==1)send({type:'say',content:message.content,interruptAssistantEnabled:p.step==='DANGER',
       endCallAfterSpoken:!!p.end,interruptionsEnabled:p.step!=='DANGER'});
+  }
+  function answerFinished(){
+    const p=manager.current(),events=s.events.slice(s.prompt.index);
+    if(timer||!channels.every(src=>{
+      const edges=events.filter(e=>e.src===src&&e.kind==='speech'&&e.role==='assistant');
+      return edges.length===2&&edges[0].status==='started'&&edges[1].status==='stopped'&&edges[1].ms>edges[0].ms;
+    }))return;
+    timer=setTimeout(()=>{
+      if(stopped||last!==p.id||!s.prompt.answering)return;
+      clearTurn();
+      try{speak(p);}catch{failClosed('unavailable-transport');}
+    },300);
   }
   issue(manager.current());
   function settle(id,timeout){
@@ -327,6 +351,22 @@ function connect(s,number,library,send,options){
       return;
     }
     const e=evidence(turn,partial,s.prompt.issuedAt);
+    // Both feeds must agree on a mixed reply. The ordinary confirmation
+    // evidence stays negative for questions, including "Yes. What ...?".
+    if(dave&&played&&!timeout&&!e.split&&e.answer&&
+       require('./daveQuestions26').inquiry(e.answer,p.step)&&
+       !turn.some(r=>r.disputed||r.kind==='interrupt')&&
+       partial.every(w=>norm(w.text)&&norm(e.answer).startsWith(norm(w.text)))&&
+       channels.every(src=>{
+         const rows=turn.filter(r=>r.src===src&&r.role==='user');
+         const stop=turn.findLast(r=>r.src===src&&r.role==='assistant'&&r.status==='stopped');
+         const lines=rows.filter(r=>r.kind==='transcript');
+         return lines.length===1&&lines[0].final&&finals[src].length===1&&highConfidence(finals[src][0])&&
+           norm(lines[0].words)===norm(e.answer)&&grouped(src,stop,rows.filter(r=>r.kind==='speech'),lines,s.prompt.issuedAt);
+       })){
+      const {confidence,confidenceSource}=finals.server[0];
+      e.questionFacts={confidence,confidenceSource,played,fresh:true,refusal:e.refusal};
+    }
     // A correction can start with "no". Preserve its evidence separately
     // before invalidating the failed approval. It cannot grant consent.
     if(dave&&confirmation(p)&&played&&!timeout&&e.fresh&&!e.conflict&&!e.split&&!e.questioned){
@@ -370,6 +410,14 @@ function connect(s,number,library,send,options){
   }
   function accept(m,src){
     if(stopped)return;
+    if(dave&&s.prompt.answering){
+      if(m.role==='assistant'&&m.type==='speech-update'&&m.status==='stopped')answerFinished();
+      if(m.role==='user'&&m.type==='transcript'&&versions(m).some(stopRequested))
+        return issue(manager.stopForHazard());
+      if(m.type==='user-interrupted'||m.role==='user'&&
+         (m.type==='transcript'||m.type==='speech-update'&&m.status==='started'))expire(last);
+      return;
+    }
     if(m.role==='assistant'&&m.type==='speech-update'&&m.status==='stopped'){
       if(!timer&&!manager.current().end)schedule(last,true,last===1?4500:9000);
       return;

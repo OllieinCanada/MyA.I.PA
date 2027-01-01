@@ -105,4 +105,11 @@ function closing(step,name){
 }
 const checkStart=when=>"You mentioned "+lower(when)+". Is that when you'd like the work to start?";
 const otherStart="Of course. What day would work better for you?";
-module.exports={greeting,contact,task,question,recap,checkStart,otherStart,closing};
+// Resume only the missing question, without the greeting or acknowledgement.
+function resume(current,fields,hint){
+  if(current.step==='OPEN')return 'Are you looking for a new installation, maintenance or repairs?';
+  if(current.step==='TASK')return equipment[fields.jobCategory]?.question||'What electrical work can I help you with?';
+  if(current.step==='WORKTIME'&&hint)return checkStart(hint);
+  return questions[current.step];
+}
+module.exports={greeting,contact,task,question,recap,checkStart,otherStart,closing,resume};

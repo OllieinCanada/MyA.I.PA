@@ -157,7 +157,7 @@ const dave={OPEN:'Repair.',TASK:"Well, I'm having some trouble with my lighting 
   NAME:'Sam Green.',CONTACT:'Yes. It is.',LOCATION:'Fonthill.',STREETADDRESS:'12 Maple Street.',
   WORKTIME:'Impossible.',CALLBACKTIME:"Between 11 o'clock and midnight.",RECAP:'Yep. You got it.',OFFER:'Yes.'};
 for(const [scenario,turns] of Object.entries({...Object.fromEntries(Object.keys(variants).map(k=>[k,fan])),
-  complete:script,unpriced:allMissing,dave,daveRevision:dave,
+  complete:script,unpriced:allMissing,dave,daveRevision:dave,daveQuestion:dave,
   niagara:{...script,TOWN:'Grimsby.',CALLBACKTIME:'Thank you.'},
   conflictingTowns:{...script,TOWN:'Grimsby.'},
   resolved:{...script,STREETADDRESS:'310 Cedar Avenue.'},
@@ -199,11 +199,23 @@ test('one receipt only after verified consent and a new carrier check / '+scenar
   const recheck=['resolved','unresolved'].includes(scenario);
   const sequence=Object.entries(turns);
   const revised=scenario==='daveRevision';
+  const questionAtOffer=scenario==='daveQuestion';
+  if(questionAtOffer)sequence.splice(-1,0,['OFFER','What is in the text?']);
   if(revised)sequence.splice(-2,0,['RECAP','No. I wanted next week, not today.']);
   if(['niagara','conflictingTowns'].includes(scenario))sequence.splice(4,0,['TOWN','Bravo']);
   if(recheck)sequence.splice(-1,0,['RECAP','Yep.']);
   let recaps=0;
   for(const [step,answer] of sequence){
+    if(s.prompt.answering){
+      a.ok(questionAtOffer);
+      a.equal(s.pendingText,undefined);
+      a.equal(ws.content,'The optional test text contains a summary of your request.');
+      tick(100);speech('assistant','started');tick(1100);
+      speech('assistant','stopped');say('assistant',ws.content);
+      messages.push({role:'bot',message:ws.content,endTime:Date.now()});
+      tick(350);
+      a.equal(s.prompt.digest,offer.sha256);
+    }
     const q=s.events.findLast(e=>e.kind==='order');
     a.equal(q.step,step);
     if(turns===dave){
@@ -265,7 +277,7 @@ test('one receipt only after verified consent and a new carrier check / '+scenar
     tick(1220);
   }
   for(const step of ['RECAP','OFFER'])a.equal(s.events.filter(e=>e.kind==='order'&&e.step===step).length,
-    step==='RECAP'&&(recheck||revised)?2:1);
+    (step==='RECAP'?recheck||revised:questionAtOffer)?2:1);
   if(recheck){
     const state=s.manager.snapshot();
     a.equal(state.recapped,scenario==='resolved');
@@ -309,6 +321,14 @@ test('one receipt only after verified consent and a new carrier check / '+scenar
     first.recapMismatch='address';
   }
   if(turns===dave){
+    if(questionAtOffer){
+      const prefix=messages.at(-3);
+      prefix.originalTranscript='This is a marketing offer.';
+      a.equal(await deliver({call:s}),'held');
+      delete prefix.originalTranscript;
+      const evidence=s.events.findLast(e=>e.kind==='evidence'&&e.step==='OFFER');
+      evidence.played=false;a.equal(await deliver({call:s}),'held');evidence.played=true;
+    }
     const entry=s.recordings.at(-1);
     entry.digest='wrong';a.equal(await deliver({call:s}),'held');entry.digest=offer.sha256;
     const e=s.events.findLast(e=>e.kind==='evidence'&&e.step==='RECAP');
