@@ -27,7 +27,7 @@ function start(overrides={}){
 
 test('July repair example follows the original questions in order with separate lab consent',()=>{
   const {m,s,answer}=start();
-  assert.equal(m.current().text,'This test call is recorded. Hi, thanks for calling. How are you today?');
+  assert.equal(m.current().text,greeting);
   assert.equal(answer('I am good. I need an electrical repair.').text,pricing('repair').text);
   assert.equal(answer('Yes.').text,'Can I get your name?');
   assert.equal(answer('Avery Stone.').text,'What is the best mobile number for the callback?');
@@ -122,9 +122,9 @@ test('caller ID requires an explicit reference or matching mobile number, never 
     assert.equal(s.pendingText,undefined);
   }
 });
-test('July greeting and reason stay separate unless the caller volunteers the work',()=>{
+test('a social reply to the service choices still allows the caller to give the reason',()=>{
   const {m,s,answer}=start();
-  assert.equal(m.current().text,'This test call is recorded. Hi, thanks for calling. How are you today?');
+  assert.equal(m.current().text,greeting);
   assert.equal(answer('Pretty good, thanks.').step,'TASK');
   assert.equal(answer('Installation.').text,pricing('install').text);
   assert.equal(answer('Sure.').step,'NAME');
@@ -217,7 +217,7 @@ test('questions at each turn resume the unfinished question, preserving verified
   assert.equal(answer('Yes.').step,'NAME');
   assert.match(answer('Why do you need my name?').text,/identify your request.*Can I get your name/);
   assert.match(answer('My name is Sam. Do you take cards?').text,/website.*mobile number/);
-  assert.match(answer('Is this recorded?').text,/recorded.*mobile number/);
+  assert.equal(answer('Is this recorded?').text,"Yes, this call is recorded. What is the best mobile number for the callback?");
   assert.equal(answer('Use this number. The town is Fonthill.').step,'STREETADDRESS');
   assert.match(answer('12 Maple Street. What are your hours?').text,/website.*technician/);
   assert.match(answer('Why do you need that?').text,/work or access.*technician/);

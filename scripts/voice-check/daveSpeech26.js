@@ -1,12 +1,12 @@
 'use strict';
-// The recording notice precedes the July greeting on the isolated line.
+// The isolated line opens with the business name and service choices.
 const {norm}=require('./copyPolicy');
 const catalog=require('./firstryAudio22/manifest.json');
 const rates=catalog.find(r=>r.step==='RATES');
 const {installation}=require('./firstryAudio25.json');
 const offer=catalog.find(r=>r.step==='OFFER');
 const pricing=kind=>kind==='install'?installation:rates;
-const greeting='This test call is recorded. Hi, thanks for calling. How are you today?';
+const greeting="Thanks for calling Dave's Electrical. We handle commercial and residential electrical. Are you calling about a new installation, maintenance or repair?";
 const questions={
   OPEN:'Are you looking for a new installation, a repair, or maintenance?',
   TASK:'Are you looking for a new installation, a repair, or maintenance?',

@@ -15,7 +15,7 @@ function plan(host,key,v25=false,v26=false){
   const events=['speech-update','transcript','status-update','voice-input'];
   return {transport,assistant:{name:v25&&v26?'Firstry V2.6 isolated voice QA':v25?'Firstry V2.5 isolated voice QA':'Firstry V2.4 isolated voice QA',voice,transcriber,
     firstMessage:v25&&v26?require('./daveIntake26').greeting:v25?greeting25:greeting,firstMessageMode:'assistant-speaks-first',
-    // A brief noise on the phone must not cut off the recorded-call notice.
+    // A brief noise on the phone must not cut off the opening message.
     // Explicit hazard stops are still sent by the manager on partial speech.
     firstMessageInterruptionsEnabled:false,
     stopSpeakingPlan:{numWords:0,voiceSeconds:0.15,backoffSeconds:1},

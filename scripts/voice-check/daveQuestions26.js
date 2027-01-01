@@ -31,7 +31,7 @@ function answer(words,step){
   if(/\b(?:cost|pricing|charges?|rates?|estimate|quotes?|how much|prices?|fees?|free)\b/.test(words))
     return 'Please check our website for pricing information.';
   if(/\b(?:recording|recorded)\b/.test(words)&&/\b(?:is|are|being|you|this)\b/.test(words))
-    return 'This test call is recorded.';
+    return 'Yes, this call is recorded.';
   if(/^(?:who (?:are you|is this|did i call|am i (?:speaking|talking) (?:to|with))|what (?:company|business) is this|are you (?:a robot|an ai|a person|human))$/.test(words))
     return "You've reached the automated test line for Dave's Electrical.";
   if(/^(?:what (?:kind of )?(?:work|services) do you (?:do|offer|provide)|what do you do|do you (?:do|handle|offer) (?:residential|commercial|electrical|installation|maintenance|repair)(?: work| services| repairs|s)?)$/.test(words))

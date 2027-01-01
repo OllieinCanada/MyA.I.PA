@@ -1307,7 +1307,7 @@ test('V2.6 routes duplicated payment fragments and closing time questions withou
   assert.equal(c.turn('Use this number.'),'LOCATION');
   assert.equal(c.snapshot().draft.phone,'caller');
   assert.equal(c.turn('Is this call recorded?'),'LOCATION');
-  assert.match(prompt(),/test call is recorded.*service address/i);
+  assert.equal(prompt(),'Yes, this call is recorded. What is the service address?');
   assert.equal(c.turn('12 Maple Street in Fonthill.'),'TECHNICIAN');
   assert.equal(c.turn('What are your hours?'),'TECHNICIAN');
   assert.equal(c.s.submitted,undefined);
