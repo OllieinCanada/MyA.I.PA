@@ -429,7 +429,10 @@ function repeatLab(){
   const host='https://'+process.env.RENDER_EXTERNAL_HOSTNAME;
   const api=providers(process.env);
   api.checkInbound=c=>checkInbound(c,api.sid,api.twilio);
-  if(pins.repeat24.grimsbyTest)api.region=require('./niagaraDirectory25').start();
+  if(pins.repeat24.grimsbyTest){
+    api.region=require('./niagaraDirectory25').start();
+    api.secondCallerDigest=process.env.FIRSTRY_V26_SECOND_CALLER_SHA256;
+  }
   return require('./repeatPhone24').create(pins.repeat24,host,api,process.env.TWILIO_AUTH_TOKEN);
 }
 if(require.main===module&&pins.inboundRestore&&Date.now()<pins.until+3600000){

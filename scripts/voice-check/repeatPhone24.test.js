@@ -13,7 +13,7 @@ function sign(url,form={}){
   const raw=url+Object.keys(form).sort().map(k=>k+form[k]).join('');
   return crypto.createHmac('sha1',token).update(raw).digest('base64');
 }
-function fixture(checkInbound,region){
+function fixture(checkInbound,region,secondCallerDigest){
   const line={account_sid:sid,sid:'PN'+'a'.repeat(32),phone_number:to,
     friendly_name:'myaipa-diagnostic-blams-fixture',capabilities:{voice:true},status:'in-use',voice_method:'POST',voice_url:''};
   const now=Math.floor(Date.now()/1000)*1000;
@@ -41,6 +41,7 @@ function fixture(checkInbound,region){
     a.equal(path,'call');a.equal(method,'POST');a.equal(body.transport.provider,'vapi.websocket');
     a.equal(body.customer,undefined);a.equal(body.phoneNumberId,undefined);
     a.ok(!JSON.stringify(body).includes(from));
+    a.ok(!JSON.stringify(body).includes(live.from));
     if(region){
       a.match(body.assistant.name,/V2\.6/);
       for(const term of ['maintenance','installation','repair','ceiling fan','Smithville','next week'])
@@ -49,7 +50,7 @@ function fixture(checkInbound,region){
     hooks.push(body.assistant.server.headers['x-private-call']);
     return {type:'vapi.websocketCall',id:'lab-'+hooks.length,transport:{provider:'vapi.websocket',websocketCallUrl:'wss://fixture.vapi.ai/test'}};
   }
-  const boot=()=>create({...profile,grimsbyTest:!!checkInbound},host,{sid,twilio,vapi,checkInbound,region},token);
+  const boot=()=>create({...profile,grimsbyTest:!!checkInbound},host,{sid,twilio,vapi,checkInbound,region,secondCallerDigest},token);
   const op=boot();
   const bind=()=>op({action:'preflight',config});
   return {op,boot,line,live,history,updates,hooks,bind};
@@ -65,8 +66,8 @@ async function listen(t,op,line){
       body:new URLSearchParams(form),headers:{'x-twilio-signature':bad?'unsigned':sign(line.voice_url,form)}});
     return {status:response.status,text:await response.text()};
   }
-  async function phone(key){
-    const r=await incoming(key);a.equal(r.status,200);a.doesNotMatch(r.text,/Gather|Digits|5550123/);
+  async function phone(key,extra={}){
+    const r=await incoming(key,extra);a.equal(r.status,200);a.doesNotMatch(r.text,/Gather|Digits|5550123/);
     const path='/incoming24/'+tag+'/audio';
     const ws=new WS(local.replace('http:','ws:')+path,{headers:{'x-twilio-signature':sign(host+path)}});
     await once(ws,'open');
@@ -150,4 +151,91 @@ test('V2.6 binds the directory only to the isolated repeat lab and health reveal
   const hangup=await phone('d');
   a.equal(f.hooks.length,1);
   await hangup();
+});
+
+const second='+19055550142',other='+19055550143';
+const pin=hash(JSON.stringify(['firstry-v26-second',profile.hostDigest,tag,profile.lineDigest,second]));
+const directory=()=>({status:'ready',count:1,lookup:()=>[]});
+test('V2.6 shares one existing route between two callers, keeping sessions and SMS checks separate',async t=>{
+  const saved=global.WebSocket;
+  global.WebSocket=class {constructor(){this.readyState=1;}send(){}close(){this.readyState=3;}};
+  t.after(()=>{global.WebSocket=saved;});
+  const checks=[];
+  const f=fixture(async route=>{checks.push(route);},directory,pin);
+  f.line.capabilities.sms=true;
+  await f.bind();await f.op({action:'arm'});
+  const original=f.line.voice_url;
+  const {phone,incoming}=await listen(t,f.op,f.line);
+  const first=await phone('d');
+  a.equal((await incoming('e',{From:second})).status,403);
+  await first();
+  f.live.from=second;
+  const next=await phone('e',{From:second});
+  await next();
+  a.equal((await incoming('e',{From:second})).status,403);
+  f.live.from=other;
+  a.equal((await incoming('f',{From:other})).status,403);
+  a.equal(f.hooks.length,2);a.notEqual(f.hooks[0],f.hooks[1]);
+  f.op.close();
+  const restarted=await listen(t,f.boot(),f.line);
+  f.live.from=second;
+  await (await restarted.phone('a',{From:second}))();
+  f.live.from=from;
+  await (await restarted.phone('b'))();
+  a.deepEqual(checks,[from,second,second,from].map(recipient=>({from:to,to:recipient})));
+  a.deepEqual(f.updates,[original]);
+  const publicInfo=await (await fetch(restarted.local+'/health')).text();
+  a.ok(!publicInfo.includes(second)&&!publicInfo.includes(pin));
+});
+test('second caller still requires a valid signature, direct call and matching live carrier record',async t=>{
+  const f=fixture(a.fail,directory,pin);
+  await f.bind();await f.op({action:'arm'});
+  const {incoming}=await listen(t,f.op,f.line);
+  const attempt=(extra={},bad=false)=>incoming('a',{From:second,...extra},bad);
+  a.equal((await attempt()).status,403); // Carrier still reports the original caller.
+  f.live.from=second;
+  a.equal((await attempt({},true)).status,403);
+  for(const extra of [{From:other},{From:second.slice(2)},{To:other},{ForwardedFrom:other},
+    {StirVerstat:'TN-Validation-Failed'},{AccountSid:'other'},{Direction:'outbound-api'}])
+    a.equal((await attempt(extra)).status,403);
+  f.live.status='completed';a.equal((await attempt()).status,403);
+  f.live.status='ringing';f.live.date_created=new Date(Date.now()-180000).toUTCString();
+  a.equal((await attempt()).status,403);
+  a.deepEqual(f.hooks,[]);
+});
+test('secondary access is scoped to V2.6 and one well-formed pin, with no implicit enrollment',async t=>{
+  for(const [region,value] of [[undefined,pin],[directory,undefined],[directory,second],
+    [directory,pin+','+pin],[directory,hash(second)]]){
+    const f=fixture(async()=>{},region,value);
+    await f.bind();await f.op({action:'arm'});
+    const {incoming}=await listen(t,f.op,f.line);
+    f.live.from=second;
+    a.equal((await incoming('a',{From:second})).status,403);
+    f.live.from=from;
+    a.equal((await incoming('b')).status,200);
+  }
+});
+test('secondary SMS rechecks the same route and recipient, including later opt-outs',async t=>{
+  let verify,stop=false;
+  t.mock.method(require('./grimsbyText24'),'sender',(_,check)=>{
+    verify=check;
+    return a.fail;
+  });
+  const f=fixture(async route=>{
+    a.deepEqual(route,{from:to,to:second});
+    if(stop)throw Error('opted out');
+  },directory,pin);
+  await f.bind();await f.op({action:'arm'});
+  f.line.capabilities.sms=true;
+  const {incoming}=await listen(t,f.op,f.line);
+  f.live.from=second;
+  a.equal((await incoming('d',{From:second})).status,200);
+  const original=f.line.voice_url;
+  const session={receipt:{line:f.line.sid,recipient:second,routeDigest:hash(original)}};
+  a.deepEqual(await verify(session),{From:to,To:second});
+  f.line.voice_url=original.slice(0,-64)+'a'.repeat(64);
+  a.equal(await verify(session),undefined);
+  f.line.voice_url=original;stop=true;
+  a.equal(await verify(session),undefined);
+  a.deepEqual(f.updates,[original]);
 });
